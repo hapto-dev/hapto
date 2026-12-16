@@ -1,7 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { position, type BoundParam, type BoundRemap, type BoundValue, type Client } from "./client";
-import type { LearnState, ParamState, RemapState } from "./generated/protocol";
+import {
+  position,
+  type BoundParam,
+  type BoundPresets,
+  type BoundRemap,
+  type BoundValue,
+  type Client,
+} from "./client";
+import type {
+  LearnState,
+  ParamState,
+  PresetEntry,
+  PresetRef,
+  PresetsState,
+  RemapState,
+} from "./generated/protocol";
 import { fromProtocol, toProtocol, type ParamMenuItem } from "./menu";
 import type { WebViewGlobals } from "./transport";
 import { windowClient } from "./window";
@@ -210,6 +224,40 @@ export interface UseRemapResult {
   failure: Error | undefined;
 }
 
+/** What `usePresets` returns: the plugin's presets, the one loaded last, and
+    what a preset browser does with them. */
+export interface UsePresetsResult {
+  /** Every preset: the factory presets in the plugin's order, then the
+      user's own, sorted by name without regard to case. Empty before the
+      snapshot, and for a plugin without presets. */
+  presets: readonly PresetEntry[];
+  /** The preset loaded last, by its kind and name, or undefined before any.
+      A preset that the host's preset menu or MIDI Program Change loads is
+      current too. */
+  current: PresetRef | undefined;
+  /** Whether the current preset's state changed since it loaded. It stays
+      true until a preset loads or the user saves one. */
+  modified: boolean;
+  /** Loads `preset`, one of `presets`. The promise resolves once `presets`,
+      `current` and `modified` show the new state. It rejects with a
+      `CallError` whose `reason` says why, such as `"notFound"` for a preset
+      that isn't there, and whose message says what went wrong. */
+  load: (preset: PresetRef) => Promise<void>;
+  /** Saves the plugin's state as the user's preset `name`, which becomes
+      current. A preset of that name, whatever its case, is replaced. It
+      rejects a name that can't be a file's name on every system, such as one
+      with a `/` or one that ends with a dot, with the reason `"badName"`. */
+  saveAs: (name: string) => Promise<void>;
+  /** Renames the user's preset `name` to `to`. It rejects when another
+      preset has the name `to`, with the reason `"taken"`. */
+  rename: (name: string, to: string) => Promise<void>;
+  /** Deletes the user's preset `name`. */
+  remove: (name: string) => Promise<void>;
+  /** Set once the client has failed (protocol mismatch). Requests then
+      reject. */
+  failure: Error | undefined;
+}
+
 /** What `useValue` returns for a value that the page only reads, because the
     plugin's processor writes it, such as a level. */
 export interface UseLiveValueResult<T> {
@@ -275,7 +323,12 @@ export interface Hooks<
   useCommand<K extends Extract<keyof Commands, string>>(
     name: K,
   ): UseCommandResult<Commands[K]["args"], Commands[K]["returns"]>;
+  usePresets(): UsePresetsResult;
 }
+
+/** The presets that `usePresets` shows before the snapshot, and for a plugin
+    without presets. */
+const NO_PRESETS: PresetsState = { presets: [], modified: false };
 
 const NO_LABELS: readonly string[] = [];
 
@@ -370,8 +423,8 @@ function useFailure(client: Client): Error | undefined {
 }
 
 /**
- * Creates `useParam`, `useRemap`, `useValue`, `useEvent` and `useCommand` for
- * one page, on `client`. A plugin's page imports its hooks from the bindings
+ * Creates `useParam`, `useRemap`, `useValue`, `useEvent`, `useCommand` and
+ * `usePresets` for one page, on `client`. A plugin's page imports its hooks from the bindings
  * that `cargo hapto` writes, which call {@link webviewHooks}, so a page calls
  * this only for a client on a transport of its own, such as a test's
  * `memoryTransport`. Call it once at module scope with the parameter map,
@@ -748,5 +801,36 @@ function hooksOn<
     return { run, pending, data, error };
   }
 
-  return { useParam, useRemap, useValue, useEvent, useCommand };
+  function usePresets(): UsePresetsResult {
+    const [state, setState] = useState<PresetsState>(NO_PRESETS);
+    const client = getClient();
+    const failure = useFailure(client);
+
+    // Layout effect so the cached state is on screen before first paint.
+    useLayoutEffect(() => {
+      const bound = client.bindPresets(setState);
+      setState(bound.current() ?? NO_PRESETS);
+      return () => bound.dispose();
+    }, [client]);
+
+    // Each request on a binding of its own, which takes no state, so a
+    // request made in a cleanup, after the hook's binding went, still goes.
+    const once = useCallback(
+      (send: (bound: BoundPresets) => Promise<void>): Promise<void> => {
+        const bound = client.bindPresets(() => {});
+        const sent = send(bound);
+        bound.dispose();
+        return sent;
+      },
+      [client],
+    );
+    const load = useCallback((preset: PresetRef) => once((bound) => bound.load(preset)), [once]);
+    const saveAs = useCallback((name: string) => once((bound) => bound.save(name)), [once]);
+    const rename = useCallback((name: string, to: string) => once((bound) => bound.rename(name, to)), [once]);
+    const remove = useCallback((name: string) => once((bound) => bound.remove(name)), [once]);
+    const { presets, current, modified } = state;
+    return { presets, current, modified, load, saveAs, rename, remove, failure };
+  }
+
+  return { useParam, useRemap, useValue, useEvent, useCommand, usePresets };
 }

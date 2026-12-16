@@ -1,6 +1,8 @@
 //! What a session reports as changed: a capture a participant asked for
 //! that was kept and differs from the section it replaced, and never a
 //! registration's first capture, a restore or the capture after its apply.
+//! Also the count of those changes for the keys that a caller doesn't leave
+//! out, and the capture of held-up participants without an apply pass.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -179,4 +181,81 @@ fn a_refused_capture_is_no_change() {
     registration.changed();
     assert!(!registration.refused());
     assert!(session.take_changed());
+}
+
+#[test]
+fn the_count_of_changes_leaves_out_the_keys_named_and_outlives_a_registration() {
+    let (session, ui) = rig();
+    let a = held(json!(1));
+    let b = held(json!(1));
+    let first = ui.register("a", &a).expect("free");
+    let second = ui.register("b", &b).expect("free");
+    assert_eq!(
+        session.changes_except(&[]),
+        0,
+        "first captures are no change"
+    );
+
+    a.borrow_mut().section = json!(2);
+    first.changed();
+    b.borrow_mut().section = json!(2);
+    second.changed();
+    second.changed();
+    assert_eq!(
+        session.changes_except(&[]),
+        2,
+        "the same section again counts once"
+    );
+    assert_eq!(session.changes_except(&["b"]), 1);
+
+    // Taking the mark leaves the count as it was.
+    assert!(session.take_changed());
+    assert_eq!(session.changes_except(&[]), 2);
+
+    // A restore and the apply after it count nothing.
+    session.restore(Some(&json!({"a": 5, "b": 6})));
+    ui.tick();
+    assert_eq!(session.changes_except(&[]), 2);
+
+    drop(first);
+    assert_eq!(
+        session.changes_except(&[]),
+        2,
+        "a's section stays saved, and so do its changes"
+    );
+    assert_eq!(session.changes_except(&["a"]), 1);
+
+    // A new registration of the key adds to them.
+    let again = ui.register("a", &a).expect("free");
+    a.borrow_mut().section = json!(3);
+    again.changed();
+    assert_eq!(session.changes_except(&[]), 3);
+    drop(again);
+    assert_eq!(session.changes_except(&[]), 3);
+    assert_eq!(session.changes_except(&["a"]), 1);
+}
+
+#[test]
+fn held_up_participants_are_captured_without_an_apply_pass() {
+    let (session, ui) = rig();
+    let a = held(json!(1));
+    let registration = ui.register("a", &a).expect("free");
+
+    // The participant's own code holds it, so the capture waits.
+    let guard = a.borrow_mut();
+    registration.changed();
+    drop(guard);
+    a.borrow_mut().section = json!(4);
+    assert_eq!(session.save(), Some(json!({"a": 1})));
+
+    ui.capture_held_up();
+    assert_eq!(session.save(), Some(json!({"a": 4})));
+    assert_eq!(session.changes_except(&[]), 1);
+
+    // A restore waits for a tick's pass.
+    session.restore(Some(&json!({"a": 9})));
+    ui.capture_held_up();
+    assert_eq!(a.borrow().section, json!(4));
+    ui.tick();
+    assert_eq!(a.borrow().section, json!(9));
 }

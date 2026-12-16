@@ -1,6 +1,6 @@
 {
   "page": [
-    { "name": "ready", "message": { "type": "ready", "protocol": 8 } },
+    { "name": "ready", "message": { "type": "ready", "protocol": 9 } },
     { "name": "gesture begin", "message": { "type": "gestureBegin", "param": "gain" } },
     { "name": "set", "message": { "type": "set", "param": "gain", "normalized": 0.25 } },
     { "name": "gesture end", "message": { "type": "gestureEnd", "param": "gain" } },
@@ -41,14 +41,19 @@
     { "name": "learn remap", "message": { "type": "learnRemap", "remap": "sustain" } },
     { "name": "forget remap", "message": { "type": "forgetRemap", "remap": "sustain" } },
     { "name": "cancel learn on a remap", "message": { "type": "cancelLearnRemap", "remap": "sustain" } },
-    { "name": "reverse remap", "message": { "type": "reverseRemap", "remap": "sustain", "reversed": true } }
+    { "name": "reverse remap", "message": { "type": "reverseRemap", "remap": "sustain", "reversed": true } },
+    { "name": "load a factory preset", "message": { "type": "loadPreset", "call": 3, "preset": { "kind": "factory", "name": "Warm pad" } } },
+    { "name": "load a user preset", "message": { "type": "loadPreset", "call": 4, "preset": { "kind": "user", "name": "Mine" } } },
+    { "name": "save a preset", "message": { "type": "savePreset", "call": 5, "name": "Mine" } },
+    { "name": "rename a preset", "message": { "type": "renamePreset", "call": 6, "name": "Mine", "to": "Lead" } },
+    { "name": "delete a preset", "message": { "type": "deletePreset", "call": 7, "name": "Lead" } }
   ],
   "native": [
     {
       "name": "snapshot",
       "message": {
         "type": "snapshot",
-        "protocol": 8,
+        "protocol": 9,
         "params": [
           { "param": "gain", "normalized": 0.5, "text": "-6.0 dB", "learn": "off" },
           { "param": "mode", "normalized": 0.75, "text": "Warm", "learn": "learned", "controller": "CC 20 on channel 2" },
@@ -61,12 +66,21 @@
         "remaps": [
           { "remap": "sustain", "learn": "learned", "controller": "CC 4 on channel 2", "reversed": true },
           { "remap": "soft", "learn": "off", "reversed": false }
-        ]
+        ],
+        "presets": {
+          "presets": [
+            { "kind": "factory", "name": "Init" },
+            { "kind": "factory", "name": "Warm pad", "category": "Pad" },
+            { "kind": "user", "name": "Mine" }
+          ],
+          "current": { "kind": "factory", "name": "Warm pad" },
+          "modified": true
+        }
       }
     },
     {
       "name": "snapshot with no remaps",
-      "message": { "type": "snapshot", "protocol": 8, "params": [], "values": [] }
+      "message": { "type": "snapshot", "protocol": 9, "params": [], "values": [] }
     },
     {
       "name": "remap",
@@ -82,6 +96,7 @@
     { "name": "reply ok", "message": { "type": "reply", "call": 1, "result": { "status": "ok", "value": { "renamed": true } } } },
     { "name": "reply ok with nothing", "message": { "type": "reply", "call": 2, "result": { "status": "ok", "value": null } } },
     { "name": "reply err", "message": { "type": "reply", "call": 3, "result": { "status": "err", "message": "no such command" } } },
+    { "name": "reply err with a preset's reason", "message": { "type": "reply", "call": 4, "result": { "status": "err", "message": "a preset is named \"Pad\" already", "reason": "taken" } } },
     { "name": "channel", "message": { "type": "channel", "channel": 7, "message": { "loaded": 3, "of": 12 } } },
     { "name": "channel with nothing", "message": { "type": "channel", "channel": 8, "message": null } },
     { "name": "channel end", "message": { "type": "channelEnd", "channel": 7 } },
@@ -104,6 +119,14 @@
       }
     },
     { "name": "menu items when there are none", "message": { "type": "menuItems", "param": "gain", "items": [] } },
+    {
+      "name": "presets",
+      "message": {
+        "type": "presets",
+        "state": { "presets": [{ "kind": "user", "name": "Mine" }], "current": { "kind": "user", "name": "Mine" }, "modified": false }
+      }
+    },
+    { "name": "presets with none current", "message": { "type": "presets", "state": { "presets": [], "modified": false } } },
     { "name": "reject", "message": { "type": "reject", "protocol": 0, "message": "this plugin speaks protocol 0" } }
   ],
   "refusedByNative": [
@@ -138,14 +161,18 @@
     { "name": "remap learn without its remap", "text": "{\"type\":\"learnRemap\"}" },
     { "name": "remap learn that names a parameter", "text": "{\"type\":\"learnRemap\",\"param\":\"gain\"}" },
     { "name": "remap reversed without saying which way", "text": "{\"type\":\"reverseRemap\",\"remap\":\"sustain\"}" },
-    { "name": "remap reversed as text", "text": "{\"type\":\"reverseRemap\",\"remap\":\"sustain\",\"reversed\":\"true\"}" }
+    { "name": "remap reversed as text", "text": "{\"type\":\"reverseRemap\",\"remap\":\"sustain\",\"reversed\":\"true\"}" },
+    { "name": "preset load without its call", "text": "{\"type\":\"loadPreset\",\"preset\":{\"kind\":\"user\",\"name\":\"Mine\"}}" },
+    { "name": "preset of an unknown kind", "text": "{\"type\":\"loadPreset\",\"call\":1,\"preset\":{\"kind\":\"shared\",\"name\":\"Mine\"}}" },
+    { "name": "preset save without a name", "text": "{\"type\":\"savePreset\",\"call\":1}" },
+    { "name": "preset rename without its new name", "text": "{\"type\":\"renamePreset\",\"call\":1,\"name\":\"Mine\"}" }
   ],
   "refusedAsNative": [
     { "name": "unknown field in a param message", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":0.5,\"text\":\"\",\"learn\":\"off\"},\"x\":0}" },
     { "name": "unknown field in a parameter state", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":0.5,\"text\":\"\",\"learn\":\"off\",\"x\":0}}" },
     { "name": "position above 1 in a parameter state", "text": "{\"type\":\"param\",\"state\":{\"param\":\"gain\",\"normalized\":1.5,\"text\":\"\",\"learn\":\"off\"}}" },
-    { "name": "position as null in a snapshot", "text": "{\"type\":\"snapshot\",\"protocol\":8,\"params\":[{\"param\":\"gain\",\"normalized\":null,\"text\":\"\",\"learn\":\"off\"}],\"values\":[]}" },
-    { "name": "snapshot without values", "text": "{\"type\":\"snapshot\",\"protocol\":8,\"params\":[]}" },
+    { "name": "position as null in a snapshot", "text": "{\"type\":\"snapshot\",\"protocol\":9,\"params\":[{\"param\":\"gain\",\"normalized\":null,\"text\":\"\",\"learn\":\"off\"}],\"values\":[]}" },
+    { "name": "snapshot without values", "text": "{\"type\":\"snapshot\",\"protocol\":9,\"params\":[]}" },
     { "name": "unknown field in a value state", "text": "{\"type\":\"value\",\"state\":{\"key\":\"label\",\"value\":1,\"x\":0}}" },
     { "name": "value state without a value", "text": "{\"type\":\"value\",\"state\":{\"key\":\"label\"}}" },
     { "name": "value state without a key", "text": "{\"type\":\"value\",\"state\":{\"value\":\"Lead\"}}" },
@@ -169,8 +196,16 @@
     { "name": "remap state without its reversed", "text": "{\"type\":\"remap\",\"state\":{\"remap\":\"sustain\",\"learn\":\"off\"}}" },
     { "name": "unknown field in a remap state", "text": "{\"type\":\"remap\",\"state\":{\"remap\":\"sustain\",\"learn\":\"off\",\"reversed\":false,\"x\":0}}" },
     { "name": "remap state whose reversed is a number", "text": "{\"type\":\"remap\",\"state\":{\"remap\":\"sustain\",\"learn\":\"off\",\"reversed\":1}}" },
-    { "name": "remaps that aren't a list", "text": "{\"type\":\"snapshot\",\"protocol\":8,\"params\":[],\"values\":[],\"remaps\":{}}" },
-    { "name": "remap without its reversed in a snapshot", "text": "{\"type\":\"snapshot\",\"protocol\":8,\"params\":[],\"values\":[],\"remaps\":[{\"remap\":\"sustain\",\"learn\":\"off\"}]}" }
+    { "name": "remaps that aren't a list", "text": "{\"type\":\"snapshot\",\"protocol\":9,\"params\":[],\"values\":[],\"remaps\":{}}" },
+    { "name": "remap without its reversed in a snapshot", "text": "{\"type\":\"snapshot\",\"protocol\":9,\"params\":[],\"values\":[],\"remaps\":[{\"remap\":\"sustain\",\"learn\":\"off\"}]}" },
+    { "name": "presets without modified", "text": "{\"type\":\"presets\",\"state\":{\"presets\":[]}}" },
+    { "name": "preset entry of an unknown kind", "text": "{\"type\":\"presets\",\"state\":{\"presets\":[{\"kind\":\"shared\",\"name\":\"A\"}],\"modified\":false}}" },
+    { "name": "preset entry without its name", "text": "{\"type\":\"presets\",\"state\":{\"presets\":[{\"kind\":\"user\"}],\"modified\":false}}" },
+    { "name": "unknown field in a preset entry", "text": "{\"type\":\"presets\",\"state\":{\"presets\":[{\"kind\":\"user\",\"name\":\"A\",\"x\":0}],\"modified\":false}}" },
+    { "name": "current preset that isn't one", "text": "{\"type\":\"presets\",\"state\":{\"presets\":[],\"current\":\"A\",\"modified\":false}}" },
+    { "name": "presets in a snapshot that aren't an object", "text": "{\"type\":\"snapshot\",\"protocol\":9,\"params\":[],\"values\":[],\"presets\":[]}" },
+    { "name": "reply err with an unknown reason", "text": "{\"type\":\"reply\",\"call\":1,\"result\":{\"status\":\"err\",\"message\":\"m\",\"reason\":\"full\"}}" },
+    { "name": "reply ok with a reason", "text": "{\"type\":\"reply\",\"call\":1,\"result\":{\"status\":\"ok\",\"value\":null,\"reason\":\"taken\"}}" }
   ],
   "nativeLimits": [
     { "name": "reply to the largest call", "message": { "type": "reply", "call": 4294967295, "result": { "status": "ok", "value": null } } },

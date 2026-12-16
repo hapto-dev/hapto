@@ -42,6 +42,7 @@ use ::vst3::Steinberg::Vst::{
 use ::vst3::Steinberg::Vst::{
     INoteExpressionController, INoteExpressionControllerTrait, NoteExpressionTypeInfo,
 };
+use ::vst3::Steinberg::Vst::{IUnitInfo, IUnitInfoTrait, ProgramListInfo, UnitInfo};
 use ::vst3::Steinberg::{
     FIDString, IBStream, IBStreamTrait, IPluginBaseTrait, TBool, int8, int32, int64,
     kInternalError, kInvalidArgument, kNoInterface, kNotImplemented, kNotInitialized, kOutOfMemory,
@@ -209,6 +210,9 @@ pub struct ParamInfo {
     pub is_bypass: bool,
     /// Whether it is hidden, as a plugin's MIDI controller proxies are.
     pub is_hidden: bool,
+    /// Whether it selects a program of the plugin's program list, as the
+    /// program parameter of a plugin with factory presets does.
+    pub is_program_change: bool,
 }
 
 /// How a [`TestHost`] makes its instance.
@@ -568,7 +572,112 @@ impl<P: Plugin> TestHost<P> {
             is_list: info.flags & ParameterFlags_::kIsList != 0,
             is_bypass: info.flags & ParameterFlags_::kIsBypass != 0,
             is_hidden: info.flags & ParameterFlags_::kIsHidden != 0,
+            is_program_change: info.flags & ParameterFlags_::kIsProgramChange != 0,
         })
+    }
+
+    /// Returns the names of the programs in the root unit's program list, as
+    /// a host's preset menu reads them through `IUnitInfo`, or none for a
+    /// plugin without one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../../doc/presets.rs")]
+    /// use hapto_host::vst3::TestHost;
+    ///
+    /// let host = TestHost::<Synth>::new();
+    /// assert_eq!(host.programs(), ["Init", "Bright"]);
+    ///
+    /// // The host's preset menu chooses Bright.
+    /// host.select_program(1)?;
+    /// assert_eq!(host.program(), Some(1));
+    /// # Ok::<(), hapto_host::vst3::Refused>(())
+    /// ```
+    pub fn programs(&self) -> Vec<String> {
+        let Some(units) = self.controller.cast::<IUnitInfo>() else {
+            return Vec::new();
+        };
+        // SAFETY: all zeros is a valid info, which the call overwrites.
+        let mut unit: UnitInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: the component is alive while this host holds its
+        // interfaces, and `unit` is valid for writing one `UnitInfo` during
+        // the call.
+        if unsafe { units.getUnitInfo(0, &mut unit) } != kResultOk {
+            return Vec::new();
+        }
+        // SAFETY: as above, for one `ProgramListInfo`.
+        let mut list: ProgramListInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: as above.
+        let listed = unsafe { units.getProgramListInfo(0, &mut list) } == kResultOk;
+        if !listed || list.id != unit.programListId {
+            return Vec::new();
+        }
+        (0..list.programCount)
+            .map(|program| {
+                let mut name: String128 = [0; 128];
+                // SAFETY: as above, for one `String128`.
+                unsafe { units.getProgramName(list.id, program, &mut name) };
+                wide(&name)
+            })
+            .collect()
+    }
+
+    /// Returns the program that the program parameter shows, as a host reads
+    /// it, or `None` for a plugin without one.
+    pub fn program(&self) -> Option<usize> {
+        let (id, steps) = self.program_parameter()?;
+        let normalized = self.normalized(id);
+        // In range, so the cast is exact.
+        Some((normalized * f64::from(steps)).round() as usize)
+    }
+
+    /// Chooses the program at `index` of the program list, as a host's
+    /// preset menu does, through `setParamNormalized`.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused`] with `kInvalidArgument` for a plugin without a program
+    /// parameter, and otherwise the answer that `setParamNormalized` gave.
+    pub fn select_program(&self, index: usize) -> Result<(), Refused> {
+        let (id, steps) = self.program_parameter().ok_or(Refused(kInvalidArgument))?;
+        let normalized = if steps == 0 {
+            0.0
+        } else {
+            index as f64 / f64::from(steps)
+        };
+        self.set_normalized(id, normalized)
+    }
+
+    /// Returns the program parameter's id and its step count.
+    fn program_parameter(&self) -> Option<(u32, i32)> {
+        (0..self.parameter_count())
+            .rev()
+            .filter_map(|index| self.parameter(index))
+            .find(|info| info.is_program_change)
+            .map(|info| (info.id, info.step_count))
+    }
+
+    /// Returns the unit that `getUnitByBus` gives the event input `bus`,
+    /// which a host routes MIDI Program Change through, or `None` when it
+    /// gives none.
+    #[cfg(test)]
+    pub(crate) fn unit_of_event_input(&self, bus: i32) -> Option<i32> {
+        let units = self.controller.cast::<IUnitInfo>()?;
+        let mut unit = -1;
+        // SAFETY: the component is alive while this host holds its
+        // interfaces, and `unit` is valid for writing one `UnitID` during the
+        // call.
+        let result = unsafe {
+            units.getUnitByBus(
+                MediaTypes_::kEvent as MediaType,
+                BusDirections_::kInput as BusDirection,
+                bus,
+                0,
+                &mut unit,
+            )
+        };
+        (result == kResultTrue).then_some(unit)
     }
 
     /// Returns the text the plugin shows for a 0..1 value.

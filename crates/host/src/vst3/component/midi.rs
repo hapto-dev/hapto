@@ -27,9 +27,9 @@
 //! own group.
 //!
 //! A legacy controller event on the input list comes in as the MIDI 1.0 it
-//! carries, which is how a host built on JUCE sends a program change. Open: a
-//! host that sends a program change through a program parameter
-//! (`kIsProgramChange`) reaches no plugin, since the component lists none.
+//! carries, which is how a host built on JUCE sends a program change. A host
+//! that routes Program Change through the program list sets the program
+//! parameter instead, which `program.rs` handles.
 
 // A panic in audio-path code ends the host, so these lints reject indexing,
 // unwrap, expect, panic and unchecked arithmetic. A provably safe site gives
@@ -91,7 +91,9 @@ const _: () = assert!(FIRST_PROXY + (GRID - 1) <= *RESERVED_HOST_IDS.end());
 /// The first id of the grids of groups 2 to 16, which follow the pool, so
 /// the first group's grid and the pool keep the ids that a host saved.
 const LATER_GRIDS: u32 = FIRST_PROXY + GRID + POOL;
-const _: () = assert!(LATER_GRIDS + (15 * GRID - 1) <= *RESERVED_HOST_IDS.end());
+/// The last proxy's id, of the sixteenth group's grid.
+pub(super) const LAST_PROXY: u32 = LATER_GRIDS + (15 * GRID - 1);
+const _: () = assert!(LAST_PROXY <= *RESERVED_HOST_IDS.end());
 // The later groups' grids follow the pool, and a host saves a mapping by
 // its id, so a larger pool would renumber them. Its size is pinned instead.
 const _: () = assert!(POOL == 128);

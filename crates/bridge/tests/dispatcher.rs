@@ -998,7 +998,8 @@ fn a_call_goes_to_the_plugins_side_and_its_answer_is_posted_at_the_next_tick() {
             (
                 8,
                 CallResult::Err {
-                    message: "nothing to undo".to_owned()
+                    message: "nothing to undo".to_owned(),
+                    reason: None,
                 }
             ),
         ]
@@ -1162,7 +1163,16 @@ fn an_answer_dropped_unsent_answers_with_an_error() {
     plugin.page_sends(invoke(3, "undo", Value::Null));
     drop(first(&kept));
     plugin.native.tick();
-    let [(3, CallResult::Err { message })] = &replies(&plugin.page_got())[..] else {
+    let [
+        (
+            3,
+            CallResult::Err {
+                message,
+                reason: None,
+            },
+        ),
+    ] = &replies(&plugin.page_got())[..]
+    else {
         panic!("an error for call 3");
     };
     assert!(message.contains("without answering"), "{message}");
@@ -1173,7 +1183,16 @@ fn with_no_calls_each_call_is_answered_with_an_error() {
     let mut plugin = Plugin::listening();
     plugin.page_sends(invoke(1, "teleport", Value::Null));
     plugin.native.tick();
-    let [(1, CallResult::Err { message })] = &replies(&plugin.page_got())[..] else {
+    let [
+        (
+            1,
+            CallResult::Err {
+                message,
+                reason: None,
+            },
+        ),
+    ] = &replies(&plugin.page_got())[..]
+    else {
         panic!("an error for call 1");
     };
     assert_eq!(message, r#"the plugin has no command "teleport""#);
@@ -1225,6 +1244,7 @@ fn the_fixtures_page_messages_are_answered_as_the_rules_say() {
                     NativeMessage::Event { .. } => "event",
                     NativeMessage::MenuChosen { .. } => "menuChosen",
                     NativeMessage::MenuItems { .. } => "menuItems",
+                    NativeMessage::Presets { .. } => "presets",
                 })
                 .collect();
             (name.as_str(), kinds)
@@ -1259,6 +1279,12 @@ fn the_fixtures_page_messages_are_answered_as_the_rules_say() {
             ("forget remap", vec![]),
             ("cancel learn on a remap", vec![]),
             ("reverse remap", vec![]),
+            // The plugin has no presets, so each request is refused.
+            ("load a factory preset", vec!["reply"]),
+            ("load a user preset", vec!["reply"]),
+            ("save a preset", vec!["reply"]),
+            ("rename a preset", vec!["reply"]),
+            ("delete a preset", vec!["reply"]),
         ]
     );
     let refused = Refusals {

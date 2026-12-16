@@ -984,6 +984,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/state.rs`: `STATE_VERSION`, `LastLoad::versions`, `Migration`, `SavedState::with_migration`, `SavedState::save`, `SavedState::load`, `Unknown`
 - test `crates/host/src/engine/tests.rs`: `Renamed`, `the_plugin_s_migration_upgrades_an_older_block`
 - test `crates/host/tests/state.rs`: `an_older_block_is_migrated_before_it_loads_and_one_that_cannot_be_changes_nothing`, `a_newer_builds_block_keeps_its_version_and_values_through_an_older_builds_save`, `a_fresh_state_and_one_that_loaded_an_older_block_save_their_own_version`, `unknown_top_level_keys_are_kept_saved_after_extra_in_key_order_and_replaced_by_the_next_load`, `a_block_within_the_limit_that_would_save_back_past_it_is_refused_and_changes_nothing`, `the_migration_runs_only_for_a_block_of_an_older_plugin_version_and_gets_that_version`
+- `crates/host/src/state/preset.rs`: `SavedState::load_preset`
+- test `crates/host/tests/presets.rs`: `a_preset_from_an_older_schema_loads_through_the_migration`, `a_user_preset_from_an_older_schema_loads_through_the_migration`
 
 ### D81. A registration made while a panic unwinds
 
@@ -1294,6 +1296,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/webview/src/helper.rs`: `a_second_helper_on_a_locked_folder_keeps_its_data_apart_and_removes_it`, `a_temporary_folder_that_no_helper_holds_is_removed`, `a_temporary_folder_without_a_lock_file_is_removed`, `checking_a_folder_without_a_lock_file_makes_no_lock_file`, `a_helper_removes_its_folder_while_another_checks_it`, `only_a_whole_temporary_name_counts`, `a_plugin_s_folder_whose_name_starts_like_a_temporary_one_stays`, `a_lock_file_that_isn_t_a_regular_file_is_no_lock`, `a_lock_file_that_is_a_symlink_is_no_lock`, `a_symlink_with_a_temporary_folder_s_name_stays`, `helpers_remove_their_folders_while_another_removes_those_left_behind`, `a_folder_whose_lock_file_can_t_be_opened_stays`
 - test `crates/host/src/data_folder/tests.rs`: `the_runtime_folder_is_xdg_s_unless_it_is_unset_empty_or_relative`
 - test `crates/webview/tests/hidden_window/page.rs`: `sixteen_editors_open_in_one_process`
+- `crates/host/src/presets/library.rs`: `PresetLibrary::folder`
 
 ### D104. The WebView's messages and what it takes
 
@@ -1898,6 +1901,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/engine/tests.rs`: `through_every_shell`, `Editing`, `a_release_closes_each_editor_that_a_view_still_holds_open`
 - test `crates/host/src/boundary/loom_models.rs`: `loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order`
 - test `crates/host/tests/alloc_gate.rs`: `a_render_through_the_audio_units_exporter_does_not_allocate`, `a_render_that_sends_midi_out_through_the_audio_units_exporter_does_not_allocate`, `renders_that_fill_a_list_or_send_the_longest_sysex_do_not_allocate`
+- `crates/host/src/au/presets.rs`: module
+- test `crates/host/src/au/tests/presets.rs`: module
 
 ### D123. The Audio Units bundle
 
@@ -2466,6 +2471,61 @@ move its line here; when a decision gains code, add one.
 - `scripts/check-example-coverage.py`: `RUNS`
 - test `scripts/test-checks.py`: `test_a_block_that_compiles_counts_and_one_that_does_not_is_refused`
 - test `examples/eq/tests/parity_golden.rs`: `the_examples_ranges_snaps_writes_coefficients_and_audio_match_the_golden_file`
+
+### D160. Factory presets and the host's program list
+
+[Record section](decisions.md#d160-factory-presets-and-the-hosts-program-list)
+
+- `crates/host/src/plugin.rs`: `Plugin::PRESETS`, `Plugin`
+- `crates/host/src/presets.rs`: module, `Preset`, `MidiProgram`, `MidiProgram::bank_select`, `Presets`, `Presets::with_kept`, `Presets::with_program_change`, `Presets::is_none`, `Presets::program`, `Presets::by_program`, `PresetRef`, `CurrentPreset`, `PresetError`, `load_factory`
+- `crates/host/src/presets/check.rs`: `check_presets`
+- `crates/host/src/presets/declared.rs`: `check_declared`
+- `crates/host/src/info.rs`: `check_info`
+- `crates/host/src/presets/library.rs`: `PresetLibrary`, `PresetLibrary::load`, `PresetLibrary::save`, `PresetLibrary::rename`, `PresetLibrary::delete`, `PresetLibrary::refresh`, `PresetLibrary::folder`, `PresetLibrary::set_folder`, `PresetLibrary::load_at`, `PresetLibrary::tick`, `PresetLibrary::moved`, `PresetLibrary::take_baseline`, `PresetLibrary::capture_pending`, `PresetLibrary::file`, `shortest`, `PresetLibrary::find`, `PresetLibrary::keep_names`, `named`, `Pending`, `Marked`, `Baseline`
+- `crates/host/src/presets/files.rs`: `checked`, `same_name`, `list`, `temporary`, `write`, `rename`, `delete`
+- `crates/host/src/presets/mark.rs`: `SECTION`, `Mark`, `Mark::read`, `Mark::section`, `Marks`, `Marks::assign`, `Marks::name`, `Marks::modify`
+- `crates/host/src/state/preset.rs`: `SavedState::load_preset`, `keep`, `keep_learned`, `set_entry`
+- `crates/host/src/state.rs`: `SavedState::read`, `SavedState::upgraded`, `SavedState::assign`, `SavedState::write`, `put_preset_section`
+- `crates/host/src/parts.rs`: `Parts::presets`, `Ticked::tick`, `Ticked::capture_pending`, `Driver::presets`
+- `crates/host/src/editor.rs`: `EditorParts::presets`
+- `crates/session/src/session.rs`: `Session::changes_except`, `Claim::changes`, `State::end`
+- `crates/session/src/ui.rs`: `SessionUi::capture_held_up`, `SessionUi::take_failed_apply`
+- `crates/host/src/engine/presets.rs`: module, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::select_program`, `Engine::load_factory`, `Engine::request_programs`, `Engine::load_requested`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
+- `crates/host/src/engine/mod.rs`: `Restart::preset`, `Engine::tell_host`, `Engine::tick`
+- `crates/host/src/engine/process.rs`: `Engine::play`
+- `crates/host/src/faults.rs`: `Faults::report_refused_preset`
+- `crates/host/src/vst3/component/program.rs`: module, `PROGRAM`, `programs`, `routes_program_change`, `fill_program`, `Component::getUnitByBus`, `Component::getProgramListInfo`
+- `crates/host/src/vst3/component.rs`: `Component::setState`
+- `crates/host/src/vst3/component/controller.rs`: `Component::setParamNormalized`, `Component::getParamNormalized`, `Component::getParameterInfo`
+- `crates/host/src/vst3/test_host.rs`: `TestHost::programs`, `TestHost::program`, `TestHost::select_program`, `ParamInfo::is_program_change`
+- `crates/host/src/au/presets.rs`: module, `factory_presets`, `present`, `Listed`
+- `crates/host/src/au/properties.rs`: `Instance::load_factory`, `user_preset_name`
+- `crates/host/src/au/host.rs`: `Host::restart`
+- `crates/host/src/typescript.rs`: `hooks`
+- `crates/bridge/src/protocol/presets.rs`: `PresetsState`, `PresetEntry`, `PresetRef`, `PresetKind`, `PresetReason`
+- `crates/bridge/src/protocol.rs`: `PageMessage::LoadPreset`, `PageMessage::SavePreset`, `PageMessage::RenamePreset`, `PageMessage::DeletePreset`, `NativeMessage::Presets`, `CallResult`, `PROTOCOL_VERSION`
+- `crates/bridge/src/dispatcher/presets.rs`: `PresetAccess`, `PresetFailure`, `NoPresets`
+- `crates/bridge/src/dispatcher.rs`: `Dispatcher::with_presets`, `Dispatcher::request_preset`, `Dispatcher::reply`
+- `crates/webview/src/native.rs`: `PartsPresets`, `failure`
+- `page/src/hooks.ts`: `usePresets`, `UsePresetsResult`
+- `page/src/client.ts`: `bindPresets`, `BoundPresets`, `CallError`
+- `page/src/mocks.ts`: `answerPreset`, `goodName`, `listed`
+- `examples/synth/src/lib.rs`: `Synth`, `SynthParams`
+- test `crates/host/tests/presets.rs`: module, `a_factory_preset_loads_its_parameters_and_sections_and_becomes_current`, `a_preset_from_an_older_schema_loads_through_the_migration`, `a_preset_keeps_the_bypass_learn_and_the_keys_the_plugin_names`, `a_change_after_the_load_marks_the_preset_modified_and_a_kept_one_does_not`, `the_current_preset_comes_back_with_a_hosts_load_of_the_saved_block`, `a_user_preset_saves_lists_loads_renames_and_deletes`, `a_save_right_after_a_load_stays_current_once_the_load_applies`, `a_user_preset_from_an_older_schema_loads_through_the_migration`, `a_name_that_cannot_be_a_file_name_on_every_system_is_refused`, `a_plugin_without_presets_refuses_every_request_and_saves_no_section`
+- test `crates/host/tests/preset_check.rs`: module
+- test `crates/host/tests/preset_state.rs`: module
+- test `crates/host/tests/preset_keeps.rs`: module
+- test `crates/host/tests/preset_files.rs`: module
+- test `crates/host/src/presets/tests.rs`: module
+- test `crates/host/tests/program_change.rs`: module
+- test `crates/host/tests/alloc_gate.rs`: `a_block_with_a_program_change_does_not_allocate`, `an_idle_tick_with_a_preset_loaded_does_not_allocate`
+- test `crates/host/src/vst3/tests/presets.rs`: module
+- test `crates/host/src/au/tests/presets.rs`: module
+- test `crates/session/tests/changed.rs`: `the_count_of_changes_leaves_out_the_keys_named_and_outlives_a_registration`, `held_up_participants_are_captured_without_an_apply_pass`
+- test `crates/bridge/tests/presets.rs`: module
+- test `crates/webview/src/native.rs`: `the_page_lists_loads_and_saves_the_plugin_s_presets`, `a_preset_saved_right_after_a_value_is_set_holds_the_value`, `a_refused_preset_request_tells_the_page_why`
+- test `page/test/usePresets.test.ts`: module
+- test `examples/synth/tests/presets.rs`: module
 
 ## Parameters
 
@@ -3147,7 +3207,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/values.rs`: module, `Values`, `Values::NONE`, `Values::fields`, `Values::is_none`, `Values::keys`, `Values::interface`, `Values::bind`, `Holder`, `ValueFields`
 - `crates/host/src/values/private.rs`: module, `Field`, `Field::of`, `BindValue`, `FieldValue`
 - test `crates/host/src/values/refusals.rs`: module
-- `crates/host/src/typescript.rs`: module, `page_bindings`, `interface`, `HOOKS`, `RESERVED`, `TypeScript::channel_of`
+- `crates/host/src/typescript.rs`: module, `page_bindings`, `interface`, `hooks`, `RESERVED`, `TypeScript::channel_of`
 - test `crates/host/src/typescript.rs`: `a_type_with_a_name_that_the_bindings_use_is_refused`, `a_type_named_as_one_of_the_page_s_imports_is_declared`
 - `crates/host/src/plugin.rs`: `Plugin::VALUES`
 - `crates/host/src/parts.rs`: `Parts::values`
@@ -3383,7 +3443,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/plugin.rs`: `Plugin::REMAPS`
 - `crates/host/src/parts.rs`: `Parts::midi_learn`
 - `crates/host/src/editor.rs`: `EditorParts::remaps`
-- `crates/host/src/typescript.rs`: `page_bindings`, `HOOKS_WITH_REMAPS`
+- `crates/host/src/typescript.rs`: `page_bindings`, `hooks`
 - `crates/bridge/src/protocol.rs`: `RemapState`, `PageMessage::CancelLearn`, `PageMessage::LearnRemap`, `PageMessage::ForgetRemap`, `PageMessage::CancelLearnRemap`, `PageMessage::ReverseRemap`, `NativeMessage::Remap`
 - `crates/bridge/src/dispatcher.rs`: `Learning::cancel`, `Learning::remaps`, `Dispatcher::teach_param`, `Dispatcher::teach_remap`, `Dispatcher::read_remaps`
 - `crates/webview/src/native.rs`: `ParamLearn::remaps`, `ParamLearn::on_remap`, `ParamLearn::learn_or_cancel`, `remap_state`

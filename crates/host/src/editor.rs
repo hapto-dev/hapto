@@ -14,6 +14,7 @@ use serde_json::Value as Json;
 use crate::commands::CallQueue;
 use crate::ipc::Reply;
 use crate::parts::LearnLink;
+use crate::presets::PresetLibrary;
 use crate::values::Values;
 use crate::values::private::BindValue;
 use crate::{ParentWindow, Parts, PluginInfo, ValueFields};
@@ -210,6 +211,8 @@ pub struct EditorParts {
     /// The plugin's MIDI learn, which the plugin may turn on after these
     /// parts were made.
     learn: LearnLink,
+    /// The plugin's presets.
+    presets: PresetLibrary,
 }
 
 impl EditorParts {
@@ -225,7 +228,15 @@ impl EditorParts {
             values: parts.values(),
             remaps: parts.remaps(),
             learn: parts.learn_link(),
+            presets: parts.presets().clone(),
         }
+    }
+
+    /// Returns the plugin's presets, which a page lists, loads and saves.
+    ///
+    /// Thread: main.
+    pub fn presets(&self) -> &PresetLibrary {
+        &self.presets
     }
 
     /// Returns the plugin's info.

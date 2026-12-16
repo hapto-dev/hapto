@@ -136,7 +136,18 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   The values that its page shows are the fields of a struct that the plugin
   names (`values.rs`), and `typescript.rs` writes the page's bindings, the
   types of the commands and values, the remaps' keys and the hooks bound to
-  them.
+  them. A plugin's factory presets and the user's own are in `presets.rs`:
+  `PresetLibrary` lists, loads and saves them (`presets/library.rs`), the
+  user's are files in the data folder (`presets/files.rs`), and the preset
+  loaded last is a section of Hapto's own in the saved block
+  (`presets/mark.rs`). A preset loads through the saved state, which keeps the
+  bypass, learn and the plugin's kept keys from the instance's own block
+  (`state/preset.rs`). `check_presets` checks them in a plugin's test
+  (`presets/check.rs`), and `check_info` at compile time
+  (`presets/declared.rs`). The VST3 exporter offers the factory presets as a
+  program list (`vst3/component/program.rs`), the Audio Units exporter as
+  factory presets (`au/presets.rs`), and `engine/presets.rs` loads one that a
+  host chose, or that MIDI Program Change asked for on the audio thread.
   `engine/editor.rs` drives an editor for
   each view a host asks for, and the VST3 exporter's view is `vst3/view.rs`,
   with each system's
@@ -148,9 +159,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   drives the same engine for an app with no host, and `Play` (`play.rs`, under
   `test-host`) drives it for a plugin's tests.
 - `crates/bridge`: the page protocol, its native side (`Dispatcher`, which
-  answers a page and tells it of every change to the parameters, to the remaps
-  and to the values a plugin binds for it in `Values`, and hands its calls on
-  as a `Call`),
+  answers a page and tells it of every change to the parameters, to the remaps,
+  to the values a plugin binds for it in `Values` and to the presets, which it
+  reaches through `PresetAccess` (`dispatcher/presets.rs`), and hands its calls
+  on as a `Call`),
   the TypeScript generated from it
   through ts-rs, and a plugin's parameter map (`param_map.rs`), written without
   ts-rs.
@@ -257,7 +269,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   VST3 module or a static library for the adapter.
 - `examples/synth`: the example synth, an instrument of sine voices on
   `hapto-midi`'s `Poly`, whose tests play it with no host in every form that
-  `Play` sends MIDI and at every block size.
+  `Play` sends MIDI and at every block size. Its three factory presets are
+  files in `presets/`, which MIDI Program Change chooses.
 - `examples/midi-probe`: a plugin that makes a host's MIDI heard and sends it
   back out, for checking MIDI through a real host by hand, in each format.
 - `page`: React hooks for the page, over a pluggable transport: a memory
@@ -270,7 +283,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   config holds. `src/window.ts` makes and closes the window's one client, and
   `src/mocks.ts`, `@hapto/page/mocks`, fakes a plugin's window for a test of
   a page's components. `useFalling` (`src/falling.ts`) lets a meter fall
-  gradually.
+  gradually, and `usePresets` (`src/hooks.ts`) lists, loads and saves the
+  plugin's presets.
 - `adapters/juce`: the generic JUCE adapter: any Hapto plugin, through
   `hapto.h`, as a JUCE plugin.
 - `crates/cli`: `cargo-hapto`, the plugin author's command, for a plugin crate
@@ -606,7 +620,11 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 - A page names a parameter made at run time by its path; the generated
   parameter map stays the listed parameters'.
 - CLAP: an exporter over the same engine, ticked through the host's
-  timer-support extension. Open: a CLAP host may lack timer support.
+  timer-support extension. Open: a CLAP host may lack timer support. Its
+  preset discovery factory will offer the factory presets as presets inside
+  the plugin and the user's folder as a location of files.
+- Presets through the C interface, which the JUCE adapter would offer as
+  JUCE's programs, and a preset menu of the standalone app's own.
 - Learn's snapshot fallback: should a later `triple_buffer` break what the
   snapshot rests on, the fallback is a hand-written table with a reader count
   and `SeqCst` fences. Its `unsafe` is under the boundary's rules, with a miri

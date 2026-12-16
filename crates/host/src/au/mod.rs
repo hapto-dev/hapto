@@ -48,6 +48,7 @@ mod main_thread;
 mod midi;
 mod midi_out;
 mod params;
+mod presets;
 mod properties;
 mod protocol;
 mod record;

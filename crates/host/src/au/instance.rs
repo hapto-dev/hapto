@@ -109,8 +109,16 @@ pub(super) struct State {
     /// The input bus, for a plugin that has inputs.
     pub(super) input: Bus,
     pub(super) output: Bus,
-    /// The present preset's name, which the class info carries.
+    /// The present preset as the host last set it, or as the class info
+    /// that it restored last named it: its name, which the class info
+    /// carries, and its number, -1 for one of the user's own.
     pub(super) preset: String,
+    pub(super) preset_number: i32,
+    /// How many times the instance had named a preset when the host last
+    /// set the present preset. After a preset that loads from the page or
+    /// MIDI, a save of the user's preset, or a rename of the current one,
+    /// the current preset is the present one instead.
+    pub(super) named_at: u64,
     /// Whether the host renders offline, as it does for a bounce.
     pub(super) offline: bool,
     /// The host's callbacks for its tempo and transport, as the bytes of the
@@ -213,6 +221,8 @@ impl<P: Plugin> Instance<P> {
                 input: bus(width.inputs),
                 output: bus(width.outputs),
                 preset: UNTITLED.to_owned(),
+                preset_number: -1,
+                named_at: 0,
                 offline: false,
                 host_callbacks: [0; _],
             }),

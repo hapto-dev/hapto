@@ -1,9 +1,10 @@
 # @hapto/page
 
 The page side of a Hapto plugin UI: a client for the native protocol and React
-hooks (`useParam`, `useRemap`, `useValue`, `useEvent`, `useCommand`) typed
-against the page's own parameter, remap, value, event and command maps. Rust
-owns the parameters and the values; the page only mirrors and edits them.
+hooks (`useParam`, `useRemap`, `useValue`, `useEvent`, `useCommand`,
+`usePresets`) typed against the page's own parameter, remap, value, event and
+command maps. Rust owns the parameters and the values; the page only mirrors
+and edits them.
 
 ## The Transport seam
 
@@ -24,7 +25,8 @@ is `Dispatcher`, in the `hapto-bridge` crate. The message types in
 A plugin's page imports its hooks from its bindings, `src/generated/hapto.ts`,
 which `cargo hapto` writes from the plugin's code. They hold the parameter map,
 the `Commands` and `Values` types, and `useParam`, `useValue` and `useCommand`,
-which `webviewHooks` makes. For a plugin with remaps they hold `useRemap` too.
+which `webviewHooks` makes. For a plugin with remaps they hold `useRemap` too,
+and for a plugin with presets `usePresets`.
 Their client on `webviewTransport()` is made the first time a hook runs, so
 importing the bindings does nothing. A window has one client, so such a page
 calls neither `webviewHooks` nor `webviewTransport` itself. A plugin sends no
@@ -248,6 +250,62 @@ return (
   can ask for that press.
 
 A remap has no native menu, so a page that wants one draws it.
+
+## Presets
+
+A plugin that declares presets in `Plugin::PRESETS` has factory presets and the
+user's own, which Hapto keeps as files in the plugin's data folder.
+`usePresets()` lists them and does what a preset browser does:
+
+```tsx
+const { presets, current, modified, load, saveAs } = usePresets();
+const [problem, setProblem] = useState("");
+// Each request's promise rejects with a CallError, whose reason says why.
+const report = (error: CallError) =>
+  setProblem(error.reason === "taken" ? "That name is taken." : error.message);
+return (
+  <>
+    <select
+      value={current ? `${current.kind}:${current.name}` : ""}
+      onChange={(event) => {
+        const [kind, ...name] = event.target.value.split(":");
+        load({ kind: kind as PresetKind, name: name.join(":") }).catch(report);
+      }}
+    >
+      {/* Shown while no preset is current, so choosing the first one loads it. */}
+      {!current && <option value="">No preset</option>}
+      {presets.map((preset) => (
+        <option key={`${preset.kind}:${preset.name}`} value={`${preset.kind}:${preset.name}`}>
+          {preset.name}
+        </option>
+      ))}
+    </select>
+    {modified && <span>*</span>}
+    <button onClick={() => saveAs("My sound").catch(report)}>Save</button>
+    {problem && <p role="alert">{problem}</p>}
+  </>
+);
+```
+
+Here `CallError` and `PresetKind` come from `@hapto/page`.
+
+- `presets` lists the factory presets in the plugin's order, then the user's,
+  sorted by name without regard to case. A factory preset may name its
+  `category`.
+- `current` is the preset loaded last, by its `kind` and `name`, whether the
+  page, the host's preset menu or MIDI Program Change loaded it, and `modified`
+  says whether its state changed since. It is undefined before any preset
+  loads, so a list shows that no preset is current.
+- `load(preset)`, `saveAs(name)`, `rename(name, to)` and `remove(name)` each
+  return a promise. It resolves once the hook shows the new state, and rejects
+  with a `CallError`. Its `reason` is one of `"noPresets"`, `"notFound"`,
+  `"badName"` (a name that can't be a file's name on every system),
+  `"taken"`, `"noFolder"`, `"io"` and `"load"`, and its message says what
+  went wrong, with every cause, for a developer.
+
+In a test, `mockWebView({ presets })` keeps the presets that it is given and
+does with each request what the plugin's library does, refusals and their
+reasons included.
 
 ## The Vite plugin
 

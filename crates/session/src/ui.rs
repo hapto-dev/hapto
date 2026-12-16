@@ -97,6 +97,9 @@ struct UiState {
     entries: RefCell<Vec<Rc<Entry>>>,
     passing: Cell<bool>,
     covered: Cell<u64>,
+    /// The key of the first apply that failed or panicked since
+    /// [`SessionUi::take_failed_apply`] took the last.
+    failed: RefCell<Option<String>>,
 }
 
 impl Drop for UiState {
@@ -173,6 +176,12 @@ impl UiState {
         };
         let applying = section.as_ref().map(|kept| &*kept.section);
         let applied = self.run_apply(&participant, applying)?;
+        if applied != Applied::Succeeded {
+            let mut failed = self.failed.borrow_mut();
+            if failed.is_none() {
+                *failed = Some(entry.key.clone());
+            }
+        }
         let capture = if applied == Applied::Succeeded && entry.live() {
             participant.try_borrow().ok().and_then(|participant| {
                 catch_unwind(AssertUnwindSafe(|| participant.capture())).ok()
@@ -304,7 +313,9 @@ impl UiState {
             match index {
                 Some(index) => {
                     let unused = state.keep(index, capture);
-                    if moved && !state.claims[index].refused {
+                    let claim = &mut state.claims[index];
+                    if moved && !claim.refused {
+                        claim.changes = claim.changes.wrapping_add(1);
                         self.shared.mark_changed();
                     }
                     unused
@@ -361,6 +372,7 @@ impl SessionUi {
                 entries: RefCell::new(Vec::new()),
                 passing: Cell::new(false),
                 covered: Cell::new(0),
+                failed: RefCell::new(None),
             }),
         }
     }
@@ -492,15 +504,7 @@ impl SessionUi {
         if ui.passing.get() {
             return;
         }
-        let held_up = |entry: &Rc<Entry>| entry.status.get() == Status::HeldUp;
-        if ui.entries.borrow().iter().any(held_up) {
-            // Participant code may register or end registrations meanwhile.
-            let entries = ui.entries.borrow().clone();
-            for entry in entries.iter().filter(|entry| held_up(entry)) {
-                // A capture a tick makes is contained.
-                let _ = catch_unwind(AssertUnwindSafe(|| ui.capture(entry)));
-            }
-        }
+        self.capture_held_up();
         let covers = {
             let mut state = ui.shared.lock();
             if !std::mem::take(&mut state.owed) {
@@ -523,6 +527,44 @@ impl SessionUi {
             ui.shared.clock.completed();
             ui.covered.set(covers);
         }
+    }
+
+    /// Captures each participant that its own code held when a capture came,
+    /// as [`tick`](Self::tick) does before its apply pass, and applies
+    /// nothing. From inside a participant's apply, or the capture that
+    /// follows it, it does nothing.
+    ///
+    /// Plumbing for a preset's load or save, which reads the sections as
+    /// they are now, not as the last tick left them.
+    ///
+    /// Thread: UI.
+    #[doc(hidden)]
+    pub fn capture_held_up(&self) {
+        let ui = &self.state;
+        if ui.passing.get() {
+            return;
+        }
+        let held_up = |entry: &Rc<Entry>| entry.status.get() == Status::HeldUp;
+        if ui.entries.borrow().iter().any(held_up) {
+            // Participant code may register or end registrations meanwhile.
+            let entries = ui.entries.borrow().clone();
+            for entry in entries.iter().filter(|entry| held_up(entry)) {
+                // A capture a tick makes is contained.
+                let _ = catch_unwind(AssertUnwindSafe(|| ui.capture(entry)));
+            }
+        }
+    }
+
+    /// Takes the key of the first participant whose apply failed or panicked
+    /// since the last call, or `None` when every apply succeeded.
+    ///
+    /// Plumbing for the check of a plugin's factory presets, which loads
+    /// each with no host and names one whose section doesn't apply.
+    ///
+    /// Thread: UI.
+    #[doc(hidden)]
+    pub fn take_failed_apply(&self) -> Option<String> {
+        self.state.failed.borrow_mut().take()
     }
 
     /// Returns the restore clock's stored count when the last finished pass

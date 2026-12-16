@@ -1,0 +1,9 @@
+{
+  "haptoStateVersion": 1,
+  "parameters": {
+    "level": 0.2,
+    "octave": 0.0,
+    "release": 2.0
+  },
+  "pluginStateVersion": 0
+}

@@ -7,7 +7,7 @@
 // of a field left out, which serde reads, and what `JSON.parse` erases before
 // they run, such as a whole number written `1.0` or a key given twice.
 
-import type { NativeMessage } from "./generated/protocol";
+import type { NativeMessage, PresetReason } from "./generated/protocol";
 
 /** Each field a message holds, and the check its value must pass. */
 type Fields = Record<string, (value: unknown) => boolean>;
@@ -80,9 +80,34 @@ const isMenuItems = (value: unknown): boolean => Array.isArray(value) && value.e
 
 const isValueState = fits({ key: isString, value: anything });
 
+const isPresetKind = (value: unknown): boolean => value === "factory" || value === "user";
+
+const isPresetRef = fits({ kind: isPresetKind, name: isString });
+
+const isPresetsState = fits(
+  {
+    presets: (presets) =>
+      Array.isArray(presets) && presets.every(fits({ kind: isPresetKind, name: isString }, { category: isString })),
+    modified: isBool,
+  },
+  { current: isPresetRef },
+);
+
+const PRESET_REASONS: readonly unknown[] = [
+  "noPresets",
+  "notFound",
+  "badName",
+  "taken",
+  "noFolder",
+  "io",
+  "load",
+] satisfies readonly PresetReason[];
+
+const isPresetReason = (value: unknown): boolean => PRESET_REASONS.includes(value);
+
 const isCallResult = (value: unknown): boolean =>
   fits({ status: (status) => status === "ok", value: anything })(value) ||
-  fits({ status: (status) => status === "err", message: isString })(value);
+  fits({ status: (status) => status === "err", message: isString }, { reason: isPresetReason })(value);
 
 // Keyed by every type, so a new NativeMessage variant fails the typecheck
 // until it is listed.
@@ -103,11 +128,15 @@ const SHAPES: Record<NativeMessage["type"], Fields> = {
   event: { type: anything, name: isString, payload: anything },
   menuChosen: { type: anything, param: isString, item: isString },
   menuItems: { type: anything, param: isString, items: isMenuItems },
+  presets: { type: anything, state: isPresetsState },
 };
 
 /** The fields that a message of a type may leave out. */
 const OPTIONAL: Partial<Record<NativeMessage["type"], Fields>> = {
-  snapshot: { remaps: (remaps) => Array.isArray(remaps) && remaps.every(isRemapState) },
+  snapshot: {
+    remaps: (remaps) => Array.isArray(remaps) && remaps.every(isRemapState),
+    presets: isPresetsState,
+  },
 };
 
 /** Why `message` is not a native message of this protocol, or undefined when

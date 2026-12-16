@@ -25,6 +25,7 @@ describe("the shared message fixture", () => {
     const bound = client.bindParam("gain", () => {});
     const label = client.bindValue("label", () => {});
     const sustain = client.bindRemap("sustain", () => {});
+    const presets = client.bindPresets(() => {});
     for (const { message } of fixture.page) {
       switch (message.type) {
         case "ready":
@@ -85,6 +86,18 @@ describe("the shared message fixture", () => {
         case "reverseRemap":
           sustain.reverse(message.reversed);
           break;
+        case "loadPreset":
+          presets.load(message.preset).catch(() => {});
+          break;
+        case "savePreset":
+          presets.save(message.name).catch(() => {});
+          break;
+        case "renamePreset":
+          presets.rename(message.name, message.to).catch(() => {});
+          break;
+        case "deletePreset":
+          presets.remove(message.name).catch(() => {});
+          break;
         default: {
           const unhandled: never = message;
           void unhandled;
@@ -118,6 +131,8 @@ describe("the shared message fixture", () => {
     client.bindValue("label", (value) => values.push(value));
     client.onEvent("learned", (payload) => events.push(payload));
     client.bindRemap("sustain", (state) => remaps.push(state));
+    const presets: unknown[] = [];
+    client.bindPresets((state) => presets.push(state));
     const calls = [1, 2, 3].map((n) => client.invoke(`command${n}`, null).then(
       (value) => ({ ok: value }),
       (error: Error) => ({ err: error.message }),
@@ -140,6 +155,7 @@ describe("the shared message fixture", () => {
           expect(client.bindParam("mode", () => {}).current()).toEqual(message.params[1]);
           expect(client.bindValue("sample", () => {}).current()).toBe(null);
           expect(values).toEqual([message.values[0]?.value]);
+          expect(presets).toEqual([message.presets]);
           break;
         case "param":
           expect(states.at(-1)).toEqual(message.state);
@@ -166,6 +182,9 @@ describe("the shared message fixture", () => {
         case "menuItems":
           expect(lists.at(-1)).toEqual(message.items);
           break;
+        case "presets":
+          expect(presets.at(-1)).toEqual(message.state);
+          break;
         case "channel":
         case "channelEnd":
           // A channel that the page didn't open takes nothing, and the client
@@ -187,6 +206,7 @@ describe("the shared message fixture", () => {
       "menuChosen",
       "menuItems",
       "param",
+      "presets",
       "reject",
       "remap",
       "reply",

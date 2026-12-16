@@ -2,7 +2,8 @@
 //! TOML blocks is a run of lines of `src/lib.rs`, `build.rs`,
 //! `src/bin/standalone.rs`, `tests/gain.rs` or `Cargo.toml`, indentation and
 //! blank lines aside, so a change to quoted code fails here until the guide
-//! follows it.
+//! follows it. Its section on presets quotes the example synth's
+//! `src/lib.rs` and `tests/presets.rs` the same way.
 
 use std::path::Path;
 
@@ -47,6 +48,8 @@ impl Language {
                 "build.rs",
                 "src/bin/standalone.rs",
                 "tests/gain.rs",
+                "../synth/src/lib.rs",
+                "../synth/tests/presets.rs",
             ],
             Language::Toml => &["Cargo.toml"],
         }

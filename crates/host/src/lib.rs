@@ -154,6 +154,7 @@ mod menu;
 mod midi_sender;
 mod parts;
 mod plugin;
+mod presets;
 mod spans;
 mod state;
 mod typescript;
@@ -572,6 +573,10 @@ pub use info::{check_info, first_width, widths};
 pub use midi_sender::MidiSender;
 pub use parts::{Driver, Maker, Parts};
 pub use plugin::{Plugin, Processor, Tail};
+pub use presets::{
+    CurrentPreset, MidiProgram, Preset, PresetError, PresetLibrary, PresetRef, Presets,
+    check_presets,
+};
 pub use state::{LoadError, MAX_STATE_BYTES, STATE_VERSION, SavedState};
 
 /// Not for plugins: the items that the code written by [`commands`] and

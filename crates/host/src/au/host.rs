@@ -181,14 +181,17 @@ impl HostLink for Host {
         }
     }
 
-    /// Notifies the listeners of the latency, or of every parameter, so the
-    /// host reads them again.
+    /// Notifies the listeners of the latency, of every parameter, or of the
+    /// present preset after a preset loaded, so the host reads them again.
     fn restart(&self, restart: Restart) {
         if restart.latency {
             self.announce(kAudioUnitProperty_Latency);
         }
         if restart.values {
             parameter_changed(self.unit, kAUParameterListener_AnyParameter);
+        }
+        if restart.preset {
+            self.announce(kAudioUnitProperty_PresentPreset);
         }
     }
 

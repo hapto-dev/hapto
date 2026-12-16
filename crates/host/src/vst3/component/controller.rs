@@ -16,9 +16,12 @@ use ::vst3::Steinberg::{
 use hapto_params::Kind;
 
 use super::midi::Proxy;
+use super::program::{
+    PROGRAM, fill_program, has_program, normalized_of, program_at, program_name, programs,
+};
 use super::{Component, Handler, midi, view};
 use crate::Plugin;
-use crate::engine::Engine;
+use crate::engine::{Chosen, Engine};
 use crate::vst3::text::{copy_utf16, read_utf16};
 
 /// The view a host asks for to show the plugin's editor (`ViewType::kEditor`).
@@ -39,12 +42,18 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
         kResultOk
     }
 
-    /// Counts the plugin's parameters and then, if it takes MIDI, its hidden
-    /// controller proxies.
+    /// Counts the plugin's parameters, then, if it takes MIDI, its hidden
+    /// controller proxies, and last the program parameter, if it has factory
+    /// presets to choose from.
     unsafe fn getParameterCount(&self) -> int32 {
         let count = self.engine().map_or(0, |engine| {
             let proxies = midi::proxies::<P>() as usize;
-            engine.set().len().saturating_add(proxies)
+            let program = usize::from(has_program::<P>());
+            engine
+                .set()
+                .len()
+                .saturating_add(proxies)
+                .saturating_add(program)
         });
         int32::try_from(count).unwrap_or(int32::MAX)
     }
@@ -63,9 +72,14 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
                 return kInvalidArgument;
             };
             let Some(id) = set.id_at(index) else {
-                return match Proxy::at::<P>(index.saturating_sub(set.len())) {
+                let after = index.saturating_sub(set.len());
+                return match Proxy::at::<P>(after) {
                     Some(proxy) => {
                         proxy.fill(info);
+                        kResultOk
+                    }
+                    None if has_program::<P>() && after == midi::proxies::<P>() as usize => {
+                        fill_program::<P>(info);
                         kResultOk
                     }
                     None => kInvalidArgument,
@@ -111,6 +125,11 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
                 copy_utf16(&proxy.text(normalized), string);
                 return kResultOk;
             }
+            if id == PROGRAM && has_program::<P>() {
+                let name = program_name::<P>(program_at::<P>(normalized)).unwrap_or_default();
+                copy_utf16(name, string);
+                return kResultOk;
+            }
             let Some((_, decl)) = self.param(id) else {
                 return kInvalidArgument;
             };
@@ -146,6 +165,16 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
                     None => kResultFalse,
                 };
             }
+            if id == PROGRAM && has_program::<P>() {
+                let factory = &P::PRESETS.factory()[..programs::<P>()];
+                return match factory.iter().position(|preset| preset.name() == text) {
+                    Some(place) => {
+                        *normalized = normalized_of::<P>(u32::try_from(place).unwrap_or(0));
+                        kResultOk
+                    }
+                    None => kResultFalse,
+                };
+            }
             let Some((param, decl)) = self.param(id) else {
                 return kInvalidArgument;
             };
@@ -162,9 +191,11 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
         })
     }
 
+    /// For the program parameter, returns the program's place in the list.
     unsafe fn normalizedParamToPlain(&self, id: ParamID, normalized: ParamValue) -> ParamValue {
         self.guard(normalized, || match self.param(id) {
             Some((_, decl)) => f64::from(decl.host_value(normalized)),
+            None if id == PROGRAM && has_program::<P>() => f64::from(program_at::<P>(normalized)),
             None => normalized,
         })
     }
@@ -175,24 +206,42 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
         self.guard(0.0, || match self.param(id) {
             Some((_, decl)) => decl.kind.normalize(decl.restore_value(plain as f32)),
             None if Proxy::of::<P>(id).is_some() => plain.clamp(0.0, 1.0),
+            // The cast saturates, and a NaN takes the first program.
+            None if id == PROGRAM && has_program::<P>() => normalized_of::<P>(plain.round() as u32),
             None => 0.0,
         })
     }
 
-    /// For a proxy, returns its default, because its value went to the block.
+    /// For a proxy, returns its default, because its value went to the block,
+    /// and for the program parameter, the program that the list shows.
     unsafe fn getParamNormalized(&self, id: ParamID) -> ParamValue {
         self.guard(0.0, || match (self.engine(), self.param(id)) {
             (Some(engine), Some((param, _))) => engine.set().normalized(param),
+            (Some(engine), None) if id == PROGRAM && has_program::<P>() => {
+                normalized_of::<P>(engine.program())
+            }
             _ => Proxy::of::<P>(id).map_or(0.0, Proxy::default),
         })
     }
 
     /// For a proxy, accepts the write and keeps nothing, because its
-    /// controller goes only through `process`.
+    /// controller goes only through `process`. For the program parameter,
+    /// loads the factory preset that it names, whether the host is
+    /// processing or not, as the program module says, and refuses a preset
+    /// that doesn't load.
     unsafe fn setParamNormalized(&self, id: ParamID, normalized: ParamValue) -> tresult {
         self.guard(kInternalError, || {
             if Proxy::of::<P>(id).is_some() {
                 return kResultOk;
+            }
+            if id == PROGRAM && has_program::<P>() {
+                let Some(engine) = self.engine() else {
+                    return kNotInitialized;
+                };
+                return match engine.select_program(program_at::<P>(normalized)) {
+                    Chosen::Loaded | Chosen::Kept => kResultOk,
+                    Chosen::Refused => kResultFalse,
+                };
             }
             let (Some(engine), Some((param, _))) = (self.engine(), self.param(id)) else {
                 return kInvalidArgument;

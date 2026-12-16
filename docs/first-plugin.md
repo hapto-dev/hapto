@@ -428,6 +428,54 @@ The host lists no label, so no edit tells it of a rename. Hapto tells it at
 that tick that the project changed, so the host asks to save a project in
 which only the label moved. A load is not such a change.
 
+### Presets
+
+The gain ships no presets, but a synth usually does. A preset is a saved block,
+the same JSON that a host's save writes, so the label above would be part of
+one. The example synth lists three in
+[`Plugin::PRESETS`](../crates/host/src/plugin.rs), each a file in its `presets`
+folder:
+
+```rust
+const PRESETS: Presets = Presets::new(&[
+    Preset::new("Init", include_str!("../presets/init.json")),
+    Preset::new("Warm pad", include_str!("../presets/warm-pad.json")).with_category("Pad"),
+    Preset::new("Pluck", include_str!("../presets/pluck.json")).with_category("Pluck"),
+])
+.with_program_change();
+```
+
+Hapto offers them to the host, a VST3 host as its program list and an Audio
+Units host as factory presets, and the page's `usePresets` hook lists them with
+the user's own, which it saves as files in the plugin's data folder. A preset
+loads as a host's block does, so `migrate` upgrades one that an older version
+of the plugin saved. The load leaves three things as they are: the bypass, MIDI
+learn's mappings, and the keys that the plugin names with `Presets::with_kept`,
+such as a window's size. `with_program_change` lets MIDI Program Change load a
+preset by its program, which by default is its place in the list. Leave it out
+and Program Change reaches only the processor. A page's preset browser is a
+few lines on `usePresets`, which the
+[page's README](../page/README.md#presets) shows.
+
+To make a factory preset, set the sound in the standalone app, save it as a
+user preset from a page that calls `usePresets`'s `saveAs`, or from a test
+that calls [`PresetLibrary::save`](../crates/host/src/presets/library.rs), and
+copy its file into the crate's `presets` folder. The user's presets are in
+`presets` in the plugin's data folder: below `%LOCALAPPDATA%` on Windows,
+`~/Library/Application Support` on macOS and `~/.local/share` on Linux, in a
+folder named after the plugin's id. The example synth has no page, so its
+three files were written by hand in the same form, which its tests check. A
+test then loads each preset, so one that no longer loads, or that names a
+parameter the plugin doesn't declare, fails the plugin's tests, not a user's
+host:
+
+```rust
+#[test]
+fn every_factory_preset_loads() {
+    check_presets::<Synth>().expect("each preset loads");
+}
+```
+
 ## 6. MIDI learn
 
 Learn is one more call in `new`:

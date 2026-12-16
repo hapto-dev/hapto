@@ -20,8 +20,8 @@
 //!   spreads over two renders.
 //! - A processor's take of a value that the plugin handed it.
 //! - A plugin's idle tick when nothing changed, which every instance runs
-//!   about 60 times a second, and the quiet ticks of a burst that the host
-//!   hears.
+//!   about 60 times a second, with a preset loaded too, and the quiet ticks of
+//!   a burst that the host hears.
 //! - MIDI-CI through the C interface: the block that carries an initiator's
 //!   message, the tick that replies to it, and the block that sends the
 //!   reply. The same through the standalone exporter, with each packet's
@@ -30,6 +30,9 @@
 //!   and a Subscription, and those that send their replies in chunks. The
 //!   tick between them builds the replies' JSON on the main thread, which
 //!   may allocate.
+//! - A block through the C interface that carries a bank select and a
+//!   Program Change, which a plugin with Program Change on looks up among
+//!   its factory presets.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -225,6 +228,53 @@ fn an_idle_tick_of_a_plugin_s_parts_does_not_allocate() {
     let _audio = driver.learn_audio();
     driver.tick();
     assert_no_allocations("idle ticks of parts with undo, learn and a handoff", || {
+        for _ in 0..64 {
+            driver.tick();
+        }
+    });
+}
+
+/// A plugin with a factory preset, whose load a tick then compares with.
+struct Presetted;
+
+impl Plugin for Presetted {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.presetted",
+        ..Listening::INFO
+    };
+    const PRESETS: hapto_host::Presets = hapto_host::Presets::new(&[hapto_host::Preset::new(
+        "Half",
+        r#"{"haptoStateVersion":1,"parameters":{"gain":0.5}}"#,
+    )])
+    .with_kept(&["window"]);
+    type Params = Gain;
+    type Processor = Silent;
+
+    fn new(_: Gain, _: Parts) -> Self {
+        Presetted
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+}
+
+#[test]
+fn an_idle_tick_with_a_preset_loaded_does_not_allocate() {
+    let (_params, mut parts) = Parts::for_plugin::<Presetted>().expect("valid declarations");
+    parts.midi_learn(Config::default());
+    let driver = Driver::of(&parts);
+    let preset = hapto_host::PresetRef::Factory("Half".into());
+    parts.presets().load(&preset).expect("loaded");
+    driver.tick();
+    driver.tick();
+    assert!(
+        parts
+            .presets()
+            .current()
+            .is_some_and(|current| !current.modified)
+    );
+    assert_no_allocations("idle ticks that compare the state with a preset's", || {
         for _ in 0..64 {
             driver.tick();
         }
@@ -1918,4 +1968,75 @@ mod audio_units {
         drop(host);
         assert_eq!(notifications, 2 * 4, "before and after each render");
     }
+}
+
+/// A plugin whose factory presets MIDI Program Change loads.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct Programmed;
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Plugin for Programmed {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.programmed",
+        ..Listening::INFO
+    };
+    const PRESETS: hapto_host::Presets = hapto_host::Presets::new(&[
+        hapto_host::Preset::new(
+            "Low",
+            r#"{"haptoStateVersion":1,"parameters":{"gain":0.1}}"#,
+        ),
+        hapto_host::Preset::new(
+            "High",
+            r#"{"haptoStateVersion":1,"parameters":{"gain":0.9}}"#,
+        )
+        .with_program(129, hapto_host::midi::Program::number(3)),
+    ])
+    .with_program_change();
+    type Params = Gain;
+    type Processor = Silent;
+
+    fn new(_: Gain, _: Parts) -> Self {
+        Programmed
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn a_block_with_a_program_change_does_not_allocate() {
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+
+    let host = TestHost::<Programmed>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let packet = |frame, word| HaptoPacket {
+        frame,
+        words: [word, 0, 0, 0],
+    };
+    // Bank 129 as bank select's halves, 1 and 1, then program 3, as MIDI 1.0
+    // on the first channel.
+    let midi_in = [
+        packet(0, 0x20B0_0001),
+        packet(0, 0x20B0_2001),
+        packet(1, 0x20C0_0200),
+    ];
+    let mut out = [HaptoPacket::NONE; 16];
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    assert_no_allocations("blocks with a program change", || {
+        for _ in 0..4 {
+            let midi = MidiBlock {
+                midi_in: &midi_in,
+                midi_out: &mut out,
+                midi_1_out: true,
+                midi_in_dropped: 0,
+            };
+            host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi);
+        }
+    });
+    // The next tick loads the preset that the block asked for.
+    host.idle();
+    assert_eq!(host.get(0), f64::from(0.9_f32), "the gain is 0 to 1");
+    assert_eq!(host.faults(), 0);
 }

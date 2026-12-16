@@ -8,10 +8,11 @@ use std::rc::Rc;
 
 use hapto_bridge::{
     Answer, BoundValues, Call, Channels, Dispatcher, LearnReading, LearnState, Learning, MenuCall,
-    Outbox, RemapState,
+    Outbox, PresetAccess, PresetEntry, PresetFailure, PresetKind, PresetReason, PresetsState,
+    RemapState,
 };
-use hapto_host::EditorParts;
 use hapto_host::ipc::Reply;
+use hapto_host::{EditorParts, PresetError, PresetLibrary, PresetRef};
 use hapto_learn::{Control, Learn, Remap, Takes, TargetId};
 use hapto_params::ParamId;
 use serde_json::Value as Json;
@@ -254,6 +255,105 @@ impl Learning for PartsLearning {
     }
 }
 
+/// The dispatcher's view of the plugin's presets, through the editor's parts.
+///
+/// A request runs at once, inside the page's message, because a preset's
+/// load runs none of the plugin's code but its migration, which runs on
+/// whatever thread a load arrives on.
+struct PartsPresets(PresetLibrary);
+
+/// Returns why `error` happened, for the page, with the text of it and of
+/// each of its sources, joined by `: `, which the page's promise rejects
+/// with.
+fn failure(error: &PresetError) -> PresetFailure {
+    let mut message = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    let reason = match error {
+        PresetError::NoPresets => PresetReason::NoPresets,
+        PresetError::NotFound(_) => PresetReason::NotFound,
+        PresetError::BadName(_) => PresetReason::BadName,
+        PresetError::Taken(_) => PresetReason::Taken,
+        PresetError::NoFolder => PresetReason::NoFolder,
+        PresetError::Io(_) => PresetReason::Io,
+        // A load, and the check's own errors, which a request never meets.
+        _ => PresetReason::Load,
+    };
+    PresetFailure { reason, message }
+}
+
+/// Returns the bridge's reference to `preset`.
+fn page_ref(preset: &PresetRef) -> hapto_bridge::PresetRef {
+    let kind = if preset.is_user() {
+        PresetKind::User
+    } else {
+        PresetKind::Factory
+    };
+    hapto_bridge::PresetRef {
+        kind,
+        name: preset.name().to_owned(),
+    }
+}
+
+impl PresetAccess for PartsPresets {
+    fn changes(&mut self) -> u64 {
+        self.0.changes()
+    }
+
+    fn state(&mut self) -> Option<PresetsState> {
+        let presets = self.0.presets();
+        if presets.is_none() {
+            return None;
+        }
+        let factory = presets.factory().iter().map(|preset| PresetEntry {
+            kind: PresetKind::Factory,
+            name: preset.name().to_owned(),
+            category: preset.category().map(str::to_owned),
+        });
+        let user = self.0.user().into_iter().map(|name| PresetEntry {
+            kind: PresetKind::User,
+            name,
+            category: None,
+        });
+        let current = self.0.current();
+        Some(PresetsState {
+            presets: factory.chain(user).collect(),
+            current: current.as_ref().map(|current| page_ref(&current.preset)),
+            modified: current.is_some_and(|current| current.modified),
+        })
+    }
+
+    fn refresh(&mut self) {
+        // A folder that can't be read lists no user's presets, which the
+        // state then shows.
+        let _ = self.0.refresh();
+    }
+
+    fn load(&mut self, preset: &hapto_bridge::PresetRef) -> Result<(), PresetFailure> {
+        let preset = match preset.kind {
+            PresetKind::Factory => PresetRef::Factory(preset.name.clone()),
+            PresetKind::User => PresetRef::User(preset.name.clone()),
+        };
+        self.0.load(&preset).map_err(|error| failure(&error))
+    }
+
+    fn save(&mut self, name: &str) -> Result<(), PresetFailure> {
+        self.0.save(name).map_err(|error| failure(&error))
+    }
+
+    fn rename(&mut self, name: &str, to: &str) -> Result<(), PresetFailure> {
+        self.0.rename(name, to).map_err(|error| failure(&error))
+    }
+
+    fn delete(&mut self, name: &str) -> Result<(), PresetFailure> {
+        self.0.delete(name).map_err(|error| failure(&error))
+    }
+}
+
 /// The page's native side, which the editor and its WebView's IPC handler
 /// share: the dispatcher, whose page calls the plugin's commands through the
 /// editor's parts.
@@ -297,6 +397,7 @@ impl<O: Outbox> Native<O> {
         let queued = Rc::clone(&menu_calls);
         let dispatcher = Dispatcher::new(parts.ui().clone(), values, outbox)
             .with_learning(learning)
+            .with_presets(PartsPresets(parts.presets().clone()))
             .with_menus(move |call| queued.borrow_mut().push(call))
             .with_calls(move |call: Call| {
                 let Call {
@@ -1268,5 +1369,165 @@ mod tests {
             "only the snapshot: the call waits for the plugin's tick, which no engine runs here"
         );
         assert!(!native.in_command());
+    }
+
+    /// A plugin with two factory presets, which set its one parameter.
+    struct Presetted;
+
+    impl hapto_host::Plugin for Presetted {
+        const INFO: hapto_host::PluginInfo = hapto_host::PluginInfo {
+            id: "dev.example.presetted",
+            ..<crate::fixtures::Panel as hapto_host::Plugin>::INFO
+        };
+        const PRESETS: hapto_host::Presets = hapto_host::Presets::new(&[
+            hapto_host::Preset::new(
+                "Off",
+                r#"{"haptoStateVersion":1,"parameters":{"bypass":0}}"#,
+            ),
+            hapto_host::Preset::new("On", r#"{"haptoStateVersion":1,"parameters":{"bypass":1}}"#)
+                .with_category("Lit"),
+        ]);
+        type Params = crate::fixtures::Bypass;
+        type Processor = crate::fixtures::Through;
+
+        fn new(_: crate::fixtures::Bypass, _: Parts) -> Self {
+            Presetted
+        }
+
+        fn activate(&mut self, _: &hapto_host::ProcessSetup) -> crate::fixtures::Through {
+            crate::fixtures::Through
+        }
+    }
+
+    #[test]
+    fn the_page_lists_loads_and_saves_the_plugin_s_presets() {
+        let (_params, parts) = Parts::for_plugin::<Presetted>().expect("declared");
+        let editor_parts = EditorParts::of(&parts);
+        let driver = Driver::of(&parts);
+        let folder =
+            std::env::temp_dir().join(format!("hapto-webview-presets-{}", std::process::id()));
+        parts.presets().set_folder(folder.clone());
+        let posted = Posted::default();
+        let native = native(editor_parts, posted.clone(), Rc::new(NoPopups));
+        native.deliver(READY);
+        let snapshot: Json = serde_json::from_str(&posted.0.borrow_mut().remove(0)).expect("JSON");
+        let names: Vec<&str> = snapshot["presets"]["presets"]
+            .as_array()
+            .expect("the presets")
+            .iter()
+            .filter_map(|entry| entry["name"].as_str())
+            .collect();
+        assert_eq!(names, ["Off", "On"]);
+        assert_eq!(snapshot["presets"]["presets"][1]["category"], "Lit");
+
+        native.deliver(r#"{"type":"loadPreset","call":1,"preset":{"kind":"factory","name":"On"}}"#);
+        native.deliver(r#"{"type":"savePreset","call":2,"name":"Mine"}"#);
+        driver.tick();
+        native.tick();
+        let messages: Vec<Json> = posted
+            .0
+            .borrow_mut()
+            .drain(..)
+            .map(|text| serde_json::from_str(&text).expect("JSON"))
+            .collect();
+        let _ = std::fs::remove_dir_all(&folder);
+        let kinds: Vec<&str> = messages
+            .iter()
+            .filter_map(|message| message["type"].as_str())
+            .collect();
+        assert_eq!(
+            kinds,
+            ["param", "presets", "reply", "reply"],
+            "the load's write, the state, the replies"
+        );
+        let state = &messages[1]["state"];
+        assert_eq!(state["presets"][2]["name"], "Mine");
+        assert_eq!(
+            state["current"],
+            serde_json::json!({"kind": "user", "name": "Mine"})
+        );
+        assert_eq!(messages[2]["result"]["status"], "ok");
+        assert_eq!(messages[3]["result"]["status"], "ok");
+    }
+
+    /// Each refusal reaches the page with its reason, and its message holds
+    /// the whole chain of causes.
+    #[test]
+    fn a_refused_preset_request_tells_the_page_why() {
+        let (_params, parts) = Parts::for_plugin::<Presetted>().expect("declared");
+        let editor_parts = EditorParts::of(&parts);
+        let driver = Driver::of(&parts);
+        let folder =
+            std::env::temp_dir().join(format!("hapto-webview-reasons-{}", std::process::id()));
+        parts.presets().set_folder(folder.clone());
+        std::fs::create_dir_all(&folder).expect("made");
+        std::fs::write(folder.join("Broken.json"), "not JSON").expect("written");
+        let posted = Posted::default();
+        let native = native(editor_parts, posted.clone(), Rc::new(NoPopups));
+        native.deliver(READY);
+        native.deliver(r#"{"type":"savePreset","call":1,"name":"A"}"#);
+        native.deliver(r#"{"type":"savePreset","call":2,"name":"B"}"#);
+        native.deliver(r#"{"type":"renamePreset","call":3,"name":"B","to":"a"}"#);
+        native.deliver(r#"{"type":"savePreset","call":4,"name":"a/b"}"#);
+        native.deliver(r#"{"type":"deletePreset","call":5,"name":"Gone"}"#);
+        native
+            .deliver(r#"{"type":"loadPreset","call":6,"preset":{"kind":"user","name":"Broken"}}"#);
+        driver.tick();
+        native.tick();
+        let _ = std::fs::remove_dir_all(&folder);
+        let replies: Vec<Json> = posted
+            .0
+            .borrow_mut()
+            .drain(..)
+            .map(|text| serde_json::from_str::<Json>(&text).expect("JSON"))
+            .filter(|message| message["type"] == "reply")
+            .map(|message| message["result"].clone())
+            .collect();
+        let reasons: Vec<&str> = replies
+            .iter()
+            .map(|result| result["reason"].as_str().unwrap_or("none"))
+            .collect();
+        assert_eq!(
+            reasons,
+            ["none", "none", "taken", "badName", "notFound", "load"]
+        );
+        assert_eq!(
+            replies[5]["message"],
+            "the preset \"Broken\" didn't load: the saved block is not one JSON value"
+        );
+    }
+
+    /// One handler of the page sets a value and saves a preset, as
+    /// `useValue`'s write and `saveAs` do, before any tick.
+    #[test]
+    fn a_preset_saved_right_after_a_value_is_set_holds_the_value() {
+        let (_params, mut parts) = Parts::for_plugin::<Presetted>().expect("declared");
+        let label = parts.saved_value("label", String::new()).expect("free");
+        let editor_parts = EditorParts::of(&parts);
+        let driver = Driver::of(&parts);
+        let folder =
+            std::env::temp_dir().join(format!("hapto-webview-value-{}", std::process::id()));
+        parts.presets().set_folder(folder.clone());
+        let posted = Posted::default();
+        let native = Native::new(
+            editor_parts,
+            BoundValues::new().value("label", &label),
+            posted.clone(),
+            Rc::new(NoPopups),
+            None,
+        );
+        native.deliver(READY);
+        driver.tick();
+        native.tick();
+        native.deliver(r#"{"type":"setValue","key":"label","value":"Drums"}"#);
+        native.deliver(r#"{"type":"savePreset","call":1,"name":"Mine"}"#);
+        driver.tick();
+        native.tick();
+        let file = std::fs::read_to_string(folder.join("Mine.json")).expect("saved");
+        let _ = std::fs::remove_dir_all(&folder);
+        let saved: Json = serde_json::from_str(&file).expect("JSON");
+        assert_eq!(saved["extra"]["label"], "Drums");
+        let current = parts.presets().current().expect("current");
+        assert!(!current.modified, "the save's own value is no change");
     }
 }

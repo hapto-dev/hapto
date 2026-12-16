@@ -7,11 +7,15 @@ import {
   type MenuItem,
   type NativeMessage,
   type ParamState,
+  type PresetReason,
+  type PresetRef,
+  type PresetsState,
   type RemapState,
   type ValueState,
 } from "./generated/protocol";
 import {
   heldQueue,
+  type CallMessage,
   type ComputedWrite,
   type LearnMenuWrite,
   type ParamWrite,
@@ -126,6 +130,45 @@ export interface BoundRemap {
   dispose(): void;
 }
 
+/** The plugin's presets, as a page's preset browser sees them. Each request
+    resolves once the native side has done it, after the presets' new state
+    has arrived, and rejects with the native side's reason, such as a
+    preset that isn't there, or with the failure once the client has failed.
+    Until the snapshot arrives a request waits, and goes out after it, as a
+    call to a command does. */
+/** Why the native side refused a call: a command's failure, or a request
+    about a preset, whose `reason` says why, such as a name that another
+    preset has. */
+export class CallError extends Error {
+  /** Why a request about a preset failed. Undefined for a command. */
+  readonly reason: PresetReason | undefined;
+
+  constructor(message: string, reason?: PresetReason) {
+    super(message);
+    this.name = "CallError";
+    this.reason = reason;
+  }
+}
+
+/** The plugin's presets, as {@link Client.bindPresets} binds them. Each
+    request rejects with a {@link CallError} whose `reason` says why. */
+export interface BoundPresets {
+  /** Loads `preset`, a factory preset or one of the user's own. */
+  load(preset: PresetRef): Promise<void>;
+  /** Saves the plugin's state as the user's preset `name`, replacing one of
+      that name, whatever its case. */
+  save(name: string): Promise<void>;
+  /** Renames the user's preset `name` to `to`. */
+  rename(name: string, to: string): Promise<void>;
+  /** Deletes the user's preset `name`. */
+  remove(name: string): Promise<void>;
+  /** The latest state the native side sent, or undefined before the
+      snapshot and for a plugin without presets. */
+  current(): PresetsState | undefined;
+  /** Stops `onState`. */
+  dispose(): void;
+}
+
 export interface Client {
   /** Calls `onState` with every state the native side sends for this
       parameter after the call, an unchanged one included: the native side
@@ -140,6 +183,10 @@ export interface Client {
   /** Calls `onState` with every state the native side sends for this remap
       after the call. A remap's key is its own, never a parameter's. */
   bindRemap(key: string, onState: (state: RemapState) => void): BoundRemap;
+  /** Calls `onState` with every state of the plugin's presets that the native
+      side sends after the call: after a preset loads, by any origin, and
+      after the list or whether the current one is modified changes. */
+  bindPresets(onState: (state: PresetsState) => void): BoundPresets;
   /** Runs a native command. Rejects with the native message on `err`, and with
       the failure once the client has failed. Until the snapshot arrives the call
       waits and goes out after it, behind every write made before it; a reject
@@ -257,6 +304,8 @@ export function openClient(transport: Transport): AbandonableClient {
   const valueHandlers = new Map<string, Set<(value: unknown) => void>>();
   const remaps = new Map<string, RemapState>();
   const remapHandlers = new Map<string, Set<(state: RemapState) => void>>();
+  let presets: PresetsState | undefined;
+  const presetsHandlers = new Set<{ onState: (state: PresetsState) => void }>();
   const eventHandlers = new Map<string, Set<(payload: unknown) => void>>();
   // What takes the item chosen in each parameter's newest menu, with the
   // ids of that menu's items.
@@ -310,6 +359,13 @@ export function openClient(transport: Transport): AbandonableClient {
     }
   }
 
+  function storePresets(state: PresetsState): void {
+    presets = state;
+    for (const handler of [...presetsHandlers]) {
+      isolate(() => handler.onState(state));
+    }
+  }
+
   function rejectAll(reason: Error): void {
     const calls = [...pending.values()];
     pending.clear();
@@ -355,6 +411,7 @@ export function openClient(transport: Transport): AbandonableClient {
         for (const state of message.params) store(state);
         for (const state of message.values) storeValue(state);
         for (const state of message.remaps ?? []) storeRemap(state);
+        if (message.presets) storePresets(message.presets);
         ready = true;
         flush();
         return;
@@ -370,6 +427,9 @@ export function openClient(transport: Transport): AbandonableClient {
       case "remap":
         storeRemap(message.state);
         return;
+      case "presets":
+        storePresets(message.state);
+        return;
       case "reply": {
         // A reply that arrives before the snapshot answers a call of the page
         // that was here before a reload, whose call ids this page counts
@@ -380,7 +440,7 @@ export function openClient(transport: Transport): AbandonableClient {
         if (!call) return;
         pending.delete(message.call);
         if (message.result.status === "ok") call.resolve(message.result.value);
-        else call.reject(new Error(message.result.message));
+        else call.reject(new CallError(message.result.message, message.result.reason));
         return;
       }
       // A channel's message that arrives before the snapshot belongs to the
@@ -463,6 +523,29 @@ export function openClient(transport: Transport): AbandonableClient {
     return true;
   }
 
+  // Sends the call that `make` builds around a call id of its own, or holds
+  // it until the snapshot, and settles with the native side's reply.
+  function call(make: (call: number) => CallMessage): Promise<unknown> {
+    if (failed) return Promise.reject(failed);
+    if (disposed) return Promise.reject(new Error("client disposed"));
+    const id = nextFreeId(nextCall, (taken) => pending.has(taken));
+    nextCall = id;
+    return new Promise((resolve, reject) => {
+      const message = make(id);
+      const now = ready && !flushing;
+      if (!now && !held.call(message)) {
+        reject(new Error("too many calls are waiting for the native side"));
+        return;
+      }
+      // Before the send, since a transport may deliver the reply inside it.
+      pending.set(id, { resolve, reject });
+      if (now) transport.send(message);
+    });
+  }
+
+  // A request about a preset, which resolves with nothing.
+  const request = (make: (call: number) => CallMessage): Promise<void> => call(make).then(() => undefined);
+
   return {
     bindParam(id, onState) {
       const remove = add(paramHandlers, id, onState);
@@ -537,22 +620,24 @@ export function openClient(transport: Transport): AbandonableClient {
         dispose: remove,
       };
     },
+    bindPresets(onState) {
+      // A handler of its own, so the same function bound twice is disposed
+      // of once for each binding.
+      const handler = { onState };
+      presetsHandlers.add(handler);
+      return {
+        load: (preset) => request((id) => ({ type: "loadPreset", call: id, preset })),
+        save: (name) => request((id) => ({ type: "savePreset", call: id, name })),
+        rename: (name, to) => request((id) => ({ type: "renamePreset", call: id, name, to })),
+        remove: (name) => request((id) => ({ type: "deletePreset", call: id, name })),
+        current: () => presets,
+        dispose: () => {
+          presetsHandlers.delete(handler);
+        },
+      };
+    },
     invoke(command, args) {
-      if (failed) return Promise.reject(failed);
-      if (disposed) return Promise.reject(new Error("client disposed"));
-      const call = nextFreeId(nextCall, (id) => pending.has(id));
-      nextCall = call;
-      return new Promise((resolve, reject) => {
-        const message = { type: "invoke", call, command, args } as const;
-        const now = ready && !flushing;
-        if (!now && !held.call(message)) {
-          reject(new Error("too many calls are waiting for the native side"));
-          return;
-        }
-        // Before the send, since a transport may deliver the reply inside it.
-        pending.set(call, { resolve, reject });
-        if (now) transport.send(message);
-      });
+      return call((id) => ({ type: "invoke", call: id, command, args }));
     },
     onEvent: (name, handler) => add(eventHandlers, name, handler),
     failure: () => failed,

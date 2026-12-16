@@ -1,0 +1,262 @@
+//! MIDI Program Change played through the engine: it loads the factory preset
+//! of its program, with the bank that bank select chose, at the next tick,
+//! for a plugin that turned Program Change on, and the processor still reads
+//! it. It loads nothing for another plugin, or for a program that no preset
+//! has. A Program Change without a bank stays in the bank that its channel
+//! selected last. The load keeps a value that the plugin set since the last
+//! tick.
+
+#![cfg(feature = "test-host")]
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use hapto_host::layout::Bus;
+use hapto_host::midi::{Message, Program};
+use hapto_host::play::Play;
+use hapto_host::{
+    AuCodes, Block, Category, Parts, Plugin, PluginInfo, Preset, PresetRef, Presets, ProcessSetup,
+    Processor, Status,
+};
+use hapto_params::{Declarer, Float, FloatDecl, Params, Value};
+use hapto_ump::{Bank, ChannelMessage};
+
+#[derive(Clone)]
+struct Level(Float);
+
+impl Params for Level {
+    fn declare(p: &mut Declarer) -> Self {
+        Level(p.add(FloatDecl::new("level", "Level", 0.0..=1.0, 0.5)))
+    }
+}
+
+/// Counts the program changes that it reads.
+struct Counting(Arc<AtomicU32>);
+
+impl Processor for Counting {
+    type Layout = Bus<0, 1>;
+
+    fn process(&mut self, block: Block<'_, Bus<0, 1>>) -> Status {
+        for (_, message) in block.midi {
+            if matches!(message, Message::Program { .. }) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Status::Continue
+    }
+}
+
+const FACTORY: &[Preset] = &[
+    Preset::new(
+        "Low",
+        r#"{"haptoStateVersion":1,"parameters":{"level":0.25}}"#,
+    ),
+    Preset::new(
+        "High",
+        r#"{"haptoStateVersion":1,"parameters":{"level":1.0}}"#,
+    ),
+    Preset::new(
+        "Banked",
+        r#"{"haptoStateVersion":1,"parameters":{"level":0.0}}"#,
+    )
+    .with_program(130, Program::number(1)),
+];
+
+/// Declares a plugin whose presets are `$presets`, with a window size saved
+/// in the session.
+macro_rules! instrument {
+    ($name:ident, $presets:expr) => {
+        #[allow(dead_code, reason = "each test reads some of the fields")]
+        struct $name {
+            level: Level,
+            window: Value<u32>,
+            parts: Parts,
+            heard: Arc<AtomicU32>,
+        }
+
+        impl Plugin for $name {
+            const INFO: PluginInfo = PluginInfo {
+                name: stringify!($name),
+                vendor: "Hapto",
+                url: "",
+                email: "",
+                description: "",
+                version: "0.1.0",
+                id: "dev.hapto.program-change",
+                vst3_class_id: [0; 16],
+                au_codes: AuCodes {
+                    subtype: *b"pgch",
+                    manufacturer: *b"Hapt",
+                },
+                category: Category::Instrument,
+                features: &[],
+                layouts: &[],
+                midi_input: true,
+                midi_output: false,
+                midi_groups: 1,
+                note_controllers: &[],
+                registered_controllers: &[],
+            };
+            const PRESETS: Presets = $presets;
+            type Params = Level;
+            type Processor = Counting;
+
+            fn new(level: Level, mut parts: Parts) -> Self {
+                let heard = Arc::default();
+                let window = parts.saved_value("window", 1).expect("free");
+                $name {
+                    level,
+                    window,
+                    parts,
+                    heard,
+                }
+            }
+
+            fn activate(&mut self, _: &ProcessSetup) -> Counting {
+                Counting(Arc::clone(&self.heard))
+            }
+        }
+    };
+}
+
+instrument!(Switched, Presets::new(FACTORY).with_program_change());
+instrument!(Unswitched, Presets::new(FACTORY));
+instrument!(
+    Keeping,
+    Presets::new(FACTORY)
+        .with_kept(&["window"])
+        .with_program_change()
+);
+
+#[test]
+fn a_program_change_loads_the_factory_preset_of_its_program_at_the_next_tick() {
+    let mut play = Play::<Switched>::new(48_000.0);
+    // Program 2 on channel 3, with no bank selected: bank 0.
+    play.midi1(0, &[0xC2, 1]);
+    play.render(64);
+    assert_eq!(
+        play.with_plugin(|plugin| plugin.level.0.get()),
+        0.5,
+        "not yet"
+    );
+    play.tick_until("the preset's load", |plugin| plugin.level.0.get() == 1.0);
+    let current = play.with_plugin(|plugin| plugin.parts.presets().current());
+    assert_eq!(
+        current.map(|current| current.preset),
+        Some(PresetRef::Factory("High".into()))
+    );
+    assert_eq!(
+        play.with_plugin(|plugin| plugin.heard.load(Ordering::Relaxed)),
+        1
+    );
+
+    // Bank 130 is bank select's 1 and 2, before program 1.
+    play.midi1(64, &[0xB0, 0, 1, 0xB0, 32, 2, 0xC0, 0]);
+    play.render(64);
+    play.tick_until("the banked preset's load", |plugin| {
+        plugin.level.0.get() == 0.0
+    });
+}
+
+#[test]
+fn a_program_change_loads_nothing_for_a_plugin_that_did_not_turn_it_on_or_of_no_program() {
+    let mut play = Play::<Unswitched>::new(48_000.0);
+    play.midi1(0, &[0xC0, 1]);
+    play.render(64);
+    play.tick_until("the processor's read", |plugin| {
+        plugin.heard.load(Ordering::Relaxed) == 1
+    });
+    assert_eq!(play.with_plugin(|plugin| plugin.level.0.get()), 0.5);
+    let current = play.with_plugin(|plugin| plugin.parts.presets().current());
+    assert_eq!(current, None);
+
+    let mut play = Play::<Switched>::new(48_000.0);
+    play.midi1(0, &[0xC0, 99]);
+    play.render(64);
+    play.tick_until("the processor's read", |plugin| {
+        plugin.heard.load(Ordering::Relaxed) == 1
+    });
+    assert_eq!(play.with_plugin(|plugin| plugin.level.0.get()), 0.5);
+    let current = play.with_plugin(|plugin| plugin.parts.presets().current());
+    assert_eq!(current, None);
+}
+
+/// The window reaches the session at the tick, after the engine loads the
+/// preset that Program Change asked for, so the load takes it first.
+#[test]
+fn a_program_change_keeps_a_value_that_the_plugin_set_since_the_last_tick() {
+    let mut play = Play::<Keeping>::new(48_000.0);
+    play.midi1(0, &[0xC0, 1]);
+    play.render(64);
+    play.with_plugin(|plugin| plugin.window.set(4));
+    play.tick_until("the preset's load", |plugin| plugin.level.0.get() == 1.0);
+    play.tick_until("the apply", |_| true);
+    assert_eq!(play.with_plugin(|plugin| plugin.window.get()), 4);
+}
+
+fn current(play: &mut Play<Switched>) -> Option<PresetRef> {
+    play.with_plugin(|plugin| plugin.parts.presets().current())
+        .map(|current| current.preset)
+}
+
+#[test]
+fn bank_select_in_one_block_holds_for_a_program_change_in_a_later_one() {
+    let mut play = Play::<Switched>::new(48_000.0);
+    play.midi1(0, &[0xB0, 0, 1, 0xB0, 32, 2]);
+    play.render(64);
+    play.tick_until("nothing", |_| true);
+    play.midi1(64, &[0xC0, 0]);
+    play.render(64);
+    play.tick_until("the banked preset's load", |plugin| {
+        plugin.level.0.get() == 0.0
+    });
+    assert_eq!(
+        current(&mut play),
+        Some(PresetRef::Factory("Banked".into()))
+    );
+}
+
+#[test]
+fn bank_select_on_one_channel_does_not_reach_another() {
+    let mut play = Play::<Switched>::new(48_000.0);
+    // Bank 130 on channel 1, then program 1 on channel 2: bank 0 there.
+    play.midi1(0, &[0xB0, 0, 1, 0xB0, 32, 2, 0xC1, 0]);
+    play.render(64);
+    play.tick_until("the unbanked preset's load", |plugin| {
+        plugin.level.0.get() == 0.25
+    });
+    assert_eq!(current(&mut play), Some(PresetRef::Factory("Low".into())));
+}
+
+/// MIDI 2.0's Program Change with the bank valid bit clear changes the
+/// program within the current bank, as the UMP specification says.
+#[test]
+fn a_midi2_program_change_without_a_bank_stays_in_the_bank_selected_before() {
+    let mut play = Play::<Switched>::new(48_000.0);
+    play.midi2(
+        0,
+        ChannelMessage::ProgramChange {
+            program: 1,
+            bank: Some(Bank { msb: 1, lsb: 2 }),
+        },
+    );
+    play.render(64);
+    // Program 2 of bank 130 is no preset, so nothing loads.
+    play.tick_until("nothing", |_| true);
+    assert_eq!(current(&mut play), None);
+    play.midi2(
+        64,
+        ChannelMessage::ProgramChange {
+            program: 0,
+            bank: None,
+        },
+    );
+    play.render(64);
+    play.tick_until("the banked preset's load", |plugin| {
+        plugin.level.0.get() == 0.0
+    });
+    assert_eq!(
+        current(&mut play),
+        Some(PresetRef::Factory("Banked".into()))
+    );
+}

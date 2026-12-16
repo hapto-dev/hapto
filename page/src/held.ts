@@ -64,8 +64,12 @@ const BARRIERS: ReadonlySet<string> = new Set(["step", "reset", "enter", ...LEAR
     learn, a menu or a remap. */
 const isBarrier = (write: ParamWrite | ValueWrite | BarrierWrite): write is BarrierWrite =>
   BARRIERS.has(write.type);
-/** A call to a native command. */
-export type InvokeMessage = Extract<PageMessage, { type: "invoke" }>;
+/** A call that the native side answers with a reply: a native command, or
+    a request about a preset. */
+export type CallMessage = Extract<
+  PageMessage,
+  { type: "invoke" | "loadPreset" | "savePreset" | "renamePreset" | "deletePreset" }
+>;
 
 /** The most whole pieces one parameter keeps: sets, and gestures begun and
     ended between the same two barriers. The barriers cut what waits into
@@ -117,7 +121,7 @@ interface Interval {
   /** Each value's write, by key. */
   values: Map<string, HeldValue>;
   /** Undefined for the newest interval, which takes the writes. */
-  barrier: InvokeMessage | BarrierWrite | undefined;
+  barrier: CallMessage | BarrierWrite | undefined;
 }
 
 /** Adds `write` to its parameter's run, a new piece taking `started`. Returns
@@ -210,7 +214,7 @@ export interface HeldQueue {
   write(write: ParamWrite | ValueWrite | BarrierWrite): boolean;
   /** Holds a call, a barrier after every write held so far. Holds nothing
       and returns false when `HELD_BARRIERS` barriers wait already. */
-  call(message: InvokeMessage): boolean;
+  call(message: CallMessage): boolean;
   /** Takes the oldest held message, or undefined when nothing is held. A write
       held while a piece's messages are being taken goes after them. */
   take(): PageMessage | undefined;
@@ -273,7 +277,7 @@ export function heldQueue(): HeldQueue {
   }
 
   // Ends the newest interval with `message`, unless `HELD_BARRIERS` wait.
-  function barrier(message: InvokeMessage | BarrierWrite): boolean {
+  function barrier(message: CallMessage | BarrierWrite): boolean {
     if (intervals.length - 1 >= HELD_BARRIERS) return false;
     intervals[intervals.length - 1]!.barrier = message;
     intervals.push(fresh());
