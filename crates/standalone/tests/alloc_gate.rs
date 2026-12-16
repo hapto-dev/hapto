@@ -380,4 +380,72 @@ mod where_the_app_runs {
             assert!(sent > 0, "{what}: the plugin's MIDI reached the outputs");
         }
     }
+
+    /// Plays a key of the keyboard's down and up before each of the
+    /// buffers that `play` fills, cut from `buffer`, so every buffer's
+    /// first block has a note of the keyboard's.
+    #[cfg(hapto_keyboard)]
+    fn play_with_keys(
+        keys: &hapto_standalone::gate::Keys,
+        buffer: &mut [f32],
+        mut play: impl FnMut(&mut [f32]),
+    ) {
+        for (frames, key) in BUFFERS.into_iter().zip(60..) {
+            assert!(keys.play(key, true) && keys.play(key, false));
+            play(&mut buffer[..frames * 2]);
+        }
+    }
+
+    // No device plays a note here, so the MIDI that reaches the outputs is
+    // the keyboard's, through the plugin.
+    #[cfg(hapto_keyboard)]
+    #[test]
+    fn the_apps_callback_plays_the_keyboard_into_the_plugin_and_does_not_allocate() {
+        use hapto_standalone::gate::Keys;
+
+        let plugin = Standalone::<Thru>::new();
+        assert_eq!(plugin.activate(48_000.0, 1024, Width::STEREO), Ok(()));
+        let (_inputs, reader) = hapto_midi_devices::inputs(64);
+        let (mut outputs, writer) = hapto_midi_devices::outputs(4096);
+        for output in 0..hapto_midi_devices::MAX_OUTPUTS {
+            outputs.take(output);
+        }
+        let keys = Keys::new();
+        let mut callback = Callback::app_with_keys(&plugin, Width::STEREO, reader, writer, &keys);
+        let mut buffer = vec![0.0f32; 4096 * 2];
+        let what = "the app's callback, with the keyboard's notes";
+        assert_no_allocations(what, || {
+            play_with_keys(&keys, &mut buffer, |data| callback.play(data));
+        });
+        drop(callback);
+        assert_eq!(plugin.faults(), 0);
+        let sent = outputs.take(0).map_or(0, |taken| taken.len());
+        assert_eq!(sent, BUFFERS.len() * 2, "each note-on and note-off, once");
+    }
+
+    #[cfg(hapto_dev_host)]
+    #[test]
+    fn the_dev_hosts_callback_plays_the_keyboard_through_each_format_and_does_not_allocate() {
+        use hapto_standalone::gate::Keys;
+        use hapto_standalone::gate::dev::{DevHost, Format};
+
+        let mut buffer = vec![0.0f32; 4096 * 2];
+        for format in [Format::Vst3, Format::Cabi] {
+            let (_inputs, reader) = hapto_midi_devices::inputs(64);
+            let (mut outputs, writer) = hapto_midi_devices::outputs(4096);
+            for output in 0..hapto_midi_devices::MAX_OUTPUTS {
+                outputs.take(output);
+            }
+            let keys = Keys::new();
+            let mut host =
+                DevHost::start_with_keys::<Thru>(format, reader, writer, &keys).expect("started");
+            let what = format!("the dev host's callback, with the keyboard's notes: {format:?}");
+            assert_no_allocations(&what, || {
+                play_with_keys(&keys, &mut buffer, |data| host.play(data));
+            });
+            assert_eq!(host.faults(), 0, "{what}");
+            let sent = outputs.take(0).map_or(0, |taken| taken.len());
+            assert_eq!(sent, BUFFERS.len() * 2, "{what}: each note, once");
+        }
+    }
 }

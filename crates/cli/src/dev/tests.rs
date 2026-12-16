@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{APP_SYSTEMS, FEATURED_AUDIO};
+use super::{APP_SYSTEMS, FEATURED_AUDIO, KEYBOARD_CLOSED};
 use super::{
     App, Build, Copies, Ended, Mode, Next, Options, PageSource, RELAUNCH, Seen, after_build,
     app_command, check_system, helper_failed, keep, page_source,
@@ -83,7 +83,7 @@ fn the_standalone_app_runs_with_its_dev_session() {
     )
     .expect("an app");
     assert_eq!(app.bin, "gain-standalone");
-    assert_eq!(app.features, ["standalone"]);
+    assert_eq!(app.features, ["standalone", "hapto-standalone/keyboard"]);
     let path = Path::new("/w/target/hapto/dev/gain").display().to_string();
     assert_eq!(
         app.args,
@@ -248,6 +248,11 @@ fn the_relaunch_code_and_the_page_variable_are_the_ones_the_app_uses() {
     );
     let read = format!("std::env::var(\"{PAGE_DEV_URL}\")");
     assert!(source("webview/src/assets.rs").contains(&read), "{read}");
+    let closed = format!("const CLOSED: &str = \"{KEYBOARD_CLOSED}\";");
+    assert!(
+        source("standalone/src/keyboard/window.rs").contains(&closed),
+        "{closed}"
+    );
 }
 
 #[test]

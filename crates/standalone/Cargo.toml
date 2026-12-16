@@ -17,14 +17,18 @@ publish.workspace = true
 # interface, in process, by Hapto's test hosts, with a settings window. For
 # `cargo hapto dev --host`, never for a shipped app.
 dev-host = [
+    "keyboard",
     "hapto-host/vst3",
     "hapto-host/cabi",
     "hapto-host/test-host",
     "dep:hapto-learn",
-    "dep:hapto-ump",
-    "dep:hapto-webview",
-    "dep:serde_json",
 ]
+# A keyboard in a window of its own, when the app runs with `--dev` or
+# `--host` and the plugin takes MIDI, played with the mouse or the computer's
+# keys. For `cargo hapto dev`, never for a shipped app: it links the WebView
+# for a plugin whose editor doesn't. The command turns it on for every plugin,
+# because it can't tell which take MIDI before it builds one.
+keyboard = ["dep:hapto-ump", "dep:hapto-webview", "dep:serde_json"]
 # On Linux, the app plays through PipeWire by default when PipeWire is running
 # with an audio output, as a node named after the plugin. Building it needs
 # libclang and the headers of PipeWire 0.3.49 or newer (libpipewire-0.3-dev on
@@ -43,11 +47,11 @@ hapto-midi-devices.workspace = true
 # The dev host's Parameters tab: which parameter a MIDI learn mapping in the
 # saved block names, by the host id its key hashes to.
 hapto-learn = { workspace = true, optional = true }
-# The dev host's Activity log, which decodes each MIDI packet that goes in or
-# out.
+# The keyboard's notes as packets, and the dev host's Activity log, which
+# decodes each MIDI packet that goes in or out.
 hapto-ump = { workspace = true, optional = true }
-# The dev host's bar and settings window, shown as a plugin's page is, and the
-# JSON that their pages speak.
+# The keyboard's window, and the dev host's bar and settings window, each
+# shown as a plugin's page is, and the JSON that their pages are told.
 hapto-webview = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 # The audio thread's mark, which the MIDI devices' handle checks it is not

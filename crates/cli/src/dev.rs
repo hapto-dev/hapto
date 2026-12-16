@@ -10,6 +10,7 @@
 //!
 //! In each, the page comes from its dev server, so an edit to the page shows
 //! at once, and the app writes the page's bindings again after each build.
+//! In each, a plugin that takes MIDI gets a keyboard in a window of its own.
 //! On Linux the page's helper is built too, and put beside the app. A real
 //! host takes the debug bundle instead, with its page from `cargo hapto
 //! serve`.
@@ -37,6 +38,11 @@ use crate::workspace::{Plugin, Workspace};
 /// test reads, since this command links no Hapto crate. Not 3, which the C
 /// runtime's `abort` can exit with, nor 101, a panic's.
 pub(crate) const RELAUNCH: i32 = 75;
+
+/// The file in the session that says the author closed the app's keyboard:
+/// `hapto-standalone`'s own name for it, which a test reads. Each run of
+/// this command removes it, so the keyboard stays closed for one run.
+const KEYBOARD_CLOSED: &str = "keyboard-closed";
 
 /// How often the app and the sources are looked at.
 const POLL: Duration = Duration::from_millis(400);
@@ -269,6 +275,9 @@ pub(crate) fn run(options: &Options) -> Result<()> {
         .join("hapto")
         .join("dev")
         .join(&plugin.package);
+    // Missing is the usual case, and a mark that stays only keeps the
+    // keyboard closed.
+    let _removed = std::fs::remove_file(session.join(KEYBOARD_CLOSED));
     let app = App::of(&plugin, options, &session)?;
     let source = page_source(plugin.page().is_some(), options.page, options.profile);
     let server = match (source, plugin.page()) {
@@ -312,9 +321,12 @@ impl App {
         let bin = plugin.standalone_bin()?.to_owned();
         let mut features = vec!["standalone"];
         let mut args = vec!["--dev".to_owned(), session.display().to_string()];
+        // The dev host's feature turns the keyboard's on too.
         if options.mode == Mode::DevHost {
             features.push("hapto-standalone/dev-host");
             args.push("--host".to_owned());
+        } else {
+            features.push("hapto-standalone/keyboard");
         }
         if let Some(signal) = &options.signal {
             args.extend(["--signal".to_owned(), signal.clone()]);

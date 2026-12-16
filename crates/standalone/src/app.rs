@@ -8,6 +8,8 @@ mod tests;
 use std::error::Error as _;
 use std::io::Read;
 use std::process::ExitCode;
+#[cfg(hapto_keyboard)]
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
@@ -23,6 +25,8 @@ use winit::window::{Window, WindowId};
 
 use crate::block::{Plan, Player};
 use crate::device::{self, Answer, AudioSystem, LOOK, Look, Output, Playing, answer, say_once};
+#[cfg(hapto_keyboard)]
+use crate::keyboard::{Keyboard, Link};
 use crate::midi::Midi;
 use crate::options::Options;
 use crate::routing::{Filters, MidiCiOutputs};
@@ -47,6 +51,13 @@ pub(crate) const NO_EDITOR: Size = Size {
     width: 420,
     height: 160,
 };
+
+/// The app's side of the keyboard, which each stream plays.
+#[cfg(hapto_keyboard)]
+pub(crate) type KeyboardLink = std::sync::Arc<Link>;
+/// No keyboard is built without the `keyboard` feature, so none is ever made.
+#[cfg(not(hapto_keyboard))]
+pub(crate) type KeyboardLink = std::convert::Infallible;
 
 /// What wakes the event loop from another thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,11 +110,26 @@ pub(crate) fn run<P: Plugin>(
         print_lines(midi);
     }
     let system = AudioSystem::new(options.audio.as_deref(), P::INFO.name, P::INFO.id)?;
-    let audio = start_audio(&system, &plugin, options.signal, midi.as_mut())?;
+    // The keyboard is for `cargo hapto dev`, never for an app run by itself.
+    #[cfg(hapto_keyboard)]
+    let keys = (options.dev.is_some() && Keyboard::wanted(P::INFO.midi_input, true, &session))
+        .then(Link::new);
+    #[cfg(not(hapto_keyboard))]
+    let keys = None;
+    let audio = start_audio(
+        &system,
+        &plugin,
+        options.signal,
+        midi.as_mut(),
+        keys.as_ref(),
+    )?;
     let mut app = App {
         audio: Some(audio),
         system,
         midi,
+        keys,
+        #[cfg(hapto_keyboard)]
+        keyboard: None,
         editor: None,
         window: None,
         failed: None,
@@ -151,8 +177,8 @@ fn check_xkbcommon_x11() -> Result<()> {
 ///
 /// The plugin's inputs get `signal`, and its blocks get `midi`'s inputs and
 /// send to `midi`'s outputs, both opened again for the stream, as `midi`'s
-/// routes say. A device that doesn't start leaves the plugin deactivated
-/// again.
+/// routes say, with the notes of the keyboard that `keys` links ahead of the
+/// inputs'. A device that doesn't start leaves the plugin deactivated again.
 ///
 /// # Errors
 ///
@@ -163,6 +189,7 @@ fn start_audio<P: Plugin>(
     plugin: &Standalone<P>,
     signal: Signal,
     mut midi: Option<&mut Midi>,
+    keys: Option<&KeyboardLink>,
 ) -> Result<Audio> {
     let output = system.open_default_output()?;
     let (rate, layout) = (output.sample_rate(), hapto_host::first_width::<P>());
@@ -183,6 +210,10 @@ fn start_audio<P: Plugin>(
         .with_midi(reader)
         .with_midi_out(writer)
         .with_routes(routes);
+    #[cfg(hapto_keyboard)]
+    let player = player.with_keys(keys);
+    #[cfg(not(hapto_keyboard))]
+    let _: Option<&KeyboardLink> = keys;
     if let Some(midi) = midi.as_deref_mut() {
         midi.watch(player.dropped());
         print_lines(midi);
@@ -340,6 +371,11 @@ struct App<P: Plugin> {
     /// The computer's MIDI inputs and outputs, for a plugin that takes MIDI
     /// or sends it.
     midi: Option<Midi>,
+    /// The keyboard's link, for a dev run of a plugin that takes MIDI.
+    keys: Option<KeyboardLink>,
+    /// The keyboard's window, once it opened.
+    #[cfg(hapto_keyboard)]
+    keyboard: Option<Keyboard>,
     editor: Option<StandaloneEditor<P>>,
     window: Option<Window>,
     /// Why the app could not go on, once its loop ends.
@@ -386,7 +422,30 @@ impl<P: Plugin> App<P> {
         self.editor = editor;
         self.window = Some(window);
         self.retitle();
+        #[cfg(hapto_keyboard)]
+        self.open_keyboard(event_loop);
         Ok(())
+    }
+
+    /// Opens the keyboard below the window, if the run has one. The app runs
+    /// on without one that didn't open, and a line says why.
+    #[cfg(hapto_keyboard)]
+    fn open_keyboard(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(link) = &self.keys else {
+            return;
+        };
+        let (name, beside) = (P::INFO.name, self.window.as_ref());
+        match Keyboard::open(
+            event_loop,
+            name,
+            beside,
+            &self.session,
+            true,
+            Arc::clone(link),
+        ) {
+            Ok(keyboard) => self.keyboard = Some(keyboard),
+            Err(error) => eprintln!("{name}: the keyboard did not open: {error:#}"),
+        }
     }
 
     /// Sets the window's title to what it shows now.
@@ -463,7 +522,14 @@ impl<P: Plugin> App<P> {
     /// not open leaves the audio stopped, which the window's title says, and
     /// a line says why, once, and again only when the reason changes.
     fn open_audio(&mut self) -> Option<String> {
-        match start_audio(&self.system, &self.plugin, self.signal, self.midi.as_mut()) {
+        let keys = self.keys.as_ref();
+        match start_audio(
+            &self.system,
+            &self.plugin,
+            self.signal,
+            self.midi.as_mut(),
+            keys,
+        ) {
             Ok(audio) => {
                 let place = audio.place();
                 self.audio = Some(audio);
@@ -523,6 +589,10 @@ impl<P: Plugin> App<P> {
                 midi.tick(now);
                 print_lines(midi);
             }
+            #[cfg(hapto_keyboard)]
+            if let Some(keyboard) = &mut self.keyboard {
+                keyboard.tick();
+            }
             let faults = self.plugin.faults();
             if faults != self.shows.faults {
                 self.shows.faults = faults;
@@ -542,10 +612,12 @@ impl<P: Plugin> App<P> {
     }
 
     /// Keeps the saved block and tears down in order: the audio and the MIDI
-    /// devices, then the editor, then the window.
+    /// devices, then the keyboard, then the editor, then the window.
     fn finish(&mut self) {
         self.keep();
         self.silence();
+        #[cfg(hapto_keyboard)]
+        drop(self.keyboard.take());
         drop(self.editor.take());
         drop(self.window.take());
     }
@@ -561,7 +633,14 @@ impl<P: Plugin> ApplicationHandler<Wake> for App<P> {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        #[cfg(hapto_keyboard)]
+        if let Some(keyboard) = self.keyboard.as_mut().filter(|keyboard| keyboard.is(id)) {
+            keyboard.event(&event);
+            return;
+        }
+        #[cfg(not(hapto_keyboard))]
+        let _: WindowId = id;
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => self.resized(size),

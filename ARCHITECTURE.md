@@ -214,7 +214,11 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   of its own. It works for a plugin hosted through the C interface, and for
   one hosted as VST3 it says why it sends nothing. None of the plugin's
   MIDI-CI goes to the computer's devices until the dev host sends each reply
-  to the output paired with its input, as the app does.
+  to the output paired with its input, as the app does. Under `cargo hapto
+  dev`, the app and the dev host open a keyboard for a plugin that takes MIDI
+  (`keyboard.rs`, the `keyboard` feature): a page in a window of its own,
+  whose notes the player joins ahead of the devices' MIDI through a wait-free
+  ring (`ring.rs`).
 - `crates/testkit`: test tools: allocation gate, latches, expected assertions,
   drift check.
 - `examples/gain`: the example gain, which wires parameters, undo, a saved

@@ -31,6 +31,11 @@
 //! VST3 exporter or the C interface instead, with Hapto's test hosts and a
 //! settings window of what the host sees (`cargo hapto dev --host`).
 //!
+//! With the `keyboard` feature, which `dev-host` includes, `--dev` or
+//! `--host` opens a keyboard in a window of its own for a plugin that takes
+//! MIDI, played with the mouse or the computer's keys. `cargo hapto dev`
+//! turns the feature on, so an app that ships links no WebView for it.
+//!
 //! The app runs on Windows, Linux and macOS, and elsewhere [`main`] prints an
 //! error that says so and fails. On macOS its window is an AppKit window. On
 //! Linux its window is an X11 window, which XWayland shows on a Wayland
@@ -40,10 +45,11 @@
 //! feature, the app plays through PipeWire by default when PipeWire is running
 //! with an audio output, as a node named after the plugin.
 
-// Every module except the app, the device, the MIDI devices and the dev host
-// is platform-neutral and tested on every system, but only the systems that
-// the app runs on use them. build.rs sets `hapto_app` on those systems, and
-// `hapto_dev_host` where the dev host is built.
+// Every module except the app, the device, the MIDI devices, the dev host,
+// the keyboard and its ring is platform-neutral and tested on every system,
+// but only the systems that the app runs on use them. build.rs sets
+// `hapto_app` on those systems, `hapto_dev_host` where the dev host is built,
+// and `hapto_keyboard` where the keyboard is.
 #[cfg(hapto_app)]
 mod app;
 #[cfg(any(hapto_app, test))]
@@ -52,6 +58,8 @@ mod block;
 mod dev_host;
 #[cfg(hapto_app)]
 mod device;
+#[cfg(hapto_keyboard)]
+mod keyboard;
 #[cfg(hapto_app)]
 mod midi;
 // The audio paths, open to the crate's allocation gate alone.
@@ -62,6 +70,8 @@ pub mod gate;
 mod options;
 #[cfg(any(hapto_app, test))]
 mod page_bindings;
+#[cfg(hapto_keyboard)]
+mod ring;
 #[cfg(any(hapto_app, test))]
 mod routes;
 mod routing;

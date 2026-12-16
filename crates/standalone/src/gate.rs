@@ -106,9 +106,62 @@ impl Callback {
         Callback::of(player)
     }
 
+    /// Returns the shipped app's callback with MIDI, as
+    /// [`app_with_midi`](Self::app_with_midi) makes it, and with the notes
+    /// of the keyboard `keys` ahead of each block's MIDI, as under `cargo
+    /// hapto dev`.
+    #[cfg(hapto_keyboard)]
+    pub fn app_with_keys<P: Plugin>(
+        plugin: &Standalone<P>,
+        layout: Width,
+        midi: InputsReader,
+        out: OutputsWriter,
+        keys: &Keys,
+    ) -> Callback {
+        let plan = Plan::new(Blocks::Device, Signal::Silence);
+        let player = Player::of_app(plugin, layout, 2, 48_000.0, 1024, plan)
+            .with_midi(Some(midi))
+            .with_midi_out(Some(out))
+            .with_keys(Some(&keys.0));
+        Callback::of(player)
+    }
+
     /// Fills `data`, the device's interleaved buffer.
     pub fn play(&mut self, data: &mut [f32]) {
         (self.play)(data);
+    }
+}
+
+/// The app's keyboard without its window: the main thread's side, which
+/// plays a key into the callbacks made with it.
+#[cfg(hapto_keyboard)]
+#[derive(Debug)]
+pub struct Keys(Arc<crate::keyboard::Link>);
+
+#[cfg(hapto_keyboard)]
+impl Keys {
+    /// Makes a keyboard with no key played.
+    #[must_use]
+    pub fn new() -> Keys {
+        Keys(crate::keyboard::Link::new())
+    }
+
+    /// Plays the key `number` down, or up, into the next block, as a key of
+    /// the window's does, and returns whether it was queued. A number past
+    /// 127 is no key.
+    pub fn play(&self, number: u8, down: bool) -> bool {
+        use crate::keyboard::Note;
+        hapto_host::midi::Key::new(number).is_some_and(|key| {
+            self.0
+                .play(if down { Note::On(key) } else { Note::Off(key) })
+        })
+    }
+}
+
+#[cfg(hapto_keyboard)]
+impl Default for Keys {
+    fn default() -> Self {
+        Keys::new()
     }
 }
 
@@ -124,7 +177,7 @@ pub mod dev {
 
     use hapto_midi_devices::{InputsReader, OutputsWriter};
 
-    use super::{Blocks, Callback, Signal};
+    use super::{Blocks, Callback, Keys, Signal};
     use crate::block::{Plan, Player};
     use crate::dev_host::{DevMidi, Hosted, host};
 
@@ -158,7 +211,7 @@ pub mod dev {
             sample_rate: f64,
             max: usize,
         ) -> anyhow::Result<DevHost> {
-            Self::started::<P>(format, device_channels, sample_rate, max, None)
+            Self::started::<P>(format, device_channels, sample_rate, max, None, None)
         }
 
         /// As [`start`](Self::start), with the MIDI that `midi` reads
@@ -178,7 +231,24 @@ pub mod dev {
             out: OutputsWriter,
         ) -> anyhow::Result<DevHost> {
             let streams = Some((midi, out));
-            Self::started::<P>(format, device_channels, sample_rate, max, streams)
+            Self::started::<P>(format, device_channels, sample_rate, max, streams, None)
+        }
+
+        /// As [`start_with_midi`](Self::start_with_midi), to a stereo device
+        /// at 48 kHz in blocks of up to 1024, and with the notes of the
+        /// keyboard `keys` ahead of each block's MIDI.
+        ///
+        /// # Errors
+        ///
+        /// Returns which call the plugin refused.
+        pub fn start_with_keys<P: Plugin>(
+            format: Format,
+            midi: InputsReader,
+            out: OutputsWriter,
+            keys: &Keys,
+        ) -> anyhow::Result<DevHost> {
+            let streams = Some((midi, out));
+            Self::started::<P>(format, 2, 48_000.0, 1024, streams, Some(keys))
         }
 
         fn started<P: Plugin>(
@@ -187,6 +257,7 @@ pub mod dev {
             sample_rate: f64,
             max: usize,
             streams: Option<(InputsReader, OutputsWriter)>,
+            keys: Option<&Keys>,
         ) -> anyhow::Result<DevHost> {
             let hosted = host::<P>(format);
             let layout = hapto_host::first_width::<P>();
@@ -204,6 +275,7 @@ pub mod dev {
                 Some((midi, out)) => player.with_midi(Some(midi)).with_midi_out(Some(out)),
                 None => player,
             };
+            let player = player.with_keys(keys.map(|keys| &keys.0));
             Ok(DevHost {
                 callback: Some(Callback::of(player)),
                 plan,

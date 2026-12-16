@@ -2,6 +2,8 @@
 //! plugin's view below, and the settings window beside it, which a close
 //! hides, so it opens again as it was.
 
+use std::sync::Arc;
+
 use anyhow::{Context as _, Result};
 use hapto_host::Size;
 use hapto_host::vst3::ChildWindow;
@@ -14,6 +16,7 @@ use super::layout;
 use super::panel::{BAR_PAGE, Panel, SETTINGS_PAGE};
 use super::{DevHost, PageState, SettingsWindow};
 use crate::app::{EditorShown, minimized};
+use crate::keyboard::Keyboard;
 
 impl DevHost {
     /// Opens the main window: the plugin's view, sized as it asks, below the
@@ -67,10 +70,25 @@ impl DevHost {
         let has_view = view.is_some();
         self.view = view;
         self.window = Some(window);
+        self.open_keyboard(event_loop);
         if !has_view {
             self.open_settings(event_loop)?;
         }
         Ok(())
+    }
+
+    /// Opens the keyboard below the main window, if the run has one. The dev
+    /// host runs on without one that didn't open, and a line says why.
+    fn open_keyboard(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(link) = &self.keys else {
+            return;
+        };
+        let (name, beside) = (self.about.name, self.window.as_ref());
+        let (session, dev) = (&self.session, self.dev);
+        match Keyboard::open(event_loop, name, beside, session, dev, Arc::clone(link)) {
+            Ok(keyboard) => self.keyboard = Some(keyboard),
+            Err(error) => eprintln!("{name}: the keyboard did not open: {error:#}"),
+        }
     }
 
     /// Opens the settings window beside the main one, or shows it and
