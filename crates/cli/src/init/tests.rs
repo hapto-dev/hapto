@@ -686,12 +686,25 @@ impl Written {
         let (exe, _) = crate::tool::executable(&artifacts, &app).map_err(|e| format!("{e:#}"))?;
         Ok(crate::page_bindings::Writer::new(exe, &self.target, name))
     }
+
+    /// Returns why the crate's page fails: when npm can't install its
+    /// packages, or it doesn't type-check and build.
+    fn page_builds(&self) -> Result<(), String> {
+        // One at a time, because each installs the packages of the checkout's
+        // own page when that folder has none.
+        static NPM: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = NPM
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::page::build(&self.dir.join("page"))
+            .map_err(|error| format!("{}: its page: {error:#}", self.name))
+    }
 }
 
 /// Writes a crate from `template` with this checkout's crates, and returns
 /// why it fails: when it doesn't build with no warning, its code isn't as
-/// rustfmt writes it, its tests fail, or its page's map isn't the one that
-/// its app writes.
+/// rustfmt writes it, its tests fail, its page's map isn't the one that its
+/// app writes, or its page doesn't type-check and build.
 fn builds_and_passes_its_tests(name: &str, template: Template) -> Result<(), String> {
     let written = Written::new(name, name, template);
     written.passes()?;
@@ -700,17 +713,20 @@ fn builds_and_passes_its_tests(name: &str, template: Template) -> Result<(), Str
             .writer()?
             .check(&written.dir.join("page"))
             .map_err(|error| format!("{name}: {error:#}"))?;
+        written.page_builds()?;
     }
     Ok(())
 }
 
 /// Each crate that `init` writes, of each kind, with its page and without
 /// it, builds with no warning, is as rustfmt writes it, and passes its
-/// tests, and a page's map is its declarations'.
+/// tests, and a page's map is its declarations', and the page type-checks
+/// and builds.
 ///
 /// The full CI run runs it on Windows, Linux and macOS, and `cargo test -p
 /// cargo-hapto -- --ignored` by hand, in minutes the first time because the
-/// crates build in a target folder of their own.
+/// crates build in a target folder of their own. It needs Node and the
+/// network, because npm installs each new page's packages.
 #[test]
 #[ignore = "builds a whole plugin crate of each template"]
 fn every_template_builds_and_passes_its_tests() {
@@ -845,7 +861,7 @@ fn the_quick_start_s_blocks_apply_to_a_new_effect() {
 /// The change that the quick start makes to a new effect is one that the
 /// effect takes: the changed crate builds with no warning, is as rustfmt
 /// writes it, passes its tests, and lists the new parameter in the bindings
-/// that its app writes. Nothing type-checks the page's own change.
+/// that its app writes, with which its page type-checks and builds.
 ///
 /// It runs where `every_template_builds_and_passes_its_tests` does.
 #[test]
@@ -853,10 +869,14 @@ fn the_quick_start_s_blocks_apply_to_a_new_effect() {
 fn the_quick_start_s_change_builds_in_a_new_effect() {
     let written = quick_start_effect("quick-start");
     written.passes().expect("the changed crate");
-    // The app's text and not a write, which CI refuses for a file out of date.
+    // The app's text, written here and not through `Writer::write`, which
+    // refuses a file out of date in CI.
     let writer = written.writer().expect("its app");
     let bindings = writer.bindings().expect("its bindings");
     assert!(bindings.contains("\"pan\": {"), "{bindings}");
+    let file = written.dir.join("page/src/generated/hapto.ts");
+    std::fs::write(file, &bindings).expect("written");
+    written.page_builds().expect("the changed page");
 }
 
 #[test]

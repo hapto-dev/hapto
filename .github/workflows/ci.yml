@@ -706,8 +706,9 @@ jobs:
   # Linux and macOS, where the crate's default features build its VST3 module.
   # The test writes each kind, with its page and without it, and builds the
   # standalone app of each crate with a page, which writes the page's
-  # bindings. A second ignored test makes the quick start's change to a new
-  # effect and builds that.
+  # bindings. Then npm installs the page's packages, and the page
+  # type-checks and builds. A second ignored test makes the quick start's
+  # change to a new effect and builds that, its page too.
   # On Linux the app links ALSA.
   template:
     name: cargo hapto init (${{ matrix.os }})
@@ -729,6 +730,10 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 5
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      # The runner's own Node may be older than the page takes.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       - name: New crates build and pass their tests
         run: cargo test -p cargo-hapto -- --ignored
 
