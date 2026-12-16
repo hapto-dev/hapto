@@ -555,7 +555,7 @@ impl CiMain {
             outbox: Outbox::default(),
             started: Instant::now(),
             queued: Vec::with_capacity(report::REPORTS),
-            passed: Vec::new(),
+            passed: Vec::with_capacity(CHANGES),
             seen: 0,
         }
     }
