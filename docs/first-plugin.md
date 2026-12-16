@@ -10,6 +10,9 @@ the plugin, and links the item that owns each rule rather than repeating it.
 Every block of Rust and TOML below is quoted from the example or its tests,
 and its `guide` test fails when the two drift apart.
 
+To have a plugin of your own running first, follow the [quick
+start](quick-start.md), which is one page.
+
 The plugin has four things to set:
 
 - a gain in dB, which MIDI learn can drive;
@@ -1176,7 +1179,7 @@ let it write the crate. On Linux, `cargo install` needs a C compiler first,
 which Debian and Ubuntu package as `build-essential`.
 
 ```sh
-cargo install --path hapto/crates/cli
+cargo install --locked --path hapto/crates/cli
 cargo hapto info
 cargo hapto init my-plugin --vendor "My Company"
 cd my-plugin

@@ -623,53 +623,82 @@ fn a_vendor_with_no_letters_cannot_make_the_default_id() {
     assert!(given.is_ok(), "an id given needs no vendor's letters");
 }
 
+/// A crate that `init` wrote with this checkout's crates, in a temporary
+/// folder of its own, because `temp` empties the folder that it returns.
+struct Written {
+    name: String,
+    dir: PathBuf,
+    target: PathBuf,
+}
+
+impl Written {
+    /// Writes the crate `name` from `template` in a folder that `folder`
+    /// names.
+    fn new(folder: &str, name: &str, template: Template) -> Written {
+        let dir = temp(folder).join(name);
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let checkout = std::path::absolute(checkout).expect("a path");
+        let hapto = checkout.to_string_lossy().replace('\\', "/");
+        let made = Identity::new(name, template, None, None, None, [7; 16]).expect("an identity");
+        write(&dir, &NewCrate::new(&made, template, &hapto)).expect("written");
+        Written {
+            name: name.to_owned(),
+            dir,
+            target: checkout.join("target/hapto/init-e2e"),
+        }
+    }
+
+    /// Returns Cargo with `args`, in the crate's folder. An unused import or
+    /// another warning in a new crate is the template's fault, or the quick
+    /// start's, so the crate builds with warnings denied.
+    fn cargo(&self, args: &[&str]) -> std::process::Command {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let mut command = std::process::Command::new(cargo);
+        command
+            .args(args)
+            .env("CARGO_TARGET_DIR", &self.target)
+            .env("RUSTFLAGS", "-D warnings")
+            .current_dir(&self.dir);
+        command
+    }
+
+    /// Returns why the crate fails: when its code isn't as rustfmt writes it,
+    /// or it doesn't build with no warning and pass its tests.
+    fn passes(&self) -> Result<(), String> {
+        let name = &self.name;
+        let succeeds = |args: &[&str], what: &str| match self.cargo(args).status() {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(format!("{name}: {what}: {status}")),
+            Err(error) => Err(format!("{name}: cargo: {error}")),
+        };
+        succeeds(&["fmt", "--check"], "its code isn't as rustfmt writes it")?;
+        succeeds(&["test", "--quiet"], "its tests")
+    }
+
+    /// Builds the crate's app, which writes the page's bindings from the
+    /// plugin's code, and returns their writer.
+    fn writer(&self) -> Result<crate::page_bindings::Writer, String> {
+        let name = &self.name;
+        let app = format!("{name}-standalone");
+        let build = &["build", "--bin", &app, "--features", "standalone"];
+        let artifacts = crate::tool::build(&mut self.cargo(build))
+            .map_err(|error| format!("{name}: its app: {error:#}"))?;
+        let (exe, _) = crate::tool::executable(&artifacts, &app).map_err(|e| format!("{e:#}"))?;
+        Ok(crate::page_bindings::Writer::new(exe, &self.target, name))
+    }
+}
+
 /// Writes a crate from `template` with this checkout's crates, and returns
 /// why it fails: when it doesn't build with no warning, its code isn't as
 /// rustfmt writes it, its tests fail, or its page's map isn't the one that
-/// its app writes. Each crate has a temporary folder of its own, because
-/// `temp` empties the folder that it returns.
+/// its app writes.
 fn builds_and_passes_its_tests(name: &str, template: Template) -> Result<(), String> {
-    let dir = temp(name).join(name);
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let checkout = std::path::absolute(checkout).expect("a path");
-    let hapto = checkout.to_string_lossy().replace('\\', "/");
-    let made = Identity::new(name, template, None, None, None, [7; 16]).expect("an identity");
-    write(&dir, &NewCrate::new(&made, template, &hapto)).expect("written");
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let target = checkout.join("target/hapto/init-e2e");
-    // An unused import or another warning in a new crate is the template's
-    // fault, so the crate builds with warnings denied.
-    let command = |args: &[&str]| {
-        let mut command = std::process::Command::new(&cargo);
-        command
-            .args(args)
-            .env("CARGO_TARGET_DIR", &target)
-            .env("RUSTFLAGS", "-D warnings")
-            .current_dir(&dir);
-        command
-    };
-    let succeeds = |args: &[&str], what: &str| match command(args).status() {
-        Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(format!("{name}: {what}: {status}")),
-        Err(error) => Err(format!("{name}: cargo: {error}")),
-    };
-    succeeds(&["fmt", "--check"], "its code isn't as rustfmt writes it")?;
-    succeeds(&["test", "--quiet"], "its tests")?;
+    let written = Written::new(name, name, template);
+    written.passes()?;
     if template.page {
-        // The bindings that the template writes for the page are the ones
-        // that the crate's app writes from its code.
-        let app = format!("{name}-standalone");
-        let artifacts = crate::tool::build(&mut command(&[
-            "build",
-            "--bin",
-            &app,
-            "--features",
-            "standalone",
-        ]))
-        .map_err(|error| format!("{name}: its app: {error:#}"))?;
-        let (exe, _) = crate::tool::executable(&artifacts, &app).map_err(|e| format!("{e:#}"))?;
-        crate::page_bindings::Writer::new(exe, &target, name)
-            .check(&dir.join("page"))
+        written
+            .writer()?
+            .check(&written.dir.join("page"))
             .map_err(|error| format!("{name}: {error:#}"))?;
     }
     Ok(())
@@ -698,6 +727,136 @@ fn every_template_builds_and_passes_its_tests() {
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// One file's changes, from a `diff` block of the quick start: the file, and
+/// for each hunk the lines it finds and the lines it leaves in their place.
+struct Diff {
+    file: String,
+    hunks: Vec<(Vec<String>, Vec<String>)>,
+}
+
+/// Returns the `diff` blocks of `page`. A block names its file in a `+++`
+/// line ahead of its hunks. A line of a hunk starts with a space when it
+/// stays, `-` when it goes and `+` when it comes, and `@@` starts the next
+/// hunk.
+fn diffs(page: &str) -> Vec<Diff> {
+    let mut found: Vec<Diff> = Vec::new();
+    let (mut inside, mut headed) = (false, false);
+    for line in page.lines() {
+        if !inside {
+            inside = line == "```diff";
+            continue;
+        }
+        if line == "```" {
+            (inside, headed) = (false, false);
+        } else if !headed {
+            if let Some(file) = line.strip_prefix("+++ ") {
+                found.push(Diff {
+                    file: file.to_owned(),
+                    hunks: Vec::new(),
+                });
+                headed = true;
+            } else {
+                assert!(
+                    line.starts_with("--- "),
+                    "a block names its file first: {line:?}"
+                );
+            }
+        } else {
+            let diff = found.last_mut().expect("headed");
+            if line == "@@" {
+                diff.hunks.push((Vec::new(), Vec::new()));
+                continue;
+            }
+            let (old, new) = diff.hunks.last_mut().expect("a hunk starts with @@");
+            // A blank line that stays loses its space to an editor that trims.
+            let (mark, text) = if line.is_empty() {
+                (" ", "")
+            } else {
+                line.split_at(1)
+            };
+            match mark {
+                " " => {
+                    old.push(text.to_owned());
+                    new.push(text.to_owned());
+                }
+                "-" => old.push(text.to_owned()),
+                "+" => new.push(text.to_owned()),
+                _ => panic!("{}: a line with no mark: {line:?}", diff.file),
+            }
+        }
+    }
+    found
+}
+
+impl Diff {
+    /// Makes the changes to the file in `dir`. Each hunk's lines are in the
+    /// file once, so a hunk that the template has moved away from fails here.
+    fn apply(&self, dir: &Path) {
+        let path = dir.join(&self.file);
+        let text = std::fs::read_to_string(&path).expect("the file the block names");
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        for (old, new) in &self.hunks {
+            let places: Vec<usize> = (0..=lines.len().saturating_sub(old.len()))
+                .filter(|&at| lines[at..at + old.len()] == old[..])
+                .collect();
+            let [at] = places[..] else {
+                panic!(
+                    "{}: in the file {} times: {old:#?}",
+                    self.file,
+                    places.len()
+                );
+            };
+            lines.splice(at..at + old.len(), new.iter().cloned());
+        }
+        std::fs::write(&path, lines.join("\n") + "\n").expect("written");
+    }
+}
+
+/// Writes a new effect in a folder that `folder` names and makes the quick
+/// start's change to it, from the page's `diff` blocks. The crate is
+/// `my-plugin`, whose type the blocks name.
+fn quick_start_effect(folder: &str) -> Written {
+    let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/quick-start.md");
+    let page = std::fs::read_to_string(page).expect("the quick start");
+    let diffs = diffs(&page);
+    let files: Vec<&str> = diffs.iter().map(|diff| diff.file.as_str()).collect();
+    assert_eq!(
+        files,
+        ["src/lib.rs", "page/src/main.tsx", "tests/plugin.rs"],
+        "the files that the page changes"
+    );
+    let written = Written::new(folder, "my-plugin", DEFAULT);
+    for diff in &diffs {
+        diff.apply(&written.dir);
+    }
+    written
+}
+
+/// Each `diff` block of the quick start finds its lines in the effect that
+/// `init` writes. It builds nothing, so it runs with every other test, and a
+/// change to the template that the page doesn't follow fails at once.
+#[test]
+fn the_quick_start_s_blocks_apply_to_a_new_effect() {
+    quick_start_effect("quick-start-blocks");
+}
+
+/// The change that the quick start makes to a new effect is one that the
+/// effect takes: the changed crate builds with no warning, is as rustfmt
+/// writes it, passes its tests, and lists the new parameter in the bindings
+/// that its app writes. Nothing type-checks the page's own change.
+///
+/// It runs where `every_template_builds_and_passes_its_tests` does.
+#[test]
+#[ignore = "builds a whole plugin crate"]
+fn the_quick_start_s_change_builds_in_a_new_effect() {
+    let written = quick_start_effect("quick-start");
+    written.passes().expect("the changed crate");
+    // The app's text and not a write, which CI refuses for a file out of date.
+    let writer = written.writer().expect("its app");
+    let bindings = writer.bindings().expect("its bindings");
+    assert!(bindings.contains("\"pan\": {"), "{bindings}");
 }
 
 #[test]

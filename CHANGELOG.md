@@ -380,6 +380,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- A quick start, [docs/quick-start.md](docs/quick-start.md): one page from a
+  checkout to a plugin of your own that runs, takes one change in Rust and
+  on its page, and loads in a host, with a short walk through the
+  instrument. The README leads with it and gives the install command, which
+  was only near the guide's end. A test makes the page's change to a new
+  effect and builds it.
 - `cargo hapto dev` opens a keyboard for a plugin that takes MIDI, in a
   window of its own below the plugin's, in the app and in the dev host. The
   mouse plays it, and so do the computer's keys `A` to `K` with the row above

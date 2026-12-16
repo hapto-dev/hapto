@@ -706,7 +706,8 @@ jobs:
   # Linux and macOS, where the crate's default features build its VST3 module.
   # The test writes each kind, with its page and without it, and builds the
   # standalone app of each crate with a page, which writes the page's
-  # bindings.
+  # bindings. A second ignored test makes the quick start's change to a new
+  # effect and builds that.
   # On Linux the app links ALSA.
   template:
     name: cargo hapto init (${{ matrix.os }})
