@@ -11,6 +11,9 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- The example gain smooths its gain. A change takes 20 ms to arrive, through
+  a `Smoother` that its processor owns, where it stepped at the start of the
+  block. The guide no longer says that Hapto has no smoothing.
 - `cargo hapto init` writes a test that makes the plugin's instance through
   the C interface, with `hapto_host::cabi_test_host!`. A `Send` plugin that
   the C interface would refuse then fails its own tests from the start, where
@@ -377,6 +380,11 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_audio::Smoother`, also `hapto_host::Smoother`, moves a value to its
+  target over a time, one value per frame. A processor owns it: `activate`
+  makes it with `linear` or `exponential`, `set` gives it a target once a
+  block, and `step` or `fill` gives the values. Its first target and `snap`
+  are jumps. Hapto smooths nothing by itself.
 - `hapto_audio::db_to_gain`, also `hapto_host::db_to_gain`, returns the gain
   factor for a value in decibels. The example gain, the templates, the guide
   and `hapto-host`'s docs call it where each wrote `10^(dB / 20)` by hand.

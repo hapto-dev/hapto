@@ -88,8 +88,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   channels a main bus has as a type (`layout.rs`); `Audio`, the channels a
   block lends, walked by frame or by channel (`audio.rs`, `frame.rs`); and
   `AudioBuf`, audio of its own for tests (`buf.rs`); the `Status` a block
-  answers (`status.rs`); and `db_to_gain`, the gain factor for a value in
-  decibels (`gain.rs`). `host` re-exports them.
+  answers (`status.rs`); `db_to_gain`, the gain factor for a value in
+  decibels (`gain.rs`); and a `Smoother`, which moves a value to its target
+  over a time (`smoother.rs`). `host` re-exports them.
 - `crates/host`: the `Plugin` trait, a block, which makes its spans
   (`audio.rs`, `spans.rs`), the
   [parts](docs/glossary.md#parts) Hapto

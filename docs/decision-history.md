@@ -567,6 +567,15 @@ comment.
 
 Decided by the owner on 2026-11-05.
 
+On 2026-12-14 smoothing was built, as `hapto_audio::Smoother`. Until then the
+guide's gain stepped at each block's start, and the guide said that Hapto had no
+smoothing. One owner chose a helper that the processor opts into over a smoother
+that a parameter's declaration carries. The implementer's choices, to confirm:
+the call for one frame is `step`, because a method named `next` reads as an
+iterator's, the smoother has no call that reads its value without a step, and
+the example gain takes a step each frame and never asks whether the move is
+done.
+
 ### D69. Where a continuous range is checked
 
 [The decision](decisions.md#d69-where-a-continuous-range-is-checked)

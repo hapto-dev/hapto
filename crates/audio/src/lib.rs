@@ -9,6 +9,11 @@
 //! place. [`AnyLayout`](layout::AnyLayout) counts them at run time.
 //! [`AudioBuf`] owns audio of its own, for tests and scratch.
 //!
+//! Two helpers serve the values that a processor applies to it:
+//! [`db_to_gain`] turns decibels into a gain's factor, and a [`Smoother`]
+//! moves a value to its target over a set time, so that a change does not
+//! click.
+//!
 //! The crate is in the core tier and depends on nothing, so code that writes
 //! audio needs no host. Every call but those that make an `AudioBuf` is fit
 //! for the audio thread: none allocates, and only [`Audio::new`], for a
@@ -64,10 +69,12 @@ mod buf;
 mod frame;
 mod gain;
 pub mod layout;
+mod smoother;
 mod status;
 
 pub use audio::Audio;
 pub use buf::AudioBuf;
 pub use frame::{AddSample, Frame};
 pub use gain::db_to_gain;
+pub use smoother::Smoother;
 pub use status::Status;
