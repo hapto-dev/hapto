@@ -10132,6 +10132,9 @@ was, so the example gain has no new code.
   every virtual device that the process makes fails, as the test guest
   showed, so the device layer checks the id as the service keeps it against
   the service's list and the app's own endpoints first, and returns `Taken`.
+  Microsoft's fix, which refuses the second device alone, reaches Windows 11
+  25H2 and later through Windows Update in the first quarter of 2027. The
+  check stays, because a computer without the update still fails.
   The cut to 30 leaves each copy's id to `-9` its own there. On macOS an id
   that another app's endpoint has is `Taken` too. An id that the author gives
   holds for every copy, so a second copy offers no endpoint.
@@ -10317,7 +10320,8 @@ error pointer empty happens on macOS 15 alone.
 
 Open: two copies of the app that start at the same moment on Windows can both
 find an id free. The service then refuses the second, and that process makes
-no virtual device until it restarts.
+no virtual device until it restarts. With Microsoft's fix the process can
+still make devices, so only the second copy's endpoint is refused.
 
 To confirm, the choices made in the implementation beyond the owners':
 

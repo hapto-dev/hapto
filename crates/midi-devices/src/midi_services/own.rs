@@ -226,9 +226,9 @@ impl Endpoint {
         let key = info.product_instance_id.clone();
         let pattern = pattern(&key);
         // A second device whose id the service keeps the same as one's is
-        // refused, and every device that the process makes after that
-        // refusal fails too, so the id is checked first, as the service
-        // keeps it.
+        // refused, and until Windows has Microsoft's fix, due in 2027, every
+        // device that the process makes after that refusal fails too. So the
+        // id is checked first, as the service keeps it.
         let kept = kept_id(&key);
         let made = owns()
             .iter()

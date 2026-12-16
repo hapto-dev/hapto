@@ -4060,6 +4060,12 @@ process's endpoint about a quarter of a second late. So the endpoint tags
 its sides with its id, in a property of hapto's own that another process
 reads at once, and a test runs the test binary again as that other process.
 
+On 15 Dec Microsoft said on the pull request that its fix for the refusal of a
+second device with a taken id (microsoft/MIDI#1292) refuses that device alone
+and leaves the process able to make more. It reaches Windows 11 25H2 and later
+through Windows Update in the first quarter of 2027, and can take up to 45
+days after the update to be turned on.
+
 ### D159. CI's test builds
 
 [The decision](decisions.md#d159-cis-test-builds)
