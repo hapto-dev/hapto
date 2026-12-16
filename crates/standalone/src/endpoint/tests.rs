@@ -55,6 +55,7 @@ macro_rules! plugin {
                 midi_output: $sends,
                 midi_groups: $groups,
                 note_controllers: &[],
+                registered_controllers: &[],
             };
             const MIDI_CI: Option<Identity> = $ci;
             type Params = ();
@@ -476,6 +477,7 @@ mod services {
             midi_output: false,
             midi_groups: 1,
             note_controllers: &[],
+            registered_controllers: &[],
         };
         const MIDI_CI: Option<Identity> = Some(Identity {
             manufacturer: [0x7D, 0, 0],
