@@ -148,7 +148,7 @@ takes a minute or two and one hung for 23 minutes.
 | `core builds alone`: The check scripts' own tests | Each check script refuses the bad input it exists for (see [Repository checks](#repository-checks)). |
 | `core builds alone`: The fuzz crate's lockfile is current | `fuzz/Cargo.lock`, the lockfile of the fuzz crate outside the workspace, needs no change, as the nightly fuzz lane reads it `--locked`: a new dependency of a crate it fuzzes updates it in the same pull request. |
 | `core builds alone`: Build the core alone | Every workspace crate but the host, the WebView shell, the standalone app, the example plugins, the test tools and xtask builds on a runner with no WebView or GTK libraries; a new crate is built there until it is excluded. |
-| `core builds alone`: MIDI-CI's messages without an allocator | `hapto-ci` builds without its `alloc` feature, which leaves out the responder, the initiator and the conformance suite, so a device's firmware without an allocator can read and write messages. |
+| `core builds alone`: MIDI-CI's messages without an allocator | `hapto-ci` builds without its `alloc` feature, which leaves out the responder, the initiator and the conformance suite, so a device's firmware without an allocator can read and write messages and each profile's details and Profile Specific Data. |
 | `protocol shape history` (pull requests) | `crates/bridge/protocol-shape.txt` only gains lines against the base revision (see [Repository checks](#repository-checks)). |
 | `loom models` | The lock-free hand-offs are correct under every interleaving their atomics allow, and `scripts/run-loom.py` fails unless every model ran (section 3). |
 | `page`: Typecheck, Test | The page compiles against the committed generated types, and its tests pass. |
@@ -982,7 +982,9 @@ exporter's save and load.
   save the same bytes;
 - `cabi_state`: the same through the C interface's state calls;
 - `ci_messages`: a MIDI-CI message read from arbitrary bytes, written back and
-  read again as the same message.
+  read again as the same message, and the data of a details reply or of
+  Profile Specific Data read as each profile's format and written back to the
+  same bytes.
 
 The seeds in `fuzz/corpus/` are real messages, saved blocks and hostile
 variants. The nightly lane starts from them plus the corpus earlier runs grew.

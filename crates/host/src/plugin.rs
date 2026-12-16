@@ -542,11 +542,13 @@ pub trait Plugin: Sized + 'static {
     /// Writes an offered profile's details for `target` into `reply`, and
     /// returns whether it has them.
     ///
-    /// The common rules for profiles define the targets `0x00` to `0x3F`
-    /// alike for every profile, and a profile defines `0x40` to `0x7F`
-    /// itself. The engine replies to target `0x00`, the number of channels,
-    /// from the offer, and the plugin writes each other target that it has,
-    /// in the format that those rules or its profile give. The default returns
+    /// MIDI-CI keeps targets `0x00` to `0x3F` for registered data, whose
+    /// format is the same for every profile, and leaves `0x40` to `0x7F` to
+    /// each profile, though some profiles put their own details at `0x01`.
+    /// The engine replies to target `0x00`, the number of channels, from the
+    /// offer, and the plugin writes each other target that it has, in the
+    /// format that its profile gives. The profile's module in
+    /// [`ci::profiles`](crate::ci::profiles) writes it. The default returns
     /// `false`, so the inquiry gets a NAK. A reply of more than 4,096 bytes
     /// with its `F0` and `F7` goes out as a NAK too.
     ///

@@ -26,32 +26,37 @@ pub(crate) const MIDI_CI: u8 = 0x0D;
 pub(crate) const RESERVED_VERSION_BITS: u8 = 0x70;
 
 /// A cursor over a message's bytes.
-struct Reader<'a> {
-    rest: &'a [u8],
+pub(crate) struct Reader<'a> {
+    pub(crate) rest: &'a [u8],
 }
 
 impl<'a> Reader<'a> {
+    /// Returns a cursor at the start of `bytes`.
+    pub(crate) const fn new(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { rest: bytes }
+    }
+
     /// Takes the next `len` bytes.
-    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+    pub(crate) fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let (head, rest) = self.rest.split_at_checked(len)?;
         self.rest = rest;
         Some(head)
     }
 
     /// Takes the next byte.
-    fn byte(&mut self) -> Option<u8> {
+    pub(crate) fn byte(&mut self) -> Option<u8> {
         let (&byte, rest) = self.rest.split_first()?;
         self.rest = rest;
         Some(byte)
     }
 
     /// Takes the next `N` bytes as an array.
-    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+    pub(crate) fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
         self.take(N)?.try_into().ok()
     }
 
     /// Takes a 14-bit value, two bytes, lowest first.
-    fn bits14(&mut self) -> Option<u16> {
+    pub(crate) fn bits14(&mut self) -> Option<u16> {
         let [low, high] = self.array()?;
         Some(u16::from(low) | u16::from(high) << 7)
     }

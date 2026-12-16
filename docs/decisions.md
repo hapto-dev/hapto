@@ -182,7 +182,7 @@ comments never cite an id: they state the reason in words, and
 | D143 | [How does a user teach an instrument which controller is its sustain pedal? (L1, L5, L9, D134, D142)](#d143-a-remap) | Through a remap, a controller that the plugin reads and that the user may replace with another one, which `Plugin::REMAPS` names with a key. It's one of learn's targets. Learn rewrites the other controller's messages into the plugin's own, so the processor needs no code, and the page shows and teaches it with `useRemap`. A controller that the user taught to a remap does nothing else, and the newer mapping wins. | to confirm |
 | D144 | [Does the host hear a parameter write made on the audio thread? (H4, D1, D28, P6)](#d144-the-audio-threads-writes-and-the-host) | Yes, through H4's relay at the main thread's tick, which tells the host each burst of writes as one gesture that ends about a second after the last value. The processor's own `AudioParams::edit` is always relayed, and a learned write is relayed when the plugin sets learn's `Config::tell_host`, which is off by default. | to confirm |
 | D145 | [How does a plugin show a parameter's value as text of its own, such as "12.00 kHz" or a key's name, and read typed text back? (P17, D90, D93, D125)](#d145-a-parameters-own-text) | A float's declaration takes a format, `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's `stringFromValue` and `valueFromString`, and `format_real` and `parse_real` call them, so every host, the C interface and the page use them. The text comes before the unit, a bool and a choice keep their labels, and `hapto_params::text` has pairs for hertz, milliseconds and decibels. | to confirm |
-| D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the responder, the initiator and the conformance suite are built for management and Profile Configuration, and the profile modules, Property Exchange and Process Inquiry are not. | to confirm |
+| D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the profile modules, and the responder, the initiator and the conformance suite for management and Profile Configuration are built, and Property Exchange and Process Inquiry are not. | to confirm |
 | D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives a change through `Processor::profile`, before `process` in the block after the tick that read the change, and writes a MIDI Message Report through `Processor::report`. Built through the C interface, apart from the report, the details that a profile sends as notifications and a format's own signal to its host. | to confirm |
 | D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
@@ -8784,6 +8784,31 @@ controller's firmware can use it as a plugin does.
   Speaker (M2-122) and both General MIDI 2 profiles (M2-118, M2-119). What a
   profile's MIDI messages mean to a receiver stays in the plugin, and a plugin
   can offer any profile ID, typed or not.
+  - Each module's `ID` is the profile at the level that meets its minimum
+    requirements, and the levels that the common rules define are constants
+    in `level`.
+  - Reading borrows the bytes and allocates nothing, so the modules need no
+    `alloc` feature. It reads a format's bytes and ignores any after them, as
+    reading a message does, and keeps the bits and values that a profile
+    reserves, so writing what it read gives the same bytes. It refuses a
+    reserved value only where the value determines the layout of what
+    follows, which the piano's command and its number of points do.
+  - The reply to target 0x00, which every profile shares, is `Channels`, and
+    the responder and the conformance suite use it.
+  - MIDI-CI keeps details targets 0x00 to 0x3F for registered data, whose
+    format is the same for every profile, but four profiles put their own
+    details at target 0x01, and their modules follow them.
+  - The orchestral details carry each classification's row of variations as
+    the wire has it, which `hapto_midi::Articulations::subclasses` returns,
+    so the table keeps one type, in `hapto-midi`, and `hapto-ci` depends on
+    no crate above it.
+  - The drum map's details reply is written with the 10 bytes that its table
+    of bytes defines, and read from 10 bytes or more, because the
+    specification also gives it as 11 and 20 bytes.
+  - The tables that a specification gives beside its wire formats are data in
+    its module: the drum map's names, pans and sets of sounds that mute each
+    other, and the values that Reset All Controllers sets under the Default
+    Control Change Mapping. The engine's use of them comes later.
 - **Property Exchange.** It sits behind a `pe` feature and runs on the main
   thread only. JSON goes through `serde_json`, which Hapto already uses, and
   zlib through `miniz_oxide`, with a cap on the size it inflates. ResourceList,
@@ -8797,11 +8822,11 @@ controller's firmware can use it as a plugin does.
   plugin, `cargo hapto` against a device on a MIDI port, and a plugin's tests
   against its `Device` in the same process.
 
-Built so far: the messages, the rules, and the responder, the initiator and
-the conformance suite for management and Profile Configuration. Not built yet:
-the profile modules, Property Exchange's `pe` feature, and the parts of the
-responder, the initiator and the suite for Property Exchange and Process
-Inquiry, which the responder refuses with NAK 0x01 until then.
+Built so far: the messages, the rules, the profile modules, and the
+responder, the initiator and the conformance suite for management and Profile
+Configuration. Not built yet: Property Exchange's `pe` feature, and the parts
+of the responder, the initiator and the suite for Property Exchange and
+Process Inquiry, which the responder refuses with NAK 0x01 until then.
 
 Open: the conformance suite has run against this crate's responder and
 against JUCE 8.0.12's `juce_midi_ci` in the same process, but not yet over a
@@ -8813,7 +8838,7 @@ because MIDI-CI gives each its own MUID, and nothing joins them yet.
 Open: whether a profile's receiver logic, such as a piano's, moves into a crate
 of Hapto's own once a second plugin needs it.
 
-To confirm:
+To confirm, each chosen by one owner:
 
 - the responder, the initiator and the conformance suite in the one core crate
 - one responder for each function block, behind a `Device` trait whose offers
@@ -8844,6 +8869,52 @@ To confirm:
 - the suite failing on a rule stated with "shall" and warning on one stated
   with "should", and putting each profile back as it found it
 - the suite failing a reply that lists a profile both enabled and disabled
+- the profile modules under `hapto_ci::profiles`, named `piano`,
+  `orchestral`, `cc_map`, `drum_map`, `mpe`, `drawbar_organ`,
+  `rotary_speaker`, `gm2` and `gm2_channel`, in place of nine modules at the
+  crate's root
+- the levels as `u8` constants in `hapto_ci::level`, in place of a `Level`
+  type that would change `ProfileId::standard`
+- each module's `ID` at level 0x01, the minimum, with other levels named
+  where a profile defines them, such as the Drawbar Organ's `LEVEL_EXTENDED`
+- a Set Profile On at level 0x7F read as one for level 0x01 by the Piano and
+  Orchestral Articulation profiles, which reserve 0x7F
+- `profiles::DataError`, a public error type of its own, in place of
+  `ReadError`, whose variants carry a message's header
+- reading that keeps reserved bits and values and ignores bytes after a
+  format, and refuses a reserved value only where it determines the layout
+  of what follows, in place of reading that refuses every reserved value
+- a Get's reserved number of points kept as `piano::Prefer`, in place of a
+  refusal, chosen in the audit
+- an enumerated byte as a newtype with constants that keeps a reserved value,
+  as `mpe::Support`, `mpe::Response` and `piano::Prefer` are, in place of an
+  enum that refuses one
+- `read` on each type, and `to_bytes` returning an array, with a `Result`
+  only where a field can hold a value that the wire can't carry, and the
+  curve's `write`, `write_to` and `wire_len`, as a message has them
+- `piano::Points` borrowing the wire's bytes or a slice, and comparing and
+  hashing by velocity
+- `piano::Count`, non-exhaustive, and `piano::Command` as enums
+- `drum_map::Sounds::with` panicking outside notes 27 to 88, beside
+  `checked_with`, as `Articulations::with` does
+- the names that the audit chose: `mpe::Support::DEFAULT_MESSAGE`,
+  `drawbar_organ::LEVEL_EXTENDED`, `piano::Count::received`, and the curve's
+  `lowest_note` and `highest_note`
+- details target 0x01 for the orchestral, drum map, MPE and Drawbar Organ
+  details, as those profiles give it, though MIDI-CI keeps 0x00 to 0x3F for
+  registered data
+- the orchestral details as rows of the wire, filled from
+  `Articulations::subclasses`, in place of `Articulations` moved into
+  `hapto-ci`
+- the drum map's details written as 10 bytes and read from 10 or more, in
+  place of 11 bytes with a pad, or 20
+- a velocity curve's point as seven, seven and two bits, lowest first, as
+  Figure 12 of the Piano Profile draws it, though its labels number the bits
+  otherwise
+- `drum_map::EXCLUSIVE`, `NAMES` and `PANS`, and `cc_map::RESET`, chosen in
+  the audit, as tables in their modules
+- a NAK in place of a details reply to target 0x00 whose count is past 14
+  bits
 
 **Alternatives.** `midi2`'s `ci` module holds a Discovery query only (D24), and
 a C++ library would bring a C++ build into every plugin. A JSON parser and
@@ -8896,8 +8967,9 @@ that `Plugin::profile_details` writes, profile data, all through the C
 interface, and `Processor::profile` in every format. Not built yet:
 
 - `Processor::report`, which comes with Process Inquiry
-- the details that a profile sends as notifications, which come with the
-  profile modules
+- the details that a profile sends as notifications, such as the drum map's
+  reply when a program change changes its sounds, which come with the
+  engine's rules for the profiles, in a later change
 - a format's own signal to its host
 
 Open: whether the engine watches General MIDI's System On and Off for a plugin
@@ -8979,8 +9051,8 @@ the host handles MIDI-CI. Not built yet:
 
 - playing the DAW in VST3 and the switch for in-band answering, which wait
   for the plugin's declarations through VST3's interfaces
-- each details reply decoded by `hapto-ci`'s profile types, which come with
-  the profile modules, and Property Exchange's resources
+- each details reply decoded by the types of `hapto-ci`'s profile modules
+  (D146), and Property Exchange's resources
 - a reply to a device on its paired output, as the app sends one. Until
   then the dev host sends none of the plugin's MIDI-CI to the devices, so
   D24's condition holds, and an outside initiator gets no reply.

@@ -84,6 +84,22 @@ impl ProfileId {
     }
 }
 
+/// The levels of a standard profile that the profiles' common rules define,
+/// for the last byte of its [`ProfileId`] (their Table 13).
+///
+/// A profile may define more between [`MINIMUM`](crate::level::MINIMUM) and
+/// [`HIGHEST`](crate::level::HIGHEST), for its optional features, and its
+/// module in [`profiles`](crate::profiles) names them.
+pub mod level {
+    /// Part of the profile, short of its minimum requirements.
+    pub const PARTIAL: u8 = 0x00;
+    /// The profile's minimum requirements.
+    pub const MINIMUM: u8 = 0x01;
+    /// The highest level that the device supports, which an initiator names
+    /// in Set Profile On to turn on every feature that the device has.
+    pub const HIGHEST: u8 = 0x7F;
+}
+
 impl fmt::Debug for ProfileId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let [a, b, c, d, e] = self.0;

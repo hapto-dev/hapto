@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// Where a message's bytes go.
-trait Sink {
+pub(crate) trait Sink {
     /// Takes the next byte.
     fn put(&mut self, byte: u8);
 
@@ -22,9 +22,28 @@ trait Sink {
 }
 
 /// Counts a message's bytes and keeps the first reason it can't be written.
-struct Check {
+pub(crate) struct Check {
     len: usize,
     error: Option<WriteError>,
+}
+
+impl Check {
+    /// Returns a check of no bytes yet.
+    pub(crate) const fn new() -> Check {
+        Check {
+            len: 0,
+            error: None,
+        }
+    }
+
+    /// Returns how many bytes it counted, or the first reason that they can't
+    /// be written.
+    pub(crate) fn finish(self) -> Result<usize, WriteError> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self.len),
+        }
+    }
 }
 
 impl Sink for Check {
@@ -41,7 +60,7 @@ impl Sink for Check {
 }
 
 /// A collection that takes a message that [`Check`] passed.
-struct Out<'o, E>(&'o mut E);
+pub(crate) struct Out<'o, E>(pub(crate) &'o mut E);
 
 impl<E: Extend<u8>> Sink for Out<'_, E> {
     fn put(&mut self, byte: u8) {
@@ -52,8 +71,17 @@ impl<E: Extend<u8>> Sink for Out<'_, E> {
 }
 
 /// A slice with room for a message that [`Check`] passed.
-struct Slice<'o> {
+pub(crate) struct Slice<'o> {
     out: core::slice::IterMut<'o, u8>,
+}
+
+impl<'o> Slice<'o> {
+    /// Returns a sink that fills `out` from its start.
+    pub(crate) fn new(out: &'o mut [u8]) -> Slice<'o> {
+        Slice {
+            out: out.iter_mut(),
+        }
+    }
 }
 
 impl Sink for Slice<'_> {
@@ -129,9 +157,7 @@ impl Message<'_> {
     pub fn write_to(&self, out: &mut [u8]) -> Result<usize, WriteError> {
         let len = self.wire_len()?;
         let out = out.get_mut(..len).ok_or(WriteError::NoRoom)?;
-        self.emit(&mut Slice {
-            out: out.iter_mut(),
-        });
+        self.emit(&mut Slice::new(out));
         Ok(len)
     }
 
@@ -145,15 +171,9 @@ impl Message<'_> {
     ///
     /// The [`WriteError`] that [`Message::write`] would return.
     pub fn wire_len(&self) -> Result<usize, WriteError> {
-        let mut check = Check {
-            len: 0,
-            error: None,
-        };
+        let mut check = Check::new();
         self.emit(&mut check);
-        match check.error {
-            Some(error) => Err(error),
-            None => Ok(check.len),
-        }
+        check.finish()
     }
 
     /// Emits the message's bytes into `sink`.
@@ -327,14 +347,14 @@ fn report_kinds(sink: &mut impl Sink, kinds: &ReportKinds) {
 }
 
 /// Emits bytes as they are.
-fn bytes(sink: &mut impl Sink, bytes: &[u8]) {
+pub(crate) fn bytes(sink: &mut (impl Sink + ?Sized), bytes: &[u8]) {
     for &byte in bytes {
         sink.put(byte);
     }
 }
 
 /// Emits a 14-bit value, two bytes, lowest first.
-fn bits14(sink: &mut impl Sink, value: u16) {
+pub(crate) fn bits14(sink: &mut (impl Sink + ?Sized), value: u16) {
     if value > 0x3FFF {
         sink.fail(WriteError::TooLong);
     }

@@ -267,8 +267,10 @@ pub enum Body<'a> {
     DetailsInquiry {
         /// The profile.
         profile: ProfileId,
-        /// The details asked for. MIDI-CI defines targets `0x00` to `0x3F`,
-        /// and the profile defines `0x40` to `0x7F`.
+        /// The details asked for. MIDI-CI keeps targets `0x00` to `0x3F` for
+        /// registered data, whose format is the same for every profile, and
+        /// leaves `0x40` to `0x7F` to each profile, though some profiles use
+        /// `0x01`, as [`profiles`](crate::profiles) explains.
         target: u8,
     },
     /// Reply to Profile Details Inquiry (`0x29`).

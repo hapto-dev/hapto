@@ -69,8 +69,11 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   `responder/profiles.rs`), the initiator finds devices and sends them
   messages (`initiator.rs`), and the conformance suite checks a device
   through a `Port` (`conformance.rs`, with its checks in `conformance/`), all
-  behind the `alloc` feature. The crate builds without `std`, depends on
-  nothing, and reads without allocating.
+  behind the `alloc` feature. Each published profile's ID and the formats of
+  its details replies and its Profile Specific Data have a module in
+  `profiles/`, beside the reply to details target 0x00 that every profile
+  shares (`profiles.rs`). The crate builds without `std`, depends on nothing,
+  and reads without allocating.
 - `crates/midi`: MIDI in musicians' terms: the values a message carries,
   each its own type (`values.rs`), the messages (`message.rs`), the decoder
   that reads packets into them (`decoder.rs`), a block's MIDI in and out,

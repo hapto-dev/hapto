@@ -54,7 +54,8 @@ hapto_host::export_cabi!(MidiProbe);
 
 use std::f32::consts::TAU;
 
-use hapto_host::ci::{Identity, Offer, ProfileChange, ProfileId};
+use hapto_host::ci::profiles::orchestral;
+use hapto_host::ci::{Identity, Offer, ProfileChange};
 use hapto_host::layout::StereoOut;
 use hapto_host::midi::controller::{MOD_WHEEL, VOLUME, number};
 use hapto_host::midi::{
@@ -94,10 +95,6 @@ const BRASS: Articulations = Articulations::NONE
     .with(Classification::CORE, 0x6, 1)
     .with(Classification::GESTURES, 0x4, 2)
     .with(Classification::custom(1), 0x0, 1);
-
-/// MIDI-CI's Orchestral Articulation Profile, at its lowest level, which is
-/// the level that the probe supports.
-const ORCHESTRAL: ProfileId = ProfileId::standard(0x21, 0x01, 0x01, 0x01);
 
 /// Which set of articulations the probe offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
@@ -158,7 +155,7 @@ impl Plugin for MidiProbe {
     }
 
     fn profiles(&self, offers: &mut Vec<Offer>) {
-        offers.push(Offer::channel(ORCHESTRAL, 0, 0, self.orchestral));
+        offers.push(Offer::channel(orchestral::ID, 0, 0, self.orchestral));
     }
 
     fn set_profile(&mut self, change: &ProfileChange) {

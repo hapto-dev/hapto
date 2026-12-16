@@ -4,6 +4,7 @@
 use core::mem;
 
 use super::{Device, Offer, ProfileChange, Responder};
+use crate::profiles::{CHANNELS, Channels};
 use crate::{Address, Body, Message, Muid, ProfileId, ProfileIds, nak};
 
 /// What a report to every device says about a profile.
@@ -146,8 +147,8 @@ impl Responder {
     }
 
     /// Replies to a Profile Details Inquiry. Target `0x00` gets the number of
-    /// channels in use and the most, as the common rules for profiles lay
-    /// them out, and the device replies to the rest.
+    /// channels in use and the most, as [`Channels`], and the device replies
+    /// to the rest. A count that can't be written gets a NAK.
     pub(super) fn details<D: Device + ?Sized>(
         &mut self,
         message: &Message<'_>,
@@ -162,7 +163,7 @@ impl Responder {
         };
         let mut data = mem::take(&mut self.scratch.data);
         data.clear();
-        let found = if target == 0x00 {
+        let found = if target == CHANNELS {
             // A group's profile plays on its 16 channels, and a function
             // block's on every group's.
             let most = match offer.address {
@@ -175,10 +176,8 @@ impl Responder {
                 (true, Address::Channel(_)) => offer.channels,
                 (true, _) => most,
             };
-            for value in [in_use, most] {
-                data.extend([(value & 0x7F) as u8, (value >> 7 & 0x7F) as u8]);
-            }
-            true
+            let reply = Channels { in_use, max: most };
+            reply.to_bytes().map(|bytes| data.extend(bytes)).is_ok()
         } else {
             device.details(&offer, target, &mut data)
         };

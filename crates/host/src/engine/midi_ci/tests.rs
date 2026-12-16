@@ -17,7 +17,7 @@ use hapto_ci::ProfileId;
 
 const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
 const MPE: ProfileId = ProfileId::standard(0x31, 0x00, 0x01, 0x01);
-const DRUMS: ProfileId = ProfileId::standard(0x22, 0x00, 0x01, 0x01);
+const DRUMS: ProfileId = hapto_ci::profiles::drum_map::ID;
 
 /// A Discovery's first 14 bytes, which take three packets.
 const CI: [u8; 14] = [

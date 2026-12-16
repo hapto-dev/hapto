@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{NOBODY_S, Outcome, Port, Suite, read};
+use crate::profiles::{CHANNELS, Channels};
 use crate::{Address, Body, ProfileId};
 
 /// A rule that the suite checks, and where the specifications state it.
@@ -19,7 +20,7 @@ const LISTS: Rule = (
     "A Reply to Profile Inquiry lists each profile once, as enabled or as disabled",
     "MIDI-CI section 7.3",
 );
-const CHANNELS: Rule = (
+const CHANNEL_COUNT: Rule = (
     "A Profile Details Inquiry for the number of channels gets 4 bytes that agree with the \
      profile's state, or a NAK",
     "the common rules for profiles, sections 2.4 and 2.5.1",
@@ -59,7 +60,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     pub(super) fn profiles(&mut self, announced: bool) {
         if !announced {
             let reason = "the device doesn't announce Profile Configuration";
-            for rule in [INQUIRY, LISTS, CHANNELS, UNOFFERED, ON_AND_OFF] {
+            for rule in [INQUIRY, LISTS, CHANNEL_COUNT, UNOFFERED, ON_AND_OFF] {
                 self.check(rule, Outcome::Skipped(reason.into()));
             }
             return;
@@ -163,7 +164,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     fn channel_counts(&mut self, listed: &mut [Listed]) {
         if self.version() < 2 {
             let reason = "the device sends MIDI-CI version 1, which has no Profile Details Inquiry";
-            return self.check(CHANNELS, Outcome::Skipped(reason.into()));
+            return self.check(CHANNEL_COUNT, Outcome::Skipped(reason.into()));
         }
         let mut outcome = Outcome::Skipped("the device offers no profile at a channel".into());
         for profile in listed
@@ -179,7 +180,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
                 (_, found) => outcome = found,
             }
         }
-        self.check(CHANNELS, outcome);
+        self.check(CHANNEL_COUNT, outcome);
     }
 
     /// Sends a Profile Details Inquiry for the number of channels of one
@@ -187,13 +188,16 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     fn channel_count(&mut self, listed: &Listed) -> (Outcome, u16) {
         let body = Body::DetailsInquiry {
             profile: listed.profile,
-            target: 0,
+            target: CHANNELS,
         };
         let replies = self.exchange_at(listed.group, listed.address, body);
         let reply = self.to_me(&replies).find(|message| {
             matches!(
                 message.body,
-                Body::DetailsReply { target: 0, .. } | Body::Nak(_)
+                Body::DetailsReply {
+                    target: CHANNELS,
+                    ..
+                } | Body::Nak(_)
             )
         });
         let name = describe(listed);
@@ -206,12 +210,13 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             // A Profile Details Inquiry is optional, so a NAK is a reply.
             Some(_) => return (Outcome::Passed, 0),
         };
-        let [a, b, c, d] = data else {
-            let reason = format!("{name}: {} bytes instead of 4", data.len());
-            return (Outcome::Failed(reason), 0);
+        let (in_use, most) = match Channels::read(data) {
+            Ok(reply) if data.len() == Channels::LEN => (reply.in_use, reply.max),
+            _ => {
+                let reason = format!("{name}: {} bytes instead of 4", data.len());
+                return (Outcome::Failed(reason), 0);
+            }
         };
-        let in_use = u16::from(*a) | u16::from(*b) << 7;
-        let most = u16::from(*c) | u16::from(*d) << 7;
         let outcome = if in_use > most {
             Outcome::Failed(format!(
                 "{name}: {in_use} channels in use of at most {most}"

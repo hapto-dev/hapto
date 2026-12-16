@@ -12,11 +12,14 @@
 //! - [`Address`], the channel, group or function block that a message is for.
 //! - [`Identity`] and [`Categories`], what Discovery announces.
 //! - [`ProfileId`] and [`ProfileIds`], the five bytes that name a profile, and
-//!   a list of them.
+//!   a list of them, with the levels in [`level`].
 //! - [`Acknowledgement`], with the status codes in [`ack`] and [`nak`].
 //! - [`PropertyCapabilities`] and [`PropertyChunk`], Property Exchange's
 //!   fields.
 //! - [`ReportKinds`], with the values in [`report`], Process Inquiry's.
+//!
+//! The [`profiles`] module has a module for each published profile, with its
+//! ID and the formats of its details replies and its Profile Specific Data.
 //!
 //! A message keeps the version it came with, and its fields are that
 //! version's, as [`Body`] says. Reading is lenient, so that a responder can
@@ -107,6 +110,7 @@ mod message;
 mod muid;
 mod process;
 mod profile;
+pub mod profiles;
 mod property;
 mod read;
 #[cfg(feature = "alloc")]
@@ -123,7 +127,7 @@ pub use initiator::{Discovered, Initiator};
 pub use message::{Body, Discovery, Header, Message, ReadError, VERSION, WriteError};
 pub use muid::Muid;
 pub use process::{ReportKinds, report};
-pub use profile::{ProfileId, ProfileIds, ProfileIter};
+pub use profile::{ProfileId, ProfileIds, ProfileIter, level};
 pub use property::{PropertyCapabilities, PropertyChunk};
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
