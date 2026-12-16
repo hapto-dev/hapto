@@ -152,7 +152,10 @@ fn an_initiator_finds_the_probe_and_turns_its_profile_off_and_on() {
             revision: [version[0], version[1], version[2], 0],
         }
     );
-    assert_eq!(found.device.categories, Categories::PROFILES);
+    assert_eq!(
+        found.device.categories,
+        Categories::PROFILES | Categories::PROPERTY_EXCHANGE
+    );
 
     let inquiry = send(
         &mut probe,

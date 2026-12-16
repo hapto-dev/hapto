@@ -611,10 +611,12 @@ pub struct Port(pub u8);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ReplyTo {
-    /// The port that the message it replies to came in on.
+    /// The port that the last message from the reply's destination came in
+    /// on, which for a reply is the message that it replies to.
     Port(Port),
     /// Every port, for a message to MIDI-CI's broadcast MUID, which is meant
-    /// for every device, such as a report that a profile turned on.
+    /// for every device, such as a report that a profile turned on, and for
+    /// one to a device that the plugin hasn't heard from.
     Every,
 }
 

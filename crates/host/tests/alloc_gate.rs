@@ -26,6 +26,10 @@
 //!   message, the tick that replies to it, and the block that sends the
 //!   reply. The same through the standalone exporter, with each packet's
 //!   port, and each reply read with where it goes.
+//! - Property Exchange through the C interface: the blocks that carry a Get
+//!   and a Subscription, and those that send their replies in chunks. The
+//!   tick between them builds the replies' JSON on the main thread, which
+//!   may allocate.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -428,6 +432,122 @@ fn midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate() {
         },
     );
     assert_eq!(rounds, [warm; 3], "each round sends what the first did");
+    assert_eq!(host.faults(), 0);
+}
+
+/// Returns the SysEx of each whole message among `packets`.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+fn whole_messages(packets: &[hapto_host::cabi::HaptoPacket]) -> Vec<Vec<u8>> {
+    let mut join = hapto_ump::SysExJoin::with_room(4096);
+    packets
+        .iter()
+        .filter_map(|packet| {
+            let whole = join.push(&hapto_ump::Event::new(0, packet.words)).whole?;
+            Some(whole.data().to_vec())
+        })
+        .collect()
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_allocate() {
+    use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid, PropertyChunk};
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+    use hapto_ump::SysEx7;
+
+    let host = TestHost::<Profiled>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let daw = Muid::new(0x0A1B2C3).expect("28 bits");
+    let packets = |message: Message<'_>| {
+        let mut bytes = Vec::new();
+        message.write(&mut bytes).expect("a message");
+        let mut packets = Vec::new();
+        SysEx7::packets(0, &bytes, |words| {
+            packets.push(HaptoPacket { frame: 0, words })
+        });
+        packets
+    };
+    // An initiator that takes 128 bytes, so each reply comes in chunks.
+    let discovery = packets(Message::new(
+        0,
+        Address::FunctionBlock,
+        daw,
+        Muid::BROADCAST,
+        Body::Discovery(Discovery {
+            identity: Identity::default(),
+            categories: Categories::PROPERTY_EXCHANGE,
+            max_sysex: 128,
+            output_path: 0,
+        }),
+    ));
+    let mut out = [HaptoPacket::NONE; 1024];
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    let mut block = |midi_in: &[HaptoPacket], out: &mut [HaptoPacket]| {
+        let midi = MidiBlock {
+            midi_in,
+            midi_out: out,
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi)
+            .1
+    };
+    block(&discovery, &mut out);
+    host.idle();
+    let sent = block(&[], &mut out);
+    let reply = whole_messages(&out[..sent])
+        .into_iter()
+        .next()
+        .expect("a Reply to Discovery");
+    let piano = Message::read(0, &reply).expect("a reply").source;
+    let request = |body| packets(Message::new(0, Address::FunctionBlock, daw, piano, body));
+    let one = |header| PropertyChunk {
+        request: 1,
+        header,
+        chunks: 1,
+        chunk: 1,
+        data: b"",
+    };
+    // Each request, with the Sub-ID#2 of its reply and whether the reply
+    // needs more than one chunk of 128 bytes.
+    let round = [
+        (
+            request(Body::PropertyGet(one(br#"{"resource":"DeviceInfo"}"#))),
+            0x35,
+            true,
+        ),
+        (
+            request(Body::PropertyGet(one(br#"{"resource":"ResourceList"}"#))),
+            0x35,
+            true,
+        ),
+        (
+            request(Body::Subscription(one(
+                br#"{"command":"start","resource":"ChannelList"}"#,
+            ))),
+            0x39,
+            false,
+        ),
+    ];
+    for (index, (message, reply_to, chunked)) in round.iter().enumerate() {
+        assert_no_allocations("a block that carries Property Exchange", || {
+            block(message, &mut out)
+        });
+        host.idle();
+        let sent = assert_no_allocations("a block that sends a reply's chunks", || {
+            block(&[], &mut out)
+        });
+        let replies = whole_messages(&out[..sent]);
+        assert_eq!(replies.len() > 1, *chunked, "message {index}: {replies:?}");
+        for reply in &replies {
+            let message = Message::read(0, reply).expect("a reply");
+            assert_eq!(message.body.sub_id(), *reply_to, "message {index}");
+            if let Body::SubscriptionReply(chunk) = message.body {
+                let header = hapto_ci::property::Header::read(chunk.header).expect("a header");
+                assert_eq!(header.status, Some(200), "the subscription started");
+            }
+        }
+    }
     assert_eq!(host.faults(), 0);
 }
 

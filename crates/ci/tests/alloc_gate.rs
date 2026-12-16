@@ -1,14 +1,17 @@
 //! Tests that reading a MIDI-CI message allocates nothing, and that writing
 //! one into a buffer with room for it allocates nothing either. The same holds
-//! for each profile's details replies and Profile Specific Data.
+//! for each profile's details replies and Profile Specific Data, for cutting
+//! Property Exchange's data into chunks, and for Mcoded7 into and out of
+//! buffers with room.
 
 hapto_testkit::install_alloc_gate!();
 
 mod common;
 
 use common::{PIANO_DETAILS, bodies, bytes, message};
-use hapto_ci::Message;
 use hapto_ci::profiles::{Channels, drawbar_organ, drum_map, mpe, orchestral, piano};
+use hapto_ci::property::{Chunks, mcoded7};
+use hapto_ci::{Address, Body, Message, Muid};
 use hapto_testkit::alloc::assert_no_allocations;
 
 #[test]
@@ -71,4 +74,31 @@ fn reading_and_writing_each_profile_s_data_does_not_allocate() {
     );
     assert_eq!(&buffer[..], curve.as_slice());
     assert_eq!(&from_slice[..], curve.as_slice());
+}
+
+#[test]
+fn chunks_and_mcoded7_do_not_allocate() {
+    let data: Vec<u8> = (0..=255).collect();
+    let mut encoded = Vec::with_capacity(mcoded7::encoded_len(data.len()));
+    let mut decoded = Vec::with_capacity(data.len());
+    let mut out = [0; 512];
+    let (me, them) = (Muid::from_random(1), Muid::from_random(2));
+    let sent = assert_no_allocations("chunks and Mcoded7", || {
+        mcoded7::encode(&data, &mut encoded);
+        mcoded7::decode(&encoded, &mut decoded).expect("Mcoded7");
+        let mut sent = 0;
+        for chunk in Chunks::new(1, br#"{"status":200}"#, &encoded, 128).expect("chunks") {
+            let reply = Message::new(
+                0,
+                Address::FunctionBlock,
+                me,
+                them,
+                Body::PropertyGetReply(chunk),
+            );
+            sent += reply.write_to(&mut out).expect("a chunk that fits");
+        }
+        sent
+    });
+    assert_eq!(decoded, data);
+    assert!(sent > encoded.len());
 }

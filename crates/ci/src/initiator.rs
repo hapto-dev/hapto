@@ -5,6 +5,14 @@ use alloc::vec::Vec;
 use crate::muid::Renewal;
 use crate::{Address, Body, Categories, ConfigError, Discovery, Message, Muid, WriteError};
 
+#[cfg(feature = "pe")]
+mod property;
+
+#[cfg(feature = "pe")]
+pub(crate) use property::{DATA_CAP, wire_cap};
+#[cfg(feature = "pe")]
+pub use property::{PropertyError, PropertyEvent, PropertyFailure, PropertyReply, PropertyRequest};
+
 /// A device that replied to a Discovery, which [`Initiator::discovered`]
 /// lists.
 ///
@@ -94,6 +102,8 @@ pub struct Initiator {
     /// group.
     round: Vec<(Muid, u8)>,
     bytes: Vec<u8>,
+    #[cfg(feature = "pe")]
+    property: property::State,
 }
 
 impl Initiator {
@@ -130,6 +140,8 @@ impl Initiator {
             discovered: Vec::new(),
             round: Vec::new(),
             bytes: Vec::new(),
+            #[cfg(feature = "pe")]
+            property: property::State::default(),
         })
     }
 
@@ -192,6 +204,11 @@ impl Initiator {
     /// `out`. It ignores what the initiator itself sent, which a port that
     /// echoes brings back, and a message from the broadcast MUID.
     ///
+    /// With the `pe` feature, it also follows a device's Property Exchange
+    /// messages to the initiator: it joins the replies to its requests, and
+    /// replies to a device's Subscription messages through `out`. What
+    /// happened comes out of [`Initiator::property_events`].
+    ///
     /// # Examples
     ///
     /// ```
@@ -225,6 +242,8 @@ impl Initiator {
                 self.renew();
             } else {
                 self.discovered.retain(|known| known.muid != target);
+                #[cfg(feature = "pe")]
+                self.property.forget(target);
             }
             return Some(message);
         }
@@ -245,6 +264,10 @@ impl Initiator {
                 function_block,
             };
             self.found(found, out);
+        }
+        #[cfg(feature = "pe")]
+        if !message.destination.is_broadcast() {
+            self.property_received(&message, out);
         }
         Some(message)
     }
@@ -302,5 +325,7 @@ impl Initiator {
             .next(|muid| muid == old || known.iter().any(|device| device.muid == muid));
         self.discovered.clear();
         self.round.clear();
+        #[cfg(feature = "pe")]
+        self.property.forget_all();
     }
 }

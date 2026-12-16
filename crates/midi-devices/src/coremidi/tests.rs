@@ -353,7 +353,7 @@ fn a_message_goes_at_its_frames_time_and_a_close_ends_its_note_and_drops_a_later
     assert!(outputs.close(device.id()));
     assert_eq!(synth.heard(|heard| !heard.is_empty()), [0x2080_3C40]);
     std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(synth.taken(), []);
+    assert_eq!(synth.taken(), Vec::<u32>::new());
 }
 
 #[test]
@@ -370,7 +370,7 @@ fn a_message_on_a_sysexs_group_drops_the_sysex_as_on_windows() {
     wait_until("the SysEx to be dropped", || writer.dropped() > 0);
     assert_eq!(writer.dropped(), 1, "the SysEx, dropped and counted");
     std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(synth.taken(), [], "none of it went out");
+    assert_eq!(synth.taken(), Vec::<u32>::new(), "none of it went out");
 }
 
 #[test]

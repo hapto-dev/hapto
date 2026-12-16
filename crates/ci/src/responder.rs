@@ -5,6 +5,9 @@
 //! a NAK. The [`Device`] lists the profiles that it offers and turns them on
 //! and off, and the responder keeps the last list that it read, so that
 //! [`Responder::tick`] can report what changed since.
+//!
+//! With the `pe` feature it also replies to Property Exchange, for a device
+//! whose [`Config`] names what it serves.
 
 use alloc::vec::Vec;
 use core::mem;
@@ -19,8 +22,12 @@ use crate::{
 
 mod device;
 mod profiles;
+#[cfg(feature = "pe")]
+mod property;
 
 pub use device::{Config, ConfigError, Device, Offer, ProfileChange};
+#[cfg(feature = "pe")]
+pub use property::PropertyExchange;
 
 /// How many initiators' largest SysEx sizes a responder keeps.
 const PEERS: usize = 32;
@@ -59,7 +66,9 @@ struct Scratch {
 ///   order that the common rules for profiles give;
 /// - Set Profile On and Off, with the reports of what the device did;
 /// - a Profile Details Inquiry, and Profile Specific Data that the device
-///   writes a reply to.
+///   writes a reply to;
+/// - with the `pe` feature, Property Exchange, for a device whose
+///   [`Config`] names what it serves, as `PropertyExchange` says.
 ///
 /// When a Discovery comes from its own MUID, it resolves the collision as
 /// MIDI-CI section 5.9.1 says. If it hasn't sent anything with its MUID yet,
@@ -68,7 +77,8 @@ struct Scratch {
 /// reply, so that the initiator takes a new MUID too and sends another
 /// Discovery. An Invalidate MUID for its own MUID gives it a new one.
 ///
-/// It refuses what it doesn't support with a NAK, such as Property Exchange,
+/// It refuses what it doesn't support with a NAK, such as Property Exchange
+/// for a device without it,
 /// a profile that the device doesn't offer at that address, a reserved
 /// version or a malformed message. It sends no NAK to a message for every
 /// device, because every device would send one, except to a Discovery that it
@@ -136,6 +146,8 @@ pub struct Responder {
     /// Whether `offers` holds a list that the device gave.
     read: bool,
     scratch: Scratch,
+    #[cfg(feature = "pe")]
+    property: property::State,
 }
 
 impl Responder {
@@ -174,6 +186,8 @@ impl Responder {
             offers: Vec::new(),
             read: false,
             scratch: Scratch::default(),
+            #[cfg(feature = "pe")]
+            property: property::State::default(),
         })
     }
 
@@ -251,6 +265,13 @@ impl Responder {
     /// it replies to a message about profiles, so that the reports of a
     /// change go out before the reply.
     ///
+    /// With the `pe` feature and Property Exchange configured, it also ends
+    /// each Set whose next chunk hasn't come in time, with a NAK, ends each
+    /// subscription whose notify went unanswered, and sends a notify to each
+    /// subscriber of `ChannelList` when the list changed. A reply to a Get,
+    /// and the start of a subscription, call it first too, so that these
+    /// messages may go out within [`Responder::receive`] as well.
+    ///
     /// # Examples
     ///
     /// A piano turns its profile off itself, as a change of program might:
@@ -291,6 +312,8 @@ impl Responder {
         self.report_changes(&before, &after, None, block, out);
         self.offers = after;
         self.scratch.offers = before;
+        #[cfg(feature = "pe")]
+        self.property_tick(out);
     }
 
     /// Sends an Invalidate MUID for the responder's MUID to every device, and
@@ -311,6 +334,10 @@ impl Responder {
         device: &mut D,
         out: &mut impl FnMut(u8, &[u8]),
     ) {
+        #[cfg(feature = "pe")]
+        if self.property(message, &*device, out) {
+            return;
+        }
         match message.body {
             Body::EndpointInquiry { status } => self.endpoint(message, status, out),
             Body::InvalidateMuid { target } => self.invalidated(target),
@@ -380,11 +407,19 @@ impl Responder {
             self.renew();
         }
         self.remember(message.source, theirs.max_sysex);
-        let categories = if self.config.profiles {
+        #[cfg_attr(
+            not(feature = "pe"),
+            expect(unused_mut, reason = "only Property Exchange adds a category")
+        )]
+        let mut categories = if self.config.profiles {
             Categories::PROFILES
         } else {
             Categories::NONE
         };
+        #[cfg(feature = "pe")]
+        if self.config.property_exchange.is_some() {
+            categories = categories | Categories::PROPERTY_EXCHANGE;
+        }
         let ours = Discovery {
             identity: self.config.identity,
             categories,
@@ -449,6 +484,8 @@ impl Responder {
             self.renew();
         } else {
             self.peers.retain(|peer| peer.muid != target);
+            #[cfg(feature = "pe")]
+            self.property.forget(target);
         }
     }
 
@@ -512,19 +549,9 @@ impl Responder {
     /// [`Config::max_reply`], goes out as a NAK in its place. One for every
     /// device is dropped instead, because a NAK goes to one device.
     fn emit(&mut self, message: &Message<'_>, out: &mut impl FnMut(u8, &[u8])) {
+        let limit = self.limit(message.destination);
         let bytes = &mut self.scratch.bytes;
         bytes.clear();
-        // MIDI-CI lets no device take less than 128 bytes.
-        let theirs = self
-            .peers
-            .iter()
-            .find(|peer| peer.muid == message.destination)
-            .map_or(UNKNOWN_PEER, |peer| {
-                usize::try_from(peer.max_sysex.max(128)).unwrap_or(usize::MAX)
-            });
-        let limit = self.config.max_reply.map_or(theirs, |ours| {
-            theirs.min(usize::try_from(ours).unwrap_or(usize::MAX))
-        });
         // MIDI-CI counts a message with its `F0` and `F7`.
         let fits = message.write(bytes).is_ok() && bytes.len().saturating_add(2) <= limit;
         if !fits {
@@ -548,6 +575,23 @@ impl Responder {
         }
         self.used = true;
         out(message.group, bytes);
+    }
+
+    /// Returns the largest message that the responder sends to `to`, in
+    /// bytes with its `F0` and `F7`: the smaller of the initiator's largest
+    /// SysEx and [`Config::max_reply`].
+    fn limit(&self, to: Muid) -> usize {
+        // MIDI-CI lets no device take less than 128 bytes.
+        let theirs = self
+            .peers
+            .iter()
+            .find(|peer| peer.muid == to)
+            .map_or(UNKNOWN_PEER, |peer| {
+                usize::try_from(peer.max_sysex.max(128)).unwrap_or(usize::MAX)
+            });
+        self.config.max_reply.map_or(theirs, |ours| {
+            theirs.min(usize::try_from(ours).unwrap_or(usize::MAX))
+        })
     }
 
     /// Returns the offer at the message's address that names `profile`.
@@ -619,6 +663,8 @@ impl Responder {
             .next(|muid| muid == old || peers.iter().any(|peer| peer.muid == muid));
         self.used = false;
         self.inquired = false;
+        #[cfg(feature = "pe")]
+        self.property.forget_all();
     }
 }
 
@@ -654,14 +700,7 @@ fn profile_of(body: &Body<'_>) -> [u8; 5] {
 /// Returns a NAK's details for a Property Exchange request: its request id,
 /// then its chunk number in 14 bits, lowest first (MIDI-CI section 5.11.3).
 fn request_of(chunk: &PropertyChunk<'_>) -> [u8; 5] {
-    let number = chunk.chunk;
-    [
-        chunk.request,
-        (number & 0x7F) as u8,
-        (number >> 7 & 0x7F) as u8,
-        0,
-        0,
-    ]
+    crate::property::details(chunk.request, chunk.chunk)
 }
 
 /// Returns the FNV-1a hash of `bytes`, which mixes a product instance id

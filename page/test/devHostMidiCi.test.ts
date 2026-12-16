@@ -1,8 +1,8 @@
 // The dev host's settings page (crates/standalone/src/dev_host/settings.html)
 // and its MIDI-CI tab, driven with the fixture that the Rust side checks
 // against what it writes and reads (crates/standalone/tests/fixtures/
-// midi_ci_tab.json): what the tab draws, what its buttons post, and when
-// its buttons are off.
+// midi_ci_tab.json): what the tab draws, its Property Exchange resources
+// among it, what its buttons post, and when its buttons are off.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,6 +44,9 @@ beforeEach(() => {
 const update = (state: State, midiCi: unknown = state.midiCi) =>
   page.update({ ...state, midiCi });
 
+// The labels and values of the tab's facts, in order.
+const facts = () => [...$("ci-facts").children].map((node) => node.textContent);
+
 describe("the dev host's MIDI-CI tab", () => {
   test("draws the plugin, its profiles, the details, the suite's checks and the log", () => {
     update(fixture.state);
@@ -64,6 +67,25 @@ describe("the dev host's MIDI-CI tab", () => {
     );
   });
 
+  test("draws the plugin's resources and the last one that the tab got", () => {
+    update(fixture.state);
+    const properties = fixture.state.midiCi.properties;
+    expect(facts()).toContain("Property Exchange");
+    const rows = [...$("ci-resource-list").querySelectorAll("tbody tr")];
+    expect(rows.map((row) => row.children[0]?.textContent)).toEqual(
+      properties.resources.map((row) => row.resource),
+    );
+    // A resource that can't be subscribed to has a Get alone.
+    expect(rows.map((row) => row.querySelectorAll("button").length)).toEqual([1, 2]);
+    expect(rows[1]?.querySelectorAll("button")[1]?.textContent).toBe("End subscription");
+    expect($("ci-shown").hidden).toBe(false);
+    expect($("ci-shown").textContent).toBe(properties.shown.text);
+    expect($("ci-shown-facts").textContent).toContain(properties.shown.resource);
+    update(fixture.state, fixture.vst3);
+    expect($("ci-shown").hidden).toBe(true);
+    expect($("ci-resource-list").textContent).toContain("Discover the plugin");
+  });
+
   test("posts what the Rust side reads", () => {
     update(fixture.state);
     posted = [];
@@ -73,8 +95,15 @@ describe("the dev host's MIDI-CI tab", () => {
     $("ci-suite").click();
     rows[0]?.querySelectorAll("button")[0]?.dispatchEvent(new MouseEvent("click"));
     rows[1]?.querySelectorAll("button")[1]?.dispatchEvent(new MouseEvent("click"));
-    const { discover, inquire, suite, turn, details } = fixture.posts;
-    expect(posted).toEqual([discover, inquire, suite, turn, details]);
+    const resources = [...$("ci-resource-list").querySelectorAll("tbody tr")];
+    $("ci-resources").click();
+    resources[0]?.querySelectorAll("button")[0]?.dispatchEvent(new MouseEvent("click"));
+    resources[1]?.querySelectorAll("button")[1]?.dispatchEvent(new MouseEvent("click"));
+    const posts = fixture.posts;
+    expect(posted).toEqual([
+      posts.discover, posts.inquire, posts.suite, posts.turn, posts.details,
+      posts.resources, posts.get, posts.subscribe,
+    ]);
   });
 
   test("keeps its buttons off while busy, while stopped, and in VST3", () => {
@@ -82,6 +111,8 @@ describe("the dev host's MIDI-CI tab", () => {
     expect(($("ci-discover") as HTMLButtonElement).disabled).toBe(false);
     update(fixture.state, { ...fixture.state.midiCi, busy: true });
     expect(($("ci-discover") as HTMLButtonElement).disabled).toBe(true);
+    const resourceButtons = [...$("ci-resource-list").querySelectorAll("button")];
+    expect(resourceButtons.every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
     update(fixture.state);
     // An update without the tab's state keeps the tab, and stopped
     // processing turns its buttons off.
@@ -90,7 +121,7 @@ describe("the dev host's MIDI-CI tab", () => {
     expect(($("ci-discover") as HTMLButtonElement).disabled).toBe(true);
     update(fixture.state, fixture.vst3);
     expect($("ci-why").textContent).toBe(fixture.vst3.why);
-    for (const id of ["ci-discover", "ci-inquire", "ci-suite"]) {
+    for (const id of ["ci-discover", "ci-inquire", "ci-suite", "ci-resources"]) {
       expect(($(id) as HTMLButtonElement).disabled).toBe(true);
     }
   });

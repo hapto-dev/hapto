@@ -224,6 +224,19 @@ are to confirm. A budget that cuts the replies wherever it falls was the
 simpler way, but the plugin's own MIDI on the first group could then land
 inside a reply that it cut, which would end the reply at a receiver.
 
+On 2026-12-14 Property Exchange (D157) sent the first messages that aren't
+replies to one MUID, a notify at a tick, which went to every port, so the
+engine began to keep the port that each initiator's last message came in on.
+An audit of that change found that the responder also sends a notify while it
+replies to another initiator's Get, which then went to the asker's port, so
+every message of the responder's to one MUID now goes to the port that the
+MUID's last message came in on, a reply's included, and one to a MUID not
+heard from goes to every port. For a reply this is the port of the message
+that it replies to, as before, since the engine hears the message first. The
+To confirm item that a reply is carried with its destination "rather than
+routed by the initiator's MUID" no longer holds, and the routing by the
+destination's last port was chosen in the implementation and is to confirm.
+
 ### D30. An NRPN data entry with only its high byte
 
 [The decision](decisions.md#d30-an-nrpn-data-entry-with-only-its-high-byte)
@@ -3489,6 +3502,13 @@ Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
 those that the profile modules added and those chosen in their audit included,
 and the other has not confirmed them.
 
+Property Exchange was built on 2026-12-14 (D157). The `pe` feature needs an
+allocator but not `std`, `miniz_oxide` 0.9 is under licences that `deny.toml`
+allows, and the time reaches the responder and the initiator through
+`set_time`, which replaces the To confirm item that kept a clock out of the
+responder until Property Exchange needed one. Each was chosen in the
+implementation and is to confirm.
+
 ### D147. The profiles a plugin offers
 
 [The decision](decisions.md#d147-the-profiles-a-plugin-offers)
@@ -3567,6 +3587,12 @@ change.
 
 On 2026-12-12, D154 built VST3's own signal to its host, the items that a
 profile lists through VST3's interfaces and a restart when they move.
+
+On 2026-12-14 the engine began to serve Property Exchange's three resources
+for every plugin with an identity, with no method of the plugin's own (D157).
+That ProgramList, the controller lists and a plugin's own resources come
+later through methods of `Plugin` was chosen in the implementation, and is to
+confirm.
 
 ### D148. The dev host as a MIDI-CI initiator
 
@@ -3803,6 +3829,99 @@ other owner has not confirmed either. The audit also corrected the docs, added
 a property test and an allocation gate for blocks short of room, and tested
 what the docs say of `Driver::read_shared_controllers`, of a panic at creation
 and of a project loaded while a list is shared.
+
+On 2026-12-14 the tab began to browse the plugin's Property Exchange
+resources (D157). The tab's Get, its subscription that gets the resource again
+at each notify, and an exchange that lasts for its chunks were chosen in the
+implementation, and are to confirm. A Set, a request's encoding and
+pagination wait for a resource that needs them.
+
+The audit of D157 found that the exchange waited 64 blocks from a reply's
+first chunk, while the plugin sends one chunk a tick, so with 48 blocks a tick
+the exchange ended after three of five chunks and the suite failed a plugin
+that follows the rules. An exchange now waits for each next chunk for four
+ticks in which blocks played. It also found that a second Discover forgot the
+tab's subscriptions while the plugin kept them, so a new press started a
+second one, and now a second Discover of the same MUID keeps them.
+
+### D157. Property Exchange
+
+[The decision](decisions.md#d157-property-exchange)
+
+Built on 2026-12-14, from D146's plan of a `pe` feature. The protocol and the
+three resources that come from what Hapto knows are built. ProgramList waits
+for a plugin's programs, and the controller lists for the registered
+controllers that a plugin declares, which a change not yet merged adds. Each
+choice on the To confirm list was chosen in the implementation, and neither
+owner has confirmed it.
+
+Reading the specifications found three things that they leave unclear, which
+the record keeps open or settles as it says: M2-103 describes a full update of
+a list in sections 11.1 and 11.3 two ways, so the responder sends a notify;
+the ChannelList schema that M2-105's own ResourceList example names refuses
+its version 1.1 clusters; and M2-117 names `requireId` where M2-103 names
+`requireResId`. The schemas on schema.midi.org were read on 2026-12-14, and
+the suite's checks follow `M2-103-S_v1-1_ResourceList.json`,
+`M2-105-S_v1-0_DeviceInfo.json` and `M2-105-S_v1-1_ChannelList.json`.
+M2-108 holds ChannelMode, BasicChannelRx and BasicChannelTx, and ChannelList is
+M2-105's.
+
+Building it found that a reply's chunks can pass a block's room of 1,024
+packets, which the engine had dropped as a reply that couldn't fit, so the
+chunks that don't fit now wait on the main thread. A notify sent at a tick
+went to every port, as the reports do, so the engine keeps the port that each
+initiator's last message came in on. The conformance suite sent a Set larger
+than the device's largest SysEx, which the dev host's queue dropped, so it now
+cuts its requests too. The dev host's exchange ended two blocks after the tick
+that read it, before the last chunks of a long reply, so it now lasts until
+the last chunk. A JUCE 8.0.12 harness in the same process read the three
+resources, a Get of a missing one and a notify from Hapto's responder, and
+Hapto's initiator and suite read JUCE's resources and followed its notify.
+
+An audit on 2026-12-14, by four reviewers for the specifications, the Rust,
+the engine and the docs, found these, each fixed with a test that fails
+without its fix:
+
+- The responder matched an ACK, a NAK, a Reply to Subscription and a Notify to
+  a Set or to its own notify by request id alone, so a reply to a notify
+  ended an initiator's Set with the same id. Each now names its list by the
+  message and its original Sub-ID#2.
+- ChannelList put a multi-channel profile's Manager Channel inside its
+  cluster, which M2-105 section 4.4 forbids, so the cluster now starts at the
+  channel after it. An offer at a channel past 15 on a group past the first
+  made the list panic.
+- A notify that went unanswered was dropped silently, and 32 subscribers that
+  stopped answering kept every later initiator out for good. A notify that is
+  refused or not replied to now ends its subscription, with an end of the
+  responder's own.
+- The engine routed only a message sent at a tick by its destination, so a
+  notify sent while the responder replied to another initiator's Get went to
+  the asker's port (D24). The engine's tick also linked MIDI-CI into every
+  plugin: the gain example's VST3 grew from 2,301,440 bytes on main to
+  2,434,048, and with the tick's guard it is 2,245,632.
+- The conformance suite kept any size of reply, so a device could make it
+  inflate 64 MiB for each Get. It re-discovered from its own MUID at 512
+  bytes, which a device need not hear, refused a link's action properties and
+  `MCoded7`, subscribed to a resource that needs a resId, and called a reply
+  that ends early out of order.
+- The initiator answered any Subscription message with 200, kept any number
+  of them and any number of events, capped data by its encoded size, took a
+  request id again at once after a timeout, and sent part of a Set of 8-bit
+  data as ASCII while returning an id.
+- The responder capped Sets per initiator only and kept their headers, kept
+  every initiator's requests at once, waited for a Set with flow control
+  until it timed out, and took a largest SysEx under 512 bytes with Property
+  Exchange on.
+- The dev host's exchange ended before the last chunks when many blocks play
+  between ticks, and a second Discover forgot the tab's subscriptions (D148).
+- A test shared a static between parallel tests, which failed CI on Linux,
+  the fuzz crate's lockfile was stale, and the status codes' example needed
+  `pe`.
+
+The audit renamed `Request` and `Failure` to `PropertyRequest` and
+`PropertyFailure`, and made `Encoding`, `Command` and `PropertyReply`
+`non_exhaustive`, which the To confirm list notes. A slice API for Mcoded7
+stays open.
 
 ### D159. CI's test builds
 

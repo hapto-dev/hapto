@@ -49,7 +49,7 @@ cargo hapto dev -p hapto-example-gain   # by hand, Windows, Linux and macOS: the
 cargo run -p hapto-example-gain --features standalone,hapto-standalone/pipewire -- --signal sine   # by hand, Linux with PipeWire: the app as a node named after the plugin, which follows a new default output and plays again after PipeWire restarts
 cargo hapto dev -p hapto-example-gain --host   # by hand, Windows, Linux and macOS: the same through the dev host, in VST3 and, after its switch, the C interface
 cargo hapto info   # by hand, Windows, Linux and macOS: on a machine set up for Hapto, every line that Hapto needs says ok and the command exits 0. With Node off the PATH, node's and npm's lines say missing with what to install, and it exits 1. On Linux without pkg-config, the libraries' lines say not checked, and the last line names the packages that apt installs
-cargo run -p hapto-example-midi-probe --features standalone,hapto-standalone/dev-host -- --host   # by hand, Windows, Linux and macOS: the probe through the dev host on the computer's MIDI devices, in VST3 and the C interface. A keyboard's notes, controllers, RPNs and SysEx reach the probe, each device's switch opens and closes that device, Rescan finds a device plugged in, and Activity shows each message in and the probe's echo out. In the C interface, the MIDI-CI tab's Discover finds the probe and lists its profile, its buttons turn the profile off and on, and Run conformance passes it, after which a Profile Inquiry still lists the profile
+cargo run -p hapto-example-midi-probe --features standalone,hapto-standalone/dev-host -- --host   # by hand, Windows, Linux and macOS: the probe through the dev host on the computer's MIDI devices, in VST3 and the C interface. A keyboard's notes, controllers, RPNs and SysEx reach the probe, each device's switch opens and closes that device, Rescan finds a device plugged in, and Activity shows each message in and the probe's echo out. In the C interface, the MIDI-CI tab's Discover finds the probe and lists its profile and its Property Exchange resources, its buttons turn the profile off and on, Get shows each resource, a subscription to ChannelList shows the list again when the profile turns off, and Run conformance passes it, after which a Profile Inquiry still lists the profile
 cargo test -p cargo-hapto -- --ignored   # full run, Windows, Linux and macOS: `cargo hapto init` writes an effect and an instrument, each with its page and without it, with this checkout's crates, and each builds and passes its tests and its page type-checks and builds, and so does an effect with the quick start's change made to it. It needs Node and the network, for npm
 cargo hapto validate -p hapto-example-eq   # full run (the validator lane), Windows, Linux and macOS, with pluginval 1.0.4 on the PATH or in PLUGINVAL, and on macOS `auval -strict` on the component, in process and out of process
 cargo hapto validate -p hapto-example-midi-probe   # full run (the validator lane): the same, for a plugin that takes and sends MIDI
@@ -148,7 +148,7 @@ takes a minute or two and one hung for 23 minutes.
 | `core builds alone`: The check scripts' own tests | Each check script refuses the bad input it exists for (see [Repository checks](#repository-checks)). |
 | `core builds alone`: The fuzz crate's lockfile is current | `fuzz/Cargo.lock`, the lockfile of the fuzz crate outside the workspace, needs no change, as the nightly fuzz lane reads it `--locked`: a new dependency of a crate it fuzzes updates it in the same pull request. |
 | `core builds alone`: Build the core alone | Every workspace crate but the host, the WebView shell, the standalone app, the example plugins, the test tools and xtask builds on a runner with no WebView or GTK libraries; a new crate is built there until it is excluded. |
-| `core builds alone`: MIDI-CI's messages without an allocator | `hapto-ci` builds without its `alloc` feature, which leaves out the responder, the initiator and the conformance suite, so a device's firmware without an allocator can read and write messages and each profile's details and Profile Specific Data. |
+| `core builds alone`: MIDI-CI's messages without an allocator | `hapto-ci` builds without its `alloc` feature, which leaves out the responder, the initiator and the conformance suite, so a device's firmware without an allocator can read and write messages and each profile's details and Profile Specific Data, and cut Property Exchange's data into chunks. |
 | `protocol shape history` (pull requests) | `crates/bridge/protocol-shape.txt` only gains lines against the base revision (see [Repository checks](#repository-checks)). |
 | `loom models` | The lock-free hand-offs are correct under every interleaving their atomics allow, and `scripts/run-loom.py` fails unless every model ran (section 3). |
 | `page`: Typecheck, Test | The page compiles against the committed generated types, and its tests pass. |
@@ -285,8 +285,9 @@ target named `alloc_gate` (`tests/alloc_gate.rs`): `hapto-host`, `hapto-learn`,
 `hapto-standalone`, and the example EQ, gain and synth. `hapto-testkit` has one
 too, which checks the gate itself, and so does `hapto-bridge`, whose tick runs
 on every main-thread tick of an open editor and allocates nothing while nothing
-moved. So does `hapto-ci`, whose reading allocates nothing, so that a device's
-firmware without an allocator can use it. `hapto-standalone`'s audio path is
+moved. So does `hapto-ci`, whose reading, chunking and Mcoded7 allocate
+nothing, so that a device's firmware without an allocator can use them.
+`hapto-standalone`'s audio path is
 private to the crate, so its gate reaches it through `hapto_standalone::gate`,
 a hidden module open to the gate alone. On macOS, `hapto-host`'s gate also
 renders through the Audio Units
@@ -986,9 +987,10 @@ exporter's save and load.
   save the same bytes;
 - `cabi_state`: the same through the C interface's state calls;
 - `ci_messages`: a MIDI-CI message read from arbitrary bytes, written back and
-  read again as the same message, and the data of a details reply or of
-  Profile Specific Data read as each profile's format and written back to the
-  same bytes.
+  read again as the same message, the data of a details reply or of Profile
+  Specific Data read as each profile's format and written back to the same
+  bytes, and a Property Exchange chunk's header read, written and read
+  again, and its data decoded in each encoding within a cap.
 
 The seeds in `fuzz/corpus/` are real messages, saved blocks and hostile
 variants. The nightly lane starts from them plus the corpus earlier runs grew.

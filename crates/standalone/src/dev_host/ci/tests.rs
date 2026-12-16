@@ -33,6 +33,8 @@
 //! - In VST3, and for a plugin without an identity or MIDI, the tab shows
 //!   why it sends nothing, and sends nothing.
 
+mod property;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -788,6 +790,11 @@ fn the_page_s_fixture_has_the_tab_s_shape_and_posts_what_the_tab_reads() {
     rig.settle();
     rig.ci.request(CiRequest::Suite);
     rig.settle();
+    // After the suite, which finds the plugin again.
+    rig.ci.request(CiRequest::Get {
+        resource: "ChannelList".into(),
+    });
+    rig.settle();
     assert_eq!(
         shape(&fixture["state"]["midiCi"]),
         shape(&rig.ci.json()),
@@ -796,7 +803,7 @@ fn the_page_s_fixture_has_the_tab_s_shape_and_posts_what_the_tab_reads() {
     let vst3 = MidiCi::new::<Profiled<0>>(Format::Vst3);
     assert_eq!(shape(&fixture["vst3"]), shape(&vst3.json()));
     let posts = fixture["posts"].as_object().expect("the posts");
-    assert_eq!(posts.len(), 5);
+    assert_eq!(posts.len(), 8);
     for (button, post) in posts {
         let read = crate::dev_host::message::Message::read(&post.to_string());
         assert!(

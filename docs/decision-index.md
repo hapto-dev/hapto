@@ -290,7 +290,8 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/muid.rs`: `Muid`, `Muid::from_random`, `Muid::is_reserved`, `Renewal`
 - `crates/ci/src/read.rs`: module, `Message::read`
 - `crates/ci/src/responder.rs`: `Responder`, `Responder::receive`, `Responder::invalidate`
-- `crates/host/src/engine/midi_ci.rs`: module, `takes_part_in_midi_ci`, `CiQueues`, `CiQueues::status`, `CiQueues::clear_changes`, `CiQueues::send_replies`, `CiQueues::reply_room`, `CiMain::tick`, `Taking`, `take_ci`, `short_starts`, `To`, `Ports`, `tag`, `push_reply`, `reply_offset`, `rest_of_reply`, `destination`
+- `crates/host/src/engine/midi_ci.rs`: module, `takes_part_in_midi_ci`, `CiQueues`, `CiQueues::status`, `CiQueues::clear_changes`, `CiQueues::send_replies`, `CiQueues::reply_room`, `CiMain::tick`, `Taking`, `take_ci`, `short_starts`, `To`, `Ports`, `tag`, `reply_offset`, `rest_of_reply`
+- `crates/host/src/engine/midi_ci/outbox.rs`: `Outbox::destination`, `Outbox::heard`
 - `crates/host/src/engine/mod.rs`: `HostLink::ANSWERS_MIDI_CI`, `HostLink::MIDI_CI_REPLY_BUDGET`, `Engine::set_midi_ci`, `Engine::midi_out_room`
 - `crates/host/src/boundary/queue.rs`: `Queue::drain_while`
 - `crates/host/src/engine/process.rs`: `pieces`, `install`, `fill`, `keep`, `Arrivals`, `MidiIn::push_from`, `Engine::process_routed`, `out_room`
@@ -2215,7 +2216,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d146-the-midi-ci-crate)
 
 - `crates/ci/src/lib.rs`: module
-- `crates/ci/Cargo.toml`: `[features]`
+- `crates/ci/Cargo.toml`: `[features]`, `[dependencies]`
 - `.github/workflows/ci.yml`: `core-alone:`
 - `crates/ci/src/conformance.rs`: module, `run`, `Port`, `Loopback`, `Results`, `Check`, `Outcome`
 - `crates/ci/src/conformance/management.rs`: module
@@ -2262,7 +2263,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d147-the-profiles-a-plugin-offers)
 
 - `crates/host/src/plugin.rs`: `Plugin::profiles`, `Plugin::set_profile`, `Plugin::profile_details`, `Plugin::profile_data`, `Processor::profile`
-- `crates/host/src/engine/midi_ci.rs`: `CiMain`, `CiMain::new`, `CiMain::tick`, `keep_first`, `pass_changes`
+- `crates/host/src/engine/midi_ci.rs`: `CiMain`, `CiMain::new`, `CiMain::tick`, `keep_first`, `pass_changes`, `property_exchange`
 - `crates/host/src/engine/mod.rs`: `Engine::tick_ci`
 - `examples/midi-probe/src/lib.rs`: `MidiProbe`
 - test `crates/host/src/engine/midi_ci/tests.rs`: `the_first_offer_at_each_place_is_kept_and_one_off_the_wire_is_removed`, `a_profile_turned_on_or_off_recounted_while_on_or_removed_while_on_is_passed`, `a_profile_that_stays_off_is_not_passed`, `a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick`
@@ -2290,6 +2291,42 @@ move its line here; when a decision gains code, add one.
 - test `page/test/devHostMidiCi.test.ts`: module
 - test `crates/host/tests/midi_ci.rs`: `a_processor_sends_no_more_than_its_own_room_beside_the_replies`, `a_sysex_that_passes_the_processor_s_own_room_goes_out_whole_or_not_at_all`
 - test `crates/host/src/engine/process/tests.rs`: `the_room_s_cut_leaves_out_a_sysex_that_it_would_open_and_never_a_reply`
+- `crates/standalone/src/dev_host/ci/property.rs`: module, `Properties`, `Properties::found`, `Properties::get`, `Properties::subscribe`, `Properties::follow`, `describe_message`, `more_follow`
+- `crates/standalone/src/dev_host/settings.html`: `showCiResources`
+- test `crates/standalone/src/dev_host/ci/tests/property.rs`: module, `discover_lists_the_plugin_s_resources`, `a_get_shows_the_resource_s_data_or_why_it_has_none`, `a_subscription_follows_the_plugin_s_change_until_a_second_press_ends_it`, `an_exchange_lasts_until_the_last_chunk_of_its_reply`, `the_suite_s_checks_of_property_exchange_pass_the_plugin`
+
+### D157. Property Exchange
+
+[Record section](decisions.md#d157-property-exchange)
+
+- `crates/ci/src/property.rs`: module, `Chunks`, `ChunkError`, `CHUNK_OVERHEAD`, `details`
+- `crates/ci/src/property/mcoded7.rs`: module, `encode`, `decode`, `encoded_len`, `DecodeError`
+- `crates/ci/src/property/status.rs`: module, `is_defined`, `is_success`
+- `crates/ci/src/property/header.rs`: module, `Header`, `Header::read`, `Header::write`, `Command`, `HeaderError`, `write_string`, `write_json`
+- `crates/ci/src/property/data.rs`: module, `Encoding`, `Encoding::encode`, `Encoding::decode`, `DataError`
+- `crates/ci/src/property/assembly.rs`: module, `Assembly`, `Step`, `step`
+- `crates/ci/src/responder/property.rs`: module, `PropertyExchange`, `Responder::set_time`, `Responder::property`, `Responder::property_tick`, `Responder::get_data`, `Responder::answered`, `Responder::refused`, `Responder::wait_longer`, `Responder::send_property`, `State::forget`, `State::forget_all`
+- `crates/ci/src/responder/property/resources.rs`: module, `resource_list`, `device_info`, `channel_list`
+- `crates/ci/src/responder/property/set.rs`: module, `Responder::set`, `Responder::take_inbound`, `Responder::expire_sets`, `set_refusal`
+- `crates/ci/src/responder/property/subscriptions.rs`: module, `Responder::start_subscription`, `Responder::end_subscription`, `Responder::follow_channel_list`, `Responder::notify_subscribers`, `Responder::end_sent`, `Responder::expire_sent`, `Responder::drop_subscription`
+- `crates/ci/src/initiator/property.rs`: module, `Initiator::get`, `Initiator::set`, `Initiator::subscribe`, `Initiator::end_subscription`, `Initiator::set_time`, `Initiator::tick`, `Initiator::property_events`, `PropertyEvent`, `PropertyReply`, `PropertyFailure`, `PropertyError`, `PropertyRequest`
+- `crates/ci/src/initiator/property/receive.rs`: module, `Initiator::replied`, `Initiator::updated`, `Initiator::answer`, `reply_event`
+- `crates/ci/src/conformance/property.rs`: module, `Suite::properties`, `Suite::at_the_least`
+- `crates/ci/src/conformance/property/ask.rs`: module, `Suite::ask_with`, `Suite::answer_subscriptions`, `header_rules`
+- `crates/ci/src/conformance/property/schema.rs`: module, `resource_list`, `device_info`, `channel_list`
+- `crates/host/src/engine/midi_ci.rs`: `property_exchange`, `takes_part_in_midi_ci`
+- `crates/host/src/engine/midi_ci/outbox.rs`: module, `Outbox`, `Outbox::send`, `Outbox::flush`, `Outbox::destination`, `Outbox::heard`, `chunked`
+- test `crates/ci/tests/property_exchange.rs`: module, `each_resource_comes_whole_through_chunks_at_the_least_and_a_large_largest_sysex`, `a_reply_that_ends_early_or_out_of_order_fails`, `a_set_s_chunk_out_of_order_gets_nak_0x21_and_ends_the_set`, `the_responder_takes_its_requests_at_once_and_refuses_one_more_with_status_343`, `the_initiator_never_has_more_requests_under_way_than_the_device_takes`, `zlib_with_mcoded7_carries_a_get_and_the_initiator_caps_what_it_inflates`, `a_set_that_stops_ends_after_three_seconds_unless_the_initiator_asks_for_longer`, `a_request_without_a_reply_ends_after_three_seconds_and_the_device_hears`, `a_subscription_to_channel_list_follows_a_profile_turned_off_until_it_ends`, `an_invalidate_muid_of_either_side_ends_subscriptions_and_sets_under_way`
+- test `crates/ci/tests/property_data.rs`: module, `chunks_fit_the_largest_sysex_to_the_byte`, `mcoded7_round_trips_any_bytes`, `decoding_refuses_what_isn_t_its_encoding_and_data_past_the_cap`, `a_header_escapes_what_isn_t_7_bit_ascii_and_reads_back_as_itself`
+- test `crates/ci/tests/property_resources.rs`: module, `resource_list_lists_exactly_what_the_responder_serves`, `device_info_carries_the_identity_the_names_and_the_serial_number`, `channel_list_has_an_entry_for_each_profile_that_is_on_at_a_channel`, `a_set_of_a_resource_that_can_only_be_read_gets_status_405`
+- test `crates/ci/tests/property_transactions.rs`: module, `a_reply_to_a_notify_leaves_a_set_with_the_same_request_id_under_way`, `a_notify_that_is_refused_or_unanswered_ends_its_subscription_with_an_end`, `subscribers_that_stopped_answering_don_t_keep_a_later_initiator_out`, `the_responder_follows_at_most_32_sets_at_once_from_every_initiator`
+- test `crates/ci/tests/property_initiator.rs`: module, `a_subscription_message_gets_400_unless_only_a_device_may_send_it`, `the_initiator_follows_8_subscription_messages_from_a_device_and_32_from_all`, `a_set_of_8_bit_data_as_ascii_is_refused_and_sends_nothing`, `the_initiator_keeps_1024_events_and_the_requests_at_once_of_32_devices`
+- test `crates/ci/tests/conformance_property.rs`: module, `the_responder_passes_every_check_of_property_exchange`, `a_device_that_breaks_one_rule_of_property_exchange_fails_or_warns_on_that_rule`, `the_check_at_512_bytes_asks_from_another_muid_and_invalidates_it`, `the_suite_replies_to_a_device_s_subscription_message`
+- test `crates/ci/tests/alloc_gate.rs`: `chunks_and_mcoded7_do_not_allocate`
+- test `crates/host/src/engine/midi_ci/tests.rs`: `a_message_goes_to_the_port_that_its_destination_last_came_in_on`, `replies_past_the_queue_s_room_wait_in_order_and_a_block_continues_until_they_go_out`, `a_reply_past_the_outbox_s_room_is_dropped_and_not_waited_for`, `a_reply_in_chunks_without_room_to_wait_whole_is_dropped_whole`
+- test `crates/host/tests/midi_ci_pe.rs`: module, `the_plugin_serves_its_resources_from_what_hapto_knows`, `a_subscription_follows_the_plugin_turning_its_profile_off`, `a_reply_past_a_block_s_room_goes_out_over_blocks_that_continue_until_it_has`, `a_plugin_without_a_name_or_a_version_is_unnamed_at_0_0_0`, `a_set_that_stops_ends_three_seconds_later_on_the_engine_s_clock`
+- test `crates/host/tests/standalone_midi_ci_pe.rs`: module, `each_chunk_goes_to_the_asking_port_and_a_notify_to_its_subscriber_s`, `a_notify_sent_during_another_initiator_s_get_goes_to_the_subscriber_s_port`
+- test `crates/host/tests/alloc_gate.rs`: `the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_allocate`
 
 ### D150. The registered controllers a plugin ties to its parameters
 

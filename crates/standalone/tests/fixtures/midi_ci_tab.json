@@ -245,6 +245,26 @@
           "where": "channel 2 of group 1"
         }
       ],
+      "properties": {
+        "announced": true,
+        "resources": [
+          {
+            "canSubscribe": false,
+            "resource": "DeviceInfo",
+            "subscribed": false
+          },
+          {
+            "canSubscribe": true,
+            "resource": "ChannelList",
+            "subscribed": true
+          }
+        ],
+        "shown": {
+          "resource": "ChannelList",
+          "status": 200,
+          "text": "[\n  {\n    \"channel\": 1,\n    \"title\": \"Channel 1\"\n  }\n]"
+        }
+      },
       "results": {
         "checks": [
           {
@@ -301,6 +321,11 @@
     },
     "log": [],
     "profiles": [],
+    "properties": {
+      "announced": false,
+      "resources": [],
+      "shown": null
+    },
     "results": null,
     "suite": null,
     "why": "In VST3 the host handles MIDI-CI for the plugin, from what the plugin states through VST3's interfaces, which the dev host doesn't read yet. In the C interface the plugin replies itself, and the tab sends it MIDI-CI."
@@ -345,6 +370,20 @@
         1
       ],
       "target": 0
+    },
+    "resources": {
+      "kind": "ci",
+      "do": "resources"
+    },
+    "get": {
+      "kind": "ci",
+      "do": "get",
+      "resource": "DeviceInfo"
+    },
+    "subscribe": {
+      "kind": "ci",
+      "do": "subscribe",
+      "resource": "ChannelList"
     }
   }
 }
