@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use hapto_midi::Key;
+use hapto_midi::{Key, Message, packets_of};
 use hapto_ump::{Attribute, ByteStream, ChannelMessage, ChannelVoice, Origin, scale};
 
 use crate::layout::Width;
@@ -338,6 +338,49 @@ impl<P: Plugin> Play<P> {
     /// ```
     pub fn midi2(&mut self, frame: usize, message: ChannelMessage) {
         self.voice(frame, message, Origin::Midi2);
+    }
+
+    /// Sends a typed message at `frame`, on the group and channel that it
+    /// names, as the packets that [`MidiOut::send`](crate::MidiOut::send)
+    /// makes of it.
+    ///
+    /// It takes any [`Message`], so a test writes a note, a controller on any
+    /// channel or a SysEx with the types that its plugin reads, and no
+    /// packet's words. A SysEx's packets all go at `frame`.
+    /// A note from [`NoteOn::new`](crate::midi::NoteOn::new) reaches the plugin
+    /// under no host's name, as a MIDI 2.0 device's does. One whose id is a
+    /// host's, from [`NoteId::hosts`](crate::midi::NoteId::hosts), goes under
+    /// that name, as a note from [`note_on`](Self::note_on) does, which keeps
+    /// two notes on one key apart.
+    ///
+    /// # Panics
+    ///
+    /// When `frame` has already played.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../doc/synth.rs")]
+    /// use hapto_host::midi::controller::SUSTAIN;
+    /// use hapto_host::midi::{Channel, Group, Key, Pedal};
+    /// use hapto_host::play::Play;
+    ///
+    /// let mut play = Play::<Synth>::new(48_000.0);
+    /// // A4 on the tenth channel, held past its note-off by that channel's
+    /// // sustain pedal.
+    /// let tenth = Channel::number(10);
+    /// let mut note = NoteOn::new(Key::A4, 1.0);
+    /// note.channel = tenth;
+    /// play.message(0, note);
+    /// play.message(0, SUSTAIN.message(Group::FIRST, tenth, Pedal::DOWN));
+    /// play.message(480, note.off(0.0));
+    /// let sound = play.render(960);
+    /// assert!(sound.peak(480..960) > 0.7);
+    /// ```
+    pub fn message<'m>(&mut self, frame: usize, message: impl Into<Message<'m>>) {
+        for event in packets_of([(0, message.into())]) {
+            self.packet(frame, event);
+        }
     }
 
     /// Sends `event`, with any group, channel, message and origin, at
