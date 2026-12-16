@@ -147,6 +147,7 @@ mod handle;
 mod handoff;
 mod info;
 pub mod ipc;
+mod key_set;
 mod mailbox;
 mod menu;
 mod midi_sender;
@@ -201,6 +202,7 @@ pub use boundary::{ParentWindow, SystemMenu};
 pub use commands::{CommandMethods, Commands};
 pub use handle::{Ended, PluginHandle};
 pub use handoff::{Handoff, HandoffReceiver};
+pub use key_set::KeySet;
 // Public only so that the standalone app and the WebView use the same data
 // folder.
 #[doc(hidden)]

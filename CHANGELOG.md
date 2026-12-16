@@ -380,6 +380,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_host::KeySet` holds which of MIDI's 128 keys are down. It is `Copy`,
+  so a processor writes one to a `LiveValue` from the notes that its tracker
+  holds, and the page reads the list of key numbers. A plugin wrote this type
+  itself, with serde and ts-rs among its dependencies.
 - `hapto_audio::Smoother`, also `hapto_host::Smoother`, moves a value to its
   target over a time, one value per frame. A processor owns it: `activate`
   makes it with `linear` or `exponential`, `set` gives it a target once a

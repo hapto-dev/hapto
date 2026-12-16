@@ -7812,11 +7812,15 @@ reads it with `useValue`.
   rate, a step in each frame. A meter that falls a step as each value arrives
   would stop partway, because an unchanged value sends no message.
 - **Other values.** `write` sends the newest, such as the keys that a synth
-  holds down. `merge` combines a value with the one that no tick has taken yet,
-  such as a peak with its RMS level, of which the tick takes the largest peak
-  and the newest RMS. A tick that takes a value while `merge` runs may get it
-  again at the next tick, so the function that combines them is one that the
-  same value twice doesn't change.
+  holds down. Those have a type of Hapto's, `hapto_host::KeySet`, which is a bit
+  for each of MIDI's 128 keys and reaches the page as the list of key numbers.
+  It lives in `hapto-host` because the page's types are made there, and
+  `hapto-midi` has neither serde nor the bindings' crate. A processor collects
+  one from the keys of its tracker's held notes. `merge` combines a value with
+  the one that no tick has taken yet, such as a peak with its RMS level, of
+  which the tick takes the largest peak and the newest RMS. A tick that takes a
+  value while `merge` runs may get it again at the next tick, so the function
+  that combines them is one that the same value twice doesn't change.
 - **A reading to keep.** A clip light that stays lit until it is clicked is a
   plain value. The plugin reads the live value at its idle and sets the plain
   one, and the page sets it back.

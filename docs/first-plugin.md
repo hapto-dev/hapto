@@ -877,9 +877,11 @@ down. `useFalling` draws the fall itself.
 Other values go the same way. `write` sends the newest, such as the keys that a
 synth holds down, and `merge` combines what several blocks wrote, as
 [`LiveWriter`](../crates/params/src/live.rs)'s docs show. A live value's type is
-`Copy`, so the keys are a bit each, which the page gets as a list of key
-numbers. [`ValueFields`](../crates/host/src/values.rs)'s docs show how, and a
-spectrum.
+`Copy`. For the keys Hapto has [`KeySet`](../crates/host/src/key_set.rs), a bit
+each, which the page gets as a list of key numbers. A processor collects one
+from the notes that its tracker holds.
+[`ValueFields`](../crates/host/src/values.rs)'s docs show a type of the plugin's
+own that goes the same way, a spectrum.
 
 To keep a reading, such as a clip light that stays lit until it is clicked, read
 the level in `idle` and store what it shows in a value of its own. The gain
