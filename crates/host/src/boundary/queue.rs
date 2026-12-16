@@ -7,7 +7,7 @@
 //! replies and the profiles' changes wait in others for the next block.
 //!
 //! Each may come on any thread, so the queue takes packets from any number
-//! of threads, and one thread at a time takes them all out. Neither side
+//! of threads, and one thread at a time takes them out in order. Neither side
 //! waits, locks or allocates, because each slot is claimed and published with
 //! atomics, in the bounded queue that Dmitry Vyukov describes.
 
@@ -175,11 +175,23 @@ impl<const ROOM: usize> Queue<ROOM> {
     /// One thread at a time calls it. That is the thread that holds the
     /// render's buffers or the processor, or the main thread for the MIDI-CI
     /// that a block took out.
-    pub(crate) fn drain(&self, mut each: impl FnMut(Timed)) -> u32 {
+    pub(crate) fn drain(&self, each: impl FnMut(Timed)) -> u32 {
+        self.drain_while(|_| true, each)
+    }
+
+    /// Takes the packets that wait, in the order they came, as
+    /// [`drain`](Self::drain) does, but stops at the first packet for which
+    /// `wanted` returns `false`. That packet and the rest stay, in order, for
+    /// the next drain, so a drain that stops may take a push in part.
+    pub(crate) fn drain_while(
+        &self,
+        mut wanted: impl FnMut(&Timed) -> bool,
+        mut each: impl FnMut(Timed),
+    ) -> u32 {
         let mut position = self.head.load(Ordering::Relaxed);
         // Read once, so a producer that keeps pushing can't keep the drain
-        // from returning. The tail moves past all of a push at once, so the
-        // drain takes no push in part.
+        // from returning. The tail moves past all of a push at once, so a
+        // drain that `wanted` doesn't stop takes no push in part.
         let end = self.tail.load(Ordering::Relaxed);
         while position != end {
             let slot = self.slot(position);
@@ -193,6 +205,11 @@ impl<const ROOM: usize> Queue<ROOM> {
                     .each_ref()
                     .map(|word| word.load(Ordering::Relaxed)),
             };
+            // Before the slot is freed, so a packet that stays is never
+            // written over.
+            if !wanted(&packet) {
+                break;
+            }
             slot.sequence
                 .store(position.wrapping_add(ROOM), Ordering::Release);
             position = position.wrapping_add(1);
@@ -301,6 +318,23 @@ mod tests {
         queue.clear();
         assert!(queue.push_whole(&packets));
         assert_eq!(taken(&queue), packets);
+    }
+
+    #[test]
+    fn a_drain_that_stops_leaves_the_rest_in_order_and_their_slots_taken() {
+        let queue = Queue::<4>::new();
+        let packets: Vec<Timed> = (0..4).map(packet).collect();
+        assert!(queue.push_whole(&packets[..3]));
+        let mut first = Vec::new();
+        queue.drain_while(|packet| packet.offset < 1, |packet| first.push(packet));
+        assert_eq!(first, packets[..1], "a push taken in part");
+        // Two slots are free, and the two packets that stayed hold theirs.
+        assert!(!queue.push_whole(&packets[..3]));
+        assert!(queue.push_whole(&packets[3..]));
+        let mut none = Vec::new();
+        queue.drain_while(|_| false, |packet| none.push(packet));
+        assert!(none.is_empty());
+        assert_eq!(taken(&queue), packets[1..]);
     }
 
     #[test]

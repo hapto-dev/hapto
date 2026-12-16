@@ -15,6 +15,8 @@
 //! - Details and Profile Specific Data reach the plugin.
 //! - A block returns `HAPTO_STATUS_CONTINUE` until its MIDI-CI's replies go
 //!   out, whatever the processor returns.
+//! - The C interface sets no budget for the replies, so one block sends a
+//!   burst of them whole.
 //! - A panic in a profile method is a fault, and the host is still told what
 //!   the tick did.
 //! - MIDI-CI past the inbox's room is dropped, and the next message is read.
@@ -293,6 +295,11 @@ fn daw() -> Muid {
 }
 
 fn discovery() -> Message<'static> {
+    discovery_from(daw())
+}
+
+/// Returns a Discovery from the initiator whose MUID is `from`.
+fn discovery_from(from: Muid) -> Message<'static> {
     let asking = Discovery {
         identity: Identity::default(),
         categories: Categories::PROFILES,
@@ -302,7 +309,7 @@ fn discovery() -> Message<'static> {
     Message::new(
         0,
         Address::FunctionBlock,
-        daw(),
+        from,
         Muid::BROADCAST,
         Body::Discovery(asking),
     )
@@ -741,6 +748,31 @@ fn a_block_continues_until_the_replies_to_its_midi_ci_go_out() {
     let (status, out) = play_status(&host, &[]);
     assert_eq!(joined(&out).len(), 1);
     assert_eq!(status, STATUS_SLEEP, "the reply went out");
+}
+
+#[test]
+fn a_burst_of_replies_goes_out_whole_in_one_block_through_the_c_interface() {
+    let host = TestHost::<Flexible<11>>::new();
+    assert_eq!(host.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    let initiators: Vec<Muid> = (1..=30)
+        .map(|index| Muid::new(0x0A1B_2C00 + index).expect("28 bits"))
+        .collect();
+    let burst: Vec<HaptoPacket> = initiators
+        .iter()
+        .flat_map(|&from| packets(&discovery_from(from)))
+        .collect();
+    assert!(play(&host, &burst).is_empty());
+    host.idle();
+    // The C interface sets no budget, so the next block sends all 30 Replies
+    // to Discovery, six packets each.
+    let (status, out) = play_status(&host, &[]);
+    assert_eq!((out.len(), status), (30 * 6, STATUS_SLEEP));
+    let replies = joined(&out);
+    let destinations: Vec<Muid> = replies
+        .iter()
+        .map(|reply| Message::read(0, reply).expect("a reply").destination)
+        .collect();
+    assert_eq!(destinations, initiators);
 }
 
 #[test]

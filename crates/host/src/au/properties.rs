@@ -8,16 +8,16 @@
 use std::ffi::c_void;
 use std::sync::atomic::Ordering;
 
-use hapto_params::{Kind, ParamDecl, ParamSet};
 use objc2_audio_toolbox::{
     AUChannelInfo, AUPreset, AudioUnitCocoaViewInfo, AudioUnitConnection, AudioUnitParameterInfo,
-    HostCallbackInfo, kAudioUnitErr_Initialized, kAudioUnitErr_InvalidElement,
-    kAudioUnitErr_InvalidParameter, kAudioUnitErr_InvalidProperty,
-    kAudioUnitErr_InvalidPropertyValue, kAudioUnitErr_InvalidScope,
-    kAudioUnitErr_PropertyNotWritable, kAudioUnitProperty_AudioUnitMIDIProtocol,
-    kAudioUnitProperty_BypassEffect, kAudioUnitProperty_ClassInfo, kAudioUnitProperty_CocoaUI,
-    kAudioUnitProperty_ElementCount, kAudioUnitProperty_HostCallbacks,
+    HostCallbackInfo, kAudioUnitErr_Initialized, kAudioUnitErr_InvalidProperty,
+    kAudioUnitErr_InvalidPropertyValue, kAudioUnitErr_PropertyNotWritable,
+    kAudioUnitProperty_AudioUnitMIDIProtocol, kAudioUnitProperty_BypassEffect,
+    kAudioUnitProperty_ClassInfo, kAudioUnitProperty_CocoaUI, kAudioUnitProperty_ElementCount,
+    kAudioUnitProperty_HostCallbacks, kAudioUnitProperty_HostMIDIProtocol,
     kAudioUnitProperty_LastRenderError, kAudioUnitProperty_Latency,
+    kAudioUnitProperty_MIDIOutputBufferSizeHint, kAudioUnitProperty_MIDIOutputCallback,
+    kAudioUnitProperty_MIDIOutputCallbackInfo, kAudioUnitProperty_MIDIOutputEventListCallback,
     kAudioUnitProperty_MakeConnection, kAudioUnitProperty_MaximumFramesPerSlice,
     kAudioUnitProperty_OfflineRender, kAudioUnitProperty_ParameterInfo,
     kAudioUnitProperty_ParameterList, kAudioUnitProperty_ParameterStringFromValue,
@@ -25,26 +25,26 @@ use objc2_audio_toolbox::{
     kAudioUnitProperty_PresentPreset, kAudioUnitProperty_SampleRate,
     kAudioUnitProperty_SetRenderCallback, kAudioUnitProperty_ShouldAllocateBuffer,
     kAudioUnitProperty_StreamFormat, kAudioUnitProperty_SupportedNumChannels,
-    kAudioUnitProperty_TailTime, kAudioUnitScope_Global, kAudioUnitScope_Group,
-    kAudioUnitScope_Input, kAudioUnitScope_Output, kAudioUnitScope_Part,
+    kAudioUnitProperty_TailTime, kAudioUnitScope_Global, kAudioUnitScope_Input,
     kMusicDeviceProperty_InstrumentCount,
 };
 use objc2_core_audio_types::AudioStreamBasicDescription;
 use objc2_core_foundation::{CFString, CFType};
 
-use super::buses::{Format, RenderCallback, channel_infos, has_input, set_format};
+use super::buses::{Format, RenderCallback, channel_infos, set_format};
 use super::data::{AnyBitPattern, InData, OutData, handed, text_of};
 use super::host::Host;
 use super::instance::{Bus, Instance, OK, State, UNTITLED};
+use super::midi_out::{self, PacketCallback, sends_midi};
 use super::params::{self, StringFromValue, ValueFromString};
+use super::protocol::ProtocolSet;
 use super::view::{self, OWNER, Owner};
 use super::{is_instrument, state, takes_midi};
 use crate::Plugin;
 use crate::engine::{Engine, TAIL_INFINITE};
+use place::{Access, Place, Scope, Shape, check_place, parameter};
 
-/// `kMIDIProtocol_1_0`, from CoreMIDI: the component takes MIDI 1.0, which
-/// Hapto upgrades.
-const MIDI_1_0: i32 = 1;
+mod place;
 
 /// The bytes of a stream format that Apple's base classes read, because some
 /// hosts pass no more.
@@ -105,97 +105,14 @@ properties! {
     ParameterValueFromString = kAudioUnitProperty_ParameterValueFromString,
     ShouldAllocateBuffer = kAudioUnitProperty_ShouldAllocateBuffer,
     MidiProtocol = kAudioUnitProperty_AudioUnitMIDIProtocol,
+    HostMidiProtocol = kAudioUnitProperty_HostMIDIProtocol,
+    MidiOutputs = kAudioUnitProperty_MIDIOutputCallbackInfo,
+    MidiOutputCallback = kAudioUnitProperty_MIDIOutputCallback,
+    MidiOutputEventListCallback = kAudioUnitProperty_MIDIOutputEventListCallback,
+    MidiOutputBufferSizeHint = kAudioUnitProperty_MIDIOutputBufferSizeHint,
     InstrumentCount = kMusicDeviceProperty_InstrumentCount,
     /// The private property that names the instance, for the view factory.
     Owner = OWNER,
-}
-
-/// A scope that the component has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Scope {
-    Global,
-    Input,
-    Output,
-    Group,
-    Part,
-}
-
-impl Scope {
-    /// Returns the scope `scope`, or `InvalidScope` for one that the
-    /// component doesn't have.
-    fn of(scope: u32) -> Result<Scope, i32> {
-        [
-            (kAudioUnitScope_Global, Scope::Global),
-            (kAudioUnitScope_Input, Scope::Input),
-            (kAudioUnitScope_Output, Scope::Output),
-            (kAudioUnitScope_Group, Scope::Group),
-            (kAudioUnitScope_Part, Scope::Part),
-        ]
-        .into_iter()
-        .find(|&(code, _)| code == scope)
-        .map(|(_, scope)| scope)
-        .ok_or(kAudioUnitErr_InvalidScope)
-    }
-
-    /// How many elements the scope has in `P`'s component: one in the global
-    /// and output scopes, one in the input scope for a plugin with inputs,
-    /// and none in the group and part scopes.
-    fn elements<P: Plugin>(self) -> u32 {
-        match self {
-            Scope::Global | Scope::Output => 1,
-            Scope::Input => u32::from(has_input::<P>()),
-            Scope::Group | Scope::Part => 0,
-        }
-    }
-
-    /// Checks that the scope has element `element`.
-    fn check<P: Plugin>(self, element: u32) -> Result<(), i32> {
-        if element < self.elements::<P>() {
-            Ok(())
-        } else {
-            Err(kAudioUnitErr_InvalidElement)
-        }
-    }
-}
-
-/// The scope and element that a property is asked for in.
-#[derive(Debug, Clone, Copy)]
-enum Place {
-    /// The global scope's element.
-    Global,
-    /// The input bus, through the input scope or the global scope.
-    Input,
-    /// A bus: the input scope's element or the output scope's, which the
-    /// global scope names too.
-    Bus,
-    /// The input scope's element or the output scope's.
-    InputOrOutput,
-    /// A parameter, which the element names, in the global scope.
-    Parameter,
-    /// A parameter that has a list of choices.
-    Choice,
-    /// A scope that the component has, with any element.
-    AnyElement,
-    /// Any scope and element.
-    Anywhere,
-}
-
-/// When `GetPropertyInfo` calls a property writable. A set of a property that
-/// is never writable is refused before its data is read.
-#[derive(Debug, Clone, Copy)]
-enum Access {
-    Never,
-    Always,
-    /// While the instance is uninitialized.
-    Uninitialized,
-}
-
-/// Where a property is asked for, its size, and when a host may set it.
-#[derive(Debug, Clone, Copy)]
-struct Shape {
-    place: Place,
-    size: usize,
-    access: Access,
 }
 
 /// What `GetPropertyInfo` returns for a property.
@@ -228,48 +145,6 @@ impl State {
             &mut self.output
         }
     }
-}
-
-/// Checks that `scope` and `element` name `place` in `P`'s component.
-fn check_place<P: Plugin>(
-    set: &ParamSet,
-    place: Place,
-    scope: u32,
-    element: u32,
-) -> Result<(), i32> {
-    // The scope must be in `allowed`. The element must exist in `counted_in`,
-    // or in the scope itself when `counted_in` is `None`.
-    let within = |allowed: &[Scope], counted_in: Option<Scope>| {
-        let scope = Scope::of(scope)?;
-        if !allowed.contains(&scope) {
-            return Err(kAudioUnitErr_InvalidScope);
-        }
-        counted_in.unwrap_or(scope).check::<P>(element)
-    };
-    match place {
-        Place::Global => within(&[Scope::Global], None),
-        Place::Input => within(&[Scope::Input, Scope::Global], Some(Scope::Input)),
-        Place::Bus => within(&[Scope::Input, Scope::Output, Scope::Global], None),
-        Place::InputOrOutput => within(&[Scope::Input, Scope::Output], None),
-        Place::Parameter => parameter(set, scope, element).map(drop),
-        Place::Choice => match parameter(set, scope, element)?.kind {
-            Kind::Choice(_) => Ok(()),
-            _ => Err(kAudioUnitErr_InvalidProperty),
-        },
-        Place::AnyElement => Scope::of(scope).map(drop),
-        Place::Anywhere => Ok(()),
-    }
-}
-
-/// Returns the parameter that a parameter property's element names, in the
-/// global scope.
-fn parameter(set: &ParamSet, scope: u32, element: u32) -> Result<&ParamDecl, i32> {
-    if scope != kAudioUnitScope_Global {
-        return Err(kAudioUnitErr_InvalidParameter);
-    }
-    params::param(set, element)
-        .map(|(_, decl)| decl)
-        .ok_or(kAudioUnitErr_InvalidParameter)
 }
 
 impl<P: Plugin> Instance<P> {
@@ -338,6 +213,19 @@ impl<P: Plugin> Instance<P> {
             Property::MidiProtocol if takes_midi::<P>() => {
                 shape(Place::Global, size_of::<i32>(), Never)
             }
+            Property::HostMidiProtocol if takes_midi::<P>() || sends_midi::<P>() => {
+                shape(Place::Global, size_of::<i32>(), Always)
+            }
+            Property::MidiOutputs if sends_midi::<P>() => shape(Place::Global, pointer, Never),
+            Property::MidiOutputCallback if sends_midi::<P>() => {
+                shape(Place::Global, size_of::<PacketCallback>(), Always)
+            }
+            Property::MidiOutputEventListCallback if sends_midi::<P>() => {
+                shape(Place::Global, pointer, Always)
+            }
+            Property::MidiOutputBufferSizeHint if sends_midi::<P>() => {
+                shape(Place::Global, size_of::<u32>(), Always)
+            }
             Property::InstrumentCount if is_instrument::<P>() => {
                 shape(Place::Global, size_of::<u32>(), Never)
             }
@@ -347,6 +235,11 @@ impl<P: Plugin> Instance<P> {
             Property::Owner => shape(Place::Global, size_of::<Owner>(), Never),
             Property::BypassEffect
             | Property::MidiProtocol
+            | Property::HostMidiProtocol
+            | Property::MidiOutputs
+            | Property::MidiOutputCallback
+            | Property::MidiOutputEventListCallback
+            | Property::MidiOutputBufferSizeHint
             | Property::InstrumentCount
             | Property::CocoaUi => return None,
         })
@@ -455,14 +348,22 @@ impl<P: Plugin> Instance<P> {
                 });
             }
             Property::OfflineRender => out.write(u32::from(self.state().offline)),
-            Property::MidiProtocol => out.write(MIDI_1_0),
+            Property::MidiProtocol => out.write(self.midi_protocol().id()),
+            Property::MidiOutputs => midi_out::write_outputs(out),
+            Property::MidiOutputBufferSizeHint => {
+                out.write(midi_out::buffer_size_hint(engine.midi_out_room()));
+            }
             Property::InstrumentCount => out.write(0_u32),
             Property::CocoaUi => {
                 out.write(view::cocoa_view_info::<P>().ok_or(kAudioUnitErr_InvalidPropertyValue)?);
             }
             Property::Owner => out.write(self.owner()),
             // Properties that a host only sets.
-            Property::MakeConnection | Property::SetRenderCallback => {
+            Property::MakeConnection
+            | Property::SetRenderCallback
+            | Property::HostMidiProtocol
+            | Property::MidiOutputCallback
+            | Property::MidiOutputEventListCallback => {
                 return Err(kAudioUnitErr_InvalidProperty);
             }
         }
@@ -546,6 +447,27 @@ impl<P: Plugin> Instance<P> {
             Property::OfflineRender => {
                 let offline = data.read::<u32>()? != 0;
                 changed(std::mem::replace(&mut self.state().offline, offline) != offline)
+            }
+            Property::HostMidiProtocol => {
+                let ProtocolSet { host, reported } = self.set_host_protocol(data)?;
+                if reported {
+                    self.notify(Property::MidiProtocol, kAudioUnitScope_Global, 0);
+                }
+                host.then_some(property)
+            }
+            Property::MidiOutputCallback => {
+                self.set_packet_callback(data)?;
+                Some(property)
+            }
+            Property::MidiOutputEventListCallback => {
+                self.set_event_list_callback(data)?;
+                Some(property)
+            }
+            // A hint to the framework, which the component's own lists don't
+            // need, so a host's set changes nothing.
+            Property::MidiOutputBufferSizeHint => {
+                data.read::<u32>()?;
+                None
             }
             // `shape` calls the rest never writable, which the check above
             // refused.

@@ -259,11 +259,16 @@ pub struct PluginInfo {
     /// Whether it sends MIDI (a MIDI effect, or MIDI-CI replies), through
     /// [`Block::midi_out`](crate::Block::midi_out).
     ///
-    /// The C interface and the VST3 exporter send it to their host, and the
-    /// standalone app to the outputs that its binary chooses. Without it a
-    /// processor has no room for MIDI out and loses all that it sends, and
-    /// in a debug build its block then panics, so a test host reports the
-    /// mistake as a fault.
+    /// The C interface, the VST3 exporter and the Audio Units exporter send it
+    /// to their host, and the standalone app to the outputs that its binary
+    /// chooses. Without it a processor has no room for MIDI out and loses all
+    /// that it sends, and in a debug build its block then panics, so a test
+    /// host reports the mistake as a fault.
+    ///
+    /// On macOS 26.3, AudioToolbox passes at most about 128 messages of a
+    /// block from an Audio Unit that it loads out of process, and drops the
+    /// rest, so a plugin that sends more in one block loses them there.
+    /// MIDI-CI's replies go first, and take up to 96 of them.
     pub midi_output: bool,
     /// How many UMP groups of MIDI it takes and sends, each of 16 channels,
     /// from 1 to 16. `manifest_info!` gives 1 unless it is given.

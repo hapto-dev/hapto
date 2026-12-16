@@ -468,6 +468,22 @@ Nothing is released yet. Not built: the CLAP exporter.
   command was built from, as `0.1.0 (1a2b3c4 2026-12-13)`, when it was built in
   a Hapto checkout. Every build has the same version until Hapto's crates are
   published, so an old install read the same as a new one.
+- MIDI 2.0 and MIDI out in Audio Units. The component reports MIDI 2.0 to a
+  host that sets MIDI 2.0 as its own protocol, so the processor receives that
+  host's MIDI 2.0 event lists as they were sent, with their per-note
+  controllers and note attributes. It reports MIDI 1.0, which the engine
+  upgrades as before, to any other host. A plugin that sends MIDI offers a
+  MIDI output, and its MIDI out reaches the host through
+  `kAudioUnitProperty_MIDIOutputEventListCallback`, in the host's protocol, or
+  `kAudioUnitProperty_MIDIOutputCallback`, as MIDI 1.0 bytes. For a plugin that
+  names a MIDI-CI identity and takes MIDI, the engine replies to MIDI-CI
+  through them while the host has set one, from a plugin that sends no MIDI of
+  its own too, with at most 96 packets of replies in a render. On macOS 26.3,
+  AudioToolbox passes at most about 128 messages of a render from a component
+  that it loads out of process and drops the rest, so a plugin that sends more
+  in one render loses them there. `hapto_host::au::TestHost` has
+  `set_host_protocol`, `midi_protocol`, `midi_list`, `record_midi_out` and
+  `midi_out`, with `MidiProtocol`, `MidiOutCallback` and `MidiOut`.
 - `hapto_params::AudioParams::edit` writes one of the processor's own parameters
   from the audio thread, as JUCE's `setValueNotifyingHost` does from
   `processBlock`, and the host hears it at the next tick as one gesture for each
@@ -1251,12 +1267,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   `export_au!` exports a plugin as an Audio Unit of version 2, whose type is
   `aufx`, `aumf` or `aumu` by its category and MIDI input, and refuses an
   effect with no layout that has inputs. It lists the parameters with their
-  ranges, units, text and display curves, takes MIDI 1.0, which the engine
-  upgrades to MIDI 2.0, and SysEx, keeps the saved block in the class info,
-  reads the state that the JUCE adapter's component saved, and offers the
-  plugin's editor as a Cocoa view. With the `test-host` feature,
-  `au::TestHost` drives a plugin through AudioToolbox. MIDI out, factory
-  presets, the context name, the CPU load and AUv3 are to come. On any other
+  ranges, units, text and display curves, takes MIDI and SysEx, sends MIDI
+  out, keeps the saved block in the class info, reads the state that the JUCE
+  adapter's component saved, and offers the plugin's editor as a Cocoa view.
+  With the `test-host` feature, `au::TestHost` drives a plugin through
+  AudioToolbox. Factory presets, the context name, the CPU load and AUv3 are
+  to come. On any other
   system `export_au!` exports nothing, so a crate writes it as it writes
   `export_vst3!`.
 - `bench`: the comparison of the example EQ against the same EQ in plain JUCE,

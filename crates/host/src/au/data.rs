@@ -26,6 +26,8 @@ pub(super) unsafe trait AnyBitPattern: Copy {}
 // SAFETY: a number has no invalid bit pattern.
 unsafe impl AnyBitPattern for u32 {}
 // SAFETY: a number has no invalid bit pattern.
+unsafe impl AnyBitPattern for i32 {}
+// SAFETY: a number has no invalid bit pattern.
 unsafe impl AnyBitPattern for f64 {}
 // SAFETY: a raw pointer has no invalid bit pattern.
 unsafe impl<T> AnyBitPattern for *const T {}

@@ -402,14 +402,19 @@ pub trait Plugin: Sized + 'static {
     /// part in MIDI-CI, whatever it names.
     ///
     /// In a block whose host passes the plugin SysEx and sends on the SysEx
-    /// that the plugin sends back, which only the C interface's caller can
-    /// say, with `HAPTO_MIDI_CI`, the engine replies to MIDI-CI for the
-    /// plugin. It replies to Discovery, Profile Configuration and the other
-    /// messages that [`Responder`](crate::ci::Responder) replies to. It
-    /// takes every MIDI-CI message on the plugin's first group out of the
-    /// block, so the processor never reads one, and it makes room for the
-    /// replies even in a plugin that sends no MIDI of its own. So the plugin
-    /// can't act as a MIDI-CI initiator itself. The Reply to Discovery
+    /// that the plugin sends back, the engine replies to MIDI-CI for the
+    /// plugin. The C interface's caller says so for each block with
+    /// `HAPTO_MIDI_CI`, the standalone app for each block that it marks for
+    /// MIDI-CI, and the Audio Units exporter while its host has set a MIDI
+    /// output callback. It replies to Discovery, Profile Configuration
+    /// and the other messages that [`Responder`](crate::ci::Responder)
+    /// replies to. It takes every MIDI-CI message on the plugin's first group
+    /// out of the block, so the processor never reads one, and it makes room
+    /// for the replies even in a plugin that sends no MIDI of its own. So the
+    /// plugin can't act as a MIDI-CI initiator itself. The replies go out at
+    /// frame 0, ahead of what the processor sends, and the Audio Units
+    /// exporter sends at most 96 packets of them in a block, so a burst of
+    /// replies goes out over several blocks. The Reply to Discovery
     /// always announces Profile Configuration, because a plugin may list
     /// profiles later, and the announcement can't change while the plugin
     /// runs.
@@ -420,8 +425,8 @@ pub trait Plugin: Sized + 'static {
     /// [`midi_ci!`](crate::midi_ci) reads it from the `midi-ci` key of the
     /// manifest's `[package.metadata.hapto]`, with the software revision from
     /// the crate's version. An identity written by hand that the wire can't
-    /// carry, such as a family past 14 bits, panics when the C interface
-    /// creates the plugin.
+    /// carry, such as a family past 14 bits, panics when the C interface, the
+    /// standalone exporter or the Audio Units exporter creates the plugin.
     const MIDI_CI: Option<ci::Identity> = None;
 
     /// Adds every MIDI-CI profile that the plugin offers now, on or off, to

@@ -149,13 +149,12 @@ impl<R> Active<R> {
             max_events,
             max_out_events,
         });
-        let reply_room = if replies { midi_ci::ROOM } else { 0 };
         let mut audio = Active::around(
             processor,
             layout,
             setup.max_frames,
             max_events,
-            max_out_events.saturating_add(reply_room),
+            out_room(max_out_events, ci.as_deref()),
             P::INFO.midi_groups,
         );
         if replies {
@@ -216,6 +215,14 @@ impl<R> Active<R> {
             own_room: max_out_events,
         }
     }
+}
+
+/// Returns the room of a block's MIDI out: `max_out_events`, the processor's
+/// room, which `ProcessSetup::max_out_events` gives it, and room of its own
+/// for the most of MIDI-CI's replies that a block sends when `ci`'s shell may
+/// reply in-band, even in a plugin that declares no MIDI out.
+pub(super) fn out_room(max_out_events: usize, ci: Option<&CiQueues>) -> usize {
+    max_out_events.saturating_add(ci.map_or(0, CiQueues::reply_room))
 }
 
 /// The block's MIDI in, which an exporter fills with its host's packets, each

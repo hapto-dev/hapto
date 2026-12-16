@@ -3,6 +3,7 @@
 //! to the instance's property listeners.
 
 use std::ffi::c_void;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -134,8 +135,15 @@ impl HostLink for Host {
     const READS_ARTICULATIONS: bool = false;
     /// Hapto's Audio Units component lists nothing from them.
     const READS_PROFILES: bool = false;
-    /// The Audio Units exporter sends no MIDI out yet.
-    const ANSWERS_MIDI_CI: bool = false;
+    /// The exporter replies in a render while the host has set a MIDI output
+    /// callback, which the replies go out through.
+    const ANSWERS_MIDI_CI: bool = true;
+    /// AudioToolbox on macOS 26.3 passes at most 128 messages of a MIDI 2.0
+    /// event list in a render back from a component that it loads out of
+    /// process, and drops the rest. A component can't tell whether it runs
+    /// out of process, so a block sends at most 96 packets of replies, which
+    /// leaves room for 32 of the plugin's own messages.
+    const MIDI_CI_REPLY_BUDGET: Option<NonZeroUsize> = NonZeroUsize::new(96);
 
     /// Sends the host's listeners one edit, as a gesture's begin, a value
     /// or its end. The event carries no value, because a listener

@@ -23,7 +23,7 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{Ordering, fence};
 
 use hapto_params::audio_thread;
 use objc2_audio_toolbox::{
@@ -36,6 +36,7 @@ use super::buses::{RenderProc, SAMPLE_BYTES, Source};
 use super::host::{Host, Unit};
 use super::instance::{Instance, PARAM_ERROR, Shared, check, status};
 use super::is_instrument;
+use super::midi_out::Lists;
 use crate::boundary::queue::Timed;
 use crate::engine::{Engine, MidiIn, Outcome};
 use crate::{Event, Plugin};
@@ -126,6 +127,8 @@ pub(super) unsafe fn buffers_of<'a>(list: NonNull<AudioBufferList>) -> &'a mut [
 /// The render's buffers, made at `Initialize` for the maximum frames per
 /// slice, so a render allocates nothing.
 pub(super) struct Buffers {
+    /// The lists for the plugin's MIDI out, for a plugin that sends MIDI.
+    midi_out: Option<Lists>,
     /// The frames that each channel holds.
     frames: u32,
     /// The input's channels, which a callback fills, and which hold silence
@@ -144,12 +147,19 @@ pub(super) struct Buffers {
 unsafe impl Send for Buffers {}
 
 impl Buffers {
-    /// Buffers for `inputs` and `outputs` channels of `frames` frames.
-    pub(super) fn new(inputs: usize, outputs: usize, frames: u32) -> Buffers {
+    /// Buffers for `inputs` and `outputs` channels of `frames` frames, with
+    /// `midi_out`'s lists for a plugin that sends MIDI.
+    pub(super) fn new(
+        inputs: usize,
+        outputs: usize,
+        frames: u32,
+        midi_out: Option<Lists>,
+    ) -> Buffers {
         let channels = |count: usize| -> Vec<Vec<f32>> {
             (0..count).map(|_| vec![0.0; frames as usize]).collect()
         };
         Buffers {
+            midi_out,
             frames,
             input: channels(inputs),
             output: channels(outputs),
@@ -293,18 +303,25 @@ pub(super) fn this_thread() -> usize {
 
 /// Marks the instance's buffers as held by this thread's render until it
 /// drops, so a call that the render's callbacks make can tell.
-struct Rendering<'a>(&'a AtomicUsize);
+///
+/// It also counts the render as started, then as finished when it drops, for
+/// a set of a MIDI output callback that waits for a render under way. The
+/// fence orders the count before the render reads the callbacks.
+struct Rendering<'a>(&'a Shared);
 
 impl<'a> Rendering<'a> {
     fn mark(shared: &'a Shared) -> Rendering<'a> {
         shared.render_thread.store(this_thread(), Ordering::Release);
-        Rendering(&shared.render_thread)
+        shared.renders_started.fetch_add(1, Ordering::Relaxed);
+        fence(Ordering::SeqCst);
+        Rendering(shared)
     }
 }
 
 impl Drop for Rendering<'_> {
     fn drop(&mut self) {
-        self.0.store(0, Ordering::Release);
+        self.0.renders_finished.fetch_add(1, Ordering::Release);
+        self.0.render_thread.store(0, Ordering::Release);
     }
 }
 
@@ -394,7 +411,7 @@ unsafe fn checked<P: Plugin>(
     // SAFETY: the inputs and outputs hold `frames` floats each: the buffers'
     // own, the host's checked above, or what the source returned for this
     // many frames.
-    let silent = unsafe { play(instance, engine, buffers, frames as usize) };
+    let silent = unsafe { play(instance, engine, buffers, frames as usize, time) };
     if silent {
         *flags |= OUTPUT_IS_SILENCE;
     } else {
@@ -479,7 +496,9 @@ unsafe fn pull<P: Plugin>(
 }
 
 /// Plays the block through the engine, or passes the input through while the
-/// host bypasses the plugin. Returns whether the output is silence.
+/// host bypasses the plugin, and sends the plugin's MIDI out to the host's
+/// callbacks with the render's time stamp `time`. Returns whether the output
+/// is silence.
 ///
 /// # Safety
 ///
@@ -490,6 +509,7 @@ unsafe fn play<P: Plugin>(
     engine: &Engine<P, Host>,
     buffers: &mut Buffers,
     frames: usize,
+    time: NonNull<AudioTimeStamp>,
 ) -> bool {
     let shared = &instance.shared;
     if shared.bypass.load(Ordering::Acquire) {
@@ -515,6 +535,23 @@ unsafe fn play<P: Plugin>(
         midi.add_dropped(dropped);
         midi.add_dropped_sysex(shared.dropped_sysex.swap(0, Ordering::Relaxed));
     };
+    let callbacks = shared.midi_callbacks.get();
+    // The engine replies to MIDI-CI in-band only while its replies have a
+    // callback to go to.
+    engine.set_midi_ci(callbacks.is_set());
+    let protocol = instance.midi_protocol();
+    let midi_out = &mut buffers.midi_out;
+    if shared.reset_midi_out.swap(false, Ordering::AcqRel)
+        && let Some(lists) = midi_out.as_mut()
+    {
+        lists.reset();
+    }
+    let sent = |sent: &[Event]| {
+        if let Some(lists) = midi_out {
+            let lost = lists.send(sent, callbacks, protocol, time);
+            shared.midi_out_lost.fetch_add(lost, Ordering::Relaxed);
+        }
+    };
     // SAFETY: the caller's contract, passed on.
     let outcome = unsafe {
         engine.process(
@@ -523,7 +560,7 @@ unsafe fn play<P: Plugin>(
             &buffers.outputs,
             |_| {},
             midi,
-            |_| {},
+            sent,
         )
     };
     if outcome != Outcome::Silent {

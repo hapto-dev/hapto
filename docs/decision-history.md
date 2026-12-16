@@ -194,6 +194,36 @@ outputs' filter decides where the plugin's own MIDI goes. An author can then
 keep MIDI-CI off an output that gets the plugin's notes, and a refused pair
 is treated the same whether or not its output is open.
 
+On 2026-12-12 one owner chose in-band replies through Hapto's Audio Units
+exporter, on by default, once it sends MIDI out, and the other has not
+confirmed it. Building it the same day settled when the exporter replies, which
+was chosen in the implementation and is to confirm. It replies while its host
+has set a MIDI output callback, which the replies go out through, and it leaves
+MIDI-CI in the block while the host has set none, as the C interface does in a
+block without `HAPTO_MIDI_CI`. The Open that no Audio Units host has been
+checked to send a reply to the port that the MIDI came from now covers Hapto's
+exporter too.
+
+The audit of the change, the same day, found that the exporter has no switch to
+turn its replies off. One owner's direction was to record that as a choice to
+confirm, with a switch that is off by default as its alternative, and the other
+owner has not confirmed it.
+
+Later on 2026-12-12 one owner confirmed each choice that this change added to
+the To confirm list, and the other has not confirmed them.
+
+A host check on the Mac, later the same day, found that AudioToolbox drops a
+component's MIDI past a fixed amount in each render when it loads the
+component out of process (D122). That cut a burst of replies, and any reply
+longer than about 128 packets. So a shell may now set a budget of reply
+packets for each block, and the Audio Units exporter sets 96. A reply that
+doesn't fit what is left of a block's budget waits whole for the next block,
+and one longer than the budget goes out over several. The block's MIDI out
+keeps room for the budget alone. These were chosen in the implementation and
+are to confirm. A budget that cuts the replies wherever it falls was the
+simpler way, but the plugin's own MIDI on the first group could then land
+inside a reply that it cut, which would end the reply at a receiver.
+
 ### D30. An NRPN data entry with only its high byte
 
 [The decision](decisions.md#d30-an-nrpn-data-entry-with-only-its-high-byte)
@@ -2000,6 +2030,107 @@ Units that way. The owner chose to run such a call on the main thread, through
 the main dispatch queue with a time limit, over lending a `Send` plugin to any
 thread, which would leave a plugin that isn't `Send` failing and a lent one
 without its parts. All three examples then passed `auval -oop -strict`.
+
+On 2026-12-12 one owner chose three things for MIDI, and the other has not
+confirmed them:
+
+- MIDI 2.0 reported only to a host that sets MIDI 2.0 as its own protocol, so
+  that a MIDI 1.0 host's MIDI still goes through D114's upgrade, as D121 chose
+  for CoreMIDI, over MIDI 2.0 reported to every host.
+- MIDI out through both of Apple's output callbacks, in the host's protocol
+  through the event list's and in MIDI 1.0 bytes through the packet list's,
+  each called in the render from lists made at `Initialize`.
+- MIDI-CI's replies in-band through the MIDI out, as D24 planned. D24's
+  history has the rest.
+
+Building it the same day settled the rest, which was chosen in the
+implementation and is to confirm:
+
+- The event list's block alone is called when a host sets both callbacks, as
+  JUCE's wrapper calls it.
+- A callback that a host sets after `Initialize` takes effect at the next
+  render.
+- A full list is passed on and another begun in the same render, so nothing is
+  dropped for room.
+- One output serves every group, and it and its callbacks are offered only by
+  a plugin that sends MIDI or replies to MIDI-CI.
+- The packets go in time order, those at one frame in the order sent, and a
+  packet list holds each SysEx whole.
+- A host protocol other than MIDI 1.0 and MIDI 2.0 was refused, and so was a
+  change while initialized, and the listeners of the component's protocol were
+  notified when the host's changed. The audit below replaced these.
+
+The tests on the Mac mini, with macOS 26.3, found that AudioToolbox stands
+between the host and the component's MIDI. AudioToolbox converts what a host
+sends to the component's protocol, sets both of the component's output
+callbacks to its own whichever one a host sets, and passes on what the
+component sends in the form that the host's callback takes. It refuses a host's
+clearing of either callback. The component's next MIDI out then crashes in
+AudioToolbox's code, so the tests clear callbacks in the component itself. The
+MIDI probe and the example synth, built under names and codes of their own so
+as not to replace the components that the Mac already had, passed `auval
+-strict` in and out of process, the probe's MIDI test included.
+
+An audit by three reviewers on 2026-12-12, one against Apple's headers with
+probes on the Mac, one for Rust correctness and real-time safety with 71
+deliberately broken versions of the code, and one for docs, tests and style,
+confirmed each finding about AudioToolbox, and found that Apple's headers
+document the conversions. It found these, which one owner directed the fixes
+of, and the other has not confirmed:
+
+- AudioToolbox returns no error to a host for a protocol that the component
+  refused, and keeps the host's value, so the protocol that the component
+  reported could differ from the host's. The component now takes every value,
+  counts one other than MIDI 1.0 and MIDI 2.0 as none, latches the value at
+  `Initialize`, and notifies the listeners of its own protocol when it
+  changes.
+- A plugin's MIDI 1.0 channel voice messages went into a MIDI 2.0 list as they
+  were sent, which the UMP and MIDI 2.0 Protocol specification forbids. They
+  are now upgraded, with each group's state kept from block to block. The
+  specification allows the utility, system, SysEx, flex data and stream
+  messages in both protocols, and CoreMIDI's `MIDIEventListAdd` takes every
+  type in either, so these now go into a MIDI 1.0 list too.
+- Nothing counted what the MIDI out lost. The exporter now counts it, as the
+  VST3 exporter counts its own.
+- The component refused `kAudioUnitProperty_MIDIOutputBufferSizeHint`, which
+  `AUComponent.h` documents. It now returns a hint.
+- A render read the callbacks once, before the block, so a callback that a
+  host cleared during a render was called after the clear returned. A set now
+  waits for a render under way. The direction was to hold the render's
+  buffers, as `Uninitialize` does, but that would make a render that starts
+  meanwhile fail, so a count of renders, chosen in the audit and to confirm,
+  stands in for it.
+- One join served every group in a packet list, so a SysEx inside another
+  group's was lost. Each group now has its own, and a reset forgets them.
+
+The audit also found claims about AudioToolbox that the probes contradicted,
+tests whose assertions couldn't fail, and prose that personified the code or
+joined clauses with colons. Twelve of the deliberately broken versions passed
+every test, and the tests that the reviewer wrote for them are now among the
+exporter's own. `properties.rs` and `midi_out.rs` were split along their
+ideas.
+
+Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
+those chosen in the implementation and in the audit included, and the other has
+not confirmed them.
+
+A host check on an M4 Mac with macOS 26.3, later on 2026-12-12, loaded the MIDI
+probe through `AUAudioUnit` from a host program in Swift, in process and out of
+process. Everything matched this record except one limit of AudioToolbox out of
+process, which the record now states. It also answered the Open about the
+buffer size hint. A host reads the hint out of process too, but a hint of 64
+or of 1,000,000 doesn't change the limit. Out of process, 30 Discoveries in one
+block got 128 SysEx7 packets in the next render, which held 21 whole Replies
+to Discovery and one cut short, and 8 replies were lost. Through the packet
+list's function, 56 of 100 replies arrived.
+
+The exporter now sends at most 96 packets of MIDI-CI's replies in a render
+(D24), a number chosen in the implementation and to confirm. With it, the same
+check got all 30 replies out of process, 16 whole in one render and 14 in the
+next, and all 100 through the packet list's function. A probe built for the
+check with a Profile Details reply of 1,021 bytes got it whole over two
+renders out of process, where before the change AudioToolbox cut it at 128
+packets. `auval -strict` passed the probe in and out of process.
 
 ### D123. The Audio Units bundle
 

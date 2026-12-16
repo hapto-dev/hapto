@@ -44,9 +44,11 @@ vst3 = [
 # The C ABI and generated header the JUCE adapter (AU, AUv3, AAX, hosting)
 # is driven by.
 cabi = ["dep:windows-sys", "dep:libc"]
-# Audio Units (AUv2), natively in Rust, on macOS: parameters, state, MIDI in,
-# and the editor as the component's Cocoa view. Elsewhere it builds nothing.
+# Audio Units (AUv2), natively in Rust, on macOS: parameters, state, MIDI in
+# and out, and the editor as the component's Cocoa view. Elsewhere it builds
+# nothing.
 au = [
+    "dep:block2",
     "dep:objc2",
     "dep:objc2-app-kit",
     "dep:objc2-audio-toolbox",
@@ -116,8 +118,10 @@ x11rb = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
 
 # The test host's windows on macOS, the Audio Units exporter, and the
-# system's menu over an editor.
+# system's menu over an editor. The exporter calls a host's MIDI output block
+# through block2.
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = { workspace = true, optional = true }
 objc2 = { workspace = true, optional = true }
 objc2-app-kit = { workspace = true, optional = true, features = [
     "NSCell",

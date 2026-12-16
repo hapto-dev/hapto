@@ -319,8 +319,9 @@ Read these in order to change what happens to a block.
    `Processor::process` with a `Block` (`crates/host/src/audio.rs`) in
    [pieces](docs/glossary.md#piece) of at most the activation's `max_frames`,
    each with its share of the messages as `block.midi`. The responder's
-   replies go out first, at frame 0, and each change to the plugin's profiles
-   reaches `Processor::profile` before the first piece.
+   replies go out first, at frame 0, up to the shell's budget of reply
+   packets for a block, and each change to the plugin's profiles reaches
+   `Processor::profile` before the first piece.
    `Channels::run` (`boundary/channels.rs`) builds each piece's channels in
    place, and `pieces` lends them to the processor as `Audio` in its
    layout. Channel `c` is the host's output buffer `c` when that overlaps no
@@ -381,11 +382,15 @@ MIDI-CI profiles bring to its format's own interfaces, which only VST3's does,
 because its component lists each profile's items where the profile is on
 (`vst3/component/profiles.rs`). `HostLink::profiles_changed` returns the
 restart of the lists that a change of the profiles or the articulations
-moved. `ANSWERS_MIDI_CI` says
-whether the engine may reply to MIDI-CI for the plugin in-band. The C
-interface's caller allows it for each block with `HAPTO_MIDI_CI`, and the
-standalone app for each block that it marks with `StandaloneBlock::midi_ci`.
-The engine is generic over the trait, so one engine serves every shell.
+moved. `ANSWERS_MIDI_CI` says whether the engine may reply to MIDI-CI for the
+plugin in-band. The C interface's caller allows it for each block with
+`HAPTO_MIDI_CI`, the standalone app for each block that it marks with
+`StandaloneBlock::midi_ci`, and the Audio Units exporter while its host has
+set a MIDI output callback (`au/render.rs`). `MIDI_CI_REPLY_BUDGET` limits the
+packets of those replies that one block sends, which only the Audio Units
+exporter does, because AudioToolbox drops MIDI past a fixed amount in a render
+out of process. The engine is generic over the trait, so one engine serves
+every shell.
 
 | Host's call | VST3 (`vst3/component.rs`; the controller half in `vst3/component/controller.rs`) | C interface (`cabi/mod.rs`) | Audio Units (`au/selectors.rs`) | Standalone (`standalone.rs`) | `Engine` method |
 | --- | --- | --- | --- | --- | --- |
@@ -556,10 +561,10 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 - The JUCE adapter's own editor, which brings the page to AU hosts.
 - MIDI-CI in the other formats. The engine replies in-band through the C
   interface, where the JUCE adapter allows it as Audio Units, in the dev
-  host for its MIDI-CI tab alone, and in the standalone app, which sends
-  each reply to the output that pairs with the input that the inquiry came
-  on. Hapto's Audio Units exporter will once it sends MIDI out, and CLAP
-  once its exporter is built. In
+  host for its MIDI-CI tab alone, in the standalone app, which sends each
+  reply to the output that pairs with the input that the inquiry came on,
+  and through Hapto's Audio Units exporter. CLAP will once its exporter is
+  built. In
   VST3 the host handles MIDI-CI for the plugin, and the plugin states what
   its profiles bring through VST3's interfaces, which the dev host's MIDI-CI
   tab will read, as a DAW does.

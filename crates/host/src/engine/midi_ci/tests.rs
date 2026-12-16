@@ -11,9 +11,13 @@
 //!   changes that it acts on, and a change that waits for room.
 //! - A block's status while MIDI-CI waits for the tick or its replies wait
 //!   for a block.
+//! - The replies that each block sends under a budget: a burst of them, each
+//!   whole in one block, and a reply longer than the budget over several
+//!   blocks, read back whole and with its destination in each. Without a
+//!   budget, one block sends them all. The room that a block keeps for them.
 
 use super::*;
-use hapto_ci::ProfileId;
+use hapto_ci::{Body, Categories, Discovery, Identity, Message, ProfileId};
 
 const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
 const MPE: ProfileId = ProfileId::standard(0x31, 0x00, 0x01, 0x01);
@@ -349,11 +353,12 @@ fn a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick() {
 }
 
 /// Returns empty queues of a shell that replies in-band, whose last block
-/// set `in_band`.
+/// set `in_band`, with no budget.
 fn queues(in_band: bool) -> CiQueues {
     CiQueues {
         answers: true,
         in_band: AtomicBool::new(in_band),
+        budget: None,
         inbox: Queue::new(),
         replies: Queue::new(),
         changes: Queue::new(),
@@ -361,6 +366,15 @@ fn queues(in_band: bool) -> CiQueues {
         answered: AtomicU32::new(0),
         pushed: AtomicU32::new(0),
         sent: AtomicU32::new(0),
+    }
+}
+
+/// Returns the queues of a shell that replies in-band, whose blocks each send
+/// at most `budget` packets of replies.
+fn replying(budget: Option<usize>) -> CiQueues {
+    CiQueues {
+        budget: budget.and_then(NonZeroUsize::new),
+        ..queues(true)
     }
 }
 
@@ -384,6 +398,206 @@ fn a_block_continues_while_midi_ci_waits_for_the_tick_or_its_replies_wait_for_a_
     let mut out = EventList::with_capacity(8);
     assert_eq!(queues.send_replies(&mut out, &mut Vec::new()), 3);
     assert_eq!(queues.status(Status::Sleep), Status::Sleep);
+}
+
+/// Returns the bytes of a reply from the responder's MUID to `to`, without
+/// its `F0` and `F7`.
+fn reply(to: u32, body: Body<'_>) -> Vec<u8> {
+    let message = Message::new(
+        0,
+        Address::FunctionBlock,
+        Muid::new(0x0123_4567).expect("28 bits"),
+        Muid::new(to).expect("28 bits"),
+        body,
+    );
+    let mut bytes = Vec::new();
+    message.write(&mut bytes).expect("a message");
+    bytes
+}
+
+/// Returns a Reply to Discovery to `to`, which takes six packets.
+fn discovery_reply(to: u32) -> Vec<u8> {
+    let device = Discovery {
+        identity: Identity::default(),
+        categories: Categories::PROFILES,
+        max_sysex: 4096,
+        output_path: 0,
+    };
+    let bytes = reply(
+        to,
+        Body::DiscoveryReply {
+            device,
+            function_block: None,
+        },
+    );
+    assert_eq!(packets(0, &bytes).len(), 6);
+    bytes
+}
+
+/// Pushes each of `replies` for port 0 as the tick does, and returns how
+/// many packets they take.
+fn push_all(queues: &CiQueues, replies: &[&[u8]]) -> usize {
+    let mut room = Vec::new();
+    let before = queues.pushed.load(Ordering::Relaxed);
+    for bytes in replies {
+        push_reply(queues, &mut room, 0, bytes, To::Port(0));
+    }
+    (queues.pushed.load(Ordering::Relaxed) - before) as usize
+}
+
+/// Runs blocks until one sends no reply, and returns what each block that
+/// sent one sent, with the status that it returned for `Status::Sleep`.
+fn send_all(queues: &CiQueues) -> Vec<(Vec<Event>, Status)> {
+    send_all_to(queues)
+        .into_iter()
+        .map(|(events, _, status)| (events, status))
+        .collect()
+}
+
+/// Runs blocks as [`send_all`] does, and returns the destination of each
+/// packet that each block sent too.
+fn send_all_to(queues: &CiQueues) -> Vec<(Vec<Event>, Vec<To>, Status)> {
+    let mut blocks = Vec::new();
+    loop {
+        let mut out = EventList::with_capacity(ROOM);
+        let mut to = Vec::with_capacity(ROOM);
+        let count = queues.send_replies(&mut out, &mut to);
+        assert_eq!(count, out.as_slice().len());
+        assert_eq!(count, to.len());
+        if count == 0 {
+            return blocks;
+        }
+        assert!(out.as_slice().iter().all(|event| event.offset == 0));
+        blocks.push((out.as_slice().to_vec(), to, queues.status(Status::Sleep)));
+    }
+}
+
+/// Returns the data of each SysEx that `events` carry whole, in order.
+fn whole(events: &[Event]) -> Vec<Vec<u8>> {
+    let mut join = SysExJoin::with_room(MAX_SYSEX as usize);
+    events
+        .iter()
+        .filter_map(|event| {
+            let joined = join.push(event);
+            assert_eq!(joined.dropped, 0, "a reply cut short");
+            joined.whole.map(|message| message.data().to_vec())
+        })
+        .collect()
+}
+
+#[test]
+fn a_burst_of_replies_goes_out_at_most_the_budget_a_block_and_each_reply_that_fits_in_one() {
+    let replies: Vec<Vec<u8>> = (1..=30).map(discovery_reply).collect();
+    let all: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+    // Sixteen replies fill a budget of 96. Three fit one of 20, and a fourth
+    // waits whole rather than starting in the two packets left.
+    for (budget, sizes) in [(96, vec![96, 84]), (20, vec![18; 10])] {
+        let queues = replying(Some(budget));
+        assert_eq!(push_all(&queues, &all), 180);
+        let blocks = send_all(&queues);
+        let sent: Vec<usize> = blocks.iter().map(|(events, _)| events.len()).collect();
+        assert_eq!(sent, sizes, "a budget of {budget}");
+        for (events, _) in &blocks {
+            assert_eq!(whole(events).len() * 6, events.len(), "whole replies alone");
+        }
+        let statuses: Vec<Status> = blocks.iter().map(|&(_, status)| status).collect();
+        let mut continuing = vec![Status::Continue; sizes.len() - 1];
+        continuing.push(Status::Sleep);
+        assert_eq!(statuses, continuing, "until the last reply goes out");
+        let events: Vec<Event> = blocks.into_iter().flat_map(|(events, _)| events).collect();
+        assert_eq!(whole(&events), replies);
+    }
+}
+
+#[test]
+fn a_reply_longer_than_the_budget_goes_out_over_blocks_and_reads_back_whole() {
+    let data: Vec<u8> = (0..1000_u32).map(|index| (index % 128) as u8).collect();
+    let details = Body::DetailsReply {
+        profile: PIANO,
+        target: 0x40,
+        data: &data,
+    };
+    let long = reply(1, details);
+    let short = discovery_reply(1);
+    let length = packets(0, &long).len();
+    assert!((97..=186).contains(&length), "two blocks' worth: {length}");
+    let queues = replying(Some(96));
+    push_all(
+        &queues,
+        &[short.as_slice(), long.as_slice(), short.as_slice()],
+    );
+    let blocks = send_all(&queues);
+    // The long reply doesn't fit beside the first short one, so it starts the
+    // next block, and the second short one follows its rest.
+    let sent: Vec<usize> = blocks.iter().map(|(events, _)| events.len()).collect();
+    assert_eq!(sent, [6, 96, length - 96 + 6]);
+    let statuses: Vec<Status> = blocks.iter().map(|&(_, status)| status).collect();
+    assert_eq!(
+        statuses,
+        [Status::Continue, Status::Continue, Status::Sleep]
+    );
+    let events: Vec<Event> = blocks.into_iter().flat_map(|(events, _)| events).collect();
+    let replies = whole(&events);
+    assert_eq!(replies, [short.clone(), long, short]);
+    let read = Message::read(0, &replies[1]).expect("a reply");
+    assert_eq!(read.body, details);
+}
+
+#[test]
+fn a_reply_sent_over_several_blocks_keeps_its_destination_in_each() {
+    let data = [0x22; 1000];
+    let long = reply(
+        1,
+        Body::DetailsReply {
+            profile: PIANO,
+            target: 0x40,
+            data: &data,
+        },
+    );
+    let length = packets(0, &long).len();
+    let queues = replying(Some(96));
+    let mut room = Vec::new();
+    push_reply(&queues, &mut room, 0, &long, To::Port(9));
+    push_reply(&queues, &mut room, 0, &discovery_reply(1), To::Every);
+    let blocks = send_all_to(&queues);
+    let to: Vec<Vec<To>> = blocks.into_iter().map(|(_, to, _)| to).collect();
+    let mut rest = vec![To::Port(9); length - 96];
+    rest.extend([To::Every; 6]);
+    assert_eq!(to, [vec![To::Port(9); 96], rest]);
+}
+
+#[test]
+fn without_a_budget_one_block_sends_every_reply_that_waits() {
+    let data = [0x11; 1000];
+    let long = reply(
+        1,
+        Body::DetailsReply {
+            profile: PIANO,
+            target: 0x40,
+            data: &data,
+        },
+    );
+    let short: Vec<Vec<u8>> = (1..=30).map(discovery_reply).collect();
+    let mut all: Vec<&[u8]> = short.iter().map(Vec::as_slice).collect();
+    all.push(&long);
+    let queues = replying(None);
+    let pushed = push_all(&queues, &all);
+    let blocks = send_all(&queues);
+    assert_eq!(blocks.len(), 1);
+    assert_eq!((blocks[0].0.len(), blocks[0].1), (pushed, Status::Sleep));
+    assert_eq!(whole(&blocks[0].0), all);
+}
+
+#[test]
+fn a_block_keeps_room_for_the_most_replies_that_it_sends() {
+    assert_eq!(replying(None).reply_room(), ROOM);
+    assert_eq!(replying(Some(96)).reply_room(), 96);
+    assert_eq!(replying(Some(ROOM + 1)).reply_room(), ROOM);
+    let silent = CiQueues {
+        answers: false,
+        ..replying(Some(96))
+    };
+    assert_eq!(silent.reply_room(), 0);
 }
 
 #[test]

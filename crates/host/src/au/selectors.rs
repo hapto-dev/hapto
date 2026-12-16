@@ -36,7 +36,9 @@ use super::host::Host;
 use super::instance::{Instance, OK, PARAM_ERROR};
 use super::listeners::ListenerProc;
 use super::midi::{midi_event, midi_event_list, sysex};
+use super::midi_out::{Lists, sends_midi};
 use super::params;
+use super::properties::Property;
 use super::render::{self, Buffers, Notify};
 use super::takes_midi;
 use crate::Plugin;
@@ -214,10 +216,21 @@ extern "C-unwind" fn initialize<P: Plugin>(instance: &Instance<P>) -> i32 {
         if !engine.activate(&main, setup, layout) {
             return Err(kAudioUnitErr_FailedInitialization);
         }
+        // Made whether or not the host has set a MIDI output callback yet, so
+        // one that it sets later finds room.
+        let midi_out =
+            sends_midi::<P>().then(|| Lists::new(engine.midi_out_room(), P::INFO.midi_groups));
+        // Before the instance counts as initialized, so a render reads the
+        // latched protocol.
+        instance.latch_protocol();
         // A render refuses a block until the instance is initialized, so it
         // holds no buffers now and this doesn't wait.
-        *instance.shared.buffers.hold() =
-            Some(Buffers::new(layout.inputs, layout.outputs, max_frames));
+        *instance.shared.buffers.hold() = Some(Buffers::new(
+            layout.inputs,
+            layout.outputs,
+            max_frames,
+            midi_out,
+        ));
         instance.shared.initialized.store(true, Ordering::Release);
         Ok(())
     })
@@ -235,6 +248,11 @@ extern "C-unwind" fn uninitialize<P: Plugin>(instance: &Instance<P>) -> i32 {
     instance.call_main(OK, |engine| {
         if !instance.shared.initialized.swap(false, Ordering::AcqRel) {
             return Ok(());
+        }
+        if instance.unlatches_another() {
+            // The component reports the protocol that the host set while the
+            // instance was initialized.
+            instance.notify(Property::MidiProtocol, kAudioUnitScope_Global, 0);
         }
         // A render that runs holds the buffers, and this waits for it with no
         // lock held, because its notifications may call back in.
@@ -552,10 +570,15 @@ unsafe extern "C-unwind" fn render<P: Plugin>(
     })
 }
 
-/// Has the next render reset the processor first.
+/// Has the next render reset the processor first, and forget what the MIDI
+/// out keeps from block to block.
 extern "C-unwind" fn reset<P: Plugin>(instance: &Instance<P>, _scope: u32, _element: u32) -> i32 {
     instance.call(OK, |engine| {
         engine.request_reset();
+        instance
+            .shared
+            .reset_midi_out
+            .store(true, Ordering::Release);
         Ok(())
     })
 }
