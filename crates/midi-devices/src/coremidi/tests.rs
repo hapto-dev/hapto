@@ -1,10 +1,17 @@
 //! Tests the backend against CoreMIDI itself, with virtual sources and
 //! destinations that the tests make. The list shows them as it shows a
 //! keyboard or a synth. Besides what each device plays and takes, they
-//! check that each packet names the slot of its input, and that a send to
-//! one slot reaches that destination alone.
+//! check that each packet names the slot of its input, that a send to one
+//! slot reaches that destination alone, and that a virtual endpoint and the
+//! device listed for it belong to no entity, so it pairs by its name. A read
+//! of the list while endpoints come and go holds every endpoint that stays
+//! and none that has gone, and a live endpoint whose name is gone is listed
+//! with an empty name.
 //!
-//! They need CoreMIDI's server, which every Mac runs, but no hardware.
+//! They need CoreMIDI's server, which every Mac runs, but no hardware. One
+//! test, ignored, needs a device or an IAC bus. It checks each listed
+//! device's entity against what CoreMIDI says, and that a source whose
+//! entity has a listed destination pairs with the destination at its index.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -16,15 +23,19 @@ use hapto_testkit::sync::wait_until;
 use hapto_ump::{Event, EventList, Packets};
 use objc2_core_foundation::CFString;
 use objc2_core_midi::{
-    MIDIDestinationCreateWithProtocol, MIDIEndpointDispose, MIDIEndpointRef, MIDIEventList,
-    MIDIReceivedEventList, MIDISourceCreateWithProtocol, MIDITimeStamp,
+    MIDIDestinationCreateWithProtocol, MIDIEndpointDispose, MIDIEndpointGetEntity, MIDIEndpointRef,
+    MIDIEntityGetDestination, MIDIEntityGetNumberOfDestinations, MIDIEntityGetNumberOfSources,
+    MIDIEntityGetSource, MIDIEntityRef, MIDIEventList, MIDIObjectGetIntegerProperty, MIDIObjectRef,
+    MIDIObjectRemoveProperty, MIDIReceivedEventList, MIDISourceCreateWithProtocol, MIDITimeStamp,
+    kMIDIPropertyName, kMIDIPropertyUniqueID,
 };
 
-use super::endpoint::Protocol;
+use super::endpoint::{Endpoint, Protocol};
 use super::events::{self, Outgoing};
 use super::{client, time};
 use crate::backend_tests::{frame, joined, listed, packets, read_slots_until, read_until, sysex};
-use crate::{Devices, Direction, Instant, inputs, outputs};
+use crate::id::Entity;
+use crate::{Device, Devices, Direction, Instant, inputs, outputs};
 
 /// A virtual source of the tests' own, which sends what a test plays, and
 /// leaves when it drops.
@@ -146,12 +157,16 @@ fn stream(events: &[Event]) -> Vec<u32> {
 }
 
 #[test]
-fn a_virtual_endpoint_is_listed_by_its_name_in_its_direction() {
-    let _keys = Keys::new("listed keys", Protocol::Midi1);
-    let _synth = Synth::new("listed synth");
+fn a_virtual_endpoint_is_listed_by_its_name_in_its_direction_and_in_no_entity() {
+    let keys = Keys::new("listed keys", Protocol::Midi1);
+    let synth = Synth::new("listed synth");
+    // A virtual endpoint belongs to no entity, so it pairs by its name.
+    assert_eq!(Endpoint(keys.source).entity(Direction::Input), None);
+    assert_eq!(Endpoint(synth.destination).entity(Direction::Output), None);
     let keys = listed("listed keys", Direction::Input);
     assert_eq!(keys.id().as_str(), "in:virtual:listed keys#0");
-    listed("listed synth", Direction::Output);
+    assert_eq!(keys.entity(), None);
+    assert_eq!(listed("listed synth", Direction::Output).entity(), None);
     let devices = Devices::new();
     assert!(
         devices
@@ -409,4 +424,222 @@ fn a_send_to_one_slot_reaches_that_destination_alone() {
     writer.write(Instant::now(), 48_000.0, &[note(0x3E)]);
     assert_eq!(first.heard(|heard| !heard.is_empty()), [0x2090_3E64]);
     assert_eq!(second.heard(|heard| !heard.is_empty()), [0x2090_3E64]);
+}
+
+#[test]
+fn a_list_read_while_endpoints_come_and_go_lists_none_that_has_gone() {
+    // The app's client comes before the first read, as the list makes it,
+    // so CoreMIDI sends its notifications to the client's thread.
+    client::for_tests();
+    // Fifty virtual sources and destinations, each made and disposed of
+    // while the list is read. Each is named, so one listed with no name had
+    // gone when the list read it.
+    let made = Arc::new(Mutex::new(Vec::new()));
+    let churn = std::thread::spawn({
+        let made = Arc::clone(&made);
+        move || {
+            for _ in 0..50 {
+                let synth = Synth::new("churned synth");
+                let keys = Keys::new("churned keys", Protocol::Midi1);
+                let mut made = made.lock().unwrap_or_else(PoisonError::into_inner);
+                made.extend([synth.destination, keys.source]);
+            }
+        }
+    });
+    let (mut reads, mut gone) = (0, 0);
+    loop {
+        let listed: Vec<_> = [Direction::Input, Direction::Output]
+            .into_iter()
+            .flat_map(Endpoint::listed)
+            .collect();
+        let made = made.lock().unwrap_or_else(PoisonError::into_inner);
+        gone += listed
+            .iter()
+            .filter(|shown| shown.name.is_empty() && made.contains(&shown.endpoint.0))
+            .count();
+        reads += 1;
+        if churn.is_finished() {
+            break;
+        }
+    }
+    churn.join().expect("the churn ends");
+    assert_eq!(gone, 0, "endpoints listed once gone, in {reads} reads");
+}
+
+/// Returns the unique id of `object`, or `None` if CoreMIDI returns none.
+fn unique_id(object: MIDIObjectRef) -> Option<i32> {
+    let mut id = 0;
+    // SAFETY: the key is CoreMIDI's, and `id` is a place for the result,
+    // which lives through the call.
+    let status = unsafe {
+        MIDIObjectGetIntegerProperty(object, kMIDIPropertyUniqueID, NonNull::from(&mut id))
+    };
+    (status == 0).then_some(id)
+}
+
+/// Makes twenty virtual sources and destinations, then a source and a
+/// destination after them named `name` and "keys" or "synth", which stay.
+/// Disposes of the twenty on another thread while it calls `holds` with the
+/// two that stay, and does that five times. Returns the calls, and those that
+/// returned false.
+fn reads_while_earlier_endpoints_go(name: &str, holds: impl Fn(&Keys, &Synth) -> bool) -> [u32; 2] {
+    let [mut reads, mut missed] = [0, 0];
+    for _ in 0..5 {
+        let early: Vec<(Synth, Keys)> = (0..20)
+            .map(|_| {
+                (
+                    Synth::new("early synth"),
+                    Keys::new("early keys", Protocol::Midi1),
+                )
+            })
+            .collect();
+        let keys = Keys::new(&format!("{name} keys"), Protocol::Midi1);
+        let synth = Synth::new(&format!("{name} synth"));
+        listed(&format!("{name} keys"), Direction::Input);
+        listed(&format!("{name} synth"), Direction::Output);
+        // Each disposal moves the two that stay down a place in CoreMIDI's
+        // list.
+        let churn = std::thread::spawn(move || drop(early));
+        loop {
+            reads += 1;
+            missed += u32::from(!holds(&keys, &synth));
+            if churn.is_finished() {
+                break;
+            }
+        }
+        churn.join().expect("the churn ends");
+    }
+    [reads, missed]
+}
+
+#[test]
+fn a_list_read_while_earlier_endpoints_go_holds_every_endpoint_that_stays() {
+    let has = |list: &[Device], name: &str, direction: Direction| {
+        list.iter()
+            .any(|device| device.name() == name && device.direction() == direction)
+    };
+    let [reads, missed] = reads_while_earlier_endpoints_go("staying", |_, _| {
+        let list = super::list();
+        has(&list, "staying keys", Direction::Input)
+            && has(&list, "staying synth", Direction::Output)
+    });
+    assert_eq!(missed, 0, "reads that missed an endpoint, of {reads}");
+}
+
+#[test]
+fn each_read_of_coremidis_list_holds_every_endpoint_that_stays_while_earlier_ones_go() {
+    // Endpoints alone, with no property read, so there are many reads while
+    // the twenty go.
+    let [reads, missed] = reads_while_earlier_endpoints_go("kept", |keys, synth| {
+        Endpoint::all(Direction::Input).contains(&Endpoint(keys.source))
+            && Endpoint::all(Direction::Output).contains(&Endpoint(synth.destination))
+    });
+    assert_eq!(missed, 0, "reads that missed an endpoint, of {reads}");
+}
+
+#[test]
+fn a_live_endpoint_whose_name_is_gone_is_listed_with_an_empty_name() {
+    let keys = Keys::new("nameless keys", Protocol::Midi1);
+    listed("nameless keys", Direction::Input);
+    // SAFETY: the source is the test's own, and the key is CoreMIDI's.
+    let status = unsafe { MIDIObjectRemoveProperty(keys.source, kMIDIPropertyName) };
+    assert_eq!(status, 0, "CoreMIDI removes the name");
+    let name = || {
+        let listed = Endpoint::listed(Direction::Input);
+        let shown = listed
+            .into_iter()
+            .find(|shown| shown.endpoint == Endpoint(keys.source));
+        shown.map(|shown| shown.name)
+    };
+    wait_until("the name to be gone", || {
+        name().is_none_or(|name| name.is_empty())
+    });
+    assert_eq!(name(), Some(String::new()));
+}
+
+/// What CoreMIDI says of an endpoint's entity, read apart from the backend.
+struct EntityOf {
+    /// The entity's unique id.
+    id: i32,
+    /// The endpoint's index among the entity's endpoints of its direction.
+    index: usize,
+    /// The entity's endpoints of the other direction, in its order.
+    others: Vec<MIDIEndpointRef>,
+}
+
+impl EntityOf {
+    /// Returns what CoreMIDI says of the entity of `endpoint`, of
+    /// `direction`, or `None` for an endpoint that belongs to no entity.
+    fn read(endpoint: MIDIEndpointRef, direction: Direction) -> Option<EntityOf> {
+        let mut entity: MIDIEntityRef = 0;
+        // SAFETY: `entity` is a place for the result, which lives through
+        // the call.
+        let status = unsafe { MIDIEndpointGetEntity(endpoint, &raw mut entity) };
+        if status != 0 || entity == 0 {
+            return None;
+        }
+        let id = unique_id(entity).expect("an entity's unique id");
+        let index = endpoints_of(entity, direction)
+            .iter()
+            .position(|&own| own == endpoint)?;
+        let others = endpoints_of(entity, direction.other());
+        Some(EntityOf { id, index, others })
+    }
+}
+
+/// Returns the endpoints of `direction` that `entity` holds, in its order.
+fn endpoints_of(entity: MIDIEntityRef, direction: Direction) -> Vec<MIDIEndpointRef> {
+    // SAFETY: each call takes an entity, and an index below its count.
+    unsafe {
+        match direction {
+            Direction::Input => (0..MIDIEntityGetNumberOfSources(entity))
+                .map(|index| MIDIEntityGetSource(entity, index))
+                .collect(),
+            Direction::Output => (0..MIDIEntityGetNumberOfDestinations(entity))
+                .map(|index| MIDIEntityGetDestination(entity, index))
+                .collect(),
+        }
+    }
+}
+
+#[test]
+#[ignore = "by hand: needs a device, or an IAC bus that a person turns on"]
+fn each_device_keeps_its_entity_and_a_source_pairs_with_its_entitys_destination() {
+    let devices = Devices::new();
+    let endpoint = |device: &Device| {
+        let found = super::find(device.direction(), device.id());
+        found.expect("still listed").0
+    };
+    let mut paired = 0;
+    for device in devices.all() {
+        let read = EntityOf::read(endpoint(device), device.direction());
+        let expected = read.as_ref().map(|read| Entity {
+            id: read.id,
+            index: read.index,
+            others: read.others.len(),
+        });
+        assert_eq!(device.entity(), expected, "{}", device.id());
+        let output = device.pair_among(devices.all());
+        println!(
+            "{} ({}) {expected:?} pairs with {:?} {:?}",
+            device.name(),
+            device.id(),
+            output.map(Device::id),
+            output.and_then(Device::entity),
+        );
+        let Some(read) =
+            read.filter(|read| device.direction() == Direction::Input && !read.others.is_empty())
+        else {
+            continue;
+        };
+        // The source pairs with the destination at its index, or with the
+        // last for a source past it, and with nothing when that destination
+        // isn't listed.
+        let partner = read.others[read.index.min(read.others.len() - 1)];
+        let listed = devices.outputs().any(|output| endpoint(output) == partner);
+        let expected = listed.then_some(partner);
+        assert_eq!(output.map(endpoint), expected, "{}", device.id());
+        paired += usize::from(listed);
+    }
+    assert!(paired > 0, "no source's partner in its entity is listed");
 }

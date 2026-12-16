@@ -65,10 +65,11 @@ fn every_device_the_system_lists_shows_its_name_and_direction() {
 #[ignore = "by hand: lists each input with the output that pairs with it"]
 fn every_input_shows_the_output_that_pairs_with_it() {
     let devices = Devices::new();
+    let named = |device: &Device| format!("{} ({})", device.name(), device.id());
     for input in devices.inputs() {
         match input.pair_among(devices.all()) {
-            Some(output) => println!("{} pairs with {}", input.id(), output.id()),
-            None => println!("{} pairs with no output", input.id()),
+            Some(output) => println!("{} pairs with {}", named(input), named(output)),
+            None => println!("{} pairs with no output", named(input)),
         }
     }
 }

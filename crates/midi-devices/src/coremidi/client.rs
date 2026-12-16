@@ -33,8 +33,9 @@ static CLIENT: Mutex<Option<MIDIClientRef>> = Mutex::new(None);
 
 /// Returns the app's client, made on first use.
 ///
-/// If it can't be made, as when CoreMIDI's server can't be reached, the
-/// next call tries again.
+/// If it can't be made, the next call tries again. A process that asks while
+/// CoreMIDI's server is stopping after its last client left stays refused,
+/// though, until the process starts again.
 pub(super) fn get() -> Result<MIDIClientRef, OpenError> {
     let mut client = CLIENT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(client) = *client {

@@ -7,15 +7,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use objc2_core_foundation::{CFRetained, CFString};
 use objc2_core_midi::{
-    MIDIEndpointGetEntity, MIDIEndpointRef, MIDIEntityRef, MIDIGetDestination,
-    MIDIGetNumberOfDestinations, MIDIGetNumberOfSources, MIDIGetSource,
-    MIDIObjectGetIntegerProperty, MIDIObjectGetStringProperty, MIDIProtocolID,
-    kMIDIPropertyDisplayName, kMIDIPropertyName, kMIDIPropertyOffline, kMIDIPropertyPrivate,
-    kMIDIPropertyProtocolID, kMIDIPropertyUniqueID,
+    MIDIEndpointGetEntity, MIDIEndpointRef, MIDIEntityGetDestination,
+    MIDIEntityGetNumberOfDestinations, MIDIEntityGetNumberOfSources, MIDIEntityGetSource,
+    MIDIEntityRef, MIDIGetDestination, MIDIGetNumberOfDestinations, MIDIGetNumberOfSources,
+    MIDIGetSource, MIDIObjectGetIntegerProperty, MIDIObjectGetStringProperty, MIDIObjectRef,
+    MIDIProtocolID, kMIDIPropertyDisplayName, kMIDIPropertyName, kMIDIPropertyOffline,
+    kMIDIPropertyPrivate, kMIDIPropertyProtocolID, kMIDIPropertyUniqueID,
 };
 
 use super::watch;
-use crate::id::{DeviceId, Direction};
+use crate::id::{DeviceId, Direction, Entity};
 
 /// The MIDI version that an endpoint speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,24 +68,65 @@ impl Property {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Endpoint(pub(super) MIDIEndpointRef);
 
+/// An endpoint that the list shows, with what the list reads of it.
+pub(super) struct Shown {
+    pub(super) endpoint: Endpoint,
+    /// The unique id that CoreMIDI gives the endpoint.
+    pub(super) id: i32,
+    /// The endpoint's name as CoreMIDI shows it, or an empty one if CoreMIDI
+    /// returns no name.
+    pub(super) name: String,
+}
+
 impl Endpoint {
     /// Returns the endpoints of `direction` that the list shows, in
     /// CoreMIDI's order.
-    pub(super) fn listed(direction: Direction) -> Vec<Endpoint> {
+    ///
+    /// An endpoint whose unique id can't be read is left out, because
+    /// CoreMIDI's list can still hold an endpoint that an app has disposed
+    /// of, whose properties are gone. A live endpoint whose name can't be
+    /// read is listed with an empty name.
+    pub(super) fn listed(direction: Direction) -> Vec<Shown> {
         Endpoint::all(direction)
-            .filter(|endpoint| endpoint.is_shown())
+            .into_iter()
+            .filter_map(|endpoint| {
+                // The name is read first, so an endpoint that goes between
+                // the two reads is left out, not listed with no name.
+                let name = endpoint.name().unwrap_or_default();
+                let id = endpoint.shown_id()?;
+                Some(Shown { endpoint, id, name })
+            })
             .collect()
     }
 
-    /// Returns whether the list shows the endpoint now. It reads only the
-    /// endpoint's own properties.
+    /// Returns whether the list shows the endpoint now, by the rule that
+    /// [`listed`](Endpoint::listed) follows.
     fn is_listed(self, direction: Direction) -> bool {
-        Endpoint::all(direction).any(|endpoint| endpoint == self) && self.is_shown()
+        Endpoint::all(direction).contains(&self) && self.shown_id().is_some()
     }
 
     /// Returns every endpoint of `direction` that CoreMIDI holds, in its
     /// order, whether the list shows it or not.
-    fn all(direction: Direction) -> impl Iterator<Item = Endpoint> {
+    ///
+    /// CoreMIDI's list is read by index, and an endpoint disposed of during
+    /// a read moves every later one down a place, so the read can miss one.
+    /// So the list is read until two reads in a row agree, at most
+    /// [`READS`] times.
+    pub(super) fn all(direction: Direction) -> Vec<Endpoint> {
+        let mut last = Endpoint::read(direction);
+        for _ in 1..READS {
+            let next = Endpoint::read(direction);
+            if next == last {
+                break;
+            }
+            last = next;
+        }
+        last
+    }
+
+    /// Returns every endpoint of `direction` that one read of CoreMIDI's list
+    /// finds, in its order.
+    fn read(direction: Direction) -> Vec<Endpoint> {
         type Count = unsafe extern "C-unwind" fn() -> c_ulong;
         type Get = unsafe extern "C-unwind" fn(c_ulong) -> MIDIEndpointRef;
         let (count, get): (Count, Get) = match direction {
@@ -96,36 +138,58 @@ impl Endpoint {
         (0..count)
             // SAFETY: the call takes an index, and an index whose endpoint
             // was removed since the count returns 0.
-            .map(move |index| unsafe { get(index) })
+            .map(|index| unsafe { get(index) })
             .filter(|&endpoint| endpoint != 0)
             .map(Endpoint)
+            .collect()
     }
 
-    /// Returns whether the list shows the endpoint, which it does when the
-    /// endpoint is online and not private to the app that made it.
-    fn is_shown(self) -> bool {
-        !self.flag(Property::Private) && !self.flag(Property::Offline)
+    /// Returns the endpoint's unique id if the list shows the endpoint, which
+    /// it does when the endpoint is online, not private to the app that made
+    /// it, and not gone.
+    fn shown_id(self) -> Option<i32> {
+        let hidden = self.flag(Property::Private) || self.flag(Property::Offline);
+        if hidden {
+            return None;
+        }
+        self.integer(Property::UniqueId)
     }
 
     /// Returns the endpoint's name as CoreMIDI shows it, which for a device's
-    /// endpoint includes the device's name.
-    pub(super) fn name(self) -> String {
+    /// endpoint includes the device's name. It is `None` if CoreMIDI returns
+    /// neither the endpoint's display name nor its name.
+    fn name(self) -> Option<String> {
         self.string(Property::DisplayName)
             .or_else(|| self.string(Property::Name))
-            .unwrap_or_default()
     }
 
     /// Returns the key that identifies the endpoint from one read of the list
-    /// to the next.
+    /// to the next, given its unique id and its name.
     ///
-    /// A device's endpoint is keyed by the unique id that CoreMIDI gives it.
-    /// A virtual endpoint, which an app makes, belongs to no device and may
-    /// get a new id each time its app runs, so it is keyed by its name.
-    pub(super) fn key(self) -> String {
-        match self.integer(Property::UniqueId) {
-            Some(id) if self.has_entity() => format!("{:08X}", id.cast_unsigned()),
-            _ => format!("virtual:{}", self.name()),
+    /// A device's endpoint is keyed by `id`. A virtual endpoint, which an app
+    /// makes, belongs to no device and may get a new id each time its app
+    /// runs, so it is keyed by `name`.
+    pub(super) fn key(self, id: i32, name: &str) -> String {
+        if self.entity_ref().is_some() {
+            format!("{:08X}", id.cast_unsigned())
+        } else {
+            format!("virtual:{name}")
         }
+    }
+
+    /// Returns the entity that the endpoint belongs to, or `None` for a
+    /// virtual endpoint, which belongs to none.
+    ///
+    /// The entity is identified by its unique id, so one without an id is
+    /// `None` too. It comes with the endpoint's index among the entity's
+    /// endpoints of `direction`, and the entity's count of endpoints of the
+    /// other direction.
+    pub(super) fn entity(self, direction: Direction) -> Option<Entity> {
+        let entity = self.entity_ref()?;
+        let id = integer(entity, Property::UniqueId)?;
+        let index = in_entity(entity, direction).position(|endpoint| endpoint == self)?;
+        let others = usize::try_from(count_in_entity(entity, direction.other())).ok()?;
+        Some(Entity { id, index, others })
     }
 
     /// Returns the MIDI version in the endpoint's protocol property, or MIDI
@@ -138,14 +202,14 @@ impl Endpoint {
         }
     }
 
-    /// Returns whether the endpoint belongs to a device. Only a virtual
-    /// endpoint doesn't.
-    fn has_entity(self) -> bool {
+    /// Returns the entity that the endpoint belongs to, or `None` for a
+    /// virtual endpoint, which belongs to no device.
+    fn entity_ref(self) -> Option<MIDIEntityRef> {
         let mut entity: MIDIEntityRef = 0;
         // SAFETY: `entity` is a place for the result, which lives through
         // the call.
         let status = unsafe { MIDIEndpointGetEntity(self.0, &raw mut entity) };
-        status == 0 && entity != 0
+        (status == 0 && entity != 0).then_some(entity)
     }
 
     /// Returns whether an integer property is set and not 0.
@@ -154,13 +218,7 @@ impl Endpoint {
     }
 
     fn integer(self, property: Property) -> Option<i32> {
-        let mut value = 0;
-        // SAFETY: the key is CoreMIDI's, and `value` is a place for the
-        // result, which lives through the call.
-        let status = unsafe {
-            MIDIObjectGetIntegerProperty(self.0, property.key(), NonNull::from(&mut value))
-        };
-        (status == 0).then_some(value)
+        integer(self.0, property)
     }
 
     fn string(self, property: Property) -> Option<String> {
@@ -177,6 +235,45 @@ impl Endpoint {
         Some(value.to_string())
     }
 }
+
+/// Returns an integer property of `object`, or `None` if it isn't set.
+fn integer(object: MIDIObjectRef, property: Property) -> Option<i32> {
+    let mut value = 0;
+    // SAFETY: the key is CoreMIDI's, and `value` is a place for the result,
+    // which lives through the call.
+    let status =
+        unsafe { MIDIObjectGetIntegerProperty(object, property.key(), NonNull::from(&mut value)) };
+    (status == 0).then_some(value)
+}
+
+/// Returns the count of the endpoints of `direction` in `entity`.
+fn count_in_entity(entity: MIDIEntityRef, direction: Direction) -> c_ulong {
+    type Count = unsafe extern "C-unwind" fn(MIDIEntityRef) -> c_ulong;
+    let count: Count = match direction {
+        Direction::Input => MIDIEntityGetNumberOfSources,
+        Direction::Output => MIDIEntityGetNumberOfDestinations,
+    };
+    // SAFETY: the call takes an entity, and returns 0 for one that is gone.
+    unsafe { count(entity) }
+}
+
+/// Returns the endpoints of `direction` that `entity` holds, in its order.
+fn in_entity(entity: MIDIEntityRef, direction: Direction) -> impl Iterator<Item = Endpoint> {
+    type Get = unsafe extern "C-unwind" fn(MIDIEntityRef, c_ulong) -> MIDIEndpointRef;
+    let get: Get = match direction {
+        Direction::Input => MIDIEntityGetSource,
+        Direction::Output => MIDIEntityGetDestination,
+    };
+    (0..count_in_entity(entity, direction))
+        // SAFETY: the call takes an entity and an index, and returns 0 for an
+        // entity or an endpoint that is gone. An endpoint of 0 is kept, so
+        // each endpoint keeps its index.
+        .map(move |index| Endpoint(unsafe { get(entity, index) }))
+}
+
+/// The most reads of CoreMIDI's list that [`Endpoint::all`] makes before it
+/// takes the last, while endpoints come and go.
+const READS: usize = 32;
 
 /// An open device's endpoint, and whether it has left the list.
 #[derive(Debug)]
