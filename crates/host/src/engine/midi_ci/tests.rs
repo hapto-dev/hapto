@@ -467,7 +467,15 @@ fn a_block_continues_while_midi_ci_waits_for_the_tick_or_its_replies_wait_for_a_
     for event in packets(0, &CI) {
         events.push(event);
     }
-    queues.take(&mut events, &[], &mut Taking::default(), &mut Vec::new());
+    let (mut found, mut changes) = (Vec::new(), Vec::new());
+    queues.start(
+        true,
+        &mut events,
+        &[],
+        &mut Taking::default(),
+        &mut found,
+        &mut changes,
+    );
     assert_eq!(queues.status(Status::Sleep), Status::Continue);
     // The tick reads what was taken and pushes a reply.
     let asked = queues.taken.load(Ordering::Acquire);
@@ -1203,8 +1211,15 @@ impl Audio {
         for &event in events {
             list.push(event);
         }
-        queues.take_changes(&mut self.changes);
-        queues.take(&mut list, &[], &mut self.taking, self.told.found());
+        let found = self.told.found();
+        queues.start(
+            true,
+            &mut list,
+            &[],
+            &mut self.taking,
+            found,
+            &mut self.changes,
+        );
     }
 
     /// The rest of the block: the changes and the requests, which reach

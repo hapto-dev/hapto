@@ -1072,15 +1072,18 @@ unsafe fn pieces<R: Processor>(
         ..
     } = audio;
     let in_band = ci.as_deref().is_some_and(CiQueues::in_band);
-    if let Some(ci) = ci.as_deref() {
-        ci.take_changes(ci_changes);
-    }
     // Before learn and the processor, so that neither reads a MIDI-CI
     // message that the responder replies to.
-    if let Some(ci) = ci.as_deref()
-        && in_band
-    {
-        ci.take(events, &ci_ports.events, ci_taking, ci_told.found());
+    if let Some(ci) = ci.as_deref() {
+        let found = ci_told.found();
+        ci.start(
+            in_band,
+            events,
+            &ci_ports.events,
+            ci_taking,
+            found,
+            ci_changes,
+        );
     }
     if let Some(learn) = learn {
         learn.process(events);

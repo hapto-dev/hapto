@@ -103,6 +103,7 @@ fn off(profile: ProfileId) -> Body<'static> {
 /// Reads `found` as one block does, and returns what reached the processor
 /// at each frame from 0 to 63.
 fn play(told: &mut Told, passed: &Passed, found: &[Found]) -> Vec<(u32, Offer)> {
+    told.found().clear();
     told.found().extend_from_slice(found);
     told.read(Some(responder()), passed);
     let mut seen = Seen::default();

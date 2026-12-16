@@ -2275,7 +2275,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d147-the-profiles-a-plugin-offers)
 
 - `crates/host/src/plugin.rs`: `Plugin::profiles`, `Plugin::set_profile`, `Plugin::profile_details`, `Plugin::profile_data`, `Processor::profile`
-- `crates/host/src/engine/midi_ci.rs`: `CiMain`, `CiMain::new`, `CiMain::tick`, `CiQueues::take_changes`, `property_exchange`
+- `crates/host/src/engine/midi_ci.rs`: `CiMain`, `CiMain::new`, `CiMain::tick`, `CiQueues::start`, `property_exchange`
 - `crates/host/src/engine/midi_ci/changes.rs`: module, `Kind`, `keep_first`, `settle`, `pass_changes`, `encode`, `is_after`
 - `crates/host/src/engine/midi_ci/told.rs`: module, `Told`, `Told::pass`, `Told::read`, `Told::pass_until`, `Passed`, `Passed::drain`, `Request::channels`, `names`
 - `crates/host/src/engine/midi_ci/take.rs`: `Found`, `SHORT`, `keep`

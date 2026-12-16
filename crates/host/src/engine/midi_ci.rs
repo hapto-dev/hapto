@@ -361,26 +361,30 @@ impl CiQueues {
         self.reports.set_protocol(protocol);
     }
 
-    /// Takes MIDI-CI out of `events` into the inbox, and each short message
-    /// whole into `found`, as [`take_ci`] says. `ports` holds the port of
-    /// each packet of `events`, or nothing for a host with one port.
-    /// Thread: audio.
-    pub(super) fn take(
+    /// Starts a block: moves the changes that wait into `changes`, then, in
+    /// a block whose host passes MIDI-CI (`in_band`), takes MIDI-CI out of
+    /// `events` into the inbox, and each Set Profile On and Off whole into
+    /// `found`, as [`take_ci`] says. `found` is emptied in every block.
+    /// `ports` holds the port of each packet of `events`, or nothing for a
+    /// host with one port. Thread: audio.
+    ///
+    /// The changes come first, so the changes of a tick that reads the
+    /// block's own requests reach the next block, after those requests.
+    pub(super) fn start(
         &self,
+        in_band: bool,
         events: &mut EventList,
         ports: &[u8],
         taking: &mut Taking,
         found: &mut Vec<Found>,
+        changes: &mut Vec<Timed>,
     ) {
-        take_ci(events, ports, taking, &self.inbox, &self.taken, found);
-    }
-
-    /// Moves the changes that wait into `changes`. A block calls it before
-    /// its take, so the changes of a tick that reads the block's own
-    /// requests reach the next block, after those requests. Thread: audio.
-    pub(super) fn take_changes(&self, changes: &mut Vec<Timed>) {
         changes.clear();
         let _ = self.changes.drain(|packet| changes.push(packet));
+        found.clear();
+        if in_band {
+            take_ci(events, ports, taking, &self.inbox, &self.taken, found);
+        }
     }
 
     /// Moves the replies that wait into `out` at frame 0, and their
@@ -584,9 +588,11 @@ impl CiMain {
             passed,
             seen,
         } = self;
-        // Before the inbox, so the inbox holds every request that these
-        // name. A place stays until its offer fits the queue, through a
-        // panic in the plugin too.
+        // Before the inbox: a block pushes a request's packets to the inbox
+        // before it pushes the request here, so the inbox drained next holds
+        // every request that these name, and the tick sends no offer as it
+        // stands before the plugin has had the request. A place stays until
+        // its offer fits the queue, through a panic in the plugin too.
         queues.passed.drain(passed, seen);
         // Before the drain, so the drain holds every packet that it counts.
         let asked = queues.taken.load(Ordering::Acquire);
@@ -617,10 +623,6 @@ impl CiMain {
                         outbox.send(queues, reply, group, bytes, to);
                     };
                     responder.receive(message.group, message.data(), &mut device, &mut send);
-                    // At once, so a block finds a request to a MUID that
-                    // the responder took as soon as an initiator can send
-                    // one.
-                    queues.set_muid(responder.muid());
                     // A report that waits from a MUID that the responder no
                     // longer has, or to one that an Invalidate MUID named,
                     // goes out no more.
@@ -737,15 +739,16 @@ pub(super) fn before_process<R: Processor>(
     } = lists;
     // The replies go out at frame 0, ahead of the processor's own MIDI.
     let mut replies = if in_band { ci.send_replies(out, to) } else { 0 };
-    // `CiQueues::take_changes` drained the queue in full before the take,
-    // so a panic in the processor still leaves it empty.
+    // `CiQueues::start` drained the queue in full before the take, so a
+    // panic in the processor still leaves it empty.
     for (offer, kind, seen) in changes.iter().filter_map(decode_kind) {
         if let Some(offer) = told.pass(offer, kind, seen) {
             processor.profile(&offer);
         }
     }
     // After the tick's changes, which a Set Profile in this block follows.
-    told.read(if in_band { ci.muid() } else { None }, &ci.passed);
+    // A block whose host passes no MIDI-CI took nothing to read.
+    told.read(ci.muid(), &ci.passed);
     // After the changes, so a report holds the state that the block starts
     // from, and ahead of the processor's own MIDI. A report waits while any
     // reply does, so it never overtakes one, nor starts inside a reply that

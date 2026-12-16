@@ -76,10 +76,9 @@ impl Told {
         }
     }
 
-    /// Returns the list that the take keeps the block's short messages in,
-    /// emptied for the block. Thread: audio.
+    /// Returns the list that a block's start keeps the block's Set Profile
+    /// On and Off in. Thread: audio.
     pub(in crate::engine) fn found(&mut self) -> &mut Vec<Found> {
-        self.found.clear();
         &mut self.found
     }
 

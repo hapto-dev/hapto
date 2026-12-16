@@ -112,9 +112,11 @@ impl<const N: usize> Plugin for Piano<N> {
         if !HIDE[N].load(Ordering::Relaxed) {
             offers.push(Offer::channel(PIANO, 0, 0, ON[N].load(Ordering::Relaxed)));
         }
+        // Each a profile of its own.
         for index in 0..EXTRA[N].load(Ordering::Relaxed) {
-            let [high, low] = u16::try_from(index).unwrap_or(0).to_be_bytes();
-            let profile = ProfileId::standard(0x30 + high, low & 0x7F, high, 1);
+            let high = u8::try_from(index / 128).unwrap_or(0);
+            let low = u8::try_from(index % 128).unwrap_or(0);
+            let profile = ProfileId::standard(0x30 + high, low, 1, 1);
             offers.push(Offer::channel(profile, 0, 0, false));
         }
     }
@@ -322,7 +324,10 @@ fn a_request_is_undone_when_the_plugin_lists_300_new_offers_in_the_same_tick() {
     play(&host, &set(piano, false, 4));
     assert_eq!(seen::<3>(), [false]);
     EXTRA[3].store(300, Ordering::Relaxed);
-    assert_eq!(settle(&host), [true]);
+    host.idle();
+    play(&host, &[]);
+    assert_eq!(seen::<3>(), [true], "in the block after that tick");
+    assert_eq!(settle(&host), NONE);
 }
 
 #[test]
