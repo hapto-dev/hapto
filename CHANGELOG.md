@@ -576,6 +576,28 @@ Nothing is released yet. Not built: the CLAP exporter.
   target 0x00, and `hapto_ci::level` names the levels of the common rules. The
   types read without allocating and need no `alloc` feature. The responder
   sends a NAK in reply to a target 0x00 inquiry whose count is past 14 bits.
+- The VST3 exporter lists what a plugin's MIDI-CI profiles bring to VST3's own
+  interfaces, because a VST3 host handles MIDI-CI for its plugins and VST3
+  lists no profiles. Once a plugin offers the Orchestral Articulation
+  Profile, the Piano Profile, the Drawbar Organ Profile or the Rotary Speaker
+  Profile, on or off, the exporter lists the items that the profile claims
+  among the plugin's articulations, `note_controllers` and
+  `registered_controllers` only on the channels where an offer of the
+  profile is on. Each is a single-channel profile, offered at a channel.
+  Where the Orchestral Articulation Profile is on, the note expressions also
+  list the note-on attribute type of each classification that the plugin
+  plays, in 65,535 steps, and the component reads a note-on's attribute from
+  a note expression's value as well as from an integer one. A change that
+  moves an item restarts the component once, with the flags of the lists
+  that it moved: `RESTART_NOTE_EXPRESSIONS`, `RESTART_ARTICULATIONS` (which
+  adds `kKeyswitchChanged`) or `RESTART_CONTROLLERS`, as the VST3 test host
+  names them. Any other profile lists nothing, and a plugin whose offers
+  claim no item lists what it did before. So the MIDI probe, which offers
+  the Orchestral Articulation Profile on channel 1, lists its articulations
+  there alone.
+- The VST3 test host has `note_expression_types` and `articulation_table`,
+  which read what a host sees of a plugin's note expressions and orchestral
+  articulations on a channel of an event bus.
 - The dev host plays the computer's MIDI devices into the plugin as the app
   opens them, and sends the plugin's MIDI out to them. In VST3 it sends MIDI
   as a host does, with notes as events, controllers, channel pressure and the

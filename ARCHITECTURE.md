@@ -371,10 +371,16 @@ block. VST3 does, and the C interface and Audio Units don't.
 `ACTIVATION_TELLS_LATENCY` says whether the host reads the latency as an
 activation returns. `READS_ARTICULATIONS` says whether the host reads which
 orchestral articulations the plugin plays, which only VST3's does.
-`ANSWERS_MIDI_CI` says whether the engine may reply to MIDI-CI for the plugin
-in-band, which only the C interface's caller can allow so far, for each block,
-with `HAPTO_MIDI_CI`. The engine is generic over the trait, so one engine
-serves every shell.
+`READS_PROFILES` says whether the host reads anything that the plugin's
+MIDI-CI profiles bring to its format's own interfaces, which only VST3's does,
+because its component lists each profile's items where the profile is on
+(`vst3/component/profiles.rs`). `HostLink::profiles_changed` returns the
+restart of the lists that a change of the profiles or the articulations
+moved. `ANSWERS_MIDI_CI` says
+whether the engine may reply to MIDI-CI for the plugin in-band. The C
+interface's caller allows it for each block with `HAPTO_MIDI_CI`, and the
+standalone app for each block that it marks with `StandaloneBlock::midi_ci`.
+The engine is generic over the trait, so one engine serves every shell.
 
 | Host's call | VST3 (`vst3/component.rs`; the controller half in `vst3/component/controller.rs`) | C interface (`cabi/mod.rs`) | Audio Units (`au/selectors.rs`) | Standalone (`standalone.rs`) | `Engine` method |
 | --- | --- | --- | --- | --- | --- |
@@ -548,9 +554,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   each reply to the output that pairs with the input that the inquiry came
   on. Hapto's Audio Units exporter will once it sends MIDI out, and CLAP
   once its exporter is built. In
-  VST3 the host handles MIDI-CI for the plugin, and the plugin will state
-  what it supports through VST3's interfaces, which the dev host's MIDI-CI
-  tab will then read, as a DAW does.
+  VST3 the host handles MIDI-CI for the plugin, and the plugin states what
+  its profiles bring through VST3's interfaces, which the dev host's MIDI-CI
+  tab will read, as a DAW does.
 - Learn into a plain value: its target writes with `Origin::Learn` and opens
   no gesture, so a learned value is never an undo step and the target's
   `held` is `Value::gesture_open`. Hapto has no ready-made target for one.

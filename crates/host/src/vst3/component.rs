@@ -46,8 +46,9 @@ use ::vst3::Steinberg::{
     tresult, uint32,
 };
 use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
+use hapto_ci::Offer;
 use hapto_learn::Learn;
-use hapto_midi::Group;
+use hapto_midi::{Articulations, Group};
 use hapto_params::{HostEvent, ParamDecl, ParamId, ParamSet, audio_thread};
 
 mod articulations;
@@ -59,6 +60,7 @@ mod mapping;
 pub(super) mod midi;
 pub(super) mod midi_out;
 mod pool;
+mod profiles;
 
 use super::view;
 
@@ -74,6 +76,7 @@ use crate::faults::{Fault, Faults, report_line};
 use crate::layout::Width;
 use crate::{MAX_STATE_BYTES, Plugin, first_width, widths};
 use buses::{arrangement, bus_channels, channels_of, has_input, set_silence_flags, silence};
+use profiles::Told;
 
 // The engine's tail answers are the SDK's.
 const _: () = assert!(kNoTail == TAIL_NONE && kInfiniteTail == TAIL_INFINITE);
@@ -103,6 +106,9 @@ impl HostLink for Handler {
     const QUEUES: bool = true;
     /// The host reads them through `NoteOnOrchestralArticulation::IInfo`.
     const READS_ARTICULATIONS: bool = true;
+    /// VST3 lists no profiles, so the component lists what they claim
+    /// through its other interfaces instead.
+    const READS_PROFILES: bool = true;
     /// A VST3 host handles MIDI-CI for its plugins, which state what they
     /// support through VST3's interfaces instead.
     const ANSWERS_MIDI_CI: bool = false;
@@ -142,6 +148,9 @@ impl HostLink for Handler {
         if restart.articulations {
             flags |= RestartFlags_::kNoteExpressionChanged | RestartFlags_::kKeyswitchChanged;
         }
+        if restart.note_expressions {
+            flags |= RestartFlags_::kNoteExpressionChanged;
+        }
         // SAFETY: as in `tell`: a live handler, called on the main thread
         // inside a tick, with no borrow held.
         unsafe { self.host.restartComponent(flags) };
@@ -165,6 +174,19 @@ impl HostLink for Handler {
             faults.record(Fault::PoolFull);
         }
         changed.slots
+    }
+
+    fn profiles_changed<P: Plugin>(
+        before: &[Offer],
+        now: &[Offer],
+        played_before: &[[Articulations; 16]],
+        played_now: &[[Articulations; 16]],
+    ) -> Restart {
+        profiles::changed::<P>(Told::new(before, played_before), Told::new(now, played_now))
+    }
+
+    fn claims(offers: &[Offer]) -> bool {
+        profiles::claims(offers)
     }
 }
 

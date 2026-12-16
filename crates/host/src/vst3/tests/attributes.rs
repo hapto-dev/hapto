@@ -1,5 +1,7 @@
 //! Tests of a note's MIDI 2.0 attribute through the VST3 exporter, which
-//! VST 3.8 carries as an integer note expression for the note's id.
+//! VST 3.8 carries as an integer note expression for the note's id, and
+//! which a note-on's attribute may also come in as a note expression's value
+//! from 0 to 1.
 
 use hapto_midi::{Message, NoteId};
 use hapto_ump::Attribute;
@@ -157,6 +159,72 @@ fn a_host_s_attribute_reaches_its_note_on_before_or_after_it_from_the_value_s_lo
         [
             Heard::On(NoteId::hosts(3), orchestral(0, 0x1234)),
             Heard::On(NoteId::hosts(4), orchestral(1, 0x0042)),
+        ]
+    );
+}
+
+/// A note expression of VST3's type `kind` at `value`, from 0 to 1, for the
+/// note that the host named `id`, at frame 4.
+fn valued(id: i32, kind: u32, value: f64) -> BusEvent<'static> {
+    BusEvent::Expression {
+        offset: 4,
+        id,
+        kind,
+        value,
+    }
+}
+
+#[test]
+fn a_note_on_s_attribute_as_a_value_from_0_to_1_reaches_it_as_the_data_of_its_nearest_step() {
+    let mut host = playing::<Sender<Quiet, false>>();
+    play(
+        &mut host,
+        &[
+            note_on(4, 60, 1.0, 0.0, 3),
+            valued(3, ON + 0x10, f64::from(0x1234) / 65_535.0),
+            // Just short of the next step's middle, so it rounds down.
+            valued(4, ON + 0x11, (f64::from(0x0042) + 0.49) / 65_535.0),
+            note_on(4, 62, 1.0, 0.0, 4),
+            valued(5, ON + 0x1F, 1.0),
+            note_on(4, 64, 1.0, 0.0, 5),
+            // A value past either end is clamped, and the last one for a
+            // note wins, whichever event carries it.
+            valued(6, ON + 0x10, -2.0),
+            int(6, ON + 0x11, 0x0007),
+            valued(6, ON + 0x12, 2.0),
+            note_on(4, 65, 1.0, 0.0, 6),
+        ],
+        &[],
+    );
+    assert_eq!(
+        heard(&host),
+        [
+            Heard::On(NoteId::hosts(3), orchestral(0, 0x1234)),
+            Heard::On(NoteId::hosts(4), orchestral(1, 0x0042)),
+            Heard::On(NoteId::hosts(5), orchestral(0xF, 0xFFFF)),
+            Heard::On(NoteId::hosts(6), orchestral(2, 0xFFFF)),
+        ]
+    );
+}
+
+#[test]
+fn a_note_off_s_attribute_or_type_0_as_a_value_is_skipped() {
+    let mut host = playing::<Sender<Quiet, false>>();
+    play(
+        &mut host,
+        &[
+            note_on(4, 60, 1.0, 0.0, 3),
+            valued(3, OFF + 0x10, 0.5),
+            valued(3, ON, 0.5),
+            note_off(60, 3),
+        ],
+        &[],
+    );
+    assert_eq!(
+        heard(&host),
+        [
+            Heard::On(NoteId::hosts(3), None),
+            Heard::Off(NoteId::hosts(3), None),
         ]
     );
 }

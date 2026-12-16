@@ -18,11 +18,14 @@
 //! - A note's own message that names no note moves every note on its key,
 //!   as a keyboard's poly aftertouch does.
 //! - Its one parameter picks which of two sets of orchestral articulations
-//!   it offers on every channel, so a check by hand can watch a host read
+//!   it plays on every channel, so a check by hand can watch a host read
 //!   them again when they change.
 //! - It offers MIDI-CI's Orchestral Articulation Profile on channel 1, on
 //!   until an initiator turns it off, under the identity that its manifest's
-//!   `midi-ci` key names. Through the C interface, with a caller that sets
+//!   `midi-ci` key names. So a VST3 host reads the articulations on channel
+//!   1 of the first event bus alone, with a note expression for the note-on
+//!   attribute type of each classification that the set plays, while the
+//!   profile is on. Through the C interface, with a caller that sets
 //!   `HAPTO_MIDI_CI`, the engine replies to MIDI-CI for it, so a MIDI-CI
 //!   initiator can discover it and turn the profile off and on. The probe
 //!   offers the profile to exercise MIDI-CI and plays none of it, so it
@@ -82,13 +85,13 @@ const VIBRATO_RATE: f32 = 5.5;
 /// How far the vibrato swings either way at full modulation, in semitones.
 const VIBRATO_DEPTH: f32 = 0.5;
 
-/// One set of articulations that the probe offers, sustains in two
+/// One set of articulations that the probe plays, sustains in two
 /// variations and a spiccato.
 const STRINGS: Articulations =
     Articulations::NONE
         .with(Classification::CORE, 0x0, 2)
         .with(Classification::SHORTS, 0x5, 1);
-/// The other set of articulations that the probe offers, sustains, a
+/// The other set of articulations that the probe plays, sustains, a
 /// marcato, gestures in two variations and a library's own sound.
 const BRASS: Articulations = Articulations::NONE
     .with(Classification::CORE, 0x0, 1)
@@ -96,7 +99,7 @@ const BRASS: Articulations = Articulations::NONE
     .with(Classification::GESTURES, 0x4, 2)
     .with(Classification::custom(1), 0x0, 1);
 
-/// Which set of articulations the probe offers.
+/// Which set of articulations the probe plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Choices)]
 enum Set {
     /// [`STRINGS`].

@@ -286,7 +286,10 @@ pub struct PluginInfo {
     /// `manifest_info!` leaves it empty unless it is given.
     ///
     /// The VST3 exporter lists each one as a note expression, so a host can
-    /// set it on a note and receive it when the plugin sends it. The
+    /// set it on a note and receive it when the plugin sends it. Once the
+    /// plugin offers a profile that claims one, as the Piano Profile claims
+    /// the key position, the exporter lists that one only where the profile
+    /// is on, as [`Plugin::profiles`](crate::Plugin::profiles) says. The
     /// exporter drops a per-note controller that the plugin sends without
     /// declaring it, unless one of VST3's six note expressions stands for
     /// it. A plugin fails to build if it declares one but doesn't take MIDI
@@ -300,7 +303,10 @@ pub struct PluginInfo {
     ///
     /// The VST3 exporter lists each one through `IMidiMapping2`, so a host
     /// that reads the list can send it to its parameter at full resolution,
-    /// as [`RegisteredController`] says.
+    /// as [`RegisteredController`] says. Once the plugin offers a profile
+    /// that claims one, as the Piano Profile claims the lid's position, the
+    /// exporter lists that one only where the profile is on, as
+    /// [`Plugin::profiles`](crate::Plugin::profiles) says.
     ///
     /// A plugin fails to build if it declares one but doesn't take MIDI
     /// input, declares the same controller twice, or ties two controllers to

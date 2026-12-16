@@ -5,7 +5,10 @@
 //! 204000 plus it for a note-off, and the low 16 bits of its value hold the
 //! attribute's data. VST 3.8.1 reserves the types, but says neither which
 //! event carries them nor how its value holds the data, so the component reads
-//! them as a VST3 plugin that isn't public reads what Cubase 16 sends.
+//! them as a VST3 plugin that isn't public reads what Cubase 16 sends. A
+//! note-on's attribute may also come as a note expression's value from 0 to
+//! 1, which the component lists in 65,535 steps, and which it reads as the
+//! data of the nearest step.
 //!
 //! The expression may come before or after its note's event in the same
 //! block, so the component reads a block's attributes before its notes. Type
@@ -29,9 +32,9 @@
 
 use ::vst3::Steinberg::Vst::{Event, NoteExpressionTypeIDs_};
 use ::vst3::Steinberg::int32;
-use hapto_ump::Attribute;
+use hapto_ump::{Attribute, scale};
 
-use super::super::events::INT_EXPRESSION;
+use super::super::events::{EXPRESSION, INT_EXPRESSION};
 
 /// How many attributes a block's notes can take, note-ons' and note-offs'
 /// together, which is as many as the notes that the decoder keeps.
@@ -69,6 +72,17 @@ pub(super) fn decode(type_id: u32, value: u64) -> Option<(Edge, Attribute)> {
     (kind != 0).then_some((edge, Attribute { kind, data }))
 }
 
+/// Returns the note-on attribute that a note expression's `value` from 0 to
+/// 1 of VST3's type `type_id` carries, as the data of its nearest step of
+/// 65,535, or `None` for another type or for attribute type 0. A note-off's
+/// type isn't read this way, because the component lists none.
+fn decode_value(type_id: u32, value: f64) -> Option<Attribute> {
+    match decode(type_id, u64::from(scale::unit_to_16(value)))? {
+        (Edge::On, attribute) => Some(attribute),
+        (Edge::Off, _) => None,
+    }
+}
+
 /// Returns VST3's type and the value of the integer note expression that
 /// carries `attribute` on a note's `edge`, or `None` for no attribute.
 pub(super) fn encode(edge: Edge, attribute: Attribute) -> Option<(u32, u64)> {
@@ -94,14 +108,28 @@ impl Attributes {
             len: 0,
         };
         let mut lost = 0_u32;
-        for (group, event) in events.filter(|(_, event)| event.r#type == INT_EXPRESSION) {
-            // SAFETY: the type says which of the union's fields is set.
-            let expression = unsafe { event.__field0.noteExpressionIntValue };
-            let Some((edge, attribute)) = decode(expression.typeId, expression.value) else {
+        for (group, event) in events {
+            let found = match event.r#type {
+                INT_EXPRESSION => {
+                    // SAFETY: the type says which of the union's fields is
+                    // set.
+                    let expression = unsafe { event.__field0.noteExpressionIntValue };
+                    decode(expression.typeId, expression.value)
+                        .map(|found| (expression.noteId, found))
+                }
+                EXPRESSION => {
+                    // SAFETY: as above.
+                    let expression = unsafe { event.__field0.noteExpressionValue };
+                    decode_value(expression.typeId, expression.value)
+                        .map(|attribute| (expression.noteId, (Edge::On, attribute)))
+                }
+                _ => None,
+            };
+            let Some((id, (edge, attribute))) = found else {
                 continue;
             };
-            let key = (group, expression.noteId, edge);
-            if expression.noteId >= 0 && !attributes.keep(key, attribute) {
+            let key = (group, id, edge);
+            if id >= 0 && !attributes.keep(key, attribute) {
                 lost = lost.saturating_add(1);
             }
         }
