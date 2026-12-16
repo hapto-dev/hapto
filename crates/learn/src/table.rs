@@ -22,7 +22,7 @@ use crate::parse::Message;
 use crate::remap::Fates;
 use crate::source::key;
 use crate::target::Staging;
-use crate::{Curve, Mapping};
+use crate::{Curve, Mapping, SharedControllers};
 
 /// Where a slot's value goes.
 #[derive(Debug, Clone)]
@@ -52,18 +52,21 @@ struct Slot {
 }
 
 /// Every mapping of a target that takes values, sorted by kind, number, group
-/// and channel, "any" first, and what remaps make of each message. Built on
-/// the UI thread and never changed after.
+/// and channel, "any" first, what remaps make of each message, and the
+/// controllers that stay in the block. Built on the UI thread and never
+/// changed after.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Table {
     slots: Box<[Slot]>,
     fates: Fates,
+    shared: SharedControllers,
 }
 
 impl Table {
     pub(crate) fn new<'a>(
         mappings: impl IntoIterator<Item = (Route, &'a Mapping)>,
         fates: Fates,
+        shared: SharedControllers,
     ) -> Self {
         let mut slots: Vec<Slot> = mappings
             .into_iter()
@@ -79,12 +82,18 @@ impl Table {
         Table {
             slots: slots.into_boxed_slice(),
             fates,
+            shared,
         }
     }
 
     /// What remaps make of each message.
     pub(crate) fn fates(&self) -> &Fates {
         &self.fates
+    }
+
+    /// The controllers that stay in the block whatever learn does with them.
+    pub(crate) fn shared(&self) -> &SharedControllers {
+        &self.shared
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -212,7 +221,7 @@ mod tests {
                 .map(|(id, &source)| (id, Mapping::new(source)))
                 .collect();
             let routes = mappings.iter().map(|(id, mapping)| (Route::Param(*id), mapping));
-            let table = Table::new(routes, Fates::default());
+            let table = Table::new(routes, Fates::default(), SharedControllers::new());
             let message = Message { control, group, channel, value: Value::Seven(127) };
             let mut found = Vec::new();
             table.dispatch(&message, |route, value| {

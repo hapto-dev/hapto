@@ -3,7 +3,9 @@
 //! - The per-block event list that a format exporter fills and a processor
 //!   reads.
 //! - A block's spans with their messages.
-//! - A block through an exporter with learn's audio side in it.
+//! - A block through an exporter with learn's audio side in it, and one whose
+//!   controllers the plugin shares with learn, with the ticks that read the
+//!   plugin's list.
 //! - A block of the host's MIDI through the VST3 exporter, in and back out.
 //! - Registered controllers that the VST3 test host's audio side sends to the
 //!   parameters that a plugin ties them to.
@@ -601,6 +603,106 @@ fn midi_through_the_c_interface_with_learn_mapped_and_armed_does_not_allocate() 
         },
     );
     assert!(sent > 0, "it sent what it read");
+    assert_eq!(host.faults(), 0);
+}
+
+/// A plugin with an exclusive learn that shares controllers 4, 7 and 64 on the
+/// first channel. Controller 7 is mapped to its gain, and controller 4 plays
+/// its sustain pedal.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct Sharing;
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+const SUSTAIN: hapto_learn::Remap = hapto_learn::Remap::new("sustain", 64);
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Plugin for Sharing {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.sharing",
+        midi_output: true,
+        ..Listening::INFO
+    };
+    const REMAPS: &'static [hapto_learn::Remap] = &[SUSTAIN];
+    type Params = Gain;
+    type Processor = Echo;
+
+    fn new(_: Gain, mut parts: Parts) -> Self {
+        let mut config = Config::default();
+        config.exclusive = true;
+        parts.midi_learn(config);
+        let gain = parts.set().id("gain").expect("declared");
+        let any = |number| Mapping::new(Source::any(Control::Cc(number)));
+        parts.learn().map(gain, any(7)).expect("legal");
+        parts.learn().map(SUSTAIN, any(4)).expect("legal");
+        Sharing
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Echo {
+        Echo
+    }
+
+    fn shared_controllers(&self, shared: &mut hapto_learn::SharedControllers) {
+        use hapto_midi::{Channel, Group};
+        shared.share(Group::FIRST, Channel::FIRST, [4, 7, 64]);
+    }
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn shared_controllers_through_the_c_interface_and_the_ticks_that_read_them_do_not_allocate() {
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+
+    let host = TestHost::<Sharing>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    host.idle();
+    assert_no_allocations("ticks that read a list that didn't change", || {
+        for _ in 0..64 {
+            host.idle();
+        }
+    });
+    // On the first channel, the mapped controller and the pedal's own, which
+    // stay, and controller 4, which stays and plays the pedal. On the second,
+    // the mapped controller, which goes, and controller 4, which plays the
+    // pedal.
+    let midi_in = [
+        0x20B0_0764,
+        0x20B0_407F,
+        0x20B0_047F,
+        0x20B1_0764,
+        0x20B1_0400,
+    ]
+    .map(|first| HaptoPacket {
+        frame: 0,
+        words: [first, 0, 0, 0],
+    });
+    let mut out = [HaptoPacket::NONE; 16];
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    let mut sent = 0;
+    assert_no_allocations("blocks whose shared controllers stay", || {
+        for _ in 0..8 {
+            let midi = MidiBlock {
+                midi_in: &midi_in,
+                midi_out: &mut out,
+                midi_1_out: true,
+                midi_in_dropped: 0,
+            };
+            sent = host
+                .process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi)
+                .1;
+        }
+    });
+    let read: Vec<u32> = out[..sent].iter().map(|packet| packet.words[0]).collect();
+    assert_eq!(
+        read,
+        [
+            0x20B0_0764,
+            0x20B0_407F,
+            0x20B0_047F,
+            0x20B0_407F,
+            0x20B1_4000
+        ],
+        "the processor read what the list keeps"
+    );
     assert_eq!(host.faults(), 0);
 }
 

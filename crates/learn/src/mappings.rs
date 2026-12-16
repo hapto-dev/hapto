@@ -17,8 +17,8 @@ use crate::snapshot::{Publisher, snapshot};
 use crate::table::{Route, Table};
 use crate::target::{BURST_IDLE_TICKS, Staging};
 use crate::{
-    CcReservation, Control, Curve, CustomId, LearnAudio, NrpnReservation, Remap, RunTimeId, Source,
-    Target, TargetId, ToTarget,
+    CcReservation, Control, Curve, CustomId, LearnAudio, NrpnReservation, Remap, RunTimeId,
+    SharedControllers, Source, Target, TargetId, ToTarget,
 };
 
 /// The mapping ceiling unless a plugin sets its own.
@@ -158,6 +158,8 @@ pub struct Config {
     ///   that was down when the user taught it still comes up.
     /// - A channel mode message, 120 to 127, always reaches the plugin, so a
     ///   panic button that the user taught still ends a hanging note.
+    /// - A controller that the plugin shares
+    ///   ([`SharedControllers`]) reaches the plugin on its channels.
     /// - The plugin keeps the last value that it read of any other controller.
     ///   For example, a piano whose expression pedal was at 0 when the user
     ///   taught it stays silent until the user forgets the pedal and moves it.
@@ -471,6 +473,9 @@ pub struct Learn {
     /// Moves with every table published: a mapping made, changed or gone.
     revision: u64,
     arm: Arm,
+    /// What [`set_shared`](Self::set_shared) last set, which each table
+    /// published carries.
+    shared: SharedControllers,
 }
 
 impl Learn {
@@ -504,6 +509,7 @@ impl Learn {
             publisher,
             revision: 0,
             arm: Arm::new(slots),
+            shared: SharedControllers::new(),
         };
         (learn, audio)
     }
@@ -536,6 +542,61 @@ impl Learn {
             self.config.tell_host = on;
             self.publish();
         }
+    }
+
+    /// Shares `shared` with the plugin from the next block on, in place of
+    /// what was shared before.
+    ///
+    /// [`SharedControllers`] says what sharing does, and nothing is shared
+    /// until this is called. A list that differs from the one held is
+    /// published at once with a new table, and an equal one changes nothing,
+    /// so a caller may set it at each tick. Under `hapto-host`'s exporters,
+    /// the engine sets it at creation and at each tick from
+    /// `Plugin::shared_controllers`, so a plugin there names the controllers
+    /// in that method, and a list that it sets here lasts until the next
+    /// tick.
+    ///
+    /// Thread: any but audio.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_learn::{Config, Control, Learn, Mapping, Remap, SharedControllers, Source};
+    /// use hapto_midi::{Channel, Group};
+    #[doc = include_str!("../doc/setup.rs")]
+    /// const SUSTAIN: Remap = Remap::new("sustain", 64);
+    ///
+    /// let mut config = Config::default();
+    /// config.remaps = vec![SUSTAIN];
+    /// let (mut learn, mut audio) = Learn::new(&set, config);
+    /// learn.map(SUSTAIN, Mapping::new(Source::any(Control::Cc(4))))?;
+    ///
+    /// // Controller 64 plays nothing once controller 4 plays the pedal.
+    /// let mut events = block(&[(64, 127)]);
+    /// audio.process(&mut events);
+    /// assert!(events.as_slice().is_empty());
+    ///
+    /// // Shared on channel 1, it plays the pedal there beside controller 4.
+    /// let mut shared = SharedControllers::new();
+    /// shared.share(Group::FIRST, Channel::FIRST, [64]);
+    /// learn.set_shared(&shared);
+    /// assert_eq!(learn.shared(), &shared);
+    /// let mut events = block(&[(64, 127)]);
+    /// audio.process(&mut events);
+    /// assert_eq!(events.as_slice().len(), 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn set_shared(&mut self, shared: &SharedControllers) {
+        if self.shared != *shared {
+            self.shared.clone_from(shared);
+            self.publish();
+        }
+    }
+
+    /// Returns the controllers that learn shares with the plugin, as
+    /// [`set_shared`](Self::set_shared) last set them.
+    pub fn shared(&self) -> &SharedControllers {
+        &self.shared
     }
 
     /// Replaces the audio side with a fresh one, for a new activation.
@@ -1153,7 +1214,7 @@ impl Learn {
             .mappings
             .iter()
             .map(|(&target, mapping)| (target, mapping));
-        let table = Table::new(routes, Fates::new(mappings));
+        let table = Table::new(routes, Fates::new(mappings), self.shared.clone());
         self.publisher.publish(table);
     }
 }

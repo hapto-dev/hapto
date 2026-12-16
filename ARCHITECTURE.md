@@ -52,7 +52,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
 - `crates/learn`: MIDI learn and the audio thread's dispatch table. Its
   capture and dispatch words are packed by `field.rs`, the controllers a plugin
   reserves are in `reservation.rs`, those that the user may replace with others
-  are in `remap.rs`, and the section it saves is `mappings/session.rs`.
+  are in `remap.rs`, those that it shares with the plugin are in `shared.rs`,
+  and the section it saves is `mappings/session.rs`.
 - `crates/ump`: Universal MIDI Packets, the event list MIDI travels in, and
   MIDI 2.0's channel voice messages, which everything above the exporters
   reads (`voice.rs`). An exporter translates MIDI 1.0's (`midi1.rs`) up on the
@@ -307,8 +308,12 @@ Read these in order to change what happens to a block.
    a parameter made at run time goes through the store learn's table holds
    for it. Learn also removes the messages that it used, if the plugin turned
    on its `Config::exclusive`, and rewrites those of a controller that the
-   user taught to one of the plugin's [remaps](docs/glossary.md#remap). What
-   the plugin sent through its `MidiSender`s then goes ahead of the block's
+   user taught to one of the plugin's [remaps](docs/glossary.md#remap). It
+   keeps the plugin's [shared controllers](docs/glossary.md#shared-controller)
+   in the block whatever it does with them, and after a shared one that plays
+   a remap on another controller, it adds a copy as the remap's own
+   controller, so learn can add events to the block as well as remove them.
+   What the plugin sent through its `MidiSender`s then goes ahead of the block's
    MIDI, so learn never reads it. The block's MIDI is then decoded once into
    the activation's `MidiList` (`crates/midi`), and `pieces` calls
    `Processor::process` with a `Block` (`crates/host/src/audio.rs`) in
@@ -489,8 +494,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   closures that the plugin's handles
   sent, then calls `Plugin::idle`, then, for a plugin that names a MIDI-CI
   identity, replies to MIDI-CI where the block's host allows it and queues
-  the profiles' changes for the processor, then tells the host of the
-  plugin's
+  the profiles' changes for the processor, then, while learn is on, hands
+  learn the controllers that `Plugin::shared_controllers` names, then tells
+  the host of the plugin's
   [edits](docs/glossary.md#edit) and of state it does not list that changed,
   then ticks each open editor ([a plugin's editor][editor]); no editor runs a
   timer of its own. A page's messages arrive on this thread too, from its

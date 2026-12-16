@@ -4,7 +4,7 @@
 use std::error::Error;
 
 use hapto_ci::{Muid, Offer, ProfileChange};
-use hapto_learn::Remap;
+use hapto_learn::{Remap, SharedControllers};
 use hapto_midi::{Articulations, Channel, Group};
 use hapto_params::Params;
 use serde_json::{Map, Value as Json};
@@ -607,6 +607,165 @@ pub trait Plugin: Sized + 'static {
     /// Thread: main.
     fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {
         let _ = (offer, data, from, reply);
+    }
+
+    /// Adds to `shared` the controllers that MIDI learn shares with the
+    /// processor now, so that they reach it whatever the user has learned.
+    ///
+    /// By default none. [`SharedControllers`] says what sharing does. A
+    /// profile may require a plugin to respond to some controllers on its
+    /// channels, as the Piano Profile does to the sustain pedal (64), so a
+    /// plugin names those while the profile is on. It needs no
+    /// [`MIDI_CI`](Self::MIDI_CI) identity to share them.
+    ///
+    /// The engine reads them at creation and after each [`idle`](Self::idle),
+    /// once MIDI-CI's profile changes have been made, for a plugin whose
+    /// parts have learn on ([`Parts::midi_learn`]). A Set Profile On or Off
+    /// therefore changes the list in its own tick, and the next block shares
+    /// what the tick read. `shared` keeps its room from tick to tick, so a
+    /// tick that finds the list unchanged allocates nothing. A test with no
+    /// host reads them with the [`Driver`](crate::Driver)'s
+    /// `read_shared_controllers`, as the first example does.
+    ///
+    /// A panic here at creation fails the instance's creation, as a panic in
+    /// [`new`](Self::new) does. A panic at a tick is a fault, and learn keeps
+    /// what it shared before.
+    ///
+    /// Thread: main.
+    ///
+    /// # Examples
+    ///
+    /// A piano that keeps the Piano Profile's controllers on channel 1 while
+    /// the profile is on, read as a test with no host reads them:
+    ///
+    /// ```
+    /// use hapto_host::midi::{Channel, Group};
+    /// use hapto_host::{Driver, Parts, Plugin};
+    /// use hapto_learn::{Config, SharedControllers};
+    /// # use hapto_host::layout::StereoOut;
+    /// # use hapto_host::{AuCodes, Block, Category, PluginInfo, ProcessSetup, Processor, Status};
+    /// #
+    /// # struct Voices;
+    /// #
+    /// # impl Processor for Voices {
+    /// #     type Layout = StereoOut;
+    /// #
+    /// #     fn process(&mut self, _block: Block<'_, StereoOut>) -> Status {
+    /// #         Status::Sleep
+    /// #     }
+    /// # }
+    ///
+    /// struct Piano {
+    ///     profile_on: bool,
+    /// }
+    ///
+    /// impl Plugin for Piano {
+    /// #   const INFO: PluginInfo = PluginInfo {
+    /// #       name: "Piano",
+    /// #       vendor: "Example",
+    /// #       url: "",
+    /// #       email: "",
+    /// #       description: "",
+    /// #       version: "0.1.0",
+    /// #       id: "dev.example.piano",
+    /// #       vst3_class_id: [0; 16],
+    /// #       au_codes: AuCodes { subtype: *b"pian", manufacturer: *b"Exmp" },
+    /// #       category: Category::Instrument,
+    /// #       features: &[],
+    /// #       layouts: &[],
+    /// #       midi_input: true,
+    /// #       midi_output: false,
+    /// #       midi_groups: 1,
+    /// #       note_controllers: &[],
+    /// #       registered_controllers: &[],
+    /// #   };
+    /// #   type Params = ();
+    /// #   type Processor = Voices;
+    /// #
+    ///     fn new(_: (), mut parts: Parts) -> Self {
+    ///         let mut learn = Config::default();
+    ///         learn.exclusive = true;
+    ///         parts.midi_learn(learn);
+    ///         Piano { profile_on: true }
+    ///     }
+    ///
+    ///     fn shared_controllers(&self, shared: &mut SharedControllers) {
+    ///         if self.profile_on {
+    ///             // Volume, expression, the three pedals, the release time
+    ///             // and the brightness.
+    ///             let profile = [7, 11, 64, 66, 67, 72, 74];
+    ///             shared.share(Group::FIRST, Channel::FIRST, profile);
+    ///         }
+    ///     }
+    /// #
+    /// #   fn activate(&mut self, _: &ProcessSetup) -> Voices {
+    /// #       Voices
+    /// #   }
+    /// }
+    ///
+    /// let (params, parts) = Parts::for_plugin::<Piano>()?;
+    /// let driver = Driver::of(&parts);
+    /// let mut piano = Piano::new(params, parts);
+    /// let sustain = |driver: &Driver| {
+    ///     driver.with_learn(|learn| learn.shared().contains(Group::FIRST, Channel::FIRST, 64))
+    /// };
+    /// driver.read_shared_controllers(&piano);
+    /// assert_eq!(sustain(&driver), Some(true));
+    ///
+    /// // An initiator turns the profile off, and the next read shares nothing.
+    /// piano.profile_on = false;
+    /// driver.read_shared_controllers(&piano);
+    /// assert_eq!(sustain(&driver), Some(false));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// A plugin whose profile can play on several channels, or on a whole
+    /// group, shares the profile's controllers on each channel of each offer
+    /// that is on, which it keeps for [`profiles`](Self::profiles):
+    ///
+    /// ```
+    /// use hapto_host::ci::{Address, Offer, ProfileId};
+    /// use hapto_host::midi::{Channel, Group};
+    /// use hapto_learn::SharedControllers;
+    ///
+    /// /// Shares `controllers` on each channel of each offer that is on.
+    /// fn share_where_on(offers: &[Offer], controllers: &[u8], shared: &mut SharedControllers) {
+    ///     for offer in offers.iter().filter(|offer| offer.on) {
+    ///         let channels = match offer.address {
+    ///             // The manager channel and the channels after it.
+    ///             Address::Channel(first) => {
+    ///                 let count = u8::try_from(offer.channels).unwrap_or(16);
+    ///                 first..first.saturating_add(count).min(16)
+    ///             }
+    ///             Address::Group => 0..16,
+    ///             // This plugin offers no profile on its function block.
+    ///             Address::FunctionBlock => continue,
+    ///         };
+    ///         let group = Group::from_wire(offer.group);
+    ///         for channel in channels.map(Channel::from_wire) {
+    ///             shared.share(group, channel, controllers.iter().copied());
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// let piano = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
+    /// let offers = [
+    ///     Offer { channels: 2, max_channels: 16, ..Offer::channel(piano, 0, 3, true) },
+    ///     Offer::group(piano, 1, true),
+    ///     Offer::channel(piano, 0, 9, false),
+    /// ];
+    /// let mut shared = SharedControllers::new();
+    /// share_where_on(&offers, &[64, 66, 67], &mut shared);
+    ///
+    /// // Channels 4 and 5 of group 1, every channel of group 2, and not
+    /// // channel 10 of group 1, whose profile is off.
+    /// assert!(shared.contains(Group::FIRST, Channel::number(5), 64));
+    /// assert!(!shared.contains(Group::FIRST, Channel::number(6), 64));
+    /// assert!(shared.contains(Group::number(2), Channel::number(16), 66));
+    /// assert!(!shared.contains(Group::FIRST, Channel::number(10), 67));
+    /// ```
+    fn shared_controllers(&self, shared: &mut SharedControllers) {
+        let _ = shared;
     }
 
     /// Handles the main-thread tick, about 60 times a second from creation to

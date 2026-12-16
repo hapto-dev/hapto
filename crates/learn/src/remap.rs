@@ -48,6 +48,12 @@ use crate::{Control, Curve, Mapping, Source, TargetId};
 /// other targets too, unless [`Config::exclusive`](crate::Config::exclusive) is
 /// on.
 ///
+/// A controller that the plugin shares
+/// ([`SharedControllers`](crate::SharedControllers)) stays in the block on
+/// its channels, whichever remap it plays or is the own controller of. So
+/// there a controller that the user taught to a remap also reaches the plugin
+/// as itself, and two swapped pedals each play both remaps.
+///
 /// A pedal that's down while its controller changes stays down in the plugin
 /// until the new controller moves.
 ///
@@ -145,6 +151,12 @@ pub(crate) struct Play {
 }
 
 impl Play {
+    /// Returns whether `message` is of the remap's own controller, as the
+    /// messages of a pedal reversed on its own controller are.
+    pub(crate) fn is_own(self, message: &Message) -> bool {
+        message.control == Control::Cc(self.controller)
+    }
+
     /// Returns `event`, which `message` was read from, as the remap's own
     /// controller, or `None` if the mapping gets no value from it, such as a
     /// fine NRPN mapping from a high byte alone.

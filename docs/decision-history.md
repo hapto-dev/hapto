@@ -3052,6 +3052,11 @@ that its pedal passed through as it taught something else, and nothing after
 it, which left the instrument silent. The rule stays with the footswitches'
 controllers, and a remap outside them is an Open item.
 
+On 2026-12-13, D155 let a plugin share controllers with learn. On the channels
+that a plugin shares, a controller that the user taught to a remap also reaches
+the processor as itself, and two swapped pedals each play both remaps. One
+owner chose that, and the other has not confirmed it.
+
 ### D137. Notes tracked apart from voices
 
 [The decision](decisions.md#d137-notes-tracked-apart-from-voices)
@@ -3626,6 +3631,47 @@ right. In the audit:
 Later on 2026-12-12 one owner confirmed each choice on the To confirm list that
 it hadn't chosen, those chosen in the implementation and in the audit included,
 and the other has not confirmed them.
+
+### D155. Controllers that learn shares
+
+[The decision](decisions.md#d155-controllers-that-learn-shares)
+
+One owner chose on 2026-12-13 that while the Piano Profile is on, a piano's
+mappings share the profile's controllers on channel 1 instead of taking them,
+so a remapped pedal plays from both controllers, and a learned slider moves
+while the message still reaches the profile. They chose that a plugin names the
+controllers, that the list is empty by default, and that a plugin that names
+none writes and pays nothing for it. The other owner has not confirmed it.
+
+Built on 2026-12-13. The shape of the API, the copy of a shared controller that
+plays a remap, and the rest of the decision's "To confirm" list were chosen in
+the implementation, and are to confirm.
+
+An audit of the change on 2026-12-13, by three reviewers for the docs and
+tests, the design and the API, and Rust and real-time correctness, found two
+bugs:
+
+- In a block short of room, learn kept the earliest copies and dropped the
+  last. So a pedal's press could get its copy while its release lost one, and
+  the remap stayed down. Learn now keeps the last copies that fit.
+- A message of a remap's own controller that the plugin shares was removed
+  while learn captured it. So a pedal reversed on its own shared controller went
+  missing from the profile while a slider learned. It now stays, as the remap
+  plays it.
+
+Both fixes were chosen in the implementation, and are to confirm. The audit
+also found that the copy makes a shared controller that the user teaches to a
+remap do both, which the record didn't say. The expression pedal taught to the
+sustain pedal also moves the expression, a reversed pedal on 64 taught to the
+soft pedal lifts the dampers while it's up, and two swapped pedals each play
+both remaps. On 2026-12-13 one owner chose to keep the copy, with those cases
+in view, because the profile's controllers always reach the processor and a
+user's mapping adds a second way in. They also chose that a plugin should warn
+when the user teaches one of its shared controllers, which stays open. The
+other owner has not confirmed either. The audit also corrected the docs, added
+a property test and an allocation gate for blocks short of room, and tested
+what the docs say of `Driver::read_shared_controllers`, of a panic at creation
+and of a project loaded while a list is shared.
 
 ### D159. CI's test builds
 

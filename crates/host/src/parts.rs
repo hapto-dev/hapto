@@ -12,7 +12,7 @@ use std::task::{Context as TaskContext, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use hapto_learn::{Config, Learn, LearnAudio, Remap};
+use hapto_learn::{Config, Learn, LearnAudio, Remap, SharedControllers};
 use hapto_params::{DeclError, Declaration, ParamSet, Params, UiParams, Value};
 use hapto_session::{Session, SessionError, SessionUi};
 use hapto_undo::{Bound, History};
@@ -197,6 +197,9 @@ struct Ticked {
     /// Learn's revision when the tick last handed a save the mappings of
     /// the parameters made at run time.
     learned_at: Cell<Option<u64>>,
+    /// The room that the plugin's shared controllers are read into, kept
+    /// from read to read so a read allocates nothing until the list grows.
+    shared: RefCell<SharedControllers>,
 }
 
 impl Ticked {
@@ -210,6 +213,7 @@ impl Ticked {
             values: RefCell::new(Vec::new()),
             saved,
             learned_at: Cell::new(None),
+            shared: RefCell::new(SharedControllers::new()),
         }
     }
 
@@ -692,9 +696,12 @@ impl Parts {
 /// [`call`](Self::call), reads what their channels sent with
 /// [`messages`](Self::messages), runs what the plugin's handles sent with
 /// [`run_posted`](Self::run_posted), and takes what its MIDI senders sent with
-/// [`sent_midi`](Self::sent_midi). It keeps what the parts' tick needs for as
-/// long as it lives, as the engine's driver does for the instance's life, so
-/// the parts are ticked after the plugin drops them. Clones share that state.
+/// [`sent_midi`](Self::sent_midi). A test of a plugin that shares
+/// controllers with learn reads them after each idle with
+/// [`read_shared_controllers`](Self::read_shared_controllers), as the engine
+/// does. The driver keeps what the parts' tick needs for as long as it lives,
+/// as the engine's driver does for the instance's life, so the parts are
+/// ticked after the plugin drops them. Clones share that state.
 ///
 /// # Examples
 ///
@@ -1136,6 +1143,39 @@ impl Driver {
     /// Thread: main.
     pub fn with_learn<R>(&self, f: impl FnOnce(&mut Learn) -> R) -> Option<R> {
         self.ticked.with_learn(f)
+    }
+
+    /// Reads the controllers that `plugin` shares with learn
+    /// ([`Plugin::shared_controllers`]) and hands them to learn.
+    ///
+    /// The engine does so at creation and after each of the plugin's idles.
+    /// It does nothing while learn is off, and hands learn nothing while the
+    /// plugin holds the guard that [`Parts::learn`] returns.
+    ///
+    /// It is for a test with no host, which calls it after the plugin's
+    /// [`idle`](Plugin::idle), as the engine does. The next block that the
+    /// test runs through learn's audio side shares what it read.
+    ///
+    /// Thread: main.
+    ///
+    /// # Panics
+    ///
+    /// When the plugin's `shared_controllers` panics, and learn then keeps
+    /// what it shared before. And when `P` isn't the plugin that the parts
+    /// were made for.
+    ///
+    /// # Examples
+    ///
+    /// The [`Plugin::shared_controllers`] example reads a piano's.
+    pub fn read_shared_controllers<P: Plugin>(&self, plugin: &P) {
+        self.mailbox.check::<P>();
+        if self.ticked.learn.get().is_none() {
+            return;
+        }
+        let mut shared = self.ticked.shared.borrow_mut();
+        shared.clear();
+        plugin.shared_controllers(&mut shared);
+        self.ticked.with_learn(|learn| learn.set_shared(&shared));
     }
 }
 
