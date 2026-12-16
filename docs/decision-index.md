@@ -2314,7 +2314,7 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/conformance/property.rs`: module, `Suite::properties`, `Suite::at_the_least`
 - `crates/ci/src/conformance/property/ask.rs`: module, `Suite::ask_with`, `Suite::answer_subscriptions`, `header_rules`
 - `crates/ci/src/conformance/property/schema.rs`: module, `resource_list`, `device_info`, `channel_list`
-- `crates/host/src/engine/midi_ci.rs`: `property_exchange`, `has_ci`
+- `crates/host/src/engine/midi_ci.rs`: `property_exchange`, `takes_part_in_midi_ci`
 - `crates/host/src/engine/midi_ci/outbox.rs`: module, `Outbox`, `Outbox::send`, `Outbox::flush`, `Outbox::destination`, `Outbox::heard`, `chunked`
 - test `crates/ci/tests/property_exchange.rs`: module, `each_resource_comes_whole_through_chunks_at_the_least_and_a_large_largest_sysex`, `a_reply_that_ends_early_or_out_of_order_fails`, `a_set_s_chunk_out_of_order_gets_nak_0x21_and_ends_the_set`, `the_responder_takes_its_requests_at_once_and_refuses_one_more_with_status_343`, `the_initiator_never_has_more_requests_under_way_than_the_device_takes`, `zlib_with_mcoded7_carries_a_get_and_the_initiator_caps_what_it_inflates`, `a_set_that_stops_ends_after_three_seconds_unless_the_initiator_asks_for_longer`, `a_request_without_a_reply_ends_after_three_seconds_and_the_device_hears`, `a_subscription_to_channel_list_follows_a_profile_turned_off_until_it_ends`, `an_invalidate_muid_of_either_side_ends_subscriptions_and_sets_under_way`
 - test `crates/ci/tests/property_data.rs`: module, `chunks_fit_the_largest_sysex_to_the_byte`, `mcoded7_round_trips_any_bytes`, `decoding_refuses_what_isn_t_its_encoding_and_data_past_the_cap`, `a_header_escapes_what_isn_t_7_bit_ascii_and_reads_back_as_itself`
