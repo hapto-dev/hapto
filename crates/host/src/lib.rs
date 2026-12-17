@@ -143,6 +143,7 @@ mod au_export;
 mod audio;
 mod bundle;
 mod commands;
+mod controllers;
 mod data_folder;
 mod editor;
 mod handle;
@@ -205,6 +206,7 @@ pub use audio::{Block, Event, EventList, MAX_EVENTS, MAX_FRAMES, ProcessSetup, S
 pub use boundary::{ParentWindow, SystemMenu};
 pub use bundle::{module_file, resources_folder};
 pub use commands::{CommandMethods, Commands};
+pub use controllers::ListedController;
 pub use handle::{Ended, PluginHandle};
 pub use handoff::{Handoff, HandoffReceiver};
 pub use key_set::KeySet;

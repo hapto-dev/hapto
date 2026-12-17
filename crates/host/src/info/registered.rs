@@ -39,7 +39,9 @@ use hapto_params::ParamSet;
 /// proxies instead, it reaches the plugin's MIDI as `Message::Registered` at
 /// 14 bits, and the parameter doesn't move. Only the VST3 exporter routes a
 /// declared controller to its parameter so far, so through the other
-/// exporters the controller arrives in the plugin's MIDI alone.
+/// exporters the controller arrives in the plugin's MIDI alone. For the same
+/// reason MIDI-CI's controller lists don't name it, and a plugin that reads
+/// it itself names it in [`Plugin::CONTROLLERS`](crate::Plugin::CONTROLLERS).
 ///
 /// [`Message::Registered`]: crate::Message::Registered
 ///

@@ -4068,6 +4068,49 @@ more case of the old design is gone: a Program Change that names no listed
 program now replaces an earlier one before the same tick, where before only
 one that named a factory preset counted.
 
+On 2026-12-17 the same owner chose how the controller lists of M2-117 are
+built, in the second change. A plugin names the controllers that it reads
+from its MIDI in a new `Plugin::CONTROLLERS`, whatever the message, rather
+than control changes alone, because the piano reads its profile's settings
+as registered controllers that no parameter declares. ChCtrlList and
+AllCtrlList are both served, AllCtrlList on every channel that the plugin
+plays. `Plugin::controllers` gets the list filled with what the plugin
+declares, to change, and both lists take subscriptions, which M2-117 leaves
+closed by default. The record's owner list holds these, and its list of
+choices in the implementation holds the rest.
+
+Reading M2-117 and its published schemas on 2026-12-17 found that the schemas
+cap a channel at 16 and a `ctrlIndex` at 127, where the specification's own
+table takes channels 1 to 256 and a per-note controller's index runs to 255, and
+that the published schema of ResourceList refuses M2-117's `requireId`. M2-115
+section 5.1 gives the value of each step of a stepped controller, which the
+labels of CtrlMapList use. A choice parameter rounds its normalized value, and
+the middle of each of M2-115's steps rounds to that step's label, so a label's
+value selects it either way.
+
+The same day four reviewers audited the controller lists: one against M2-117,
+M2-103 and M2-115, one for Rust correctness with a mutation run, one for the
+docs and tests against the project's rules, and one for what the lists cost a
+plugin that doesn't use MIDI-CI and how they read to one that does. Against the
+first commit, a plugin without MIDI-CI paid 448 bytes of binary and no work at
+run time. The audit found that the lists named each registered controller that a
+plugin ties to a parameter, though only VST3, which serves no list, moves the
+parameter with it, and the owner chose to leave them out until P73 moves them in
+every format. It found that the declaration's type shared its name with
+`hapto_host::midi::Controller`, which the owner renamed `ListedController`, and
+that a controller claimed by a profile was listed on every channel where VST3
+lists it only where the profile is on, which the owner chose to follow. In the
+implementation it found a device's own list able to break two of M2-117's
+"shall" rules, a choice's default off its label's value, a large AllCtrlList
+dropped with no reply, 14-bit pairs that shared a control change, a suite too
+loose on `ctrlIndex` and too strict on an empty `paramPath`, and four public
+types without an example. Of the reviewers' 40 deliberate bugs, 33 had got past
+the tests. The new tests catch each of the 51 planted in the responder, 84 of
+the 85 planted in the suite, and each of the 35 planted in the engine's list and
+the profile claims, after four more tests and the removal of a comparison that
+the 14-bit pairs never needed. The survivor judges a `ctrlIndex` on a type that
+takes none, which M2-117 doesn't forbid, so the suite ignores it.
+
 ### D158. The app as a MIDI 2.0 endpoint
 
 [The decision](decisions.md#d158-the-app-as-a-midi-20-endpoint)

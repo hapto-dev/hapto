@@ -74,8 +74,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 
 use hapto_ci::{
-    Body, Config, Device, Message, Muid, Offer, ProfileChange, Programs, PropertyExchange,
-    ReportKinds, ReportRequest, Responder,
+    Body, Config, Controllers, Message, Muid, Offer, PropertyExchange, ReportKinds, Responder,
 };
 use hapto_ump::{Event, EventList, SysExJoin};
 
@@ -83,6 +82,7 @@ use crate::boundary::queue::{Queue, Timed};
 use crate::{Plugin, PluginInfo, Processor, SavedState, Status};
 
 mod changes;
+mod device;
 mod outbox;
 mod report;
 mod take;
@@ -90,6 +90,7 @@ mod told;
 
 pub(super) use changes::keep_first;
 use changes::{decode_kind, pass_changes, settle};
+use device::PluginDevice;
 use outbox::Outbox;
 pub(super) use report::ReportRoom;
 use report::{Queued, Reports, send_reports};
@@ -110,6 +111,12 @@ pub(super) const CHANGES: usize = 256;
 /// that it sends, with its `F0` and `F7`, which [`ROOM`]'s packets carry
 /// whole.
 const MAX_SYSEX: u32 = 4096;
+
+/// The most bytes of data that the responder's reply to a Get carries,
+/// 512 KiB. The outbox holds 768 KiB of SysEx ([`outbox::WAITING`]'s
+/// packets), and a reply's chunks add their headers, so a reply of this much
+/// waits whole, and a Get of more gets status 413 rather than no reply.
+const MAX_DATA: usize = 512 * 1024;
 
 /// The UMP groups that the responder replies on, from group 1. A plugin is
 /// no UMP endpoint, so it declares no function block, and MIDI-CI then
@@ -500,6 +507,9 @@ pub(crate) struct CiMain {
     /// The number of the last request that the tick read from
     /// [`CiQueues::passed`].
     seen: u32,
+    /// The controllers that the plugin declares, built once, which each
+    /// read of its controllers starts from.
+    declared: Controllers,
 }
 
 impl std::fmt::Debug for CiMain {
@@ -513,7 +523,8 @@ impl std::fmt::Debug for CiMain {
 
 impl CiMain {
     /// Returns the main thread's state for `plugin`, whose queues are
-    /// `queues`, with the offers that it lists at creation.
+    /// `queues`, with the offers that it lists at creation and the
+    /// controllers that it declares.
     ///
     /// The Reply to Discovery always announces Profile Configuration, even
     /// for a plugin that lists no profiles yet, because the announcement
@@ -553,6 +564,8 @@ impl CiMain {
         let mut offers = Vec::new();
         plugin.profiles(&mut offers);
         keep_first(&mut offers);
+        let mut declared = Controllers::new();
+        crate::controllers::declared::<P>(&mut declared);
         CiMain {
             responder,
             join: SysExJoin::with_room(MAX_SYSEX as usize),
@@ -567,6 +580,7 @@ impl CiMain {
             passed: Vec::with_capacity(CHANGES),
             settled: Vec::with_capacity(CHANGES),
             seen: 0,
+            declared,
         }
     }
 
@@ -609,6 +623,7 @@ impl CiMain {
             passed,
             settled,
             seen,
+            declared,
         } = self;
         // Before the inbox: a block pushes a request's packets to the inbox
         // before it pushes the request here, so the inbox drained next holds
@@ -629,6 +644,8 @@ impl CiMain {
             to: To::Port(0),
             queued,
             saved,
+            declared,
+            offers: listed,
         };
         if let Some(responder) = responder
             && queues.in_band()
@@ -682,7 +699,9 @@ fn property_exchange(info: &PluginInfo) -> PropertyExchange {
     };
     let model = or(info.name, "Unnamed");
     let version = or(info.version, "0.0.0");
-    PropertyExchange::new(or(info.vendor, model), model, model, version)
+    let mut pe = PropertyExchange::new(or(info.vendor, model), model, model, version);
+    pe.max_data = Some(MAX_DATA);
+    pe
 }
 
 /// Returns the MUID that `sysex` invalidates, if it's an Invalidate MUID.
@@ -690,53 +709,6 @@ fn invalidated(group: u8, sysex: &[u8]) -> Option<Muid> {
     match Message::read(group, sysex).ok()?.body {
         Body::InvalidateMuid { target } => Some(target),
         _ => None,
-    }
-}
-
-/// A plugin as the responder's device, with the queue that its reports wait
-/// in.
-struct PluginDevice<'p, P> {
-    plugin: &'p mut P,
-    queues: &'p CiQueues,
-    /// Where the replies to the message that the responder reads go.
-    to: To,
-    /// The reports that wait for a block.
-    queued: &'p mut Vec<Queued>,
-    /// The instance's saved state, whose marks say which preset is current.
-    saved: &'p SavedState,
-}
-
-impl<P: Plugin> Device for PluginDevice<'_, P> {
-    fn offers(&self, offers: &mut Vec<Offer>) {
-        self.plugin.profiles(offers);
-    }
-
-    fn set_profile(&mut self, change: &ProfileChange) {
-        self.plugin.set_profile(change);
-    }
-
-    fn details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
-        self.plugin.profile_details(offer, target, reply)
-    }
-
-    fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {
-        self.plugin.profile_data(offer, data, from, reply);
-    }
-
-    /// Queues the report for a block, which sends it to the port that
-    /// asked, or returns `false` when the queue is full.
-    fn report(&mut self, request: &ReportRequest) -> bool {
-        let To::Port(port) = self.to else {
-            return false;
-        };
-        self.queues.reports.push(request, port, self.queued)
-    }
-
-    /// Passes the plugin the current preset's place among the factory
-    /// presets, when the current preset is a factory preset.
-    fn programs(&self, programs: &mut Programs) {
-        let factory = self.saved.marks().current_factory(&P::PRESETS);
-        self.plugin.programs(programs, factory);
     }
 }
 

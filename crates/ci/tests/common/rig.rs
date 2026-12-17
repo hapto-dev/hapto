@@ -55,6 +55,17 @@ pub(crate) struct TestDevice {
     /// How many times the responder read the programs.
     #[cfg(feature = "pe")]
     pub(crate) reads: std::cell::Cell<usize>,
+    /// The controllers that it lists.
+    #[cfg(feature = "pe")]
+    pub(crate) controllers: hapto_ci::Controllers,
+    /// Whether it writes each of its controllers into the responder's list
+    /// through `Controllers::push` and the builder, as a plugin does, instead
+    /// of copying its own list over the responder's.
+    #[cfg(feature = "pe")]
+    pub(crate) pushes_controllers: bool,
+    /// How many times the responder read the controllers.
+    #[cfg(feature = "pe")]
+    pub(crate) controller_reads: std::cell::Cell<usize>,
 }
 
 impl TestDevice {
@@ -93,6 +104,41 @@ impl TestDevice {
             current: Some(0),
             ..TestDevice::piano()
         }
+    }
+
+    /// Returns [`TestDevice::piano`] with four controllers: a filter mode
+    /// with three labels and no priority first, a sustain pedal of priority
+    /// 1, a volume of 14 bits of priority 2 in a group, and channel pressure
+    /// that the piano sends too.
+    #[cfg(feature = "pe")]
+    pub(crate) fn with_controllers() -> TestDevice {
+        use hapto_ci::{ControllerMessage, TypeHint, Usage, step_value};
+
+        let mut device = TestDevice::piano();
+        let controllers = &mut device.controllers;
+        let mut mode = controllers.push("Filter mode", ControllerMessage::ControlChange(80));
+        mode.steps(3).hint(TypeHint::ValueSelect);
+        for (step, title) in (0..).zip(["Low pass", "Band pass", "High pass"]) {
+            mode.label(step_value(step, 3).expect("a step"), title);
+        }
+        controllers
+            .push("Sustain", ControllerMessage::ControlChange(64))
+            .priority(1)
+            .default_value(0)
+            .hint(TypeHint::Momentary);
+        controllers
+            .push(
+                "Volume",
+                ControllerMessage::ControlChange14 { msb: 7, lsb: 39 },
+            )
+            .priority(2)
+            .default_value(3_221_225_472)
+            .param_path("/Mix/Volume");
+        controllers
+            .push("Pressure", ControllerMessage::ChannelPressure)
+            .transmit(Usage::Absolute)
+            .min_max(0, 2_147_483_648);
+        device
     }
 
     /// Returns whether the device has `profile` on at `address`.
@@ -175,6 +221,56 @@ impl Device for TestDevice {
         }
         if let Some(place) = self.current {
             programs.set_current(place);
+        }
+    }
+
+    #[cfg(feature = "pe")]
+    fn controllers(&self, controllers: &mut hapto_ci::Controllers) {
+        self.controller_reads.set(self.controller_reads.get() + 1);
+        if !self.pushes_controllers {
+            controllers.copy_from(&self.controllers);
+            return;
+        }
+        // It says only what differs from a new entry, as a plugin does.
+        for controller in &self.controllers {
+            let mut entry = controllers.push(controller.title(), controller.message());
+            if controller.transmit() != hapto_ci::Usage::None {
+                entry.transmit(controller.transmit());
+            }
+            if controller.recognize() != hapto_ci::Usage::Absolute {
+                entry.recognize(controller.recognize());
+            }
+            if let Some(priority) = controller.priority() {
+                entry.priority(priority);
+            }
+            if let Some(value) = controller.default_value() {
+                entry.default_value(value);
+            }
+            if let Some(steps) = controller.steps() {
+                entry.steps(steps);
+            }
+            if let Some((min, max)) = controller.min_max() {
+                entry.min_max(min, max);
+            }
+            if !controller.param_path().is_empty() {
+                entry.param_path(controller.param_path());
+            }
+            if let Some(hint) = controller.hint() {
+                entry.hint(hint);
+            }
+            for (value, title) in controller.labels() {
+                entry.label(*value, title);
+            }
+            let mask = |group: u8| {
+                (0..16_u8)
+                    .filter(|&channel| controller.applies_on(group, channel))
+                    .fold(0_u16, |mask, channel| mask | 1 << channel)
+            };
+            if (0..16).any(|group| mask(group) != u16::MAX) {
+                for group in 0..16 {
+                    entry.only_on(group, mask(group));
+                }
+            }
         }
     }
 }

@@ -843,6 +843,100 @@ pub trait Plugin: Sized + 'static {
         Self::PRESETS.has_program_change().then_some(place)
     }
 
+    /// The controllers that the plugin reads from its MIDI and names, each
+    /// with what a DAW or a keyboard shows for it, which MIDI-CI's controller
+    /// lists serve.
+    ///
+    /// None by default. The lists hold these first and then each per-note
+    /// controller of [`PluginInfo`]'s [`note_controllers`][notes]. A plugin
+    /// names here the controllers that it reads itself, such as a piano's
+    /// pedals and its profile's settings. A registered controller that it
+    /// ties to a parameter in [`registered_controllers`][tied] isn't listed
+    /// on its own, because only the VST3 exporter, which serves no list,
+    /// moves the parameter with it, so a plugin that reads one itself names
+    /// it here too. A controller that a profile claims, such as the Piano
+    /// Profile's settings, is listed only where the profile is on, as
+    /// [`profiles`](Self::profiles) says. The declaration changes nothing
+    /// else: the plugin still reads each controller from its MIDI.
+    ///
+    /// Every exporter checks them while compiling, so a plugin fails to
+    /// build if it lists controllers without MIDI input or without a
+    /// [`MIDI_CI`](Self::MIDI_CI) identity, or names one message twice,
+    /// such as control change 7 both alone and as the high half of a 14-bit
+    /// pair.
+    ///
+    /// [`PluginInfo`]: crate::PluginInfo
+    /// [tied]: crate::PluginInfo::registered_controllers
+    /// [notes]: crate::PluginInfo::note_controllers
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_host::ListedController;
+    ///
+    /// const CONTROLLERS: &[ListedController] = &[
+    ///     ListedController::control_change(64, "Sustain").momentary().with_priority(1),
+    ///     ListedController::control_change(1, "Vibrato depth"),
+    /// ];
+    /// assert_eq!(CONTROLLERS.len(), 2);
+    /// ```
+    const CONTROLLERS: &'static [crate::ListedController] = &[];
+
+    /// Changes the controllers that MIDI-CI's controller lists serve, which
+    /// arrive in `controllers` as the plugin declares them, for a plugin
+    /// whose controllers change while it runs.
+    ///
+    /// The list holds what [`CONTROLLERS`](Self::CONTROLLERS) and the
+    /// plugin's [`PluginInfo`](crate::PluginInfo) declare, as
+    /// `CONTROLLERS` says. The default leaves it so. A plugin overrides it to
+    /// add the controls of a patch that it loaded, with
+    /// [`ListedController::add_to`](crate::ListedController::add_to) or
+    /// [`Controllers::push`](ci::Controllers::push), to drop those that it
+    /// doesn't read now, or to clear the list and write its own. The engine
+    /// calls it whenever the responder reads the controllers, as
+    /// [`Device::controllers`](ci::Device::controllers) says, so it should
+    /// change the list from what the plugin already holds and not read a
+    /// disk.
+    ///
+    /// Thread: main.
+    ///
+    /// # Examples
+    ///
+    /// A sampler lists the knobs that its loaded patch names, as assignable
+    /// controllers of bank 1:
+    ///
+    /// ```
+    #[doc = include_str!("../doc/commands.rs")]
+    /// use hapto_host::Plugin;
+    /// use hapto_host::ci::{ControllerMessage, Controllers, TypeHint};
+    ///
+    /// struct Sampler {
+    ///     /// The knobs of the loaded patch, by name.
+    ///     knobs: Vec<String>,
+    /// }
+    ///
+    /// impl Plugin for Sampler {
+    ///     fn controllers(&self, controllers: &mut Controllers) {
+    ///         for (index, knob) in (0..=127).zip(&self.knobs) {
+    ///             let message = ControllerMessage::Assignable { bank: 1, index };
+    ///             controllers.push(knob, message).hint(TypeHint::Continuous);
+    ///         }
+    ///     }
+    ///     // ...
+    /// #   rest_of_plugin!(Sampler { knobs: Vec::new() });
+    /// }
+    ///
+    /// let knobs = vec!["Attack".into(), "Brightness".into()];
+    /// let sampler = Sampler { knobs };
+    /// let mut controllers = Controllers::new();
+    /// sampler.controllers(&mut controllers);
+    /// let second = controllers.get(1).map(|knob| knob.title());
+    /// assert_eq!(second, Some("Brightness"));
+    /// ```
+    fn controllers(&self, controllers: &mut ci::Controllers) {
+        let _ = controllers;
+    }
+
     /// Adds to `shared` the controllers that MIDI learn shares with the
     /// processor now, so that they reach it whatever the user has learned.
     ///

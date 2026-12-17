@@ -53,8 +53,9 @@ part in MIDI-CI:
     feature = "pe",
     doc = "With the `pe` feature, the crate also takes part in Property Exchange,
 with JSON and zlib and without `std`. The responder serves the resources
-that a [`PropertyExchange`] configuration, the device's offers and its
-[`Programs`] give, the initiator gets, sets and subscribes to a device's
+that a [`PropertyExchange`] configuration, the device's offers, its
+[`Programs`] and its [`Controllers`] give, the initiator gets, sets and
+subscribes to a device's
 resources and hands out each reply as a [`PropertyEvent`], and the
 conformance suite checks a device's Property Exchange.
 "
@@ -151,7 +152,10 @@ pub use profile::{ProfileId, ProfileIds, ProfileIter, level};
 pub use property::{PropertyCapabilities, PropertyChunk};
 #[cfg(feature = "pe")]
 #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
-pub use responder::{BankPc, ProgramBuilder, ProgramEntry, Programs, PropertyExchange};
+pub use responder::{
+    BankPc, ControllerBuilder, ControllerEntry, ControllerMessage, Controllers, ProgramBuilder,
+    ProgramEntry, Programs, PropertyExchange, TypeHint, Usage, step_value,
+};
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 pub use responder::{Config, ConfigError, Device, Offer, ProfileChange, Responder};

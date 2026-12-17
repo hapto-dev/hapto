@@ -1,7 +1,9 @@
 //! The probe's MIDI-CI through the C interface, as a host that passes SysEx
 //! drives it:
-//! - It passes every check of hapto-ci's conformance suite, but for those of
-//!   `ProgramList`, which the suite skips because the probe lists no program.
+//! - It passes every check of hapto-ci's conformance suite, its controller
+//!   lists' included, but for those of `ProgramList`, which the suite skips
+//!   because the probe lists no program, and the maps' check, because none
+//!   of its controllers has labels.
 //! - An initiator finds it under its manifest's identity, lists its profile
 //!   and turns it off and on.
 //! - The MIDI-CI that the engine replies to never reaches the probe's
@@ -46,7 +48,9 @@ impl Probe {
     /// Plays one block with `midi_in` and returns what came back out.
     fn play(&self, midi_in: &[HaptoPacket]) -> Vec<HaptoPacket> {
         let (mut left, mut right) = ([0.0_f32; FRAMES], [0.0_f32; FRAMES]);
-        let mut out = [HaptoPacket::NONE; 512];
+        // Room for the plugin's own MIDI and MIDI-CI's replies beside it,
+        // as the C interface asks of a caller that sets `HAPTO_MIDI_CI`.
+        let mut out = vec![HaptoPacket::NONE; 4096];
         let midi = MidiBlock {
             midi_in,
             midi_out: &mut out,
@@ -61,8 +65,9 @@ impl Probe {
 }
 
 impl Port for Probe {
-    /// Sends the SysEx in one block, ticks, and adds what the next block
-    /// sends back to `replies`.
+    /// Sends the SysEx in one block, ticks, and adds what the blocks after
+    /// it send back to `replies`, ticking between them, until one sends
+    /// nothing, since a reply of several chunks can pass one block's room.
     fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
         let mut packets = Vec::new();
         SysEx7::packets(group, sysex, |words| {
@@ -74,11 +79,18 @@ impl Port for Probe {
             "the processor sends none of the MIDI-CI back out"
         );
         self.host.idle();
-        for packet in self.play(&[]) {
-            let joined = self.join.push(&Event::new(0, packet.words));
-            if let Some(message) = joined.whole {
-                replies.push((message.group, message.data().to_vec()));
+        for _ in 0..64 {
+            let sent = self.play(&[]);
+            if sent.is_empty() {
+                break;
             }
+            for packet in sent {
+                let joined = self.join.push(&Event::new(0, packet.words));
+                if let Some(message) = joined.whole {
+                    replies.push((message.group, message.data().to_vec()));
+                }
+            }
+            self.host.idle();
         }
     }
 }
@@ -87,11 +99,18 @@ impl Port for Probe {
 fn the_probe_passes_every_check_of_the_conformance_suite() {
     let mut probe = Probe::running();
     let results = conformance::run(&mut probe, 0, 0x00C0_FFEE);
-    let skipped = Outcome::Skipped("the device doesn't serve ProgramList".into());
+    // The probe lists no program, and none of its controllers, the two
+    // control changes that it names and the per-note modulation that it
+    // declares, has labels to map.
+    let no_programs = Outcome::Skipped("the device doesn't serve ProgramList".into());
+    let no_maps = Outcome::Skipped("no controller names a ctrlMapId".into());
     assert!(
         results.checks.iter().all(|check| match &check.outcome {
             Outcome::Passed => true,
-            outcome => check.rule.contains("ProgramList") && *outcome == skipped,
+            outcome => {
+                (check.rule.contains("ProgramList") && *outcome == no_programs)
+                    || (check.rule.starts_with("Each ctrlMapId") && *outcome == no_maps)
+            }
         }),
         "{results}"
     );

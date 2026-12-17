@@ -9,6 +9,9 @@
 //!   names. The suite's checks of `ProgramList` pass it.
 //! - A subscription to `ProgramList` carries the `resId` too, and after a
 //!   second Discover, the Get that its notify asks for still does.
+//! - A plugin's controllers show through `ChCtrlList`, once the tab has got
+//!   `ChannelList`, and a Get of `CtrlMapList` takes the `ctrlMapId` that
+//!   the list names.
 //! - A subscription to `ChannelList` follows the plugin turning its profile
 //!   off: the notify gets the list again, which shows the change. A second
 //!   press ends the subscription. A second Discover keeps the subscription,
@@ -612,4 +615,48 @@ fn a_program_list_subscription_carries_its_res_id_after_a_second_discover() {
             .is_some_and(|text| text.contains("Upright")),
         "{shown}"
     );
+}
+
+/// A plugin that names a sustain pedal and a room of two labels.
+struct Pedalled;
+
+impl Plugin for Pedalled {
+    const INFO: PluginInfo = INFO;
+    const MIDI_CI: Option<Identity> = Some(IDENTITY);
+    const CONTROLLERS: &'static [hapto_host::ListedController] = &[
+        hapto_host::ListedController::control_change(64, "Sustain").momentary(),
+        hapto_host::ListedController::control_change(80, "Room").with_labels(&["Small", "Hall"]),
+    ];
+    type Params = NoParams;
+    type Processor = Quiet;
+
+    fn new(_: NoParams, _: Parts) -> Self {
+        Pedalled
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Quiet {
+        Quiet
+    }
+}
+
+#[test]
+fn the_controller_lists_take_the_res_ids_that_channel_list_and_a_controller_name() {
+    let mut rig = Rig::new::<Pedalled>();
+    rig.discovered();
+    for resource in ["ChannelList", "ChCtrlList", "CtrlMapList"] {
+        rig.ci.request(CiRequest::Get {
+            resource: resource.into(),
+        });
+        rig.settle();
+        let shown = &rig.ci.json()["properties"]["shown"];
+        assert_eq!(
+            (&shown["resource"], &shown["status"]),
+            (&resource.into(), &200.into()),
+            "{:?}",
+            rig.texts()
+        );
+    }
+    let shown = &rig.ci.json()["properties"]["shown"];
+    let text = shown["text"].as_str().expect("text");
+    assert!(text.contains("\"title\": \"Hall\""), "{text}");
 }

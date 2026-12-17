@@ -3,7 +3,8 @@
 //!   the responder's requests at once and version 0.0.
 //! - A Get of each resource is chunked to the initiator's largest SysEx, at
 //!   the least that any device and any initiator of Property Exchange may
-//!   announce and at a large one, and joined again whole.
+//!   announce and at a large one, and joined again whole. A Get of more data
+//!   than the configuration's `max_data` gets status 413 without data.
 //! - The initiator joins chunks whose count is unknown, and fails a reply
 //!   that ends early or comes out of order, with NAK 0x21 to the device.
 //! - The responder sends NAK 0x21 for a Set's chunk out of order, and status
@@ -29,7 +30,7 @@ mod common;
 
 use core::time::Duration;
 
-use common::pe::{Link, chunks, pe_rig, set_chunks};
+use common::pe::{Link, chunks, pe_config, pe_rig, set_chunks};
 use common::rig::{Rig, TestDevice, identity, read};
 use common::{PIANO, daw};
 use hapto_ci::property::{CHUNK_OVERHEAD, Command, DataError, Encoding, Header, status};
@@ -189,6 +190,34 @@ fn chunks_fill_each_message_to_the_byte() {
         assert_eq!(*len, CHUNK_OVERHEAD + chunk.header.len() + chunk.data.len());
     }
     assert!(last.3 <= 128);
+}
+
+#[test]
+fn a_get_of_more_data_than_max_data_gets_status_413_without_data() {
+    let mut link = Link::new(pe_rig(TestDevice::piano()), 4096);
+    let (_, expected) = link.get("DeviceInfo");
+    let size: usize = chunks(&link.from_responder)
+        .iter()
+        .map(|(_, _, chunk, _)| chunk.data.len())
+        .sum();
+    for (most, fits) in [(size, true), (size - 1, false)] {
+        let mut config = pe_config();
+        if let Some(pe) = &mut config.property_exchange {
+            pe.max_data = Some(most);
+        }
+        let mut link = Link::new(Rig::with(config, TestDevice::piano()), 4096);
+        let (header, data) = link.get("DeviceInfo");
+        if fits {
+            assert_eq!((header.status, &data), (Some(status::OK), &expected));
+        } else {
+            assert_eq!(
+                (header.status, data),
+                (Some(status::PAYLOAD_TOO_LARGE), Value::Null)
+            );
+            let sent = chunks(&link.from_responder);
+            assert!(sent.iter().all(|(_, _, chunk, _)| chunk.data.is_empty()));
+        }
+    }
 }
 
 /// A device that replies to the initiator's Get with chunks that a test

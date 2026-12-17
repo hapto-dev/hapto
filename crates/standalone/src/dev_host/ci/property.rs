@@ -13,6 +13,8 @@
 //! resource's data names. The tab sends a resource's Get and subscription
 //! with the `resId` of the latest link to that resource in data that it got,
 //! so a Get of `ProgramList` works once the tab has got `ChannelList`.
+//! `CtrlMapList` takes the `ctrlMapId` of a controller instead, so the tab
+//! keeps the first that a controller list names as its `resId`.
 
 use hapto_host::ci::property::{Command, Header, status};
 use hapto_host::ci::{Body, Initiator, Muid, PropertyChunk, PropertyEvent, PropertyReply};
@@ -179,7 +181,8 @@ impl Properties {
     }
 
     /// Keeps the `resId` of each resource that a link in `data` names, the
-    /// first link's for each, in place of one that earlier data named.
+    /// first link's for each, and the first `ctrlMapId` as `CtrlMapList`'s,
+    /// in place of one that earlier data named.
     fn keep_links(&mut self, data: &[u8]) {
         let Ok(json) = serde_json::from_slice::<Json>(data) else {
             return;
@@ -201,6 +204,12 @@ impl Properties {
             if !found.iter().any(|(name, _)| name == resource) {
                 found.push((resource.into(), id.into()));
             }
+        }
+        let map = entries
+            .iter()
+            .find_map(|entry| entry.get("ctrlMapId")?.as_str());
+        if let Some(id) = map {
+            found.push(("CtrlMapList".into(), id.into()));
         }
         self.links
             .retain(|(name, _)| !found.iter().any(|(new, _)| new == name));

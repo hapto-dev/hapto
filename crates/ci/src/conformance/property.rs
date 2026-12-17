@@ -1,10 +1,11 @@
 //! The suite's checks of Property Exchange, from the initiator's side.
 //!
 //! The suite gets `ResourceList`, `DeviceInfo` and `ChannelList`, and checks
-//! each against its schema, and then `ProgramList` through `ChannelList`'s
-//! links (in `programs.rs`). It gets the first two again from another MUID
-//! that takes 512 bytes, the least that an initiator of Property Exchange may
-//! announce, and invalidates that MUID afterwards. It gets a resource that no
+//! each against its schema, and then `ProgramList` and the controller lists
+//! through `ChannelList`'s links (in `programs.rs` and `controllers.rs`). It
+//! gets the first two again from another MUID that takes 512 bytes, the
+//! least that an initiator of Property Exchange may announce, and
+//! invalidates that MUID afterwards. It gets a resource that no
 //! device serves, sets `DeviceInfo`, which no device lets an initiator set,
 //! and starts and ends a subscription. Every reply's header and chunks are
 //! checked as they come.
@@ -20,6 +21,7 @@ use crate::property::{Command, Header, status};
 use crate::{Address, Body, Muid, PropertyCapabilities, PropertyRequest};
 
 mod ask;
+mod controllers;
 mod programs;
 mod schema;
 
@@ -99,6 +101,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         let info = self.device_info(&mut watch, list.as_deref());
         let channels = self.channel_list(&mut watch, list.as_deref());
         self.program_list(&mut watch, list.as_deref(), channels.as_ref());
+        self.controller_lists(&mut watch, list.as_deref(), channels.as_ref());
         self.at_the_least(&mut watch, info.as_deref());
         self.unknown_resource(&mut watch);
         let list = list.unwrap_or_default();
@@ -151,12 +154,21 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             }
             Ok(())
         });
-        let outcome = match (checked, list.as_ref().ok().and_then(schema::miscased)) {
-            (Err(problem), _) => Outcome::Failed(problem),
-            (Ok(()), Some(name)) => Outcome::Warned(format!(
+        let data = list.as_ref().ok();
+        let outcome = match (
+            checked,
+            data.and_then(schema::miscased),
+            data.and_then(schema::require_id),
+        ) {
+            (Err(problem), ..) => Outcome::Failed(problem),
+            (Ok(()), Some(name), _) => Outcome::Warned(format!(
                 "it names the encoding {name}, which the schema spells otherwise"
             )),
-            (Ok(()), None) => Outcome::Passed,
+            (Ok(()), None, Some(resource)) => Outcome::Warned(format!(
+                "its entry for {resource} says requireId, which the common rules name \
+                 requireResId"
+            )),
+            (Ok(()), None, None) => Outcome::Passed,
         };
         self.record(RESOURCE_LIST.0, RESOURCE_LIST.1, outcome);
         // The later checks read the list even when it breaks a rule, so
@@ -358,13 +370,19 @@ fn named<'a>(list: &'a [Value], resource: &str) -> Option<&'a Value> {
 }
 
 /// Returns whether a request of the resource of `ResourceList`'s `entry`
-/// needs a `resId`: as the entry says, or else by the resource's own
-/// default. `ProgramList` needs one by default (the `ProgramList`
-/// specification, section 2.4), and the common rules for Property Exchange
+/// needs a `resId`: as the entry says, in `requireResId` or the Controller
+/// Resources' `requireId`, or else by the resource's own default.
+/// `ProgramList`, `ChCtrlList` and `CtrlMapList` need one by default (the
+/// `ProgramList` specification, section 2.4, and the Controller Resources,
+/// sections 3.2 and 4.2), and the common rules for Property Exchange
 /// default any other resource to none (section 14.3).
 fn requires_res_id(entry: &Value) -> bool {
-    match entry.get("requireResId").and_then(Value::as_bool) {
+    let said = entry.get("requireResId").or_else(|| entry.get("requireId"));
+    match said.and_then(Value::as_bool) {
         Some(needs) => needs,
-        None => entry.get("resource").and_then(Value::as_str) == Some("ProgramList"),
+        None => matches!(
+            entry.get("resource").and_then(Value::as_str),
+            Some("ProgramList" | "ChCtrlList" | "CtrlMapList")
+        ),
     }
 }

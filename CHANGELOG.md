@@ -505,6 +505,25 @@ Nothing is released yet. Not built: the CLAP exporter.
   lists the factory presets when they turn Program Change on, and marks the
   current factory preset as the current program. A plugin overrides it to
   list programs that it finds at run time.
+- MIDI-CI's controller lists in `hapto-ci`: a `Device` adds the controllers
+  that it reads and sends to a `Controllers` with `Device::controllers`, each
+  a `ControllerMessage` with a title, and a `ControllerBuilder` adds its
+  priority, default, steps or range, path, type hint, labels and the
+  channels that it applies on. While a device lists a controller, the
+  responder serves ChCtrlList, which ChannelList's entry at channel 1 links
+  to, AllCtrlList, on every channel that the device uses, and CtrlMapList,
+  the labels of a controller's values. An initiator can subscribe to the
+  first two. A Get of more data than `PropertyExchange::max_data` gets
+  status 413. The conformance suite checks the link, the entries' schemas
+  and rules, and each map.
+- `Plugin::CONTROLLERS` names the controllers that a plugin reads from its
+  MIDI, each a `ListedController` with a title and what a DAW shows for it.
+  A plugin with a MIDI-CI identity serves them in the controller lists, with
+  each per-note controller that it reads, each that a profile claims only
+  where the profile is on, and `Plugin::controllers` changes the list at run
+  time. The exporters refuse while compiling controllers without MIDI input
+  or a MIDI-CI identity, and one message named twice. The MIDI probe example
+  lists the two control changes that its voices read.
 - Bank select and Program Change select a listed program in every plugin
   through `Plugin::select_program`, which by default loads the factory
   preset at that place. A plugin that lists its own programs overrides it.

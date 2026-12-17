@@ -173,6 +173,11 @@ impl<D: Device + ?Sized> Device for Framing<'_, D> {
     fn programs(&self, programs: &mut crate::Programs) {
         self.device.programs(programs);
     }
+
+    #[cfg(feature = "pe")]
+    fn controllers(&self, controllers: &mut crate::Controllers) {
+        self.device.controllers(controllers);
+    }
 }
 
 /// What a check found.
