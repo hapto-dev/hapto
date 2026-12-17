@@ -76,7 +76,6 @@ use std::time::Instant;
 use hapto_ci::{
     Body, Config, Controllers, Message, Muid, Offer, PropertyExchange, ReportKinds, Responder,
 };
-use hapto_params::ParamSet;
 use hapto_ump::{Event, EventList, SysExJoin};
 
 use crate::boundary::queue::{Queue, Timed};
@@ -113,6 +112,12 @@ pub(super) const CHANGES: usize = 256;
 /// that it sends, with its `F0` and `F7`, which [`ROOM`]'s packets carry
 /// whole.
 const MAX_SYSEX: u32 = 4096;
+
+/// The most bytes of data that the responder's reply to a Get carries,
+/// 512 KiB. The outbox holds 768 KiB of SysEx ([`outbox::WAITING`]'s
+/// packets), and a reply's chunks add their headers, so a reply of this much
+/// waits whole, and a Get of more gets status 413 rather than no reply.
+const MAX_DATA: usize = 512 * 1024;
 
 /// The UMP groups that the responder replies on, from group 1. A plugin is
 /// no UMP endpoint, so it declares no function block, and MIDI-CI then
@@ -520,7 +525,7 @@ impl std::fmt::Debug for CiMain {
 impl CiMain {
     /// Returns the main thread's state for `plugin`, whose queues are
     /// `queues`, with the offers that it lists at creation and the
-    /// controllers that it declares, titled from its parameters in `set`.
+    /// controllers that it declares.
     ///
     /// The Reply to Discovery always announces Profile Configuration, even
     /// for a plugin that lists no profiles yet, because the announcement
@@ -535,7 +540,7 @@ impl CiMain {
         clippy::panic,
         reason = "an identity that the wire can't carry is a mistake in the plugin's source, which the engine's build refuses as it refuses its other declarations"
     )]
-    pub(super) fn new<P: Plugin>(plugin: &P, queues: &CiQueues, set: &ParamSet) -> CiMain {
+    pub(super) fn new<P: Plugin>(plugin: &P, queues: &CiQueues) -> CiMain {
         let responder = match P::MIDI_CI {
             Some(identity) if queues.answers => {
                 let mut config = Config::new(identity);
@@ -561,7 +566,7 @@ impl CiMain {
         plugin.profiles(&mut offers);
         keep_first(&mut offers);
         let mut declared = Controllers::new();
-        crate::controllers::declared::<P>(set, &mut declared);
+        crate::controllers::declared::<P>(&mut declared);
         CiMain {
             responder,
             join: SysExJoin::with_room(MAX_SYSEX as usize),
@@ -641,6 +646,7 @@ impl CiMain {
             queued,
             saved,
             declared,
+            offers: listed,
         };
         if let Some(responder) = responder
             && queues.in_band()
@@ -694,7 +700,9 @@ fn property_exchange(info: &PluginInfo) -> PropertyExchange {
     };
     let model = or(info.name, "Unnamed");
     let version = or(info.version, "0.0.0");
-    PropertyExchange::new(or(info.vendor, model), model, model, version)
+    let mut pe = PropertyExchange::new(or(info.vendor, model), model, model, version);
+    pe.max_data = Some(MAX_DATA);
+    pe
 }
 
 /// Returns the MUID that `sysex` invalidates, if it's an Invalidate MUID.

@@ -206,6 +206,7 @@ pub use audio::{Block, Event, EventList, MAX_EVENTS, MAX_FRAMES, ProcessSetup, S
 pub use boundary::{ParentWindow, SystemMenu};
 pub use bundle::{module_file, resources_folder};
 pub use commands::{CommandMethods, Commands};
+pub use controllers::ListedController;
 pub use handle::{Ended, PluginHandle};
 pub use handoff::{Handoff, HandoffReceiver};
 pub use key_set::KeySet;
@@ -226,7 +227,6 @@ pub use menu::{ContextMenu, HostMenus, MenuItem};
 pub use typescript::page_bindings;
 pub use values::{ValueFields, Values};
 // Inlined: a block's audio is `hapto_audio`'s, shown here as this crate's.
-pub use controllers::Controller;
 #[doc(inline)]
 pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, Smoother, db_to_gain, layout};
 /// MIDI's Capability Inquiry: the identity, the profiles, the report's

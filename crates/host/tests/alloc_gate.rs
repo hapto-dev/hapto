@@ -684,9 +684,9 @@ impl Plugin for Programs {
         ),
     ])
     .with_program_change();
-    const CONTROLLERS: &'static [hapto_host::Controller] = &[
-        hapto_host::Controller::control_change(64, "Sustain").momentary(),
-        hapto_host::Controller::control_change(80, "Room").with_labels(&["Small", "Hall"]),
+    const CONTROLLERS: &'static [hapto_host::ListedController] = &[
+        hapto_host::ListedController::control_change(64, "Sustain").momentary(),
+        hapto_host::ListedController::control_change(80, "Room").with_labels(&["Small", "Hall"]),
     ];
     type Params = Gain;
     type Processor = Silent;

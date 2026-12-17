@@ -58,6 +58,14 @@ pub(crate) struct TestDevice {
     /// The controllers that it lists.
     #[cfg(feature = "pe")]
     pub(crate) controllers: hapto_ci::Controllers,
+    /// Whether it writes each of its controllers into the responder's list
+    /// through `Controllers::push` and the builder, as a plugin does, instead
+    /// of copying its own list over the responder's.
+    #[cfg(feature = "pe")]
+    pub(crate) pushes_controllers: bool,
+    /// How many times the responder read the controllers.
+    #[cfg(feature = "pe")]
+    pub(crate) controller_reads: std::cell::Cell<usize>,
 }
 
 impl TestDevice {
@@ -218,7 +226,52 @@ impl Device for TestDevice {
 
     #[cfg(feature = "pe")]
     fn controllers(&self, controllers: &mut hapto_ci::Controllers) {
-        controllers.copy_from(&self.controllers);
+        self.controller_reads.set(self.controller_reads.get() + 1);
+        if !self.pushes_controllers {
+            controllers.copy_from(&self.controllers);
+            return;
+        }
+        // It says only what differs from a new entry, as a plugin does.
+        for controller in &self.controllers {
+            let mut entry = controllers.push(controller.title(), controller.message());
+            if controller.transmit() != hapto_ci::Usage::None {
+                entry.transmit(controller.transmit());
+            }
+            if controller.recognize() != hapto_ci::Usage::Absolute {
+                entry.recognize(controller.recognize());
+            }
+            if let Some(priority) = controller.priority() {
+                entry.priority(priority);
+            }
+            if let Some(value) = controller.default_value() {
+                entry.default_value(value);
+            }
+            if let Some(steps) = controller.steps() {
+                entry.steps(steps);
+            }
+            if let Some((min, max)) = controller.min_max() {
+                entry.min_max(min, max);
+            }
+            if !controller.param_path().is_empty() {
+                entry.param_path(controller.param_path());
+            }
+            if let Some(hint) = controller.hint() {
+                entry.hint(hint);
+            }
+            for (value, title) in controller.labels() {
+                entry.label(*value, title);
+            }
+            let mask = |group: u8| {
+                (0..16_u8)
+                    .filter(|&channel| controller.applies_on(group, channel))
+                    .fold(0_u16, |mask, channel| mask | 1 << channel)
+            };
+            if (0..16).any(|group| mask(group) != u16::MAX) {
+                for group in 0..16 {
+                    entry.only_on(group, mask(group));
+                }
+            }
+        }
     }
 }
 

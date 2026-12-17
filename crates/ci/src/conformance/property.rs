@@ -154,12 +154,21 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             }
             Ok(())
         });
-        let outcome = match (checked, list.as_ref().ok().and_then(schema::miscased)) {
-            (Err(problem), _) => Outcome::Failed(problem),
-            (Ok(()), Some(name)) => Outcome::Warned(format!(
+        let data = list.as_ref().ok();
+        let outcome = match (
+            checked,
+            data.and_then(schema::miscased),
+            data.and_then(schema::require_id),
+        ) {
+            (Err(problem), ..) => Outcome::Failed(problem),
+            (Ok(()), Some(name), _) => Outcome::Warned(format!(
                 "it names the encoding {name}, which the schema spells otherwise"
             )),
-            (Ok(()), None) => Outcome::Passed,
+            (Ok(()), None, Some(resource)) => Outcome::Warned(format!(
+                "its entry for {resource} says requireId, which the common rules name \
+                 requireResId"
+            )),
+            (Ok(()), None, None) => Outcome::Passed,
         };
         self.record(RESOURCE_LIST.0, RESOURCE_LIST.1, outcome);
         // The later checks read the list even when it breaks a rule, so
@@ -361,13 +370,15 @@ fn named<'a>(list: &'a [Value], resource: &str) -> Option<&'a Value> {
 }
 
 /// Returns whether a request of the resource of `ResourceList`'s `entry`
-/// needs a `resId`: as the entry says, or else by the resource's own
-/// default. `ProgramList`, `ChCtrlList` and `CtrlMapList` need one by
-/// default (the `ProgramList` specification, section 2.4, and the Controller
-/// Resources, sections 3.2 and 4.2), and the common rules for Property
-/// Exchange default any other resource to none (section 14.3).
+/// needs a `resId`: as the entry says, in `requireResId` or the Controller
+/// Resources' `requireId`, or else by the resource's own default.
+/// `ProgramList`, `ChCtrlList` and `CtrlMapList` need one by default (the
+/// `ProgramList` specification, section 2.4, and the Controller Resources,
+/// sections 3.2 and 4.2), and the common rules for Property Exchange
+/// default any other resource to none (section 14.3).
 fn requires_res_id(entry: &Value) -> bool {
-    match entry.get("requireResId").and_then(Value::as_bool) {
+    let said = entry.get("requireResId").or_else(|| entry.get("requireId"));
+    match said.and_then(Value::as_bool) {
         Some(needs) => needs,
         None => matches!(
             entry.get("resource").and_then(Value::as_str),

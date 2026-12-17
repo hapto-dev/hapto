@@ -483,8 +483,7 @@ impl NoteAddress {
 /// [`registered_controllers`](PluginInfo::registered_controllers) by the
 /// rules that the fields state and that hold while compiling, its
 /// [`PRESETS`](Plugin::PRESETS) as [`Presets`](crate::Presets) says, and
-/// its [`CONTROLLERS`](Plugin::CONTROLLERS) as
-/// [`Controller`](crate::Controller) says. Every
+/// its [`CONTROLLERS`](Plugin::CONTROLLERS) as `CONTROLLERS` says. Every
 /// exporter evaluates it in a `const` block, so a plugin that breaks one fails
 /// to compile.
 ///
@@ -498,11 +497,7 @@ pub const fn check_info<P: Plugin>() {
     check(P::INFO.midi_input, P::INFO.note_controllers);
     registered::check_registered(P::INFO.midi_input, P::INFO.registered_controllers);
     crate::presets::check_declared(P::PRESETS, P::INFO.midi_input);
-    crate::controllers::check_controllers(
-        P::INFO.midi_input,
-        P::CONTROLLERS,
-        P::INFO.registered_controllers,
-    );
+    crate::controllers::check_controllers(P::INFO.midi_input, P::MIDI_CI.is_some(), P::CONTROLLERS);
 }
 
 /// Checks `groups` by the rules of [`PluginInfo::midi_groups`], for a

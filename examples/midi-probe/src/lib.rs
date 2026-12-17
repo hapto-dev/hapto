@@ -72,7 +72,8 @@ use hapto_host::midi::{
     Voice, VoiceAudio,
 };
 use hapto_host::{
-    Block, MidiReport, NoteController, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    Block, ListedController, MidiReport, NoteController, Parts, Plugin, PluginInfo, ProcessSetup,
+    Processor, Status,
 };
 use hapto_params::{Choice, Choices, Params};
 
@@ -139,6 +140,15 @@ impl Plugin for MidiProbe {
     const MIDI_CI: Option<Identity> = hapto_host::midi_ci!();
 
     const MIDI_REPORT: ReportKinds = ReportKinds::CONTROL_CHANGE.union(ReportKinds::NOTES);
+
+    // The two control changes that the voices read, which MIDI-CI's
+    // controller lists name for a DAW.
+    const CONTROLLERS: &'static [ListedController] = &[
+        ListedController::control_change(number::MOD_WHEEL, "Vibrato").with_priority(1),
+        ListedController::control_change(number::VOLUME, "Volume")
+            .with_default(100.0 / 127.0)
+            .with_priority(2),
+    ];
 
     type Params = ProbeParams;
 

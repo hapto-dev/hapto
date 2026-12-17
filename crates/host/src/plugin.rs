@@ -845,37 +845,42 @@ pub trait Plugin: Sized + 'static {
 
     /// The controllers that the plugin reads from its MIDI and names, each
     /// with what a DAW or a keyboard shows for it, which MIDI-CI's controller
-    /// lists serve. None by default.
+    /// lists serve.
     ///
-    /// The lists hold these first, then each registered controller of
-    /// [`PluginInfo`]'s [`registered_controllers`][tied], titled, resting and
-    /// stepped as the parameter that it moves is, and then each per-note
-    /// controller of its [`note_controllers`][notes].
+    /// None by default. The lists hold these first and then each per-note
+    /// controller of [`PluginInfo`]'s [`note_controllers`][notes]. A plugin
+    /// names here the controllers that it reads itself, such as a piano's
+    /// pedals and its profile's settings. A registered controller that it
+    /// ties to a parameter in [`registered_controllers`][tied] isn't listed
+    /// on its own, because only the VST3 exporter, which serves no list,
+    /// moves the parameter with it, so a plugin that reads one itself names
+    /// it here too. A controller that a profile claims, such as the Piano
+    /// Profile's settings, is listed only where the profile is on, as
+    /// [`profiles`](Self::profiles) says. The declaration changes nothing
+    /// else: the plugin still reads each controller from its MIDI.
+    ///
+    /// Every exporter checks them while compiling, so a plugin fails to
+    /// build if it lists controllers without MIDI input or without a
+    /// [`MIDI_CI`](Self::MIDI_CI) identity, or names one message twice,
+    /// such as control change 7 both alone and as the high half of a 14-bit
+    /// pair.
     ///
     /// [`PluginInfo`]: crate::PluginInfo
     /// [tied]: crate::PluginInfo::registered_controllers
     /// [notes]: crate::PluginInfo::note_controllers
-    /// A plugin names here the controllers that it reads itself, such as a
-    /// piano's pedals and its profile's settings, which no parameter
-    /// declares. A plugin without a MIDI-CI identity serves no list, and the
-    /// declaration changes nothing else.
-    ///
-    /// Every exporter checks them while compiling, as
-    /// [`Controller`](crate::Controller) says, so a plugin with no MIDI
-    /// input, or one that names a message twice, fails to build.
     ///
     /// # Examples
     ///
     /// ```
-    /// use hapto_host::Controller;
+    /// use hapto_host::ListedController;
     ///
-    /// const CONTROLLERS: &[Controller] = &[
-    ///     Controller::control_change(64, "Sustain").momentary().with_priority(1),
-    ///     Controller::control_change(1, "Vibrato depth"),
+    /// const CONTROLLERS: &[ListedController] = &[
+    ///     ListedController::control_change(64, "Sustain").momentary().with_priority(1),
+    ///     ListedController::control_change(1, "Vibrato depth"),
     /// ];
     /// assert_eq!(CONTROLLERS.len(), 2);
     /// ```
-    const CONTROLLERS: &'static [crate::Controller] = &[];
+    const CONTROLLERS: &'static [crate::ListedController] = &[];
 
     /// Changes the controllers that MIDI-CI's controller lists serve, which
     /// arrive in `controllers` as the plugin declares them, for a plugin
@@ -884,13 +889,14 @@ pub trait Plugin: Sized + 'static {
     /// The list holds what [`CONTROLLERS`](Self::CONTROLLERS) and the
     /// plugin's [`PluginInfo`](crate::PluginInfo) declare, as
     /// `CONTROLLERS` says. The default leaves it so. A plugin overrides it to
-    /// add the controls of a patch that it loaded, to drop those that it
+    /// add the controls of a patch that it loaded, with
+    /// [`ListedController::add_to`](crate::ListedController::add_to) or
+    /// [`Controllers::push`](ci::Controllers::push), to drop those that it
     /// doesn't read now, or to clear the list and write its own. The engine
     /// calls it whenever the responder reads the controllers, as
-    /// [`Device::controllers`](ci::Device::controllers) says, which includes
-    /// each tick while an initiator subscribes to a controller list or to
-    /// `ChannelList`. So it should change the list from what the plugin
-    /// already holds and not read a disk.
+    /// [`Device::controllers`](ci::Device::controllers) says, so it should
+    /// change the list from what the plugin already holds and not read a
+    /// disk.
     ///
     /// Thread: main.
     ///

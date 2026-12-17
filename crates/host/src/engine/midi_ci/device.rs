@@ -4,6 +4,8 @@
 
 use hapto_ci::{Controllers, Device, Muid, Offer, ProfileChange, Programs, ReportRequest};
 
+use crate::controllers::limit_claimed;
+
 use super::{CiQueues, Queued, To};
 use crate::{Plugin, SavedState};
 
@@ -21,6 +23,9 @@ pub(super) struct PluginDevice<'p, P> {
     /// The controllers that the plugin declares, which the engine built when
     /// it made the plugin.
     pub(super) declared: &'p Controllers,
+    /// The offers as the plugin listed them at the last tick, which say
+    /// where a controller that a profile claims applies.
+    pub(super) offers: &'p [Offer],
 }
 
 impl<P: Plugin> Device for PluginDevice<'_, P> {
@@ -57,9 +62,11 @@ impl<P: Plugin> Device for PluginDevice<'_, P> {
     }
 
     /// Passes the plugin the list holding the controllers that it declares,
-    /// copied into the strings that the list kept, for it to change.
+    /// copied into the strings that the list kept, with each that a profile
+    /// claims limited to where the profile is on, for it to change.
     fn controllers(&self, controllers: &mut Controllers) {
         controllers.copy_from(self.declared);
+        limit_claimed(controllers, self.offers);
         self.plugin.controllers(controllers);
     }
 }

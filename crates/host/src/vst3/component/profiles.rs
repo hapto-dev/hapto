@@ -17,19 +17,8 @@ use super::expression::listed_on;
 use super::mapping::registered_list;
 use super::midi::CHANNELS;
 use crate::Plugin;
+use crate::controllers::claims::{self, DRAWBAR_ORGAN, ORCHESTRAL, PIANO, ROTARY_SPEAKER, is};
 use crate::engine::Restart;
-
-// The four profiles, at the level that meets each one's minimum
-// requirements. A match compares every byte but the level.
-
-/// The Note-On Orchestral Articulation Profile.
-const ORCHESTRAL: ProfileId = ProfileId::standard(0x21, 0x01, 0x01, 0x01);
-/// The Piano Profile.
-const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
-/// The Drawbar Organ Profile.
-const DRAWBAR_ORGAN: ProfileId = ProfileId::standard(0x20, 0x01, 0x01, 0x01);
-/// The Rotary Speaker Profile.
-const ROTARY_SPEAKER: ProfileId = ProfileId::standard(0x22, 0x00, 0x01, 0x01);
 
 /// An item of VST3's interfaces that a profile can claim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,21 +34,13 @@ pub(super) enum Item {
 }
 
 impl Item {
-    /// Returns the profile that claims the item, if one does.
-    ///
-    /// Bank 0x20 holds MPE's controllers too, so the Orchestral Articulation
-    /// Profile claims its two indexes alone. No other profile's
-    /// specification uses banks 0x40, 0x41 or 0x60, so each claims its whole
-    /// bank.
+    /// Returns the profile that claims the item, if one does, as
+    /// [`claims`] says.
     fn profile(self) -> Option<ProfileId> {
         match self {
-            Item::Articulations
-            | Item::NoteController(12)
-            | Item::Registered(0x20, 0x22 | 0x23) => Some(ORCHESTRAL),
-            Item::NoteController(13..=15) | Item::Registered(0x41, _) => Some(PIANO),
-            Item::Registered(0x40, _) => Some(DRAWBAR_ORGAN),
-            Item::Registered(0x60, _) => Some(ROTARY_SPEAKER),
-            Item::NoteController(_) | Item::Registered(..) => None,
+            Item::Articulations => Some(ORCHESTRAL),
+            Item::NoteController(number) => claims::note_controller(number),
+            Item::Registered(bank, index) => claims::registered(bank, index),
         }
     }
 }
@@ -153,11 +134,6 @@ pub(super) fn claims(offers: &[Offer]) -> bool {
     offers
         .iter()
         .any(|offer| claimants.iter().any(|profile| is(offer, *profile)))
-}
-
-/// Returns whether `offer` is of `profile`, at any level.
-fn is(offer: &Offer, profile: ProfileId) -> bool {
-    offer.profile.same_profile(profile)
 }
 
 /// Returns what a host must read again when plugin `P`'s profiles or

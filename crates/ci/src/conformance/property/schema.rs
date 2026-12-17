@@ -78,6 +78,8 @@ const RESOURCE_LIST: Schema = &[
     ("fcOnSet", Kind::Boolean, false),
     ("canSubscribe", Kind::Boolean, false),
     ("requireResId", Kind::Boolean, false),
+    // The Controller Resources name `requireResId` so in their tables.
+    ("requireId", Kind::Boolean, false),
     ("mediaTypes", Kind::Strings(&[]), false),
     ("encodings", Kind::Strings(ENCODINGS), false),
     ("schema", Kind::Schema, false),
@@ -227,7 +229,15 @@ const CONTROLLER: Schema = &[
     ("transmit", Kind::Choice(USAGES), false),
     ("recognize", Kind::Choice(USAGES), false),
     ("numSigBits", Kind::Integer { min: 1, max: 32 }, false),
-    ("paramPath", Kind::Text { min: 1, max: 256 }, false),
+    // The entries' check counts its bytes and reads it as a JSON Pointer.
+    (
+        "paramPath",
+        Kind::Text {
+            min: 0,
+            max: usize::MAX,
+        },
+        false,
+    ),
     (
         "typeHint",
         Kind::Choice(&[
@@ -304,6 +314,21 @@ pub(super) fn resource_list(data: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Returns the first resource whose entry in `ResourceList`'s data says
+/// `requireId`, as the tables of the Controller Resources name it, rather
+/// than the common rules' `requireResId`.
+pub(super) fn require_id(data: &Value) -> Option<String> {
+    data.as_array()?
+        .iter()
+        .find(|item| item.get("requireId").is_some())
+        .map(|item| {
+            item.get("resource")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .into()
+        })
 }
 
 /// Returns the first encoding that `ResourceList`'s data names in another

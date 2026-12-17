@@ -623,9 +623,9 @@ struct Pedalled;
 impl Plugin for Pedalled {
     const INFO: PluginInfo = INFO;
     const MIDI_CI: Option<Identity> = Some(IDENTITY);
-    const CONTROLLERS: &'static [hapto_host::Controller] = &[
-        hapto_host::Controller::control_change(64, "Sustain").momentary(),
-        hapto_host::Controller::control_change(80, "Room").with_labels(&["Small", "Hall"]),
+    const CONTROLLERS: &'static [hapto_host::ListedController] = &[
+        hapto_host::ListedController::control_change(64, "Sustain").momentary(),
+        hapto_host::ListedController::control_change(80, "Room").with_labels(&["Small", "Hall"]),
     ];
     type Params = NoParams;
     type Processor = Quiet;

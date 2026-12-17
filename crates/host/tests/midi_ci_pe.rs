@@ -51,7 +51,7 @@ use hapto_host::{
     AuCodes, Block, Category, Parts, Plugin, PluginInfo, Preset, PresetLibrary, PresetRef, Presets,
     ProcessSetup, Processor, Status,
 };
-use hapto_host::{Controller, NoteController, RegisteredController};
+use hapto_host::{ListedController, NoteController, RegisteredController};
 use hapto_params::{
     Bool, BoolDecl, Choice, ChoiceDecl, Choices, Declarer, Float, FloatDecl, Params,
 };
@@ -888,11 +888,15 @@ thread_local! {
     /// Set to have a [`Knobs`] piano add a knob of its patch in its next
     /// idle.
     static KNOB: Cell<bool> = const { Cell::new(false) };
+    /// The channel, from 0, at which a [`Knobs`] piano offers the Piano
+    /// Profile, and whether it is on, or `None` for no offer.
+    static PIANO_AT: Cell<Option<(u8, bool)>> = const { Cell::new(None) };
 }
 
-/// A piano that names its sustain pedal and a room of two labels, ties
-/// three registered controllers to its parameters, reads two per-note
-/// controllers, and adds a knob of its patch once one loads.
+/// A piano that names its sustain pedal, a room of two labels, a volume of
+/// 14 bits and one of the Piano Profile's settings, ties three registered
+/// controllers to its parameters, reads two per-note controllers, and adds
+/// a knob of its patch once one loads.
 struct Knobs {
     knob: bool,
 }
@@ -912,12 +916,19 @@ impl Plugin for Knobs {
         ..INFO
     };
     const MIDI_CI: Option<Identity> = IDENTITY;
-    const CONTROLLERS: &'static [Controller] = &[
-        Controller::control_change(80, "Room").with_labels(&["Small", "Hall"]),
-        Controller::control_change(64, "Sustain")
+    const CONTROLLERS: &'static [ListedController] = &[
+        ListedController::control_change(80, "Room")
+            .with_labels(&["Small", "Hall"])
+            .with_default(1.0),
+        ListedController::control_change(64, "Sustain")
             .momentary()
             .with_priority(1)
             .with_group("Pedals"),
+        ListedController::control_change_14(7, 39, "Volume").with_default(0.5),
+        // The Piano Profile claims its bank, 0x41.
+        ListedController::registered(0x41, 0x10, "Damper resonance")
+            .with_steps(4)
+            .with_default(0.5),
     ];
     type Params = KnobParams;
     type Processor = Silent;
@@ -933,6 +944,12 @@ impl Plugin for Knobs {
     fn idle(&mut self) {
         if KNOB.take() {
             self.knob = true;
+        }
+    }
+
+    fn profiles(&self, offers: &mut Vec<Offer>) {
+        if let Some((channel, on)) = PIANO_AT.get() {
+            offers.push(Offer::channel(PIANO, 0, channel, on));
         }
     }
 
@@ -953,51 +970,55 @@ fn controllers_header() -> Header {
 
 #[test]
 fn a_plugin_s_declared_controllers_reach_the_controller_lists() {
+    PIANO_AT.set(None);
     let mut session = Session::<Knobs>::new();
     let half = 2_147_483_648_u32;
+    // The registered controllers that the plugin ties to its parameters
+    // aren't listed, because nothing but VST3 moves a parameter with one.
     assert_eq!(
         json(&session.get_with(&controllers_header())),
         json!([
             {"title": "Sustain", "ctrlType": "cc", "ctrlIndex": [64], "priority": 1, "default": 0,
              "transmit": "none", "typeHint": "momentary", "paramPath": "/Pedals/Sustain"},
-            {"title": "Room", "ctrlType": "cc", "ctrlIndex": [80], "default": 0, "stepCount": 2,
-             "transmit": "none", "typeHint": "valueSelect", "ctrlMapId": "cc80",
+            {"title": "Room", "ctrlType": "cc", "ctrlIndex": [80], "default": u32::MAX,
+             "stepCount": 2, "transmit": "none", "typeHint": "valueSelect", "ctrlMapId": "cc80",
              "paramPath": "/Room"},
-            {"title": "Hardness", "ctrlType": "rpn", "ctrlIndex": [65, 1],
-             "default": 1_073_741_824, "transmit": "none", "typeHint": "continuous",
-             "paramPath": "/Hammers/Hardness"},
-            {"title": "Lid", "ctrlType": "rpn", "ctrlIndex": [65, 2], "default": half,
-             "stepCount": 3, "transmit": "none", "typeHint": "valueSelect",
-             "ctrlMapId": "rpn65_2", "paramPath": "/Lid"},
-            {"title": "Una corda", "ctrlType": "rpn", "ctrlIndex": [65, 3], "default": 0,
-             "stepCount": 2, "transmit": "none", "typeHint": "momentary",
-             "paramPath": "/Una corda"},
+            {"title": "Volume", "ctrlType": "cc", "ctrlIndex": [7, 39], "default": half,
+             "transmit": "none", "paramPath": "/Volume"},
+            // A step's own value: the third of four steps holds 0.5.
+            {"title": "Damper resonance", "ctrlType": "rpn", "ctrlIndex": [65, 16],
+             "default": 2_684_354_560_u32, "stepCount": 4, "transmit": "none",
+             "paramPath": "/Damper resonance"},
             {"title": "Playing Position", "ctrlType": "pnrc", "ctrlIndex": [12], "default": half,
              "transmit": "none", "typeHint": "continuous"},
             {"title": "Vibrato", "ctrlType": "pnac", "ctrlIndex": [74], "default": half,
              "transmit": "none", "typeHint": "continuous"},
         ])
     );
-    let mut lid = Header::request("CtrlMapList");
-    lid.res_id = Some("rpn65_2".into());
+    let mut room = Header::request("CtrlMapList");
+    room.res_id = Some("cc80".into());
     assert_eq!(
-        json(&session.get_with(&lid)),
+        json(&session.get_with(&room)),
         json!([
-            {"value": 715_827_882, "title": "Closed"},
-            {"value": half, "title": "Half"},
-            {"value": 3_579_139_413_u32, "title": "Open"},
+            {"value": 0, "title": "Small"},
+            {"value": u32::MAX, "title": "Hall"},
         ])
     );
     let all = json(&session.get("AllCtrlList"));
-    assert_eq!(all.as_array().map(Vec::len), Some(7 * 16));
+    assert_eq!(all.as_array().map(Vec::len), Some(6 * 16));
     assert_eq!(
         (&all[15]["channel"], &all[16]["title"]),
         (&json!(16), &json!("Room"))
     );
+    // The plugin is in Mode 1, so the controllers are its cluster's too.
     let channels = json(&session.get("ChannelList"));
     assert_eq!(
         channels[0]["links"],
-        json!([{"resource": "ChCtrlList", "resId": "controllers", "title": "Controllers"}])
+        json!([
+            {"resource": "ChCtrlList", "resId": "controllers", "title": "Controllers"},
+            {"resource": "ChCtrlList", "resId": "controllers", "title": "Controllers",
+             "role": "cluster"},
+        ])
     );
     assert_eq!(session.host.faults(), 0);
 }
@@ -1012,9 +1033,89 @@ fn a_controller_that_a_plugin_adds_at_run_time_is_served_and_its_subscriber_hear
     session.send(|_, _| {});
     assert_eq!(session.updates(), [id]);
     let list = json(&session.get_with(&controllers_header()));
-    assert_eq!(list.as_array().map(Vec::len), Some(8));
+    assert_eq!(list.as_array().map(Vec::len), Some(7));
     assert_eq!(list[1]["title"], "Patch knob", "by priority");
     assert_eq!(list[1]["ctrlType"], "nrpn");
+    assert_eq!(session.host.faults(), 0);
+}
+
+#[test]
+fn a_controller_that_a_profile_claims_is_listed_only_where_the_profile_is_on() {
+    let titles = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry["title"].as_str().map(String::from))
+            .collect()
+    };
+    let claimed = |list: &Value| -> Vec<u64> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry["title"] == "Damper resonance")
+            .filter_map(|entry| entry["channel"].as_u64())
+            .collect()
+    };
+    // The profile on at channel 3: the setting applies there alone, so
+    // ChCtrlList, for channel 1, leaves it out.
+    PIANO_AT.set(Some((2, true)));
+    let mut session = Session::<Knobs>::new();
+    session.send(|_, _| {});
+    assert_eq!(claimed(&json(&session.get("AllCtrlList"))), [3]);
+    let channel_1 = json(&session.get_with(&controllers_header()));
+    assert!(!titles(&channel_1).contains(&"Damper resonance".to_owned()));
+    // Off: listed nowhere.
+    PIANO_AT.set(Some((2, false)));
+    session.send(|_, _| {});
+    assert_eq!(claimed(&json(&session.get("AllCtrlList"))), [0_u64; 0]);
+    // On at channel 1: ChCtrlList lists it.
+    PIANO_AT.set(Some((0, true)));
+    session.send(|_, _| {});
+    assert_eq!(claimed(&json(&session.get("AllCtrlList"))), [1]);
+    let channel_1 = json(&session.get_with(&controllers_header()));
+    assert!(titles(&channel_1).contains(&"Damper resonance".to_owned()));
+    assert_eq!(session.host.faults(), 0);
+    PIANO_AT.set(None);
+}
+
+/// A plugin with 300 controllers of long titles, whose `AllCtrlList` is past
+/// the 512 KiB that the engine lets a reply carry.
+struct Crowded;
+
+impl Plugin for Crowded {
+    const INFO: PluginInfo = INFO;
+    const MIDI_CI: Option<Identity> = IDENTITY;
+    type Params = ();
+    type Processor = Silent;
+
+    fn new(_: (), _: Parts) -> Self {
+        Crowded
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+
+    fn controllers(&self, controllers: &mut Controllers) {
+        let title = "A knob whose title says at length what it does. ".repeat(3);
+        for place in 0..300_u16 {
+            let bank = u8::try_from(place / 128).unwrap_or(0);
+            let index = u8::try_from(place % 128).unwrap_or(0);
+            let message = ControllerMessage::Assignable { bank, index };
+            controllers.push(&title, message);
+        }
+    }
+}
+
+#[test]
+fn a_get_past_the_engine_s_room_for_a_reply_gets_status_413() {
+    let mut session = Session::<Crowded>::new();
+    let all = session.get("AllCtrlList");
+    assert_eq!(all.header.status, Some(status::PAYLOAD_TOO_LARGE));
+    // ChCtrlList, a sixteenth of it, fits.
+    let channel_1 = session.get_with(&controllers_header());
+    assert_eq!(channel_1.header.status, Some(status::OK));
+    assert_eq!(json(&channel_1).as_array().map(Vec::len), Some(300));
     assert_eq!(session.host.faults(), 0);
 }
 

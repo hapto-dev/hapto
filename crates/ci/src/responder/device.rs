@@ -442,11 +442,9 @@ pub trait Device {
     /// [`Programs::set_current`](crate::Programs::set_current). An initiator
     /// selects a program with bank select and Program Change.
     ///
-    /// The responder passes an empty list. It calls this for a Get of
-    /// `ResourceList`, `ChannelList` or `ProgramList` and at the start of a
-    /// subscription to `ProgramList`, and while an initiator subscribes to
-    /// `ChannelList` or `ProgramList`, at each tick. A tick without a
-    /// subscriber doesn't call it. While the device lists at least one
+    /// The responder passes an empty list, and calls this as
+    /// [`PropertyExchange`](crate::PropertyExchange) says, never at a tick
+    /// without a subscriber. While the device lists at least one
     /// program, the responder serves `ProgramList` and names the current
     /// program in `ChannelList`. Because [`Programs`](crate::Programs) keeps
     /// its strings, a device that lists the same programs again allocates
@@ -491,27 +489,27 @@ pub trait Device {
     /// Adds the controllers that the device reads and sends to
     /// `controllers`, each with the labels of its values, if it has any.
     ///
-    /// The responder passes an empty list. It calls this when it reads the
-    /// programs, as [`programs`](Self::programs) says, and for a Get of
-    /// `ChCtrlList`, `AllCtrlList` or `CtrlMapList`, at the start of a
-    /// subscription to either of the first two, and at each tick while an
-    /// initiator subscribes to one of them. While the device lists a
-    /// controller, the responder serves the three lists and links
-    /// `ChCtrlList` from `ChannelList`'s entry at channel 1. Because
+    /// The responder passes an empty list, and calls this as
+    /// [`PropertyExchange`](crate::PropertyExchange) says, never at a tick
+    /// without a subscriber. While the device lists a controller, the
+    /// responder serves the three lists and links `ChCtrlList` from
+    /// `ChannelList`'s entry at channel 1. Because
     /// [`Controllers`](crate::Controllers) keeps its strings, a device that
     /// lists the same controllers again allocates nothing, as long as this
     /// method allocates nothing of its own. The default lists none.
     ///
     /// # Examples
     ///
-    /// A keyboard lists its sustain pedal first, and its modulation wheel:
+    /// A synth lists the sustain pedal and the modulation wheel that it
+    /// reads, the pedal first. A controller is one that the device reads and
+    /// doesn't send unless the builder says otherwise:
     ///
     /// ```
     /// use hapto_ci::{ControllerMessage, Controllers, Device, Offer, ProfileChange, TypeHint};
     ///
-    /// struct Keyboard;
+    /// struct Synth;
     ///
-    /// impl Device for Keyboard {
+    /// impl Device for Synth {
     ///     fn offers(&self, _: &mut Vec<Offer>) {}
     ///     fn set_profile(&mut self, _: &ProfileChange) {}
     ///
@@ -525,7 +523,7 @@ pub trait Device {
     /// }
     ///
     /// let mut controllers = Controllers::new();
-    /// Keyboard.controllers(&mut controllers);
+    /// Synth.controllers(&mut controllers);
     /// assert_eq!(controllers.len(), 2);
     /// ```
     #[cfg(feature = "pe")]

@@ -3,16 +3,17 @@
 //! - A device that breaks one rule fails or warns on the check for that rule,
 //!   for the reason that it broke it: a missing reply to the capabilities
 //!   inquiry, a `ResourceList` that lists itself or no `ChannelList`, breaks
-//!   its schema, spells an encoding in another case or doesn't come, one
-//!   whose resource to subscribe to needs a resId, `DeviceInfo` without a
-//!   model, with another family or with status 201, a `ChannelList` entry at
-//!   channel 0, a `ChannelList` past the suite's cap or that ends early,
-//!   replies too large for 512 bytes, a found resource that no device serves
-//!   or another error status for it, a Set of `DeviceInfo` that succeeds or
-//!   gets no reply, a subscription's start or end refused or without a
-//!   reply, a subscription id too long, headers with spaces, the status
-//!   last, a key that isn't a name, a value that is an object or a status
-//!   that isn't defined, another request id, and a header in a later chunk.
+//!   its schema, spells an encoding in another case, says `requireId` or
+//!   doesn't come, one whose resource to subscribe to needs a resId,
+//!   `DeviceInfo` without a model, with another family or with status 201, a
+//!   `ChannelList` entry at channel 0, a `ChannelList` past the suite's cap
+//!   or that ends early, replies too large for 512 bytes, a found resource
+//!   that no device serves or another error status for it, a Set of
+//!   `DeviceInfo` that succeeds or gets no reply, a subscription's start or
+//!   end refused or without a reply, a subscription id too long, headers
+//!   with spaces, the status last, a key that isn't a name, a value that is
+//!   an object or a status that isn't defined, another request id, and a
+//!   header in a later chunk.
 //! - A device with programs passes the checks of `ProgramList`, and one
 //!   fails or warns on the rule that it breaks: a link whose `resId` gets
 //!   404, a `ResourceList` that doesn't list `ProgramList` that a link
@@ -31,9 +32,22 @@
 //!   and one fails or warns on the rule that it breaks: a controller named
 //!   twice, `minMax` with `stepCount`, `valueSelect` without a `ctrlMapId`,
 //!   an entry of `AllCtrlList` without a channel, a list out of order of
-//!   priority, no link to `ChCtrlList`, a link whose `resId` gets 404, a map
-//!   that breaks its schema, and no `CtrlMapList` in `ResourceList`. A
-//!   device without controllers gets them skipped.
+//!   priority, no link to `ChCtrlList`, a link whose `resId` gets 404, a
+//!   link to a `ChCtrlList` that `ResourceList` doesn't list, an
+//!   `AllCtrlList` or a map that gets 404, a map entry without a title or a
+//!   value, and no `CtrlMapList` in `ResourceList`.
+//! - An entry of a controller list fails without a `ctrlIndex` that its
+//!   `ctrlType` needs, with one that doesn't fit its `ctrlType`, when it
+//!   breaks its schema, with a `paramPath` that isn't a JSON Pointer of up
+//!   to 256 bytes, a `ctrlMapId` with another character or a `minMax` out
+//!   of order. Two entries for one message pass when one only sends it and
+//!   the other only reads it.
+//! - The suite gets at most eight collections of `ChCtrlList` and eight
+//!   maps, and doesn't subscribe to `ChCtrlList` or `CtrlMapList` without a
+//!   `resId` when `ResourceList` doesn't say whether they need one. A device
+//!   without controllers or `ResourceList` gets the checks of the controller
+//!   lists skipped. One without `ChannelList` or `ChCtrlList` gets the
+//!   link's check skipped, and the others run on the lists that come.
 //! - Data that differs only in its whitespace at 512 bytes, and a link with
 //!   the properties of an action or another property, pass.
 //! - The suite gets the replies at 512 bytes from another MUID, which it
@@ -45,6 +59,8 @@
 #![cfg(feature = "pe")]
 
 mod common;
+
+use std::fmt::Write as _;
 
 use common::pe::{pe_config, pe_rig};
 use common::rig::{Rig, TestDevice};
@@ -120,6 +136,36 @@ enum Fault {
     CtrlLinkBroken,
     MapBroken,
     NoMapList,
+    /// A map's entry without its value.
+    MapNoValue,
+    /// `ResourceList` lists neither `ChCtrlList`, which `ChannelList` links,
+    /// nor `AllCtrlList`.
+    CtrlUnlisted,
+    /// The Get of `ChannelList` gets status 404.
+    CtrlNoChannelList,
+    /// The same, and `ResourceList` doesn't list `AllCtrlList`.
+    CtrlNoChannelListOrAll,
+    /// `ResourceList` lists `AllCtrlList` but not `ChCtrlList`, and
+    /// `ChannelList` doesn't link it.
+    AllAlone,
+    /// The Get of `AllCtrlList` gets status 404.
+    AllRefused,
+    /// The Get of each `CtrlMapList` gets status 404.
+    MapRefused,
+    /// `ChannelList` links nine collections of `ChCtrlList`, of which only
+    /// the ninth gets status 404.
+    ManyCtrlLinks,
+    /// `ChCtrlList` names nine maps, of which only the ninth gets status
+    /// 404.
+    ManyMaps,
+    /// `ChCtrlList` holds the port's `entries`, and a Get of a map that the
+    /// device doesn't have gets one.
+    CtrlEntries,
+    /// None, but `ResourceList` lists `CtrlMapList` and `ChCtrlList` first,
+    /// each of which can be subscribed to, without `requireResId`.
+    MinimalCtrlLists,
+    /// `ResourceList`'s entry for `ChannelList` says `"requireId": true`.
+    RequireId,
 }
 
 impl Fault {
@@ -136,6 +182,17 @@ impl Fault {
                 | Fault::CtrlLinkBroken
                 | Fault::MapBroken
                 | Fault::NoMapList
+                | Fault::MapNoValue
+                | Fault::CtrlUnlisted
+                | Fault::CtrlNoChannelList
+                | Fault::CtrlNoChannelListOrAll
+                | Fault::AllAlone
+                | Fault::AllRefused
+                | Fault::MapRefused
+                | Fault::ManyCtrlLinks
+                | Fault::ManyMaps
+                | Fault::CtrlEntries
+                | Fault::MinimalCtrlLists
         )
     }
 }
@@ -152,14 +209,17 @@ struct Faulty {
     answered: usize,
     /// The suite's request under way, as its first chunk named it.
     asked: Asked,
-    /// The `resId` of each Get of `ProgramList` without a page.
-    program_gets: Vec<Option<String>>,
+    /// The resource and the `resId` of each Get without a page.
+    gets: Vec<(String, Option<String>)>,
+    /// What `ChCtrlList` holds for [`Fault::CtrlEntries`].
+    entries: Value,
 }
 
 /// The suite's request that a reply answers.
 #[derive(Debug)]
 struct Asked {
     resource: String,
+    res_id: Option<String>,
     set: bool,
     subscription: bool,
     /// The suite's MUID that sent it, and the largest SysEx that it takes.
@@ -189,9 +249,11 @@ impl Faulty {
             discoveries: Vec::new(),
             invalidated: Vec::new(),
             answered: 0,
-            program_gets: Vec::new(),
+            gets: Vec::new(),
+            entries: Value::Null,
             asked: Asked {
                 resource: String::new(),
+                res_id: None,
                 set: false,
                 subscription: false,
                 from: Muid::BROADCAST,
@@ -200,6 +262,24 @@ impl Faulty {
                 offset: None,
             },
         }
+    }
+
+    /// Returns a port to a device with controllers whose `ChCtrlList` holds
+    /// `entries`.
+    fn with_entries(entries: Value) -> Faulty {
+        Faulty {
+            entries,
+            ..Faulty::new(Fault::CtrlEntries)
+        }
+    }
+
+    /// Returns the `resId` of each Get of `resource` without a page.
+    fn gets_of(&self, resource: &str) -> Vec<Option<&str>> {
+        self.gets
+            .iter()
+            .filter(|(name, _)| name == resource)
+            .map(|(_, id)| id.as_deref())
+            .collect()
     }
 
     /// Changes a reply's header and data as a responder that breaks the
@@ -404,7 +484,7 @@ impl Faulty {
                 reversed.reverse();
                 *data = Value::Array(reversed);
             }
-            (Fault::CtrlUnlinked, "ChannelList") if get => {
+            (Fault::CtrlUnlinked | Fault::AllAlone, "ChannelList") if get => {
                 data[0]["links"]
                     .as_array_mut()
                     .expect("links")
@@ -420,16 +500,114 @@ impl Faulty {
             (Fault::MapBroken, "CtrlMapList") if get => {
                 data[0].as_object_mut().expect("an entry").remove("title");
             }
-            (Fault::NoMapList, "ResourceList") => {
-                data.as_array_mut()
-                    .expect("a list")
-                    .retain(|entry| entry["resource"] != "CtrlMapList");
+            (Fault::MapNoValue, "CtrlMapList") if get => {
+                data[0].as_object_mut().expect("an entry").remove("value");
             }
-            _ => {
-                let _ = header;
+            (Fault::NoMapList, "ResourceList") => unlist(data, "CtrlMapList"),
+            (Fault::CtrlUnlisted, "ResourceList") => {
+                unlist(data, "ChCtrlList");
+                unlist(data, "AllCtrlList");
+            }
+            (Fault::AllAlone, "ResourceList") => unlist(data, "ChCtrlList"),
+            (Fault::CtrlNoChannelListOrAll, "ResourceList") => unlist(data, "AllCtrlList"),
+            (Fault::CtrlNoChannelList | Fault::CtrlNoChannelListOrAll, "ChannelList")
+            | (Fault::AllRefused, "AllCtrlList")
+            | (Fault::MapRefused, "CtrlMapList")
+                if get =>
+            {
+                *header = Header::reply(404);
+                *data = Value::Null;
+            }
+            _ => self.rewrite_more_controllers(asked, header, data, get),
+        }
+    }
+
+    /// Changes a reply as [`Faulty::rewrite_controllers`] does, for the
+    /// later faults of the controller lists.
+    fn rewrite_more_controllers(
+        &self,
+        asked: &Asked,
+        header: &mut Header,
+        data: &mut Value,
+        get: bool,
+    ) {
+        let found = header.status == Some(200);
+        let id = asked.res_id.as_deref();
+        match (self.fault, asked.resource.as_str()) {
+            (Fault::ManyCtrlLinks, "ChannelList") if get => {
+                let links = data[0]["links"].as_array_mut().expect("links");
+                links.retain(|link| link["resource"] != "ChCtrlList");
+                links.push(json!({"resource": "ChCtrlList", "resId": "controllers"}));
+                for index in 1..=8 {
+                    links.push(json!({"resource": "ChCtrlList", "resId": format!("c{index}")}));
+                }
+            }
+            // The responder has only the first collection, so the port
+            // serves the others, all but the ninth, as empty lists.
+            (Fault::ManyCtrlLinks, "ChCtrlList") if get && !found && id != Some("c8") => {
+                *header = Header::reply(200);
+                *data = json!([]);
+            }
+            (Fault::ManyMaps, "ChCtrlList") if get => {
+                let list = data.as_array_mut().expect("a list");
+                for index in 81..=88 {
+                    list.push(json!({
+                        "title": format!("Mode {index}"),
+                        "ctrlType": "cc",
+                        "ctrlIndex": [index],
+                        "ctrlMapId": format!("cc{index}"),
+                    }));
+                }
+            }
+            (Fault::CtrlEntries, "ChCtrlList") if get => *data = self.entries.clone(),
+            // The responder has only the map cc80, so the port serves the
+            // others with one label, all but the ninth of `ManyMaps`.
+            (Fault::ManyMaps | Fault::CtrlEntries, "CtrlMapList")
+                if get && !found && id != Some("cc88") =>
+            {
+                *header = Header::reply(200);
+                *data = json!([{"value": 0, "title": "Off"}]);
+            }
+            (Fault::MinimalCtrlLists, "ResourceList") => {
+                unlist(data, "ChCtrlList");
+                unlist(data, "CtrlMapList");
+                let list = data.as_array_mut().expect("a list");
+                list.insert(0, json!({"resource": "ChCtrlList", "canSubscribe": true}));
+                list.insert(0, json!({"resource": "CtrlMapList", "canSubscribe": true}));
+            }
+            (Fault::RequireId, "ResourceList") => {
+                for entry in data.as_array_mut().expect("a list") {
+                    if entry["resource"] == "ChannelList" {
+                        entry["requireId"] = json!(true);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Removes `resource`'s entry from `ResourceList`'s `data`.
+fn unlist(data: &mut Value, resource: &str) {
+    data.as_array_mut()
+        .expect("a list")
+        .retain(|entry| entry["resource"] != resource);
+}
+
+/// Returns `json` as bytes, with each character past ASCII escaped, because
+/// SysEx carries 7-bit bytes.
+fn ascii_json(json: &Value) -> Vec<u8> {
+    let mut text = String::new();
+    for char in serde_json::to_string(json).expect("JSON").chars() {
+        if char.is_ascii() {
+            text.push(char);
+        } else {
+            for unit in char.encode_utf16(&mut [0; 2]) {
+                write!(text, "\\u{unit:04x}").expect("a string");
             }
         }
     }
+    text.into_bytes()
 }
 
 /// Returns the bytes of `message`, with its group.
@@ -469,7 +647,7 @@ impl Faulty {
             (false, Fault::SpacedAtSmall) if asked.max_sysex == 512 => {
                 serde_json::to_vec_pretty(&json).expect("JSON")
             }
-            (false, _) => serde_json::to_vec(&json).expect("JSON"),
+            (false, _) => ascii_json(&json),
         };
         let mut line = Vec::new();
         header.write(&mut line);
@@ -584,14 +762,15 @@ impl Faulty {
                     .find(|discovery| discovery.0 == sent.source)
                     .map_or(4096, |discovery| discovery.1);
                 let paged = header.offset.is_some() || header.limit.is_some();
-                let get = matches!(body, Body::PropertyGet(_));
-                if get && !paged && header.resource.as_deref() == Some("ProgramList") {
-                    self.program_gets.push(header.res_id.clone());
+                let resource = header.resource.unwrap_or_default();
+                if matches!(body, Body::PropertyGet(_)) && !paged {
+                    self.gets.push((resource.clone(), header.res_id.clone()));
                 }
                 self.asked = Asked {
                     paged,
                     offset: header.offset,
-                    resource: header.resource.unwrap_or_default(),
+                    resource,
+                    res_id: header.res_id,
                     set: matches!(body, Body::PropertySet(_)),
                     subscription: matches!(body, Body::Subscription(_)),
                     from: sent.source,
@@ -689,8 +868,8 @@ fn process_inquiry(check: &conformance::Check) -> bool {
         || check.rule.starts_with("A MIDI Message Report")
 }
 
-/// Returns whether `check` is one of `ProgramList`'s, which the suite skips
-/// for a device without it, or when `ChannelList` doesn't come.
+/// Returns whether `check` is one of the checks of the controller lists,
+/// which the suite skips for a device without them.
 fn controller_lists(check: &conformance::Check) -> bool {
     check
         .rule
@@ -712,8 +891,8 @@ fn program_list(check: &conformance::Check) -> bool {
 }
 
 /// Returns the checks that didn't pass, as the start of their rule, their
-/// outcome without its reason, and the reason. Process Inquiry's and
-/// `ProgramList`'s skipped checks are left out.
+/// outcome without its reason, and the reason. The skipped checks of Process
+/// Inquiry, `ProgramList` and the controller lists are left out.
 fn not_passed(results: &Results) -> Vec<(String, &'static str, String)> {
     results
         .checks
@@ -774,11 +953,11 @@ fn a_faulty_port_that_breaks_no_rule_passes() {
     assert!(not_passed(&results).is_empty(), "{results}");
 }
 
-/// Each fault, and the checks that it fails or warns on, by the start of
-/// their rule, with a word of the reason.
-/// The checks that a fault fails or warns on.
+/// The checks that a fault fails or warns on, by the start of their rule,
+/// with a word of the reason.
 type Expected = &'static [(&'static str, &'static str, &'static str)];
 
+/// Each fault, and the checks that it fails or warns on.
 const FAULTS: &[(Fault, Expected)] = &[
     (
         Fault::NoCapabilities,
@@ -1174,23 +1353,77 @@ const FAULTS: &[(Fault, Expected)] = &[
             "resId c1: status Some(404)",
         )],
     ),
+    (
+        Fault::CtrlUnlisted,
+        &[(
+            "A link in ChannelList reaches ",
+            "failed",
+            "ChannelList links ChCtrlList, which ResourceList doesn't list",
+        )],
+    ),
+    (
+        Fault::AllRefused,
+        &[(
+            "Each entry of ChCtrlList and A",
+            "failed",
+            "AllCtrlList didn't come: status Some(404)",
+        )],
+    ),
+    (
+        Fault::MapRefused,
+        &[(
+            "Each ctrlMapId that the contro",
+            "failed",
+            "the map cc80: status Some(404)",
+        )],
+    ),
+    (
+        Fault::MapNoValue,
+        &[(
+            "Each ctrlMapId that the contro",
+            "failed",
+            "the map cc80: entry 0: value is missing",
+        )],
+    ),
+    (
+        Fault::RequireId,
+        &[
+            (
+                "A Get of ResourceList gets sta",
+                "warned",
+                "its entry for ChannelList says requireId",
+            ),
+            // The suite reads requireId as requireResId, so it finds nothing
+            // to subscribe to without a resId.
+            (
+                "A subscription to a resource t",
+                "skipped",
+                "without a resId",
+            ),
+        ],
+    ),
 ];
+
+/// Checks that `results` fail or warn on the checks of `expected` alone, in
+/// order, and names `case` in each message.
+fn assert_found(case: &dyn core::fmt::Debug, results: &Results, expected: Expected) {
+    let found = not_passed(results);
+    assert_eq!(found.len(), expected.len(), "{case:?}:\n{results}");
+    for ((rule, kind, reason), (start, outcome, because)) in found.iter().zip(expected) {
+        assert_eq!(
+            (rule.as_str(), *kind),
+            (*start, *outcome),
+            "{case:?}:\n{results}"
+        );
+        assert!(reason.contains(because), "{case:?}: {reason}");
+    }
+}
 
 #[test]
 fn a_device_that_breaks_one_rule_of_property_exchange_fails_or_warns_on_that_rule() {
     for (fault, expected) in FAULTS {
-        let mut port = Faulty::new(*fault);
-        let results = conformance::run(&mut port, 0, 0xC0FFEE);
-        let found = not_passed(&results);
-        assert_eq!(found.len(), expected.len(), "{fault:?}:\n{results}");
-        for ((rule, kind, reason), (start, outcome, because)) in found.iter().zip(*expected) {
-            assert_eq!(
-                (rule.as_str(), *kind),
-                (*start, *outcome),
-                "{fault:?}:\n{results}"
-            );
-            assert!(reason.contains(because), "{fault:?}: {reason}");
-        }
+        let results = conformance::run(&mut Faulty::new(*fault), 0, 0xC0FFEE);
+        assert_found(fault, &results, expected);
     }
 }
 
@@ -1239,16 +1472,11 @@ fn a_device_without_programs_or_whose_channel_list_doesn_t_come_skips_program_li
 fn the_suite_follows_eight_links_and_gets_a_list_that_needs_no_res_id_without_one() {
     let mut port = Faulty::new(Fault::ManyLinks);
     conformance::run(&mut port, 0, 0xC0FFEE);
-    let ids: Vec<&str> = port
-        .program_gets
-        .iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
+    let ids: Vec<&str> = port.gets_of("ProgramList").into_iter().flatten().collect();
     assert_eq!(ids, ["programs", "c1", "c2", "c3", "c4", "c5", "c6", "c7"]);
     let mut port = Faulty::new(Fault::NoResIdNeeded);
     conformance::run(&mut port, 0, 0xC0FFEE);
-    assert_eq!(port.program_gets, [None]);
+    assert_eq!(port.gets_of("ProgramList"), [None]);
 }
 
 #[test]
@@ -1304,4 +1532,333 @@ fn a_device_with_controllers_passes_the_checks_of_the_controller_lists() {
         .filter(|check| controller_lists(check) && check.outcome == Outcome::Passed)
         .count();
     assert_eq!(passed, 3, "{results}");
+}
+
+/// Returns the outcome of each check of the controller lists, in order, as
+/// "passed" or as its kind and reason.
+fn controller_outcomes(results: &Results) -> Vec<String> {
+    results
+        .checks
+        .iter()
+        .filter(|check| controller_lists(check))
+        .map(|check| match &check.outcome {
+            Outcome::Passed => "passed".into(),
+            Outcome::Failed(reason) => format!("failed: {reason}"),
+            Outcome::Warned(reason) => format!("warned: {reason}"),
+            Outcome::Skipped(reason) => format!("skipped: {reason}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_device_without_controllers_or_resource_list_gets_the_controller_checks_skipped() {
+    let mut rig = pe_rig(TestDevice::with_programs());
+    let results = conformance::run(
+        &mut Loopback::new(&mut rig.responder, &mut rig.device),
+        0,
+        0xC0FFEE,
+    );
+    assert!(not_passed(&results).is_empty(), "{results}");
+    assert_eq!(
+        controller_outcomes(&results),
+        ["skipped: the device doesn't serve the controller lists"; 3]
+    );
+    let results = conformance::run(&mut Faulty::new(Fault::NoResourceList), 0, 0xC0FFEE);
+    assert_eq!(
+        controller_outcomes(&results),
+        ["skipped: ResourceList didn't come back"; 3]
+    );
+}
+
+#[test]
+fn the_controller_checks_go_on_with_the_lists_that_come() {
+    let cases = [
+        // The link alone still leads to a list to check, and a map.
+        (
+            Fault::CtrlUnlisted,
+            [
+                "failed: ChannelList links ChCtrlList, which ResourceList doesn't list",
+                "passed",
+                "passed",
+            ],
+        ),
+        // AllCtrlList still has entries to check, and a map.
+        (
+            Fault::CtrlNoChannelList,
+            ["skipped: ChannelList didn't come back", "passed", "passed"],
+        ),
+        (
+            Fault::CtrlNoChannelListOrAll,
+            [
+                "skipped: ChannelList didn't come back",
+                "skipped: no controller list came back",
+                "skipped: no controller names a ctrlMapId",
+            ],
+        ),
+        (
+            Fault::AllAlone,
+            [
+                "skipped: ResourceList lists no ChCtrlList",
+                "passed",
+                "passed",
+            ],
+        ),
+        // The map that ChCtrlList names is still checked.
+        (
+            Fault::AllRefused,
+            [
+                "passed",
+                "failed: AllCtrlList didn't come: status Some(404)",
+                "passed",
+            ],
+        ),
+    ];
+    for (fault, expected) in cases {
+        let results = conformance::run(&mut Faulty::new(fault), 0, 0xC0FFEE);
+        assert_eq!(
+            controller_outcomes(&results),
+            expected,
+            "{fault:?}:\n{results}"
+        );
+    }
+}
+
+#[test]
+fn the_suite_gets_eight_collections_of_ch_ctrl_list_and_eight_maps_at_most() {
+    // The ninth of each gets status 404, which the suite doesn't see.
+    let mut port = Faulty::new(Fault::ManyCtrlLinks);
+    let results = conformance::run(&mut port, 0, 0xC0FFEE);
+    assert!(not_passed(&results).is_empty(), "{results}");
+    assert_eq!(controller_outcomes(&results), ["passed"; 3]);
+    let ids = ["controllers", "c1", "c2", "c3", "c4", "c5", "c6", "c7"];
+    assert_eq!(port.gets_of("ChCtrlList"), ids.map(Some));
+    let mut port = Faulty::new(Fault::ManyMaps);
+    let results = conformance::run(&mut port, 0, 0xC0FFEE);
+    assert!(not_passed(&results).is_empty(), "{results}");
+    assert_eq!(controller_outcomes(&results), ["passed"; 3]);
+    let ids = [
+        "cc80", "cc81", "cc82", "cc83", "cc84", "cc85", "cc86", "cc87",
+    ];
+    assert_eq!(port.gets_of("CtrlMapList"), ids.map(Some));
+}
+
+#[test]
+fn ch_ctrl_list_and_ctrl_map_list_need_a_res_id_when_resource_list_doesn_t_say() {
+    // ResourceList lists both first, as resources that can be subscribed
+    // to. The device refuses a subscription to ChCtrlList without a resId
+    // and any to CtrlMapList, so the subscription's check passes only if
+    // the suite passes over both to ChannelList.
+    let mut port = Faulty::new(Fault::MinimalCtrlLists);
+    let results = conformance::run(&mut port, 0, 0xC0FFEE);
+    assert!(not_passed(&results).is_empty(), "{results}");
+    assert_eq!(controller_outcomes(&results), ["passed"; 3]);
+    assert_eq!(port.gets_of("ChCtrlList"), [Some("controllers")]);
+    assert_eq!(port.gets_of("CtrlMapList"), [Some("cc80")]);
+}
+
+/// The start of the rule of the check of the controller lists' entries.
+const ENTRIES: &str = "Each entry of ChCtrlList and A";
+
+/// Runs the suite on a device whose `ChCtrlList` holds each case's entries,
+/// and checks that it fails or warns on that case's checks alone.
+fn assert_entries(cases: &[(Value, Expected)]) {
+    for (entries, expected) in cases {
+        let results = conformance::run(&mut Faulty::with_entries(entries.clone()), 0, 0xC0FFEE);
+        assert_found(entries, &results, expected);
+    }
+}
+
+/// Returns a list of one entry for control change 1, with the properties
+/// of `fields` added or replaced.
+fn one_entry(fields: Value) -> Value {
+    let mut entry = json!({"title": "Modulation", "ctrlType": "cc", "ctrlIndex": [1]});
+    for (key, value) in fields.as_object().expect("an object") {
+        entry[key] = value.clone();
+    }
+    json!([entry])
+}
+
+#[test]
+fn an_entry_without_ctrl_index_fails_unless_its_ctrl_type_takes_none() {
+    assert_entries(&[
+        (
+            json!([{"title": "Modulation", "ctrlType": "cc"}]),
+            &[(
+                ENTRIES,
+                "failed",
+                "ChCtrlList: entry 0: ctrlIndex is missing",
+            )],
+        ),
+        (
+            json!([{"title": "Cutoff", "ctrlType": "pnac"}]),
+            &[(ENTRIES, "failed", "entry 0: ctrlIndex is missing")],
+        ),
+        (
+            json!([
+                {"title": "Pressure", "ctrlType": "chPress"},
+                {"title": "Note pressure", "ctrlType": "pPress"},
+                {"title": "Note bend", "ctrlType": "pBend"},
+                {"title": "Note pitch", "ctrlType": "pnp"},
+            ]),
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn a_ctrl_index_fails_when_its_count_or_a_number_doesn_t_fit_its_ctrl_type() {
+    let past: Expected = &[(ENTRIES, "failed", "ctrlIndex holds a number past the most")];
+    let count: Expected = &[(ENTRIES, "failed", "ctrlIndex holds another count")];
+    assert_entries(&[
+        (
+            one_entry(json!({"ctrlType": "cc", "ctrlIndex": [200]})),
+            past,
+        ),
+        (
+            one_entry(json!({"ctrlType": "cc", "ctrlIndex": [1, 2, 3]})),
+            &[(ENTRIES, "failed", "ctrlIndex has a value that the schema")],
+        ),
+        (
+            one_entry(json!({"ctrlType": "rpn", "ctrlIndex": [1]})),
+            count,
+        ),
+        (
+            one_entry(json!({"ctrlType": "nrpn", "ctrlIndex": [1, 200]})),
+            past,
+        ),
+        (
+            one_entry(json!({"ctrlType": "pnac", "ctrlIndex": [1, 2]})),
+            count,
+        ),
+        (
+            json!([
+                {"title": "Volume", "ctrlType": "cc", "ctrlIndex": [7, 39]},
+                {"title": "Sound off", "ctrlType": "cc", "ctrlIndex": [127]},
+                {"title": "Bend range", "ctrlType": "rpn", "ctrlIndex": [0, 0]},
+                {"title": "Last", "ctrlType": "nrpn", "ctrlIndex": [127, 127]},
+                {"title": "Note cutoff", "ctrlType": "pnrc", "ctrlIndex": [200]},
+                {"title": "Note pan", "ctrlType": "pnac", "ctrlIndex": [255]},
+            ]),
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn an_entry_that_breaks_its_schema_fails_the_check_of_the_entries() {
+    let index: Expected = &[(ENTRIES, "failed", "entry 0: ctrlIndex has a value")];
+    assert_entries(&[
+        (
+            json!([{"ctrlType": "cc", "ctrlIndex": [1]}]),
+            &[(ENTRIES, "failed", "entry 0: title is missing")],
+        ),
+        (
+            json!([
+                {"title": "Modulation", "ctrlType": "cc", "ctrlIndex": [1]},
+                {"title": "Breath", "ctrlType": "cc", "ctrlIndex": [2], "colour": 1},
+            ]),
+            &[(ENTRIES, "failed", "entry 1: colour isn't a property")],
+        ),
+        (
+            json!([{"title": "Cutoff", "ctrlType": "pnrc", "ctrlIndex": [256]}]),
+            index,
+        ),
+        (one_entry(json!({"ctrlIndex": []})), index),
+        (one_entry(json!({"ctrlIndex": ["7"]})), index),
+        (
+            one_entry(json!({"minMax": [0, 1, 2]})),
+            &[(ENTRIES, "failed", "entry 0: minMax has a value")],
+        ),
+        (
+            one_entry(json!({"channel": 257})),
+            &[(ENTRIES, "failed", "entry 0: channel has a value")],
+        ),
+        (
+            json!({}),
+            &[
+                ("A link in ChannelList reaches ", "failed", "isn't an array"),
+                (ENTRIES, "failed", "ChCtrlList: the data isn't an array"),
+            ],
+        ),
+        (
+            json!([{
+                "title": "Cutoff",
+                "ctrlType": "pnrc",
+                "ctrlIndex": [255],
+                "channel": 256,
+                "x-colour": 1,
+            }]),
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn param_path_is_a_json_pointer_of_256_bytes_at_most() {
+    // Each é takes two bytes, so the two paths have as many characters.
+    let longest = format!("/{}a", "é".repeat(127));
+    let too_long = format!("/{}", "é".repeat(128));
+    assert_eq!((longest.len(), too_long.len()), (256, 257));
+    let tilde: Expected = &[(ENTRIES, "failed", "paramPath has a ~ that isn't ~0 or ~1")];
+    assert_entries(&[
+        (one_entry(json!({"paramPath": ""})), &[]),
+        (one_entry(json!({"paramPath": "/a~0b~1c"})), &[]),
+        (one_entry(json!({"paramPath": longest})), &[]),
+        (
+            one_entry(json!({"paramPath": "Pedals/Sustain"})),
+            &[(ENTRIES, "failed", "paramPath isn't a JSON Pointer")],
+        ),
+        (one_entry(json!({"paramPath": "/a~2b"})), tilde),
+        (one_entry(json!({"paramPath": "/a~"})), tilde),
+        (
+            one_entry(json!({"paramPath": too_long})),
+            &[(ENTRIES, "failed", "paramPath is longer than 256 bytes")],
+        ),
+    ]);
+}
+
+#[test]
+fn a_ctrl_map_id_with_another_character_or_a_min_max_out_of_order_fails() {
+    let map_id: Expected = &[(
+        ENTRIES,
+        "failed",
+        "ctrlMapId has a character other than a to z, 0 to 9 and _",
+    )];
+    assert_entries(&[
+        (one_entry(json!({"ctrlMapId": "mode_2"})), &[]),
+        (one_entry(json!({"ctrlMapId": "Mode_2"})), map_id),
+        (one_entry(json!({"ctrlMapId": "mode-2"})), map_id),
+        (one_entry(json!({"minMax": [5, 5]})), &[]),
+        (
+            one_entry(json!({"minMax": [10, 5]})),
+            &[(ENTRIES, "failed", "minMax gives a minimum past its maximum")],
+        ),
+    ]);
+}
+
+#[test]
+fn two_entries_for_one_message_pass_when_one_only_sends_it_and_the_other_only_reads_it() {
+    let sends = json!({"title": "Breath", "ctrlType": "cc", "ctrlIndex": [2], "recognize": "none"});
+    let reads = json!({"title": "Breath", "ctrlType": "cc", "ctrlIndex": [2], "transmit": "none"});
+    let twice: Expected = &[(
+        ENTRIES,
+        "failed",
+        "entry 1: it names a controller that an earlier entry names",
+    )];
+    assert_entries(&[
+        (json!([sends, reads]), &[]),
+        (json!([reads, sends]), &[]),
+        (json!([sends, sends]), twice),
+        (json!([reads, reads]), twice),
+        // Another channel, number or type is another controller.
+        (
+            json!([
+                {"title": "A", "ctrlType": "cc", "ctrlIndex": [1], "channel": 1},
+                {"title": "B", "ctrlType": "cc", "ctrlIndex": [1], "channel": 2},
+                {"title": "C", "ctrlType": "cc", "ctrlIndex": [2], "channel": 2},
+                {"title": "D", "ctrlType": "pnrc", "ctrlIndex": [2], "channel": 2},
+            ]),
+            &[],
+        ),
+    ]);
 }

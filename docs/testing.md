@@ -311,7 +311,9 @@ on every main-thread tick of an open editor and allocates nothing while nothing
 moved. So does `hapto-ci`, whose reading, chunking and Mcoded7 allocate
 nothing, so that a device's firmware without an allocator can use them, and
 whose responder's ticks allocate nothing while initiators subscribe to
-ChannelList and ProgramList and nothing changes.
+ChannelList, ProgramList and the two lists of controllers and nothing
+changes, or while a controller's label grows back into room that the list
+kept.
 `hapto-standalone`'s audio path is
 private to the crate, so its gate reaches it through `hapto_standalone::gate`,
 a hidden module open to the gate alone. On macOS, `hapto-host`'s gate also

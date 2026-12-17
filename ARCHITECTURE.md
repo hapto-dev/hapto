@@ -145,7 +145,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   (`engine/midi_ci/device.rs`) passes on the plugin's profiles, its programs
   (`Plugin::programs`), to which it passes the current factory preset's
   place, which the saved block's marks name, and its controllers, from the
-  list of what it declares (`controllers.rs`), which `Plugin::controllers`
+  list of what it declares (`controllers.rs`), with each that a profile
+  claims limited to where the profile is on (`controllers/claims.rs`, which
+  the VST3 exporter's lists read too), which `Plugin::controllers`
   changes. The
   engine's `engine/presets.rs` keeps the last Program Change on the audio
   thread and has `Plugin::select_program` select it at the next tick. Replies

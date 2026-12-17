@@ -72,11 +72,25 @@ const PEERS: usize = 32;
 ///   ends each subscription to it.
 /// - `ChCtrlList` lists the device's [`Controllers`] while it has any, as one
 ///   collection whose `resId` is `controllers`, which `ChannelList`'s entry
-///   at channel 1 links to. `AllCtrlList` lists each of them on every
-///   channel of the responder's groups. `CtrlMapList` lists the labels of a
-///   controller's values, by the `ctrlMapId` of its entry. When the device
-///   stops listing controllers, the responder ends each subscription to the
-///   first two.
+///   at channel 1 links to, and links again with the `role` `cluster` when
+///   that entry has a cluster. It lists those that apply on channel 1 of the
+///   first group. `AllCtrlList` lists each of them on every channel that the
+///   device uses on the responder's groups, and that the controller applies
+///   on ([`ControllerBuilder::only_on`]). `CtrlMapList` lists the labels of a
+///   controller's values, by the `ctrlMapId` of its entry. Both lists of
+///   controllers come in order of priority, and name a message once unless
+///   one entry only sends it and the other only reads it, the first that
+///   the device listed kept. When the device stops listing controllers, the
+///   responder ends each subscription to the first two.
+///
+/// The responder reads the device's programs and controllers for a Get of
+/// `ResourceList` or `ChannelList`, its programs for a Get of `ProgramList`,
+/// its controllers for a Get of a controller list, the list's own at the
+/// start of a subscription, and both at each tick while an initiator
+/// subscribes to any resource. A tick without a subscriber reads neither.
+///
+/// A reply to a Get carries at most [`max_data`](Self::max_data) bytes of
+/// data, and one that would carry more gets status 413.
 ///
 /// # Examples
 ///
@@ -106,6 +120,12 @@ pub struct PropertyExchange {
     /// the capabilities inquiry gives. A further one gets status 343. 4 by
     /// default.
     pub requests: u8,
+    /// The most bytes of data, as encoded, that a reply to a Get carries,
+    /// or `None` when only the count of chunks that a reply can take limits
+    /// it. A Get of more gets status 413, so a device whose replies wait in
+    /// a queue of its own can refuse one that wouldn't fit it. `None` by
+    /// default.
+    pub max_data: Option<usize>,
 }
 
 impl PropertyExchange {
@@ -119,6 +139,7 @@ impl PropertyExchange {
             model: model.into(),
             version: version.into(),
             requests: 4,
+            max_data: None,
         }
     }
 
@@ -474,7 +495,7 @@ impl Responder {
             (_, Some(Resource::ChCtrlList)) => {
                 device.controllers(&mut controllers);
                 controller_lists::collection(header, &controllers)?;
-                controller_lists::channel_controllers(&controllers)
+                controller_lists::channel_controllers(&self.config, &controllers)
             }
             (_, Some(Resource::AllCtrlList)) => {
                 device.controllers(&mut controllers);
@@ -595,7 +616,9 @@ impl Responder {
 
     /// Sends a message with `header` and `data` to the initiator `to` on
     /// its group, in chunks that fit the initiator's largest SysEx. A reply
-    /// that can't be cut into chunks goes out with status 413 instead.
+    /// that can't be cut into chunks, or whose data is past the configured
+    /// [`max_data`](PropertyExchange::max_data), goes out with status 413
+    /// instead.
     fn send_property(
         &mut self,
         (group, to): (u8, Muid),
@@ -609,7 +632,13 @@ impl Responder {
         header.write(&mut line);
         let limit = u32::try_from(self.limit(to)).unwrap_or(u32::MAX);
         let mut data = data;
-        if Chunks::new(request, &line, data, limit).is_err() {
+        let most = self
+            .config
+            .property_exchange
+            .as_ref()
+            .and_then(|pe| pe.max_data)
+            .unwrap_or(usize::MAX);
+        if data.len() > most || Chunks::new(request, &line, data, limit).is_err() {
             let mut too_large = Header::reply(status::PAYLOAD_TOO_LARGE);
             too_large.message = Some("The data is too large to send.".into());
             line.clear();

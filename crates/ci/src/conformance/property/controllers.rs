@@ -5,8 +5,9 @@
 //!
 //! The suite gets each collection that a link to `ChCtrlList` names, up to
 //! eight, `AllCtrlList` when `ResourceList` lists it, and the map of each
-//! `ctrlMapId`, up to eight. A device that neither lists `ChCtrlList` or
-//! `AllCtrlList` nor links to `ChCtrlList` gets the three checks skipped.
+//! `ctrlMapId`, up to eight. A device that lists neither `ChCtrlList` nor
+//! `AllCtrlList`, and doesn't link to `ChCtrlList`, gets the three checks
+//! skipped.
 
 use alloc::collections::BTreeSet;
 use alloc::format;
@@ -30,8 +31,9 @@ const CTRL_LINK: Rule = (
 const CTRL_ENTRIES: Rule = (
     "Each entry of ChCtrlList and AllCtrlList follows its schema, AllCtrlList's with a \
      channel, names each controller once on a channel unless one entry sends it and the \
-     other reads it, gives no minMax with a stepCount, and names a ctrlMapId with \
-     valueSelect",
+     other reads it, gives the ctrlIndex that its ctrlType takes, a paramPath that is a \
+     JSON Pointer of 256 bytes at most, a ctrlMapId of a to z, 0 to 9 and _, and a minMax \
+     in order and not with a stepCount, and names a ctrlMapId with valueSelect",
     "the Controller Resources, sections 2.1.1 to 2.1.3 and 3.1, and their published schemas",
 );
 const CTRL_MAPS: Rule = (
@@ -189,6 +191,29 @@ fn check_entries(data: &Value, all: bool) -> Result<bool, String> {
         if all && channel.is_none() {
             return Err(problem("channel is missing"));
         }
+        if let Some(reason) = index.and_then(|index| index_problem(kind, index)) {
+            return Err(problem(reason));
+        }
+        let path = entry.get("paramPath").and_then(Value::as_str);
+        if let Some(reason) = path.and_then(pointer_problem) {
+            return Err(problem(reason));
+        }
+        let map_id = entry.get("ctrlMapId").and_then(Value::as_str);
+        if map_id.is_some_and(|id| {
+            !id.bytes()
+                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+        }) {
+            return Err(problem(
+                "ctrlMapId has a character other than a to z, 0 to 9 and _",
+            ));
+        }
+        let range = entry.get("minMax").and_then(Value::as_array);
+        let ends = range.map(|ends| ends.iter().filter_map(Value::as_u64).collect::<Vec<_>>());
+        if let Some([min, max]) = ends.as_deref()
+            && min > max
+        {
+            return Err(problem("minMax gives a minimum past its maximum"));
+        }
         if entry.get("minMax").is_some() && entry.get("stepCount").is_some() {
             return Err(problem("it gives both minMax and stepCount"));
         }
@@ -219,4 +244,47 @@ fn check_entries(data: &Value, all: bool) -> Result<bool, String> {
         last = priority;
     }
     Ok(ordered)
+}
+
+/// Returns why the numbers of `index` don't fit `kind`, the `ctrlType`, if
+/// they don't: one number to 127 for a control change, or two for one of 14
+/// bits, the bank and the index of a registered or assignable controller,
+/// each to 127, and one number to 255 for a per-note controller.
+fn index_problem(kind: &str, index: &Value) -> Option<&'static str> {
+    let numbers = index.as_array()?;
+    let (counts, most): (&[usize], u64) = match kind {
+        "cc" => (&[1, 2], 127),
+        "rpn" | "nrpn" => (&[2], 127),
+        "pnrc" | "pnac" => (&[1], 255),
+        _ => return None,
+    };
+    if !counts.contains(&numbers.len()) {
+        return Some("ctrlIndex holds another count of numbers than its ctrlType takes");
+    }
+    if numbers
+        .iter()
+        .any(|number| number.as_u64().is_none_or(|number| number > most))
+    {
+        return Some("ctrlIndex holds a number past the most that its ctrlType takes");
+    }
+    None
+}
+
+/// Returns why `path` isn't a `paramPath`, if it isn't: a JSON Pointer, which
+/// is empty or starts with `/` and writes `~` only as `~0` or `~1`, of at
+/// most 256 bytes.
+fn pointer_problem(path: &str) -> Option<&'static str> {
+    if path.len() > 256 {
+        return Some("paramPath is longer than 256 bytes");
+    }
+    if !path.is_empty() && !path.starts_with('/') {
+        return Some("paramPath isn't a JSON Pointer, which starts with /");
+    }
+    let mut chars = path.chars();
+    while let Some(char) = chars.next() {
+        if char == '~' && !matches!(chars.next(), Some('0' | '1')) {
+            return Some("paramPath has a ~ that isn't ~0 or ~1");
+        }
+    }
+    None
 }

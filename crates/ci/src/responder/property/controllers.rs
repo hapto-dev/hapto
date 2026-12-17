@@ -10,6 +10,9 @@ use core::fmt;
 /// controller lists can't serve an empty title.
 const UNNAMED: &str = "Unnamed";
 
+/// The most bytes of a `paramPath`.
+const MAX_PATH: usize = 256;
+
 /// A message that a controller list names, by its `ctrlType` and its
 /// `ctrlIndex` (the Property Exchange Controller Resources, section 2.1.1).
 ///
@@ -118,12 +121,25 @@ impl ControllerMessage {
 }
 
 /// How a control that sends a controller is played, its `typeHint`.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::{ControllerMessage, Controllers, TypeHint};
+///
+/// let mut controllers = Controllers::new();
+/// controllers
+///     .push("Sustain", ControllerMessage::ControlChange(64))
+///     .hint(TypeHint::Momentary);
+/// assert_eq!(controllers.get(0).and_then(|sustain| sustain.hint()), Some(TypeHint::Momentary));
+/// assert_eq!(TypeHint::Momentary.name(), "momentary");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TypeHint {
     /// A slider, a dial or another control with a range of values.
     Continuous,
-    /// A switch whose value is on while it is on, such as a sustain pedal.
+    /// A switch that is on while it is held, such as a sustain pedal.
     Momentary,
     /// A switch that turns the receiver on and off again at each press.
     Toggle,
@@ -149,6 +165,23 @@ impl TypeHint {
 
 /// Which values of a controller a device sends or reads, its `transmit` or
 /// its `recognize`.
+///
+/// # Examples
+///
+/// A keyboard sends its modulation wheel and doesn't read it:
+///
+/// ```
+/// use hapto_ci::{ControllerMessage, Controllers, Usage};
+///
+/// let mut controllers = Controllers::new();
+/// controllers
+///     .push("Modulation", ControllerMessage::ControlChange(1))
+///     .transmit(Usage::Absolute)
+///     .recognize(Usage::None);
+/// let wheel = controllers.get(0).ok_or("listed")?;
+/// assert_eq!((wheel.transmit(), wheel.recognize()), (Usage::Absolute, Usage::None));
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Usage {
@@ -182,7 +215,25 @@ impl Usage {
 ///
 /// [`Controllers::push`] adds it, and [`Controllers::get`] and
 /// [`Controllers::iter`] read it. Its values are MIDI 2.0's 32 bits, as the
-/// controller lists give every value (section 1.5).
+/// Property Exchange Controller Resources give every value (their section
+/// 1.5).
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::{ControllerMessage, Controllers, Usage};
+///
+/// let mut controllers = Controllers::new();
+/// controllers.push("Volume", ControllerMessage::ControlChange(7)).priority(2);
+/// let volume = controllers.get(0).ok_or("listed")?;
+/// assert_eq!(volume.title(), "Volume");
+/// assert_eq!(volume.message(), ControllerMessage::ControlChange(7));
+/// assert_eq!(volume.priority(), Some(2));
+/// // A device reads a controller as absolute values and sends none of it
+/// // unless it says otherwise.
+/// assert_eq!((volume.recognize(), volume.transmit()), (Usage::Absolute, Usage::None));
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Clone)]
 pub struct ControllerEntry {
     title: String,
@@ -198,6 +249,9 @@ pub struct ControllerEntry {
     /// Room for the labels, of which the first `labels_len` are its own.
     labels: Vec<(u32, String)>,
     labels_len: usize,
+    /// The channels that it applies on, a bit each with channel 1 the
+    /// lowest, for each UMP group, or `None` for every channel.
+    channels: Option<[u16; 16]>,
 }
 
 impl Default for ControllerEntry {
@@ -215,6 +269,7 @@ impl Default for ControllerEntry {
             recognize: Usage::Absolute,
             labels: Vec::new(),
             labels_len: 0,
+            channels: None,
         }
     }
 }
@@ -276,6 +331,20 @@ impl ControllerEntry {
         self.transmit
     }
 
+    /// Returns whether it applies on `channel`, 0 to 15, of UMP group
+    /// `group`, 0 to 15, which is every channel unless
+    /// [`ControllerBuilder::only_on`] said otherwise.
+    #[must_use]
+    pub fn applies_on(&self, group: u8, channel: u8) -> bool {
+        match &self.channels {
+            None => true,
+            Some(groups) => groups
+                .get(usize::from(group))
+                .zip(1_u16.checked_shl(u32::from(channel)))
+                .is_some_and(|(mask, bit)| mask & bit != 0),
+        }
+    }
+
     /// Returns which of its values the device reads.
     #[must_use]
     pub const fn recognize(&self) -> Usage {
@@ -305,6 +374,7 @@ impl ControllerEntry {
         self.transmit = Usage::None;
         self.recognize = Usage::Absolute;
         self.labels_len = 0;
+        self.channels = None;
     }
 
     /// Writes what `other` holds over what the entry held, into the strings
@@ -319,6 +389,7 @@ impl ControllerEntry {
         self.hint = other.hint;
         self.transmit = other.transmit;
         self.recognize = other.recognize;
+        self.channels = other.channels;
         for (value, title) in other.labels() {
             self.push_label(*value, title);
         }
@@ -352,6 +423,7 @@ impl PartialEq for ControllerEntry {
             && self.transmit == other.transmit
             && self.recognize == other.recognize
             && self.labels() == other.labels()
+            && self.channels == other.channels
     }
 }
 
@@ -371,6 +443,7 @@ impl fmt::Debug for ControllerEntry {
             .field("transmit", &self.transmit)
             .field("recognize", &self.recognize)
             .field("labels", &self.labels())
+            .field("channels", &self.channels)
             .finish()
     }
 }
@@ -381,6 +454,30 @@ impl fmt::Debug for ControllerEntry {
 /// Each method writes into the strings that the list kept. An entry starts
 /// as one that the device reads as absolute values and doesn't send, as a
 /// plugin reads its controllers, with nothing else said.
+///
+/// Its values are MIDI 2.0's 32 bits. A value of MIDI 1.0's 7 bits scales
+/// up to them as MIDI 2.0 scales a control change, so 64, the middle, is
+/// `0x8000_0000`, and [`step_value`] gives the value of each of a number of
+/// steps.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ci::{ControllerMessage, Controllers, TypeHint, step_value};
+///
+/// let mut controllers = Controllers::new();
+/// let mut wave = controllers.push("Wave", ControllerMessage::Assignable { bank: 1, index: 4 });
+/// wave.steps(2).hint(TypeHint::ValueSelect).param_path("/Oscillator/Wave");
+/// for (step, title) in (0..).zip(["Saw", "Square"]) {
+///     if let Some(value) = step_value(step, 2) {
+///         wave.label(value, title);
+///     }
+/// }
+/// let wave = controllers.get(0).ok_or("listed")?;
+/// assert_eq!(wave.labels().len(), 2);
+/// assert_eq!(wave.param_path(), "/Oscillator/Wave");
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Debug)]
 pub struct ControllerBuilder<'a> {
     entry: Option<&'a mut ControllerEntry>,
@@ -398,8 +495,9 @@ impl ControllerBuilder<'_> {
         self
     }
 
-    /// Gives it `priority`, from 1, the most important, to 5, the least,
-    /// which an initiator uses to choose the controllers that it shows. A
+    /// Gives it `priority`, from 1, the most important, to 5, the least.
+    ///
+    /// An initiator uses it to choose the controllers that it shows. A
     /// priority past either end is taken as that end.
     pub fn priority(&mut self, priority: u8) -> &mut Self {
         if let Some(entry) = &mut self.entry {
@@ -409,6 +507,9 @@ impl ControllerBuilder<'_> {
     }
 
     /// Gives it the value that it rests at, of 32 bits.
+    ///
+    /// A stepped controller rests at one of its steps, whose value
+    /// [`step_value`] gives.
     pub fn default_value(&mut self, value: u32) -> &mut Self {
         if let Some(entry) = &mut self.entry {
             entry.default = Some(value);
@@ -417,21 +518,27 @@ impl ControllerBuilder<'_> {
     }
 
     /// Says that it takes `steps` values, spread over its range as MIDI
-    /// 2.0's bit scaling spreads them. The lists can't say both this and
-    /// [`min_max`](Self::min_max), so it takes the place of a range.
+    /// 2.0's bit scaling spreads them.
+    ///
+    /// [`step_value`] gives the value of each step, which its labels and
+    /// its default use. The lists can't say both this and
+    /// [`min_max`](Self::min_max), so it takes the place of a range. No
+    /// steps says nothing of them.
     pub fn steps(&mut self, steps: u32) -> &mut Self {
         if let Some(entry) = &mut self.entry {
-            entry.steps = Some(steps);
+            entry.steps = (steps > 0).then_some(steps);
             entry.min_max = None;
         }
         self
     }
 
-    /// Says that it takes the values from `min` to `max` alone. It takes the
-    /// place of a number of [`steps`](Self::steps).
+    /// Says that it takes the values from `min` to `max` alone.
+    ///
+    /// It takes the place of a number of [`steps`](Self::steps). A `min`
+    /// past `max` is taken as the other end.
     pub fn min_max(&mut self, min: u32, max: u32) -> &mut Self {
         if let Some(entry) = &mut self.entry {
-            entry.min_max = Some((min, max));
+            entry.min_max = Some((min.min(max), max.max(min)));
             entry.steps = None;
         }
         self
@@ -439,10 +546,14 @@ impl ControllerBuilder<'_> {
 
     /// Gives it `path`, a JSON Pointer such as `/Pedals/Sustain`, which an
     /// initiator groups controllers by.
+    ///
+    /// A path longer than the 256 bytes that the lists allow says nothing.
     pub fn param_path(&mut self, path: &str) -> &mut Self {
         if let Some(entry) = &mut self.entry {
             entry.path.clear();
-            entry.path.push_str(path);
+            if path.len() <= MAX_PATH {
+                entry.path.push_str(path);
+            }
         }
         self
     }
@@ -471,8 +582,31 @@ impl ControllerBuilder<'_> {
         self
     }
 
-    /// Adds `title` as the label of `value`, which `CtrlMapList` lists. An
-    /// empty title adds nothing, because the list can't serve one.
+    /// Says that it applies on the channels of `channels` on UMP group
+    /// `group`, 0 to 15, a bit each with channel 1 the lowest, besides those
+    /// that earlier calls named.
+    ///
+    /// A controller applies on every channel until the first call, and on
+    /// none but those named after it, so a call with no channels says that
+    /// it applies nowhere. `AllCtrlList` lists it on those channels alone,
+    /// and `ChCtrlList`, which `ChannelList`'s entry at channel 1 links to,
+    /// only if it applies on the responder's first channel. A group past 15
+    /// names nothing.
+    pub fn only_on(&mut self, group: u8, channels: u16) -> &mut Self {
+        if let Some(entry) = &mut self.entry {
+            let groups = entry.channels.get_or_insert([0; 16]);
+            if let Some(mask) = groups.get_mut(usize::from(group)) {
+                *mask |= channels;
+            }
+        }
+        self
+    }
+
+    /// Adds `title` as the label of `value`, which `CtrlMapList` lists.
+    ///
+    /// The value of a stepped controller's label is its step's, which
+    /// [`step_value`] gives. An empty title adds nothing, because the list
+    /// can't serve one.
     pub fn label(&mut self, value: u32, title: &str) -> &mut Self {
         if let (Some(entry), false) = (&mut self.entry, title.is_empty()) {
             entry.push_label(value, title);
@@ -496,20 +630,20 @@ impl ControllerBuilder<'_> {
 /// A synth lists its modulation wheel and a filter mode with three labels:
 ///
 /// ```
-/// use hapto_ci::{ControllerMessage, Controllers, TypeHint};
+/// use hapto_ci::{ControllerMessage, Controllers, TypeHint, step_value};
 ///
 /// let mut controllers = Controllers::new();
 /// controllers
 ///     .push("Modulation", ControllerMessage::ControlChange(1))
 ///     .priority(1)
 ///     .hint(TypeHint::Continuous);
-/// controllers
-///     .push("Filter mode", ControllerMessage::ControlChange(80))
-///     .steps(3)
-///     .hint(TypeHint::ValueSelect)
-///     .label(715_827_882, "Low pass")
-///     .label(2_147_483_648, "Band pass")
-///     .label(3_579_139_413, "High pass");
+/// let mut mode = controllers.push("Filter mode", ControllerMessage::ControlChange(80));
+/// mode.steps(3).hint(TypeHint::ValueSelect);
+/// for (step, title) in (0..).zip(["Low pass", "Band pass", "High pass"]) {
+///     if let Some(value) = step_value(step, 3) {
+///         mode.label(value, title);
+///     }
+/// }
 /// assert_eq!(controllers.len(), 2);
 /// let mode = controllers.get(1).ok_or("listed")?;
 /// assert_eq!(mode.labels().len(), 3);
@@ -561,8 +695,9 @@ impl Controllers {
     }
 
     /// Returns the controller at `place`, counted from 0, to change what it
-    /// is, or `None` past the list. A label that it adds comes after those
-    /// that it has.
+    /// is, or `None` past the list.
+    ///
+    /// A label that it adds comes after those that it has.
     pub fn edit(&mut self, place: usize) -> Option<ControllerBuilder<'_>> {
         let listed = self.entries.get_mut(..self.len)?;
         listed
@@ -611,7 +746,7 @@ impl Controllers {
 
     /// Returns the place of the first controller that is `message`.
     #[must_use]
-    pub fn position(&self, message: ControllerMessage) -> Option<usize> {
+    pub fn place_of(&self, message: ControllerMessage) -> Option<usize> {
         self.iter()
             .position(|controller| controller.message == message)
     }
@@ -664,10 +799,12 @@ impl fmt::Debug for Controllers {
     }
 }
 
-/// Returns the value of 32 bits that step `step` of `steps` sends, in the
-/// middle of the step's share of the range, as MIDI 2.0's bit scaling
-/// sends a stepped value (its section 5.1). Of two steps, the first is 0 and
-/// the second the most value. `None` for no steps or a step past them.
+/// Returns the value of 32 bits that step `step` of `steps` sends.
+///
+/// The value is in the middle of the step's share of the range, as MIDI
+/// 2.0's Bit Scaling and Resolution specification sends a stepped value (its
+/// section 5.1). Of two steps, the first is 0 and the second the most value.
+/// `None` for no steps or a step past them.
 ///
 /// # Examples
 ///

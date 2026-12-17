@@ -189,7 +189,7 @@ comments never cite an id: they state the reason in words, and
 | D154 | [What does a plugin's MIDI-CI profile bring to VST3, which lists no profiles? (D24, D130, D132, D147, D150)](#d154-what-a-plugins-profiles-bring-to-vst3) | The items that the profile's specification defines and the plugin declares, listed through VST3's own interfaces only where an offer of the profile that is on reaches: the Orchestral Articulation Profile's articulations, their note-on attribute types, playing position and the mute's controllers, the Piano Profile's positions and bank 0x41, the Drawbar Organ's bank 0x40 and the Rotary Speaker's bank 0x60. An item that no offer claims lists as before, a profile with no counterpart lists nothing, and a change restarts the component once, with the flags of the lists that it moved. | to confirm |
 | D155 | [Which controllers can a plugin keep working beside the user's learned mappings, as a profile requires? (D142, D143, D147)](#d155-controllers-that-learn-shares) | Those that `Plugin::shared_controllers` names, by group and channel, which the engine reads at creation and at each tick, so the list follows a profile as it turns on and off. A shared message moves its target and stays in the block, a remap whose own controller is shared plays from both controllers, and a shared message that plays a remap on another controller is followed by a copy as that remap, so a shared controller taught to a pedal plays both. Learn captures and maps a shared message as it does any other, and the list is empty by default. | to confirm |
 | D156 | [How does a plugin reply to MIDI-CI's MIDI Message Report with its state? (D24, D146, D147)](#d156-the-midi-message-report) | A plugin declares the kinds that it reports in `Plugin::MIDI_REPORT`, and its processor writes its state through `Processor::report` into a `MidiReport`, in any order. The responder replies at the tick, and the next block calls `report` before `process` and sends the report whole, at frame 0 after the replies and ahead of the plugin's own MIDI, to the port that asked: the beginning, the messages that the request covers in MIDI-CI's order with a note-off after each note-on, and the end. A report that never fits the replies' room gets a NAK, and one that doesn't fit beside the block's other replies waits for the next block. Built through the C interface, the standalone app and the dev host. | to confirm |
-| D157 | [How does a plugin take part in MIDI-CI's Property Exchange, and what does it serve from what Hapto knows, from its programs and from the controllers that it declares? (D24, D146, D147, D148, D160)](#d157-property-exchange) | Through `hapto-ci`'s `pe` feature, which hapto-host turns on. Wherever the engine replies in-band, a plugin with a MIDI-CI identity serves ResourceList, DeviceInfo from its `PluginInfo`, ChannelList from its profiles, and ProgramList from `Plugin::programs`, which by default lists the factory presets that Program Change loads. ChannelList's entry at channel 1 names the current program and links to ProgramList, which pages by offset and limit, and to ChCtrlList, which lists the controllers that the plugin declares, as AllCtrlList does on every channel, with their labels in CtrlMapList. Program Change selects a listed program through `Plugin::select_program`. The responder chunks each reply to the initiator's largest SysEx, refuses a Set of each resource with status 405, and sends a subscriber of ChannelList or ProgramList a notify when that list changes. Time reaches it through `set_time`, and chunks that don't fit a block wait on the main thread. The initiator gets, sets and subscribes, and the suite checks a device from the initiator's side. A plugin's own `X-` resources come later. | to confirm |
+| D157 | [How does a plugin take part in MIDI-CI's Property Exchange, and what does it serve from what Hapto knows, from its programs and from the controllers that it declares? (D24, D146, D147, D148, D160)](#d157-property-exchange) | Through `hapto-ci`'s `pe` feature, which hapto-host turns on. Wherever the engine replies in-band, a plugin with a MIDI-CI identity serves ResourceList, DeviceInfo from its `PluginInfo`, ChannelList from its profiles, and ProgramList from `Plugin::programs`, which by default lists the factory presets that Program Change loads. ChannelList's entry at channel 1 names the current program and links to ProgramList, which pages by offset and limit, and to ChCtrlList, which lists the controllers that the plugin declares, as AllCtrlList does on every channel, with their labels in CtrlMapList. Program Change selects a listed program through `Plugin::select_program`. The responder chunks each reply to the initiator's largest SysEx, refuses a Set of each resource with status 405, and sends a subscriber of ChannelList, ProgramList or a controller list a notify when that list changes. Time reaches it through `set_time`, and chunks that don't fit a block wait on the main thread. The initiator gets, sets and subscribes, and the suite checks a device from the initiator's side. A plugin's own `X-` resources come later. | to confirm |
 | D158 | [How does the standalone app offer itself to a DAW as a MIDI 2.0 device? (D24, D115, D121, D124)](#d158-the-app-as-a-midi-20-endpoint) | Through `App::with_endpoint`, which makes the app's own UMP endpoint with `hapto-midi-devices`' `VirtualEndpoint`: a virtual device of Windows MIDI Services, or a UMP endpoint of CoreMIDI's on macOS 15 and later. It declares a name, a product instance id, a device identity and function blocks, which the plugin fills in, and replies to UMP Stream messages. Its input and output pair with each other, so a DAW plays the plugin and reaches its MIDI-CI responder through it. The app's own lists leave it out, no filter decides it, and the app makes it again after the MIDI service restarts. Not on Linux or in the dev host. | to confirm |
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
 | D160 | [How does a plugin ship factory presets, offer them in a host's preset menu, and let its page list, load and save the user's own? (D58, D80, D84, D103, D122, D128)](#d160-factory-presets-and-the-hosts-program-list) | `Plugin::PRESETS` lists factory presets, each a saved block that loads through the saved state and its migration, keeping the bypass, MIDI learn and the keys the plugin names, checked at compile time and by `check_presets`. VST3 offers them as a program list whose parameter shows the factory preset in effect by its name, Audio Units as factory presets, and the page's `usePresets` hook lists, loads and saves the user's own as JSON files in the data folder, each refusal with a reason. A load or a save reads the state as it is at the call. MIDI Program Change loads one only in a plugin that turns it on. | to confirm |
@@ -9373,12 +9373,14 @@ reports a change itself.
   the plugin's own (D157). A profile that turns on or off changes ChannelList,
   which its subscribers then hear of. ProgramList comes from
   `Plugin::programs`, which lists the factory presets that Program Change
-  loads unless the plugin lists its own. The controller lists and a plugin's
-  own `X-` resources come later, through methods that the plugin implements.
+  loads unless the plugin lists its own, and the controller lists come from
+  `Plugin::CONTROLLERS` and `Plugin::controllers`. A plugin's own `X-`
+  resources come later, through methods that the plugin implements.
 
 Built so far: the offer, on and off, the details of target 0x00 and those
-that `Plugin::profile_details` writes, profile data, the four resources of
-Property Exchange, ProgramList among them, all through the C interface,
+that `Plugin::profile_details` writes, profile data, the seven resources of
+Property Exchange, ProgramList and the controller lists among them, all
+through the C interface,
 `Processor::profile` in every
 format, `Processor::report` (D156), and VST3's own signal to its host (D154).
 Not built yet:
@@ -9532,7 +9534,9 @@ To confirm, chosen in the implementation:
   data that linked to it, and kept with the subscriptions across a second
   Discover of the same MUID (D157, the second changed by the audit, which
   found that a kept subscription's notify then got status 400). The
-  alternative was a field on the page for the `resId`.
+  alternative was a field on the page for the `resId`. CtrlMapList's comes
+  from the first `ctrlMapId` in the latest controller list, so the tab
+  browses one map at a time.
 
 **Alternatives.** An author could test with an outside initiator alone, such
 as JUCE's CapabilityInquiryDemo, which needs a loopback port and shows nothing
@@ -9563,9 +9567,11 @@ C++.
   id is the key's hash (D31). The declaration holds the numbers alone. Named
   constants for a profile's controllers would belong in
   `hapto_midi::controller` with the profile, as `Controller` constants, and
-  none is added yet. Property Exchange's controller lists and the MIDI Message
-  Report are expected to read the same declaration later, and to take a
-  title, a default and the current value from the parameter.
+  none is added yet. Property Exchange's controller lists leave a tied
+  controller out until every format moves its parameter with it (D157), and
+  then, with the MIDI Message Report, are expected to read the same
+  declaration, and to take a title, a default and the current value from the
+  parameter.
 - **What fails.** These each fail the plugin's build, in its info or in each
   exporter's macro, the standalone exporter included:
   - a bank or an index past 127
@@ -10360,19 +10366,27 @@ select one of its programs in every plugin, with an identity or without.
     `requireResId`, and CtrlMapList with `requireResId` while a controller
     has labels (M2-117). ChannelList's entry at channel 1 links to
     ChCtrlList's one collection, whose `resId` is `controllers`, with the
-    title "Controllers", after a link to ProgramList, and a device with
-    controllers and no program gets that entry too.
-  - ChCtrlList lists each controller in order of priority, from 1, and those
-    without one last, as M2-117 section 2.1.1 asks, each with its title,
-    `ctrlType` and `ctrlIndex`, and what else it says: `priority`,
-    `default`, `stepCount` or `minMax`, `transmit` and `recognize` where
-    they aren't absolute values, `paramPath`, `typeHint`, and `ctrlMapId`
-    while it has labels. AllCtrlList lists the same, each on every channel
-    of the responder's group, 1 to 16, because a plugin reads its
-    controllers on every channel. CtrlMapList lists a controller's labels,
-    each a value of 32 bits and a title, by the `ctrlMapId` of its entry,
-    which names the message, such as `cc80` or `rpn65_2`, with only the
-    characters that M2-117 allows.
+    title "Controllers", after a link to ProgramList, and again with the
+    `role` `cluster` when the entry has a cluster (M2-117 section 3.4.1), as
+    the Mode 1 entry does. A device with controllers and no program gets that
+    entry too.
+  - ChCtrlList lists each controller that applies on channel 1 of the first
+    group, in order of priority, from 1, and those without one last, as
+    M2-117 section 2.1.1 asks, each with its title, `ctrlType` and
+    `ctrlIndex`, and what else it says: `priority`, `default`, `stepCount`
+    or `minMax`, `transmit` and `recognize` where they aren't absolute
+    values, `paramPath`, `typeHint`, and `ctrlMapId` while it has labels. A
+    `typeHint` of `valueSelect` without labels is left out, because M2-117
+    section 2.1.1.2 asks it to name a `ctrlMapId`. A message is listed once
+    unless one entry only sends it and the other only reads it (sections
+    2.1.1 and 2.1.3), the first that the device listed kept. AllCtrlList
+    lists the same, each on every channel of the responder's groups that
+    the device uses (`Config::channels`) and that the controller applies on,
+    because a plugin reads its controllers on every channel. A controller
+    applies on every channel unless `ControllerBuilder::only_on` names some.
+    CtrlMapList lists a controller's labels, each a value of 32 bits and a
+    title, by the `ctrlMapId` of its entry, which names the message, such as
+    `cc80` or `rpn65_2`, with only the characters that M2-117 allows.
 - **Programs.** `hapto_ci::Device::programs` adds the device's programs to a
   `Programs`, marks the one that it plays now with `Programs::set_current`,
   and by default adds none. `Programs::push` takes a title and anything that
@@ -10397,17 +10411,27 @@ select one of its programs in every plugin, with an identity or without.
   reads, and the labels. `edit`, `retain` and `clear` change the list, which
   keeps its entries' strings as `Programs` does. `step_value` gives the
   value of a step, in the middle of its share of the range, as MIDI 2.0's
-  bit scaling gives it (M2-115 section 5.1). In hapto-host a plugin names
-  the controllers that it reads from its MIDI in `Plugin::CONTROLLERS`,
-  each a `Controller`: a control change of 7 or 14 bits, a registered or
-  assignable controller, channel or poly pressure, or pitch bend, with a
+  bit scaling gives it (M2-115 section 5.1). The builder leaves out what the
+  lists can't serve: no steps, a `paramPath` past 256 bytes, and an empty
+  title or label, and it takes a range's ends in order. In hapto-host a
+  plugin names the controllers that it reads from its MIDI in
+  `Plugin::CONTROLLERS`, each a `ListedController`: a control change of 7
+  bits, from 0 to 119, or of 14 bits, as MIDI 1.0 pairs them, a registered
+  or assignable controller, channel or poly pressure, or pitch bend, with a
   title and what a DAW shows for it. The engine builds the declared list
-  once, when it makes the plugin: those controllers first, then each
-  registered controller of `PluginInfo::registered_controllers`, titled,
-  resting and stepped as its parameter is, and then each per-note controller
-  of `PluginInfo::note_controllers`. Each entry reads absolute values and
-  sends none. `Plugin::controllers` gets a copy of that list to change, and
-  by default leaves it so.
+  once, when it makes the plugin: those controllers first, and then each
+  per-note controller of `PluginInfo::note_controllers`. A stepped
+  controller rests at the step whose share holds its default, at that
+  step's value. A registered controller of `PluginInfo::registered_controllers`
+  isn't listed, because only the VST3 exporter, which serves no list, moves
+  its parameter with it, so a plugin that reads one itself names it in
+  `CONTROLLERS`. Each entry reads absolute values and sends none. At each
+  read the engine copies the list, limits each controller that a profile
+  claims to where an offer of that profile is on, as the VST3 exporter lists
+  it (D154), and removes it while the profile is offered and on nowhere.
+  `Plugin::controllers` then gets the list to change, and by default leaves
+  it so. `ListedController::add_to` adds a controller there in the words
+  that `CONTROLLERS` uses.
 - **Selection.** On the audio thread the engine reads each Program Change on
   any group and channel, in the bank that bank select chose last on that
   channel, or bank 0, and keeps the last, without allocating. At the next
@@ -10442,7 +10466,8 @@ select one of its programs in every plugin, with an identity or without.
   be read gets 400, an unknown encoding 415, a Get or a Set that asks for
   flow control 406, the Set at its first chunk, a fifth Set in chunks from
   one initiator, a 33rd from all, or a 33rd subscription 343, and a reply
-  too large for 14 bits of chunks 413.
+  too large for 14 bits of chunks, or past `PropertyExchange::max_data`,
+  413.
 - **Subscriptions.** A subscription to ChannelList, ProgramList, ChCtrlList or
   AllCtrlList gets an id
   of `sub` and a number below 100,000 that counts up from 1, wraps to 0 and
@@ -10456,8 +10481,9 @@ select one of its programs in every plugin, with an identity or without.
   ends each subscription to ProgramList with an end of its own (M2-103
   section 11.5), since the resource is gone, and marks ChannelList's
   subscribers. A change of the controllers marks the subscribers of
-  ChCtrlList and AllCtrlList, and ends their subscriptions when the device
-  stops listing controllers. The next tick sends each marked subscriber a
+  ChCtrlList and AllCtrlList, a change of their order alone among them,
+  though it serves the same lists, and ends their subscriptions when the
+  device stops listing controllers. The next tick sends each marked subscriber a
   notify,
   which asks it to get the list again, as many at once as the initiator's
   capabilities inquiry announced, or one. A notify fits any size of data, and
@@ -10477,7 +10503,9 @@ select one of its programs in every plugin, with an identity or without.
   chunk is at most 4,096 bytes, the engine's `MAX_SYSEX`. Chunks that don't fit
   wait on the main thread in order, up to 131,072 packets, 768 KiB of SysEx,
   and the next ticks push them as blocks drain the queue. A reply in several
-  chunks waits whole or is dropped whole. A block continues while any wait,
+  chunks waits whole or is dropped whole, so the engine sets the responder's
+  `max_data` to 512 KiB, and a Get of more gets status 413 rather than no
+  reply. A block continues while any wait,
   and the audio thread allocates nothing. Every message that the responder
   sends to one MUID goes to the port that the MUID's last message came in on,
   and one to a MUID not heard from to every port (D24).
@@ -10508,10 +10536,13 @@ select one of its programs in every plugin, with an identity or without.
   ChannelList's links to ChCtrlList: that each link's `resId` gets the list
   and ResourceList lists it, that each entry of ChCtrlList and AllCtrlList
   follows its schema, AllCtrlList's with a channel, names a controller once
-  on a channel unless one entry sends it and the other reads it, gives no
-  `minMax` with a `stepCount` and names a `ctrlMapId` with `valueSelect`
-  (M2-117 sections 2.1.1 to 2.1.3), and that each `ctrlMapId` gets a
-  CtrlMapList that follows its schema. It checks each reply's header and
+  on a channel unless one entry sends it and the other reads it, gives the
+  `ctrlIndex` that its `ctrlType` takes, a `paramPath` that is a JSON Pointer
+  of 256 bytes at most, a `ctrlMapId` of M2-117's characters, and a `minMax`
+  in order and not with a `stepCount`, and names a `ctrlMapId` with
+  `valueSelect` (M2-117 sections 2.1.1 to 2.1.3), and that each `ctrlMapId`
+  gets a CtrlMapList that follows its schema. It reads ResourceList's
+  `requireId` as `requireResId`. It checks each reply's header and
   chunks, the replies to
   another MUID of its own that takes 512 bytes, which it invalidates
   afterwards, a Get of a resource that no device serves, a Set of DeviceInfo
@@ -10532,6 +10563,8 @@ select one of its programs in every plugin, with an identity or without.
   - a controller list out of order of priority, which M2-117 says "should"
     be
   - a ChCtrlList that no link reaches
+  - ResourceList's entry with `requireId`, which M2-117's tables use and the
+    common rules name `requireResId`
 - **Formats.** The C interface and the standalone app serve the resources, and
   so would the JUCE adapter's Audio Units builds, through the C interface.
   VST3 serves none (D24), and the Audio Units exporter serves them once it
@@ -10554,14 +10587,16 @@ Open: M2-117 declares `requireId`, which M2-103 doesn't define, beside
 M2-103's `requireResId`, and allows only `a` to `z`, `0` to `9` and `_` in its
 ids, while its examples use camelCase. The responder states `requireResId`
 alone, because the published schema of ResourceList refuses `requireId`, and
-its `ctrlMapId`s keep to M2-117's characters.
+its `ctrlMapId`s keep to M2-117's characters. The suite takes `requireId` as
+`requireResId`, with a warning.
 
 Open: the published schemas of AllCtrlList and ChCtrlList take a channel up
 to 16, where M2-117's Table 5 takes 1 to 256, and a `ctrlIndex` up to 127,
-where a per-note controller's index runs to 255. The responder writes
-channels up to 16 alone, because it replies on one group, but a per-note
+where a per-note controller's index runs to 255. hapto-host's responder
+replies on one group, so it writes channels up to 16, but a responder of
+`hapto-ci` on several groups writes channels past 16, and a per-note
 controller past 127 fails the schema. The suite follows M2-117's text and
-MIDI 2.0.
+MIDI 2.0, and takes an index to 255 only for a per-note controller.
 
 Open: ChannelList's schema that M2-105's ResourceList example names,
 `M2-105-S_v1-0_ChannelList.json`, allows channels up to 16 and no cluster, so
@@ -10643,6 +10678,18 @@ To confirm, each chosen by one owner:
   in.
 - ChCtrlList and AllCtrlList open to subscriptions, which M2-117 leaves
   closed by default
+- a registered controller that a plugin ties to a parameter left out of the
+  lists until every format moves its parameter with it, as P73 will, and a
+  plugin free to name it in `CONTROLLERS` when it reads it itself (chosen in
+  the audit, which found that only VST3, which serves no list, moved the
+  parameter). The alternatives were moving the parameter in every format in
+  this change, and listing it with a note that the plugin reads it itself.
+- `ListedController` as the name of the declaration's type (chosen in the
+  audit, from `Controller`, which `hapto_host::midi::Controller` already
+  names). The alternatives were `NamedController` and `CiController`.
+- a controller that a profile claims listed only where an offer of the
+  profile is on, as VST3 lists it (chosen in the audit). The alternative was
+  every channel, as for the rest.
 
 To confirm, each chosen in the implementation (D146's list holds `pe` without
 `std` and the time through `set_time`):
@@ -10680,8 +10727,8 @@ To confirm, each chosen in the implementation (D146's list holds `pe` without
   shape that the style guide asks for
 - the suite's checks, which fail and which warn, and none of them for a device
   that doesn't announce Property Exchange
-- the controller lists and `X-` resources through default methods of `Device`
-  and `Plugin`, in a later change
+- `X-` resources through default methods of `Device` and `Plugin`, in a
+  later change
 - ProgramList's pages by `offset` and `limit`, with `totalCount` in every
   reply, an offset past the end and a limit of 0 answered with an empty page,
   an offset alone running to the end, and a limit alone starting at 0. The
@@ -10777,23 +10824,49 @@ To confirm, each chosen in the implementation of the controller lists:
 - each declared controller reading absolute values and sending none,
   because a plugin reads them. The alternative was M2-117's default, which
   says that the device sends each one too.
-- a registered controller tied to a bool parameter as `momentary` with 2
-  steps, one tied to a choice as `valueSelect` with its labels at the
-  middle of each step's share of the range, which a parameter that rounds
-  reads as the same label, one tied to a stepped range with its steps, and
-  `paramPath` from the parameter's group and name, as JSON Pointer escapes
-  them, left out past M2-117's 256 bytes
+- a labelled controller as `valueSelect` with its labels at the middle of
+  each step's share of the range, of two steps at 0 and the most value, and
+  a stepped controller resting at the step whose share holds its default,
+  at that step's value (changed by the audit, from the default as given)
+- `paramPath` from the controller's group and title, as JSON Pointer escapes
+  them, written without allocating and left out past M2-117's 256 bytes
 - the declared list built once, when the engine makes the plugin, and
   copied into the room of the list that each read fills
 - the lists ordered by priority when the responder serves them, those
   without a priority last, each in the order that the device listed it
-- CtrlMapList listed only while a controller has labels
-- `Controller`'s default kept in millionths, so that it can be compared
-  whole, and a registered controller that a plugin both names and ties to a
-  parameter refused while compiling
-- AllCtrlList on the channels of the responder's one group, 1 to 16
+- CtrlMapList listed only while a controller that the lists serve has
+  labels
+- `ListedController`'s default kept in millionths, so that it can be
+  compared whole, and refused while compiling: controllers without MIDI
+  input or without a MIDI-CI identity, one message named twice, a control
+  change named alone and as half of a 14-bit pair, control changes 120 to
+  127, which are MIDI's channel mode messages, a 14-bit pair other than
+  MIDI 1.0's, registered controller 127 of bank 127, MIDI 1.0's null
+  function, and steps and labels of different counts (changed by the audit,
+  which added all but the first and the third, and lifted the refusal of a
+  registered controller both named and tied)
+- AllCtrlList on each channel of the responder's groups that the device
+  uses and that the controller applies on (changed by the audit, from the
+  first group's 16 channels)
+- a message listed once unless one entry only sends it and the other only
+  reads it, the first that the device listed kept, and a `valueSelect`
+  without labels left out, so a device's own list can't break M2-117's
+  "shall" rules (changed by the audit)
+- ChannelList's entry with a cluster linking ChCtrlList again with the
+  `role` `cluster`, and ChCtrlList holding the controllers that apply on
+  channel 1 (changed by the audit)
+- a Get past `max_data` answered with status 413, and the engine's
+  `max_data` of 512 KiB, two thirds of what the outbox holds (changed by the
+  audit, which found a large AllCtrlList dropped with no reply)
 - the suite's three checks of the controller lists, which follow M2-117's
-  text where the published schemas take less, as the Open item says
+  text where the published schemas take less, as the Open item says, a
+  `ctrlIndex` of the count and the numbers that its `ctrlType` takes, a
+  `paramPath` counted in bytes and read as a JSON Pointer, an empty one
+  allowed, and ResourceList's `requireId` read as `requireResId` with a
+  warning (changed by the audit, from a `ctrlIndex` of 1 or 2 numbers to 255
+  for every type and a `paramPath` of 1 to 256 characters)
+- the MIDI probe example listing the two control changes that its voices
+  read
 
 **Alternatives.** A full or partial update would save the initiator a Get, but
 M2-103 asks that each fit one chunk and defines a full update of a list two

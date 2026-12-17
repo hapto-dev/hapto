@@ -87,7 +87,7 @@ pub(super) fn device_info(config: &Config) -> Vec<u8> {
 /// channel of the responder's groups, in order of channel, and on the entry
 /// at channel 1, the device's current program and a link to `ProgramList`
 /// while it lists a program, and a link to `ChCtrlList` while it lists
-/// controllers.
+/// controllers, again for the entry's cluster when it has one.
 ///
 /// Channels count from 1 at the first group and on across the groups, as
 /// `ChannelList` counts them. A profile that plays on several channels gets
@@ -191,7 +191,12 @@ fn add_links(fields: &mut Map<String, Value>, programs: &Programs, controllers: 
             .push(json!({ "resource": "ProgramList", "resId": PROGRAMS, "title": PROGRAMS_TITLE }));
     }
     if controllers {
-        links.push(controller_lists::link());
+        links.push(controller_lists::link(false));
+        // The device reads its controllers on every channel, so they are
+        // the cluster's too.
+        if fields.contains_key("clusterChannelStart") {
+            links.push(controller_lists::link(true));
+        }
     }
     fields.insert("links".into(), Value::Array(links));
 }
