@@ -430,7 +430,11 @@ impl Run {
     fn new(policy: Policy) -> Run {
         let queues = queues(true);
         let plugin = Lists::new(vec![piano(true), mpe(false, 1)], policy);
-        let main = CiMain::new(&plugin, &queues);
+        let main = CiMain::new(
+            &plugin,
+            &queues,
+            &hapto_params::ParamSetBuilder::new().build(),
+        );
         let muid = queues.muid().expect("a responder");
         let side = Side::new(&plugin);
         let view = View {
@@ -769,7 +773,11 @@ fn an_offer_that_a_full_list_heard_of_as_on_reaches_the_processor_as_off() {
     let queues = queues(true);
     let mut plugin = Lists::new(many(), Policy::Grant);
     assert_eq!(plugin.offers.len(), CHANGES);
-    let mut main = CiMain::new(&plugin, &queues);
+    let mut main = CiMain::new(
+        &plugin,
+        &queues,
+        &hapto_params::ParamSetBuilder::new().build(),
+    );
     let mut side = Side::new(&plugin);
     let mut processor = Log::default();
     // The plugin adds the piano, on, as a patch that it loads might.
@@ -794,7 +802,11 @@ fn a_request_for_a_profile_at_two_levels_reaches_the_processor_at_the_tick_as_th
     let second = Offer::channel(PIANO.with_level(0x02), 0, 0, false);
     // The processor is built while the plugin offers the second level only.
     let mut plugin = Lists::new(vec![second], Policy::Grant);
-    let mut main = CiMain::new(&plugin, &queues);
+    let mut main = CiMain::new(
+        &plugin,
+        &queues,
+        &hapto_params::ParamSetBuilder::new().build(),
+    );
     let muid = queues.muid().expect("a responder");
     let mut side = Side::new(&plugin);
     let mut processor = Log::default();
@@ -860,7 +872,11 @@ fn follow(view: &mut bool, offers: &[Offer]) {
 fn requests_past_the_room_of_the_tick_s_queue_and_the_inbox_end_in_step() {
     let queues = queues(true);
     let mut plugin = Lists::new(vec![piano(true), mpe(false, 1)], Policy::Grant);
-    let mut main = CiMain::new(&plugin, &queues);
+    let mut main = CiMain::new(
+        &plugin,
+        &queues,
+        &hapto_params::ParamSetBuilder::new().build(),
+    );
     let muid = queues.muid().expect("a responder");
     let mut side = Side::new(&plugin);
     let mut processor = Log::default();
@@ -889,7 +905,11 @@ fn requests_past_the_room_of_the_tick_s_queue_and_the_inbox_end_in_step() {
 fn a_changes_queue_full_for_many_ticks_ends_in_step() {
     let queues = queues(true);
     let mut plugin = Lists::new(vec![piano(true), mpe(false, 1)], Policy::Refuse);
-    let mut main = CiMain::new(&plugin, &queues);
+    let mut main = CiMain::new(
+        &plugin,
+        &queues,
+        &hapto_params::ParamSetBuilder::new().build(),
+    );
     let muid = queues.muid().expect("a responder");
     let mut side = Side::new(&plugin);
     let mut processor = Log::default();
@@ -929,7 +949,11 @@ fn a_changes_queue_full_for_many_ticks_ends_in_step() {
 fn a_stale_change_is_dropped_across_the_wrap_of_the_request_numbers() {
     let queues = queues(true);
     let mut plugin = Lists::new(vec![piano(true), mpe(false, 1)], Policy::Refuse);
-    let mut main = CiMain::new(&plugin, &queues);
+    let mut main = CiMain::new(
+        &plugin,
+        &queues,
+        &hapto_params::ParamSetBuilder::new().build(),
+    );
     let muid = queues.muid().expect("a responder");
     let mut side = Side::new(&plugin);
     let mut processor = Log::default();
