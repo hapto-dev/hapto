@@ -14,10 +14,12 @@
 //! - A block that the app doesn't mark for MIDI-CI gets no reply, even after
 //!   a block that sent replies, and its processor receives MIDI-CI as any
 //!   SysEx.
+//! - A Set Profile On from one port reaches the processor at its frame,
+//!   between the block's pieces, and the tick doesn't pass it again.
 
 #![cfg(feature = "standalone")]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use hapto_ci::{
     Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileChange, ProfileId,
@@ -38,6 +40,22 @@ thread_local! {
     /// Set to have a [`Piano`] plugin turn its profile on in its next idle,
     /// on the test's own thread, which ticks the plugin.
     static TURN_ON: Cell<bool> = const { Cell::new(false) };
+    /// What an [`Echo`] on the test's thread received, in order.
+    static SEEN: RefCell<Vec<Seen>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What an [`Echo`] received.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    /// A piece of this many frames.
+    Piece(usize),
+    /// The Piano Profile, on or off.
+    Piano(bool),
+}
+
+/// Returns what the test's [`Echo`] received since the last call.
+fn seen() -> Vec<Seen> {
+    SEEN.with_borrow_mut(std::mem::take)
 }
 
 /// A piano with a MIDI-CI identity that offers the Piano Profile, off until
@@ -116,6 +134,7 @@ impl Processor for Echo {
     type Layout = StereoOut;
 
     fn process(&mut self, block: Block<'_, StereoOut>) -> Status {
+        SEEN.with_borrow_mut(|seen| seen.push(Seen::Piece(block.audio.frames())));
         let mut out = block.midi_out;
         for packet in block.midi.packets() {
             if packet.sysex7().is_some() {
@@ -128,6 +147,10 @@ impl Processor for Echo {
 
     fn report(&self, report: &mut MidiReport<'_>) {
         report.send_packet(VOLUME);
+    }
+
+    fn profile(&mut self, offer: &Offer) {
+        SEEN.with_borrow_mut(|seen| seen.push(Seen::Piano(offer.on)));
     }
 }
 
@@ -468,4 +491,46 @@ fn the_report_of_one_initiators_set_profile_on_goes_to_every_port() {
     );
     assert_eq!(report.destination, Muid::BROADCAST);
     assert_eq!(*to, ReplyTo::Every, "so the first initiator reads it too");
+}
+
+#[test]
+fn a_set_profile_on_from_one_port_reaches_the_processor_at_its_frame() {
+    let (app, mut audio) = app();
+    let initiator = muid(0x0044_9900);
+    let plugin = discover(&app, &mut audio, initiator, Port(3));
+    let set: Vec<Event> = packets(
+        Address::Channel(0),
+        initiator,
+        plugin,
+        Body::SetProfileOn {
+            profile: PIANO,
+            channels: 1,
+        },
+    )
+    .into_iter()
+    .map(|packet| Event::new(10, packet.words))
+    .collect();
+    seen();
+    play_from(&mut audio, &set, Port(3));
+    assert_eq!(
+        seen(),
+        [Seen::Piece(10), Seen::Piano(true), Seen::Piece(22)]
+    );
+    app.tick();
+    let sent = play(&mut audio, &[], &[], true);
+    assert_eq!(seen(), [Seen::Piece(32)], "not passed again");
+    assert!(
+        matches!(
+            sent.replies.as_slice(),
+            [(
+                _,
+                Message {
+                    body: Body::ProfileEnabled { profile: PIANO, .. },
+                    ..
+                }
+            )]
+        ),
+        "{:?}",
+        sent.replies
+    );
 }

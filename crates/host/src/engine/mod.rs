@@ -1060,6 +1060,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             self.guard((), || on_thread.driver.tick_parts());
         }
         let mut audio = Active::new(&mut *plugin, setup, layout, events_room, self.ci.clone());
+        // The new processor read the plugin's offers as it was built, so the
+        // next tick passes it each change from those.
+        if let Ok(mut ci) = main.ci.try_borrow_mut()
+            && let Some(ci) = ci.as_mut()
+        {
+            ci.built(&*plugin);
+        }
         // Inside the plugin's borrow, so none of its methods holds learn's
         // guard, which would make the take panic.
         audio.learn = main

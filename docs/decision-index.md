@@ -2275,12 +2275,23 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d147-the-profiles-a-plugin-offers)
 
 - `crates/host/src/plugin.rs`: `Plugin::profiles`, `Plugin::set_profile`, `Plugin::profile_details`, `Plugin::profile_data`, `Processor::profile`
-- `crates/host/src/engine/midi_ci.rs`: `CiMain`, `CiMain::new`, `CiMain::tick`, `keep_first`, `pass_changes`, `property_exchange`
-- `crates/host/src/engine/mod.rs`: `Engine::tick_ci`
+- `crates/host/src/engine/midi_ci.rs`: `CiMain`, `CiMain::new`, `CiMain::tick`, `CiMain::built`, `CiQueues::start`, `property_exchange`
+- `crates/host/src/engine/midi_ci/changes.rs`: module, `Kind`, `keep_first`, `settle`, `pass_changes`, `encode`, `is_after`
+- `crates/host/src/engine/midi_ci/told.rs`: module, `Told`, `Told::pass`, `Told::read`, `Told::pass_until`, `Passed`, `Passed::drain`, `Request::channels`, `names`
+- `crates/host/src/engine/midi_ci/take.rs`: `Found`, `SHORT`, `keep`
+- `crates/host/src/engine/process.rs`: `pieces`, `Active::new`
+- `crates/host/src/engine/mod.rs`: `Engine::tick_ci`, `Engine::activate`
 - `examples/midi-probe/src/lib.rs`: `MidiProbe`
-- test `crates/host/src/engine/midi_ci/tests.rs`: `the_first_offer_at_each_place_is_kept_and_one_off_the_wire_is_removed`, `a_profile_turned_on_or_off_recounted_while_on_or_removed_while_on_is_passed`, `a_profile_that_stays_off_is_not_passed`, `a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick`
+- test `crates/host/src/engine/midi_ci/tests.rs`: `the_first_offer_at_each_place_is_kept_and_one_off_the_wire_is_removed`, `a_profile_turned_on_or_off_recounted_while_on_or_removed_while_on_is_passed`, `a_profile_that_stays_off_is_listed_or_gone_and_reaches_no_processor`, `the_take_keeps_a_short_message_whole_at_its_last_packet_s_frame`, `the_take_keeps_no_message_that_is_longer_lost_a_packet_or_finds_no_room`, `the_take_keeps_no_other_short_message_nor_packets_that_no_start_began`, `the_tick_sends_the_offer_at_each_passed_place_as_it_stands_and_keeps_one_that_doesn_t_fit`, `a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick`, `a_tick_inside_a_block_passes_a_granted_request_once_and_undoes_a_refused_one`, `the_take_keeps_no_message_shorter_than_four_bytes_after_a_set_profile`, `a_place_that_settle_sent_isn_t_undone_when_the_tick_s_own_copy_doesn_t_fit`
+- test `crates/host/src/engine/midi_ci/told/tests.rs`: module
+- test `crates/host/src/engine/midi_ci/tests/protocol.rs`: module
+- test `crates/host/src/engine/midi_ci/loom_models.rs`: module
 - test `crates/host/tests/midi_ci.rs`: module, `the_processor_receives_each_change_before_process_and_the_replies_leave_a_plugin_that_sends_no_midi`, `a_change_of_channels_and_a_removed_profile_reach_the_processor`, `details_and_profile_specific_data_reach_the_plugin`, `a_panic_in_a_profile_method_is_a_fault_and_the_host_is_still_told_what_the_tick_did`, `two_offers_at_one_place_reach_the_processor_as_the_first`
 - test `crates/host/tests/alloc_gate.rs`: `midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate`
+- test `crates/host/tests/profile_at_frame.rs`: module
+- test `crates/host/tests/profile_at_frame_settles.rs`: module
+- test `crates/host/tests/profile_at_frame_activation.rs`: module
+- test `crates/host/tests/standalone_midi_ci.rs`: `a_set_profile_on_from_one_port_reaches_the_processor_at_its_frame`
 - test `examples/midi-probe/tests/midi_ci.rs`: `an_initiator_finds_the_probe_and_turns_its_profile_off_and_on`
 
 ### D148. The dev host as a MIDI-CI initiator

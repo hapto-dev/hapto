@@ -1,12 +1,25 @@
 //! The audio thread's take of MIDI-CI out of a block, for the main thread's
-//! responder.
+//! responder. The take also keeps each Set Profile On and Off whole, so the
+//! block can read it at its frame.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use hapto_ump::{Event, EventList};
+use hapto_ump::{Event, EventList, SysEx7};
 
 use super::GROUPS;
 use crate::boundary::queue::{Queue, Timed};
+
+/// The most bytes of a Set Profile On or Off that [`take_ci`] keeps whole.
+/// A Set Profile On of MIDI-CI version 2 has 20.
+pub(in crate::engine) const SHORT: usize = 24;
+
+/// MIDI-CI's Sub-ID #2 of a Set Profile On and of a Set Profile Off, the
+/// fourth byte of each.
+const SET_PROFILE: [u8; 2] = [0x22, 0x23];
+
+// `Taking` keeps the bytes of one message under way, which is right while
+// the take reads one group, because SysEx on several groups may interleave.
+const _: () = assert!(GROUPS == 1, "`Taking` needs its bytes for each group");
 
 /// What [`take_ci`] keeps from one block to the next, one bit for each
 /// group.
@@ -20,6 +33,46 @@ pub(in crate::engine) struct Taking {
     skip: u16,
     /// The port of the message under way, its first packet's.
     port: u8,
+    /// The bytes of the message under way, as far as [`SHORT`] holds them.
+    bytes: [u8; SHORT],
+    /// How many bytes the message under way has, which may be more than
+    /// `bytes` holds.
+    length: usize,
+}
+
+/// A Set Profile On or Off of at most [`SHORT`] bytes that a block took
+/// whole, every packet of it in the inbox, at the frame of its last packet.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::engine) struct Found {
+    /// The frame of its last packet in the block.
+    pub(in crate::engine) frame: u32,
+    /// The UMP group that it came on.
+    pub(in crate::engine) group: u8,
+    bytes: [u8; SHORT],
+    length: usize,
+}
+
+impl Found {
+    /// Returns the message's SysEx bytes, without its `F0` and `F7`.
+    pub(in crate::engine) fn bytes(&self) -> &[u8] {
+        self.bytes.get(..self.length).unwrap_or(&[])
+    }
+
+    /// Returns `bytes` as a block found them at `frame` on `group`, as far as
+    /// [`SHORT`] holds them.
+    #[cfg(test)]
+    pub(in crate::engine) fn of(frame: u32, group: u8, bytes: &[u8]) -> Found {
+        let mut found = Found {
+            frame,
+            group,
+            bytes: [0; SHORT],
+            length: bytes.len().min(SHORT),
+        };
+        for (place, &byte) in found.bytes.iter_mut().zip(bytes) {
+            *place = byte;
+        }
+        found
+    }
 }
 
 /// Moves each MIDI-CI SysEx on the groups that the responder replies on out
@@ -39,6 +92,11 @@ pub(in crate::engine) struct Taking {
 /// message keeps its first packet's port, which each of its packets carries
 /// into the inbox as its `offset`. A packet past `ports`, as every packet is
 /// when `ports` is empty, is on port 0.
+///
+/// Each Set Profile On or Off of at most [`SHORT`] bytes that ends in the
+/// block, with all of its packets in the inbox, goes to `found` as far as
+/// its room allows, so the block can read it at its frame. One that `found`
+/// has no room for reaches the responder all the same.
 #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
 pub(in crate::engine) fn take_ci<const N: usize>(
     events: &mut EventList,
@@ -46,6 +104,7 @@ pub(in crate::engine) fn take_ci<const N: usize>(
     taking: &mut Taking,
     inbox: &Queue<N>,
     taken: &AtomicU32,
+    found: &mut Vec<Found>,
 ) {
     let short = short_starts(events.as_slice());
     let mut shorts = 0_u32;
@@ -79,7 +138,10 @@ pub(in crate::engine) fn take_ci<const N: usize>(
                 taking.open &= !bit;
                 return true;
             }
-            if !packet.form.ends() {
+            // A whole message in one packet ends one that was under way.
+            if packet.form.ends() {
+                taking.open &= !bit;
+            } else {
                 taking.open |= bit;
             }
             taking.port = port;
@@ -98,6 +160,7 @@ pub(in crate::engine) fn take_ci<const N: usize>(
         let (offset, words) = (u32::from(taking.port), event.words);
         if inbox.push_whole(&[Timed { offset, words }]) {
             pushed = pushed.wrapping_add(1);
+            keep(taking, found, event.offset, group, &packet);
         } else if taking.open & bit != 0 {
             // The rest of the message would reach the main thread with a
             // packet missing, so it is dropped too.
@@ -109,6 +172,37 @@ pub(in crate::engine) fn take_ci<const N: usize>(
     if pushed > 0 {
         let before = taken.load(Ordering::Relaxed);
         taken.store(before.wrapping_add(pushed), Ordering::Release);
+    }
+}
+
+/// Adds `packet`'s bytes, at `frame` on `group`, to the message under way in
+/// `taking`, which its first packet starts afresh, and puts the message in
+/// `found` when its last packet completes a Set Profile On or Off within
+/// [`SHORT`] bytes and `found` has room. Thread: audio.
+fn keep(taking: &mut Taking, found: &mut Vec<Found>, frame: u32, group: u8, packet: &SysEx7) {
+    if packet.form.begins() {
+        taking.length = 0;
+    }
+    for &byte in packet.data() {
+        if let Some(place) = taking.bytes.get_mut(taking.length) {
+            *place = byte;
+        }
+        taking.length = taking.length.saturating_add(1);
+    }
+    // The fourth byte is the message's own only when it has four.
+    let set_profile = taking.length > 3
+        && taking
+            .bytes
+            .get(3)
+            .is_some_and(|sub| SET_PROFILE.contains(sub));
+    if packet.form.ends() && set_profile && taking.length <= SHORT && found.len() < found.capacity()
+    {
+        found.push(Found {
+            frame,
+            group,
+            bytes: taking.bytes,
+            length: taking.length,
+        });
     }
 }
 

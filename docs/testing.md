@@ -377,8 +377,9 @@ note's attributes, the Audio Units exporter's render and MIDI out
 plugin's MIDI to its own processor
 (`crates/host/src/midi_sender.rs`), the queue of MIDI from other threads
 (`crates/host/src/boundary/queue.rs`), the take of MIDI-CI from a block and
-its queues (`crates/host/src/engine/midi_ci.rs` and
-`crates/host/src/engine/midi_ci/take.rs`), the MIDI Message Reports that a
+its queues (`crates/host/src/engine/midi_ci.rs`,
+`crates/host/src/engine/midi_ci/take.rs`, `told.rs` and `changes.rs`), the
+MIDI Message Reports that a
 block sends (`crates/host/src/engine/midi_ci/report.rs`), a plugin's handoffs
 (`crates/host/src/handoff.rs`), the MIDI crate's decoder, block lists and
 encoder, the devices crate's rings, reader and writer, and the example EQ's

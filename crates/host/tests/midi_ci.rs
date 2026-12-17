@@ -1,8 +1,8 @@
 //! MIDI-CI through the C interface, for a plugin that names an identity and
 //! one that doesn't:
-//! - The processor receives each change of a profile before `process`, in the
-//!   first block after the tick that read it, whether an initiator asked for
-//!   it or the plugin made it itself, and only once.
+//! - The processor receives a Set Profile On or Off at its frame, and each
+//!   change that the plugin makes itself before `process`, in the first
+//!   block after the tick that read it, and each only once.
 //! - The replies leave a plugin that sends no MIDI of its own, at frame 0,
 //!   and the JUCE settings declare that it sends MIDI. In a release build,
 //!   what its processor sends is dropped.
@@ -11,7 +11,8 @@
 //!   other SysEx, and so does one whose host doesn't set `HAPTO_MIDI_CI`.
 //! - A change of channels, the plugin's own included, and a profile that the
 //!   plugin removes reach the processor. A new processor receives none of the
-//!   old one's changes, and the reports still go out.
+//!   old one's changes, which the old one took at the request's frame, and
+//!   the reports still go out.
 //! - Details and Profile Specific Data reach the plugin.
 //! - A block returns `HAPTO_STATUS_CONTINUE` until its MIDI-CI's replies go
 //!   out, whatever the processor returns.
@@ -343,13 +344,14 @@ fn the_processor_receives_each_change_before_process_and_the_replies_leave_a_plu
         Body::SetProfileOff { profile: PIANO },
     );
     play(&host, &packets(&off));
-    host.idle();
-    let out = play(&host, &[]);
     assert_eq!(
         RECEIVED.load(Ordering::Relaxed),
         1,
-        "off, in that block's process"
+        "off, at the request's frame"
     );
+    host.idle();
+    let out = play(&host, &[]);
+    assert_eq!(RECEIVED.load(Ordering::Relaxed), 1, "and not again");
     let reports = joined(&out);
     let report = Message::read(0, &reports[0]).expect("a report");
     assert_eq!(
@@ -604,8 +606,12 @@ fn a_new_processor_receives_none_of_the_old_one_s_changes_and_the_report_still_g
         Body::SetProfileOff { profile: PIANO },
     );
     play(&host, &packets(&off));
+    // The old processor took the change at the request's frame.
+    let piano_off = received(&Offer::channel(PIANO, 0, 0, false));
+    assert_eq!(PIANO_RECEIVED[1].load(Ordering::Relaxed), piano_off);
+    PIANO_RECEIVED[1].store(0, Ordering::Relaxed);
     host.idle();
-    // The change waits for a block, and an activation comes first.
+    // The tick's change waits for a block, and an activation comes first.
     assert_eq!(host.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
     let replies = joined(&play(&host, &[]));
     assert_eq!(
@@ -615,7 +621,11 @@ fn a_new_processor_receives_none_of_the_old_one_s_changes_and_the_report_still_g
             channels: 1,
         }
     );
-    assert_eq!(PIANO_RECEIVED[1].load(Ordering::Relaxed), 0);
+    assert_eq!(
+        PIANO_RECEIVED[1].load(Ordering::Relaxed),
+        0,
+        "the new processor read the profile's state from the plugin"
+    );
 }
 
 #[test]
