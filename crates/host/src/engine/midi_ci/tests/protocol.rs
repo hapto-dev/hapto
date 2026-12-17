@@ -19,7 +19,7 @@
 use hapto_ci::{Address, Body, Identity, Message, Muid, Offer, ProfileChange, ProfileId};
 
 use super::{CHANGES, CiMain, CiQueues, MPE, PIANO, Quiet, ROOM, Taking, Timed, To, Told};
-use super::{before_process, keep_first, packets, queues};
+use super::{before_process, keep_first, no_state, packets, queues};
 use crate::engine::midi_ci::CiLists;
 use crate::{Event, EventList, Plugin, PluginInfo, Processor, Status};
 
@@ -486,7 +486,7 @@ impl Run {
             }
         }
         let before = self.queued.len();
-        self.main.tick(&mut self.plugin, &self.queues);
+        self.main.tick(&mut self.plugin, &self.queues, &no_state());
         let mut all = self.waiting();
         let kept = match push {
             Push::Now => all.len(),
@@ -774,11 +774,11 @@ fn an_offer_that_a_full_list_heard_of_as_on_reaches_the_processor_as_off() {
     let mut processor = Log::default();
     // The plugin adds the piano, on, as a patch that it loads might.
     plugin.offers.push(piano(true));
-    main.tick(&mut plugin, &queues);
+    main.tick(&mut plugin, &queues, &no_state());
     assert_eq!(side.play(&queues, &mut processor, &[]), [piano(true)]);
     // Then it turns the piano off.
     plugin.offers.last_mut().expect("the piano").on = false;
-    main.tick(&mut plugin, &queues);
+    main.tick(&mut plugin, &queues, &no_state());
     assert_eq!(
         side.play(&queues, &mut processor, &[]),
         [piano(false)],
@@ -800,7 +800,7 @@ fn a_request_for_a_profile_at_two_levels_reaches_the_processor_at_the_tick_as_th
     let mut processor = Log::default();
     // Then it offers the first level too, ahead of the second.
     plugin.offers.insert(0, first);
-    main.tick(&mut plugin, &queues);
+    main.tick(&mut plugin, &queues, &no_state());
     assert_eq!(side.play(&queues, &mut processor, &[]), []);
     // A Set Profile On names the profile at the first level.
     let on = request(
@@ -813,7 +813,7 @@ fn a_request_for_a_profile_at_two_levels_reaches_the_processor_at_the_tick_as_th
         10,
     );
     let at_frame = side.play(&queues, &mut processor, &on);
-    main.tick(&mut plugin, &queues);
+    main.tick(&mut plugin, &queues, &no_state());
     let after = side.play(&queues, &mut processor, &[]);
     assert_eq!(
         plugin.offers,
@@ -875,7 +875,7 @@ fn requests_past_the_room_of_the_tick_s_queue_and_the_inbox_end_in_step() {
     }
     assert_eq!(at_frames, CHANGES);
     for _ in 0..3 {
-        main.tick(&mut plugin, &queues);
+        main.tick(&mut plugin, &queues, &no_state());
         let took = side.play(&queues, &mut processor, &[]);
         follow(&mut view, &took);
     }
@@ -906,7 +906,7 @@ fn a_changes_queue_full_for_many_ticks_ends_in_step() {
         if round % 3 == 0 {
             plugin.offers[0].on = !plugin.offers[0].on;
         }
-        main.tick(&mut plugin, &queues);
+        main.tick(&mut plugin, &queues, &no_state());
     }
     for _ in 0..3 {
         let took = side.play(&queues, &mut processor, &[]);
@@ -916,7 +916,7 @@ fn a_changes_queue_full_for_many_ticks_ends_in_step() {
                 mpe_view = offer.on;
             }
         }
-        main.tick(&mut plugin, &queues);
+        main.tick(&mut plugin, &queues, &no_state());
     }
     assert_eq!(
         (view, mpe_view),
@@ -937,19 +937,19 @@ fn a_stale_change_is_dropped_across_the_wrap_of_the_request_numbers() {
         |offers: Vec<Offer>| -> Vec<bool> { offers.iter().map(|offer| offer.on).collect() };
     // As if 2^32 - 2 requests had come, and a tick had read them.
     queues.passed.set_last(u32::MAX - 2);
-    main.tick(&mut plugin, &queues);
+    main.tick(&mut plugin, &queues, &no_state());
     // Requests u32::MAX - 1 and u32::MAX, which the plugin refuses.
     let off = side.play(&queues, &mut processor, &piano_v1(muid, false));
     let on = side.play(&queues, &mut processor, &piano_v1(muid, true));
     assert_eq!((states(off), states(on)), (vec![false], vec![true]));
-    main.tick(&mut plugin, &queues);
+    main.tick(&mut plugin, &queues, &no_state());
     assert_eq!(side.play(&queues, &mut processor, &[]), []);
     // The plugin turns the piano off itself in a tick that runs between the
     // take of request 0 and its number, so it sends the piano off as of
     // request u32::MAX.
     plugin.offers[0].on = false;
     side.take(&queues, &piano_v1(muid, true));
-    main.tick(&mut plugin, &queues);
+    main.tick(&mut plugin, &queues, &no_state());
     let (before, at) = side.rest(&queues, &mut processor);
     assert_eq!((states(before), states(at)), (vec![], vec![true]));
     // Request 0 came after u32::MAX, so the tick's change is dropped.
@@ -959,9 +959,9 @@ fn a_stale_change_is_dropped_across_the_wrap_of_the_request_numbers() {
         "a stale change"
     );
     // The tick that reads request 0 sends the piano as it stands.
-    main.tick(&mut plugin, &queues);
+    main.tick(&mut plugin, &queues, &no_state());
     assert_eq!(states(side.play(&queues, &mut processor, &[])), [false]);
-    main.tick(&mut plugin, &queues);
+    main.tick(&mut plugin, &queues, &no_state());
     assert_eq!(side.play(&queues, &mut processor, &[]), []);
     assert!(!plugin.offers[0].on);
 }

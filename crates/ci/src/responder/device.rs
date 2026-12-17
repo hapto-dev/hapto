@@ -436,4 +436,55 @@ pub trait Device {
         let _ = request;
         false
     }
+
+    /// Adds the device's programs to `programs`, in the order that
+    /// `ProgramList` lists them, and marks the one that it plays now with
+    /// [`Programs::set_current`](crate::Programs::set_current). An initiator
+    /// selects a program with bank select and Program Change.
+    ///
+    /// The responder passes an empty list. It calls this for a Get of
+    /// `ResourceList`, `ChannelList` or `ProgramList` and at the start of a
+    /// subscription to `ProgramList`, and while an initiator subscribes to
+    /// `ChannelList` or `ProgramList`, at each tick. A tick without a
+    /// subscriber doesn't call it. While the device lists at least one
+    /// program, the responder serves `ProgramList` and names the current
+    /// program in `ChannelList`. Because [`Programs`](crate::Programs) keeps
+    /// its strings, a device that lists the same programs again allocates
+    /// nothing, as long as this method allocates nothing of its own. The
+    /// default lists none.
+    ///
+    /// # Examples
+    ///
+    /// An organ lists its two registrations, and plays the second:
+    ///
+    /// ```
+    /// use hapto_ci::{BankPc, Device, Offer, ProfileChange, Programs};
+    ///
+    /// struct Organ;
+    ///
+    /// impl Device for Organ {
+    ///     fn offers(&self, _: &mut Vec<Offer>) {}
+    ///     fn set_profile(&mut self, _: &ProfileChange) {}
+    ///
+    ///     fn programs(&self, programs: &mut Programs) {
+    ///         for (place, title) in ["Full", "Flutes"].into_iter().enumerate() {
+    ///             let Some(bank_pc) = BankPc::from_place(place) else {
+    ///                 break;
+    ///             };
+    ///             programs.push(title, bank_pc).category("Organ");
+    ///         }
+    ///         programs.set_current(1);
+    ///     }
+    /// }
+    ///
+    /// let mut programs = Programs::new();
+    /// Organ.programs(&mut programs);
+    /// let current = programs.current_entry().map(|program| program.title());
+    /// assert_eq!(current, Some("Flutes"));
+    /// ```
+    #[cfg(feature = "pe")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    fn programs(&self, programs: &mut crate::Programs) {
+        let _ = programs;
+    }
 }

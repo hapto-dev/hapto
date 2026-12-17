@@ -485,6 +485,32 @@ Nothing is released yet. Not built: the CLAP exporter.
   with the plugin: `Contents/Resources` of its VST3 bundle, Audio Units
   component or macOS app bundle, or else the folder that holds its module.
   `cargo hapto build` copies no file there yet.
+- MIDI-CI's ProgramList in `hapto-ci`, with the `pe` feature. A `Device` adds
+  its programs to a `Programs` with `Device::programs`, and marks the one
+  that it plays with `Programs::set_current`. `Programs::push` takes a title
+  and a `BankPc`, and returns a `ProgramBuilder` whose `category` and `tag`
+  add the program's categories and tags. While a device lists a program, the
+  responder serves ProgramList, which an initiator can subscribe to, as one
+  collection whose `resId` is `programs`, in pages by `offset` and `limit`
+  with `totalCount`. ChannelList's entry at channel 1 then names the current
+  program and links to the list. That entry is a device's one entry in Mode
+  1 while no profile is on at a channel. Each subscriber hears only of
+  changes to its own list, and the responder ends the subscriptions to
+  ProgramList when the device stops listing programs. The conformance suite
+  checks that ResourceList keeps ProgramList's defaults, that ChannelList's
+  link reaches ProgramList, that its entries follow the published schema,
+  and that its pages agree with `totalCount`.
+- A plugin that names a MIDI-CI identity serves ProgramList from
+  `Plugin::programs` where it serves the other resources. By default it
+  lists the factory presets when they turn Program Change on, and marks the
+  current factory preset as the current program. A plugin overrides it to
+  list programs that it finds at run time.
+- Bank select and Program Change select a listed program in every plugin
+  through `Plugin::select_program`, which by default loads the factory
+  preset at that place. A plugin that lists its own programs overrides it.
+  `MidiProgram` converts into a `BankPc`. The dev host's MIDI-CI tab gets
+  ProgramList with the `resId` that ChannelList's link names, and keeps it
+  with its subscriptions across a second Discover.
 - `hapto_host::play::Play::message` sends a typed message at a frame of the
   play, such as `NoteOn::new(Key::A4, 0.5)` or a controller's `message` on
   any channel, so a plugin's test needs no packet's words. The testing guide

@@ -7,7 +7,12 @@
 //! span blocks still comes whole. A notify that a subscription brings gets
 //! the resource again, so the tab shows what changed. A second Discover
 //! that finds the plugin at the same MUID keeps its subscriptions, which the
-//! plugin keeps too.
+//! plugin keeps too, and the `resId`s that they need.
+//!
+//! A resource such as `ProgramList` takes a `resId`, which a link in another
+//! resource's data names. The tab sends a resource's Get and subscription
+//! with the `resId` of the latest link to that resource in data that it got,
+//! so a Get of `ProgramList` works once the tab has got `ChannelList`.
 
 use hapto_host::ci::property::{Command, Header, status};
 use hapto_host::ci::{Body, Initiator, Muid, PropertyChunk, PropertyEvent, PropertyReply};
@@ -54,28 +59,37 @@ pub(super) struct Properties {
     asked: Vec<(u8, Asked)>,
     /// Each subscription under way: its resource and its id.
     subscriptions: Vec<(String, String)>,
+    /// The `resId` that a link names for each resource, from the data that
+    /// the tab got.
+    links: Vec<(String, String)>,
 }
 
 impl Properties {
     /// Asks the plugin `to` for its capabilities and its `ResourceList`,
     /// once a Reply to Discovery has announced Property Exchange. It forgets
-    /// what it knew of the plugin's resources, and of its subscriptions if
-    /// its MUID is new, since they ended with the old one.
+    /// what it knew of the plugin's resources, and of its subscriptions and
+    /// the `resId`s that links named if its MUID is new, since they ended
+    /// with the old one. At the same MUID it keeps both, so a notify of a
+    /// subscription that needs a `resId` still gets the resource with it.
     pub(super) fn found(
         &mut self,
         initiator: &mut Initiator,
         to: Muid,
         out: &mut impl FnMut(u8, &[u8]),
     ) {
-        let subscriptions = if self.device == Some(to) {
-            core::mem::take(&mut self.subscriptions)
+        let (subscriptions, links) = if self.device == Some(to) {
+            (
+                core::mem::take(&mut self.subscriptions),
+                core::mem::take(&mut self.links),
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         *self = Properties {
             announced: true,
             device: Some(to),
             subscriptions,
+            links,
             ..Properties::default()
         };
         initiator.inquire_properties(0, to, out);
@@ -90,7 +104,7 @@ impl Properties {
         resource: &str,
         out: &mut impl FnMut(u8, &[u8]),
     ) -> Option<String> {
-        let header = Header::request(resource);
+        let header = self.header(resource);
         match initiator.get(0, to, &header, out) {
             Ok(request) => {
                 self.asked.push((request, Asked::Get(resource.into())));
@@ -120,7 +134,7 @@ impl Properties {
                 Asked::End(resource.into()),
             ),
             None => (
-                initiator.subscribe(0, to, &Header::request(resource), out),
+                initiator.subscribe(0, to, &self.header(resource), out),
                 Asked::Start(resource.into()),
             ),
         };
@@ -152,6 +166,47 @@ impl Properties {
         }
     }
 
+    /// Returns a request's header for `resource`, with the `resId` that a
+    /// link named for it, if any.
+    fn header(&self, resource: &str) -> Header {
+        let mut header = Header::request(resource);
+        header.res_id = self
+            .links
+            .iter()
+            .find(|(name, _)| name == resource)
+            .map(|(_, id)| id.clone());
+        header
+    }
+
+    /// Keeps the `resId` of each resource that a link in `data` names, the
+    /// first link's for each, in place of one that earlier data named.
+    fn keep_links(&mut self, data: &[u8]) {
+        let Ok(json) = serde_json::from_slice::<Json>(data) else {
+            return;
+        };
+        let entries = match &json {
+            Json::Array(entries) => entries.as_slice(),
+            entry => std::slice::from_ref(entry),
+        };
+        let mut found: Vec<(String, String)> = Vec::new();
+        let links = entries
+            .iter()
+            .filter_map(|entry| entry.get("links")?.as_array())
+            .flatten();
+        for link in links {
+            let (Some(resource), Some(id)) = (link["resource"].as_str(), link["resId"].as_str())
+            else {
+                continue;
+            };
+            if !found.iter().any(|(name, _)| name == resource) {
+                found.push((resource.into(), id.into()));
+            }
+        }
+        self.links
+            .retain(|(name, _)| !found.iter().any(|(new, _)| new == name));
+        self.links.extend(found);
+    }
+
     /// Returns whether a Get of `resource` is under way.
     fn getting(&self, resource: &str) -> bool {
         self.asked
@@ -173,6 +228,7 @@ impl Properties {
             Asked::Get(resource) if resource == "ResourceList" && ok => self.list(&reply.data),
             Asked::Get(resource) => {
                 let text = if ok {
+                    self.keep_links(&reply.data);
                     pretty(&reply.data)
                 } else {
                     reply.header.message.clone().unwrap_or_default()

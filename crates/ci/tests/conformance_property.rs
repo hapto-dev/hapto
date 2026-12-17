@@ -13,6 +13,20 @@
 //!   reply, a subscription id too long, headers with spaces, the status
 //!   last, a key that isn't a name, a value that is an object or a status
 //!   that isn't defined, another request id, and a header in a later chunk.
+//! - A device with programs passes the checks of `ProgramList`, and one
+//!   fails or warns on the rule that it breaks: a link whose `resId` gets
+//!   404, a `ResourceList` that doesn't list `ProgramList` that a link
+//!   reaches, no link at all, an entry without `bankPC`, no `totalCount`, a
+//!   page without the entries that it asks for, a page past the end with an
+//!   entry, a page with another `totalCount`, a list that isn't an array, a
+//!   refused page past the end, and `ResourceList` saying that the list has
+//!   no pages or needs no `resId`. A `ResourceList` that lists `ProgramList`
+//!   first with its defaults left out passes, because the suite subscribes
+//!   to a resource that needs no `resId`. The suite follows at most eight
+//!   links, and gets the list without a `resId` when `ResourceList` says it
+//!   needs none. A device without programs, and one whose `ChannelList`
+//!   doesn't come, get them skipped, and one whose `ChannelList` fails its
+//!   schema gets them still.
 //! - Data that differs only in its whitespace at 512 bytes, and a link with
 //!   the properties of an action or another property, pass.
 //! - The suite gets the replies at 512 bytes from another MUID, which it
@@ -74,6 +88,22 @@ enum Fault {
     /// None, but the device sends the suite a notify after the start of a
     /// subscription.
     Notifies,
+    BrokenLink,
+    UnlistedPrograms,
+    Unlinked,
+    NoBankPc,
+    NoTotalCount,
+    WrongPage,
+    EntryPastTheEnd,
+    PageCount,
+    ListAsObject,
+    RefusesPastTheEnd,
+    NoPages,
+    NoResIdNeeded,
+    ManyLinks,
+    /// None, but `ResourceList` lists `ProgramList` first, with only the
+    /// keys that differ from the defaults.
+    MinimalProgramList,
 }
 
 /// A port to a responder that breaks one rule of Property Exchange.
@@ -88,6 +118,8 @@ struct Faulty {
     answered: usize,
     /// The suite's request under way, as its first chunk named it.
     asked: Asked,
+    /// The `resId` of each Get of `ProgramList` without a page.
+    program_gets: Vec<Option<String>>,
 }
 
 /// The suite's request that a reply answers.
@@ -99,6 +131,10 @@ struct Asked {
     /// The suite's MUID that sent it, and the largest SysEx that it takes.
     from: Muid,
     max_sysex: u32,
+    /// Whether it asks for a page, with an offset or a limit.
+    paged: bool,
+    /// The page's offset, if any.
+    offset: Option<u32>,
 }
 
 impl Faulty {
@@ -110,17 +146,20 @@ impl Faulty {
             pe.model = "Upright ".repeat(60);
         }
         Faulty {
-            rig: Rig::with(config, TestDevice::piano()),
+            rig: Rig::with(config, TestDevice::with_programs()),
             fault,
             discoveries: Vec::new(),
             invalidated: Vec::new(),
             answered: 0,
+            program_gets: Vec::new(),
             asked: Asked {
                 resource: String::new(),
                 set: false,
                 subscription: false,
                 from: Muid::BROADCAST,
                 max_sysex: 4096,
+                paged: false,
+                offset: None,
             },
         }
     }
@@ -205,6 +244,92 @@ impl Faulty {
                 *header = Header::reply(400);
             }
             (Fault::EndRefused, "") if asked.subscription => *header = Header::reply(404),
+            _ => self.rewrite_programs(asked, header, data, get),
+        }
+    }
+
+    /// Changes a reply as [`Faulty::rewrite`] does, for the faults of
+    /// `ProgramList`.
+    fn rewrite_programs(&self, asked: &Asked, header: &mut Header, data: &mut Value, get: bool) {
+        match (self.fault, asked.resource.as_str()) {
+            (Fault::BrokenLink, "ChannelList") if get => {
+                data[0]["links"][0]["resId"] = json!("nothing");
+            }
+            (Fault::UnlistedPrograms, "ResourceList") => {
+                data.as_array_mut()
+                    .expect("a list")
+                    .retain(|entry| entry["resource"] != "ProgramList");
+            }
+            (Fault::Unlinked, "ChannelList") if get => {
+                data[0].as_object_mut().expect("an entry").remove("links");
+            }
+            // In every reply, so the pages still agree with the whole list.
+            (Fault::NoBankPc, "ProgramList") if get => {
+                for entry in data.as_array_mut().expect("a list") {
+                    if entry["title"] == "Upright" {
+                        entry.as_object_mut().expect("an entry").remove("bankPC");
+                    }
+                }
+            }
+            (Fault::NoTotalCount, "ProgramList") if get => header.total_count = None,
+            (Fault::WrongPage, "ProgramList") if get && asked.paged => *data = json!([]),
+            _ => self.rewrite_more_programs(asked, header, data, get),
+        }
+    }
+
+    /// Changes a reply as [`Faulty::rewrite_programs`] does, for the later
+    /// faults of `ProgramList`.
+    fn rewrite_more_programs(
+        &self,
+        asked: &Asked,
+        header: &mut Header,
+        data: &mut Value,
+        get: bool,
+    ) {
+        let past_the_end = asked.offset.is_some_and(|offset| offset >= 3);
+        let mut program_list = |key: &str, value: Value| {
+            for entry in data.as_array_mut().expect("a list") {
+                if entry["resource"] == "ProgramList" {
+                    entry[key] = value.clone();
+                }
+            }
+        };
+        match (self.fault, asked.resource.as_str()) {
+            (Fault::EntryPastTheEnd, "ProgramList") if get && past_the_end => {
+                *data = json!([{"title": "Felt", "bankPC": [0, 1, 0]}]);
+            }
+            (Fault::PageCount, "ProgramList") if get && asked.paged => {
+                header.total_count = Some(4);
+            }
+            (Fault::ListAsObject, "ProgramList") if get && !asked.paged => *data = json!({}),
+            (Fault::RefusesPastTheEnd, "ProgramList") if get && past_the_end => {
+                *header = Header::reply(400);
+                header.message = Some("No such page.".into());
+                *data = Value::Null;
+            }
+            (Fault::NoPages, "ResourceList") => program_list("canPaginate", json!(false)),
+            (Fault::NoResIdNeeded, "ResourceList") => program_list("requireResId", json!(false)),
+            (Fault::MinimalProgramList, "ResourceList") => {
+                let list = data.as_array_mut().expect("a list");
+                list.retain(|entry| entry["resource"] != "ProgramList");
+                list.insert(0, json!({"resource": "ProgramList", "canSubscribe": true}));
+            }
+            (Fault::NoResIdNeeded, "ChannelList") if get => {
+                data[0].as_object_mut().expect("an entry").remove("links");
+            }
+            (Fault::ManyLinks, "ChannelList") if get => {
+                let links: Vec<Value> = (0..10)
+                    .map(|index| {
+                        let id = if index == 0 {
+                            "programs".into()
+                        } else {
+                            format!("c{index}")
+                        };
+                        json!({"resource": "ProgramList", "resId": id})
+                    })
+                    .collect();
+                data[0]["links"] = json!(links);
+            }
             _ => {}
         }
     }
@@ -361,7 +486,14 @@ impl Faulty {
                     .rev()
                     .find(|discovery| discovery.0 == sent.source)
                     .map_or(4096, |discovery| discovery.1);
+                let paged = header.offset.is_some() || header.limit.is_some();
+                let get = matches!(body, Body::PropertyGet(_));
+                if get && !paged && header.resource.as_deref() == Some("ProgramList") {
+                    self.program_gets.push(header.res_id.clone());
+                }
                 self.asked = Asked {
+                    paged,
+                    offset: header.offset,
                     resource: header.resource.unwrap_or_default(),
                     set: matches!(body, Body::PropertySet(_)),
                     subscription: matches!(body, Body::Subscription(_)),
@@ -460,9 +592,22 @@ fn process_inquiry(check: &conformance::Check) -> bool {
         || check.rule.starts_with("A MIDI Message Report")
 }
 
+/// Returns whether `check` is one of `ProgramList`'s, which the suite skips
+/// for a device without it, or when `ChannelList` doesn't come.
+fn program_list(check: &conformance::Check) -> bool {
+    check
+        .rule
+        .starts_with("A link in ChannelList reaches ProgramList")
+        || check
+            .rule
+            .starts_with("ResourceList's entry for ProgramList")
+        || check.rule.starts_with("Each ProgramList entry")
+        || check.rule.starts_with("A Get of ProgramList")
+}
+
 /// Returns the checks that didn't pass, as the start of their rule, their
-/// outcome without its reason, and the reason. Process Inquiry's skipped
-/// checks are left out.
+/// outcome without its reason, and the reason. Process Inquiry's and
+/// `ProgramList`'s skipped checks are left out.
 fn not_passed(results: &Results) -> Vec<(String, &'static str, String)> {
     results
         .checks
@@ -470,7 +615,9 @@ fn not_passed(results: &Results) -> Vec<(String, &'static str, String)> {
         .filter_map(|check| {
             let (kind, reason) = match &check.outcome {
                 Outcome::Passed => return None,
-                Outcome::Skipped(_) if process_inquiry(check) => return None,
+                Outcome::Skipped(_) if process_inquiry(check) || program_list(check) => {
+                    return None;
+                }
                 Outcome::Failed(reason) => ("failed", reason),
                 Outcome::Warned(reason) => ("warned", reason),
                 Outcome::Skipped(reason) => ("skipped", reason),
@@ -483,7 +630,7 @@ fn not_passed(results: &Results) -> Vec<(String, &'static str, String)> {
 
 #[test]
 fn the_responder_passes_every_check_of_property_exchange() {
-    let mut rig = pe_rig(TestDevice::piano());
+    let mut rig = pe_rig(TestDevice::with_programs());
     let before = rig.device.offers.clone();
     let results = conformance::run(
         &mut Loopback::new(&mut rig.responder, &mut rig.device),
@@ -491,9 +638,17 @@ fn the_responder_passes_every_check_of_property_exchange() {
         0xC0FFEE,
     );
     assert!(not_passed(&results).is_empty(), "{results}");
-    // Fifteen checks of management and profiles, ten of Property Exchange,
-    // and two of Process Inquiry, which the device doesn't announce.
-    assert_eq!(results.checks.len(), 27, "{results}");
+    assert!(
+        results
+            .checks
+            .iter()
+            .all(|check| !program_list(check) || check.outcome == Outcome::Passed),
+        "{results}"
+    );
+    // Fifteen checks of management and profiles, fourteen of Property
+    // Exchange, and two of Process Inquiry, which the device doesn't
+    // announce.
+    assert_eq!(results.checks.len(), 31, "{results}");
     assert!(
         results
             .checks
@@ -715,6 +870,130 @@ const FAULTS: &[(Fault, Expected)] = &[
     ),
     (Fault::SpacedAtSmall, &[]),
     (Fault::LinkWithAction, &[]),
+    (
+        Fault::BrokenLink,
+        &[(
+            "A link in ChannelList reaches ",
+            "failed",
+            "resId nothing: status Some(404)",
+        )],
+    ),
+    (
+        Fault::UnlistedPrograms,
+        &[(
+            "A link in ChannelList reaches ",
+            "failed",
+            "which ResourceList doesn't list",
+        )],
+    ),
+    (
+        Fault::Unlinked,
+        &[(
+            "A link in ChannelList reaches ",
+            "warned",
+            "no ChannelList entry links",
+        )],
+    ),
+    (
+        Fault::NoBankPc,
+        &[(
+            "Each ProgramList entry follows",
+            "failed",
+            "entry 1: bankPC is missing",
+        )],
+    ),
+    (
+        Fault::NoTotalCount,
+        &[(
+            "A Get of ProgramList carries a",
+            "failed",
+            "totalCount None",
+        )],
+    ),
+    (
+        Fault::WrongPage,
+        &[(
+            "A Get of ProgramList carries a",
+            "failed",
+            "didn't get entries 0 to 1",
+        )],
+    ),
+    (
+        Fault::EntryPastTheEnd,
+        &[(
+            "A Get of ProgramList carries a",
+            "failed",
+            "didn't get entries 3 to 3",
+        )],
+    ),
+    (
+        Fault::PageCount,
+        &[(
+            "A Get of ProgramList carries a",
+            "failed",
+            "came with totalCount Some(4), not 3",
+        )],
+    ),
+    (
+        Fault::ListAsObject,
+        &[
+            (
+                "A link in ChannelList reaches ",
+                "failed",
+                "the data isn't an array",
+            ),
+            (
+                "Each ProgramList entry follows",
+                "failed",
+                "the data isn't an array",
+            ),
+            (
+                "A Get of ProgramList carries a",
+                "failed",
+                "the whole list of 0 entries",
+            ),
+        ],
+    ),
+    (
+        Fault::RefusesPastTheEnd,
+        &[(
+            "A Get of ProgramList carries a",
+            "warned",
+            "offset 3, past the end, and limit 1: status Some(400)",
+        )],
+    ),
+    (
+        Fault::NoPages,
+        &[(
+            "ResourceList's entry for Progr",
+            "warned",
+            "canPaginate is false",
+        )],
+    ),
+    (
+        Fault::NoResIdNeeded,
+        &[
+            (
+                "ResourceList's entry for Progr",
+                "warned",
+                "requireResId is false",
+            ),
+            (
+                "A link in ChannelList reaches ",
+                "warned",
+                "no ChannelList entry links",
+            ),
+        ],
+    ),
+    (Fault::MinimalProgramList, &[]),
+    (
+        Fault::ManyLinks,
+        &[(
+            "A link in ChannelList reaches ",
+            "failed",
+            "resId c1: status Some(404)",
+        )],
+    ),
 ];
 
 #[test]
@@ -733,6 +1012,63 @@ fn a_device_that_breaks_one_rule_of_property_exchange_fails_or_warns_on_that_rul
             assert!(reason.contains(because), "{fault:?}: {reason}");
         }
     }
+}
+
+#[test]
+fn a_device_without_programs_or_whose_channel_list_doesn_t_come_skips_program_list_s_checks() {
+    let mut rig = pe_rig(TestDevice::piano());
+    let results = conformance::run(
+        &mut Loopback::new(&mut rig.responder, &mut rig.device),
+        0,
+        0xC0FFEE,
+    );
+    assert!(not_passed(&results).is_empty(), "{results}");
+    let reasons = |results: &Results| -> Vec<String> {
+        results
+            .checks
+            .iter()
+            .filter(|check| program_list(check))
+            .map(|check| match &check.outcome {
+                Outcome::Skipped(reason) => reason.clone(),
+                Outcome::Passed => "passed".into(),
+                other => panic!("neither skipped nor passed: {other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(
+        reasons(&results),
+        ["the device doesn't serve ProgramList"; 4]
+    );
+    // ChannelList ends early, so the suite has no link to follow.
+    let results = conformance::run(&mut Faulty::new(Fault::EndsEarly), 0, 0xC0FFEE);
+    assert_eq!(
+        reasons(&results),
+        [
+            "passed",
+            "ChannelList didn't come back",
+            "the suite had no resId to get ProgramList with",
+            "the suite had no resId to get ProgramList with",
+        ]
+    );
+    // ChannelList fails its schema, but its link still leads to the list.
+    let results = conformance::run(&mut Faulty::new(Fault::ChannelZero), 0, 0xC0FFEE);
+    assert_eq!(reasons(&results), ["passed"; 4]);
+}
+
+#[test]
+fn the_suite_follows_eight_links_and_gets_a_list_that_needs_no_res_id_without_one() {
+    let mut port = Faulty::new(Fault::ManyLinks);
+    conformance::run(&mut port, 0, 0xC0FFEE);
+    let ids: Vec<&str> = port
+        .program_gets
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(ids, ["programs", "c1", "c2", "c3", "c4", "c5", "c6", "c7"]);
+    let mut port = Faulty::new(Fault::NoResIdNeeded);
+    conformance::run(&mut port, 0, 0xC0FFEE);
+    assert_eq!(port.program_gets, [None]);
 }
 
 #[test]

@@ -428,7 +428,9 @@ pub trait Plugin: Sized + 'static {
     /// Where the engine replies, it also serves Property Exchange's
     /// `ResourceList`, `DeviceInfo` from the plugin's [`INFO`](Self::INFO),
     /// and `ChannelList` from its [`profiles`](Self::profiles), with no code
-    /// of the plugin's own. `DeviceInfo` names the vendor as the
+    /// of the plugin's own, and `ProgramList` from its
+    /// [`programs`](Self::programs), which by default lists the factory
+    /// presets that Program Change loads. `DeviceInfo` names the vendor as the
     /// manufacturer, the name as both the family and the model, and the
     /// version. An empty vendor gives way to the name, an empty name to
     /// "Unnamed", and an empty version to "0.0.0", because `DeviceInfo` has
@@ -661,6 +663,184 @@ pub trait Plugin: Sized + 'static {
     /// Thread: main.
     fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {
         let _ = (offer, data, from, reply);
+    }
+
+    /// Adds the plugin's programs to `programs`, each with its title and the
+    /// bank and the program that select it, and marks the one that it plays
+    /// now with [`Programs::set_current`](ci::Programs::set_current).
+    ///
+    /// The programs are what bank select and Program Change select, through
+    /// [`select_program`](Self::select_program), and what MIDI-CI's
+    /// `ProgramList` lists. `factory` is the current preset's place among the
+    /// factory presets, when the current preset is a factory preset, modified
+    /// or not.
+    ///
+    /// By default it lists each factory preset of [`PRESETS`](Self::PRESETS)
+    /// when the presets turn Program Change on
+    /// ([`Presets::with_program_change`]), in their order: the preset's name
+    /// as the title, its [`program`](Presets::program) and its category, if
+    /// it has one. It marks the preset at `factory` as current, so no program
+    /// is current until a factory preset loads. Without Program Change it
+    /// lists none.
+    ///
+    /// A plugin overrides it to list what it finds at run time, such as a
+    /// piano whose instrument packs are files on disk, and then overrides
+    /// [`select_program`](Self::select_program) too. A DAW keeps a program's
+    /// bank and number in its project, so each program should keep them from
+    /// one run to the next rather than take them from its place in a
+    /// folder. The engine may call this at every tick, so it should list
+    /// what the plugin already holds and not read a disk.
+    ///
+    /// The engine calls it at the tick after a Program Change, and where it
+    /// replies to MIDI-CI, as [`MIDI_CI`](Self::MIDI_CI) says, whenever the
+    /// responder reads the programs, as
+    /// [`Device::programs`](ci::Device::programs) says. That includes each
+    /// tick while an initiator subscribes to `ChannelList` or `ProgramList`,
+    /// when it copies and compares every program's strings. Such a tick
+    /// allocates nothing unless this method does, but 10,000 programs cost it
+    /// about 0.2 ms in a release build.
+    ///
+    /// Thread: main.
+    ///
+    /// # Examples
+    ///
+    /// A piano lists the instrument packs that it found on disk, each in the
+    /// slot that it keeps, and plays the one that it loaded last:
+    ///
+    /// ```
+    /// use hapto_host::ci::{BankPc, Identity, Programs};
+    /// use hapto_host::{Parts, Plugin, ProcessSetup};
+    /// # use hapto_host::layout::StereoOut;
+    /// # use hapto_host::{AuCodes, Block, Category, PluginInfo, Processor, Status};
+    /// #
+    /// # struct Voices;
+    /// #
+    /// # impl Processor for Voices {
+    /// #     type Layout = StereoOut;
+    /// #
+    /// #     fn process(&mut self, _block: Block<'_, StereoOut>) -> Status {
+    /// #         Status::Sleep
+    /// #     }
+    /// # }
+    ///
+    /// /// An instrument pack that the piano found, and the bank and program
+    /// /// that it keeps from one run to the next.
+    /// struct Pack {
+    ///     name: String,
+    ///     slot: BankPc,
+    /// }
+    ///
+    /// struct Piano {
+    ///     packs: Vec<Pack>,
+    ///     loaded: Option<usize>,
+    /// }
+    ///
+    /// impl Plugin for Piano {
+    /// #   const INFO: PluginInfo = PluginInfo {
+    /// #       name: "Piano",
+    /// #       vendor: "Example",
+    /// #       url: "",
+    /// #       email: "",
+    /// #       description: "",
+    /// #       version: "0.1.0",
+    /// #       id: "dev.example.piano",
+    /// #       vst3_class_id: [0; 16],
+    /// #       au_codes: AuCodes { subtype: *b"pian", manufacturer: *b"Exmp" },
+    /// #       category: Category::Instrument,
+    /// #       features: &[],
+    /// #       layouts: &[],
+    /// #       midi_input: true,
+    /// #       midi_output: false,
+    /// #       midi_groups: 1,
+    /// #       note_controllers: &[],
+    /// #       registered_controllers: &[],
+    /// #   };
+    /// #   type Params = ();
+    /// #   type Processor = Voices;
+    /// #
+    ///     const MIDI_CI: Option<Identity> = Some(Identity {
+    ///         manufacturer: [0x7D, 0, 0],
+    ///         family: 1,
+    ///         model: 1,
+    ///         revision: [0, 1, 0, 0],
+    ///     });
+    ///
+    ///     fn new(_: (), _parts: Parts) -> Self {
+    ///         Piano { packs: Vec::new(), loaded: None }
+    ///     }
+    ///
+    ///     fn programs(&self, programs: &mut Programs, _factory: Option<usize>) {
+    ///         for pack in &self.packs {
+    ///             programs.push(&pack.name, pack.slot).category("Piano");
+    ///         }
+    ///         if let Some(place) = self.loaded {
+    ///             programs.set_current(place);
+    ///         }
+    ///     }
+    ///
+    ///     fn select_program(&mut self, place: usize) -> Option<usize> {
+    ///         // A real piano would start loading the pack's samples here.
+    ///         self.loaded = Some(place);
+    ///         None
+    ///     }
+    /// #
+    /// #   fn activate(&mut self, _: &ProcessSetup) -> Voices {
+    /// #       Voices
+    /// #   }
+    /// }
+    ///
+    /// let packs = vec![
+    ///     Pack { name: "Concert grand".into(), slot: BankPc::new(0, 0).ok_or("7 bits")? },
+    ///     Pack { name: "Upright".into(), slot: BankPc::new(0, 5).ok_or("7 bits")? },
+    /// ];
+    /// let mut piano = Piano { packs, loaded: None };
+    /// // Program 5 of bank 0 selects the pack at place 1 of the list.
+    /// assert_eq!(piano.select_program(1), None);
+    /// let mut programs = Programs::new();
+    /// piano.programs(&mut programs, None);
+    /// let current = programs.current_entry().map(|program| program.title());
+    /// assert_eq!(current, Some("Upright"));
+    /// # Ok::<(), &str>(())
+    /// ```
+    fn programs(&self, programs: &mut ci::Programs, factory: Option<usize>) {
+        let presets = Self::PRESETS;
+        if !presets.has_program_change() {
+            return;
+        }
+        for (place, preset) in presets.factory().iter().enumerate() {
+            if let Some(program) = presets.program(place) {
+                let mut entry = programs.push(preset.name(), program);
+                if let Some(category) = preset.category() {
+                    entry.category(category);
+                }
+            }
+        }
+        if let Some(place) = factory {
+            programs.set_current(place);
+        }
+    }
+
+    /// Selects the program at `place` of [`programs`](Self::programs)' list,
+    /// which bank select and Program Change chose, and returns the place of a
+    /// factory preset for the engine to load, if any.
+    ///
+    /// The engine reads each Program Change on any group and channel, in the
+    /// bank that bank select chose last on that channel, or bank 0. At the
+    /// next tick it reads the programs and calls this with the place of the
+    /// first one of that bank and program. A Program Change that names no
+    /// listed program selects nothing, and of several before one tick, the
+    /// last counts. The processor receives each Program Change too.
+    ///
+    /// By default it returns `place` when the presets turn Program Change on
+    /// ([`Presets::with_program_change`]), so the engine loads the factory
+    /// preset at `place`, which the default `programs` lists there. Without
+    /// Program Change it returns `None`. A plugin that overrides `programs`
+    /// overrides this too. It selects the program itself and returns `None`,
+    /// or returns the place of a factory preset to load.
+    ///
+    /// Thread: main.
+    fn select_program(&mut self, place: usize) -> Option<usize> {
+        Self::PRESETS.has_program_change().then_some(place)
     }
 
     /// Adds to `shared` the controllers that MIDI learn shares with the

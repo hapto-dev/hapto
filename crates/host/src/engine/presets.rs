@@ -1,25 +1,27 @@
-//! The engine's part of the plugin's presets: a factory preset that a host's
-//! program list loads, and one that MIDI Program Change asks for on the
-//! audio thread, which the next tick loads.
+//! The engine's part of the plugin's presets and programs: a factory preset
+//! that a host's program list loads, and a program that MIDI Program Change
+//! asks for on the audio thread, which the next tick selects.
 
 #[cfg(feature = "vst3")]
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
 
+use hapto_ci::BankPc;
 use hapto_midi::{Message, Midi};
 
 use super::{Engine, HostLink, Main};
 use crate::Plugin;
-use crate::presets::{MidiProgram, PresetError, PresetRef, load_factory};
+use crate::presets::{PresetError, PresetRef, load_factory};
 
-/// No factory preset asked for.
+/// No program asked for.
 const NONE: u32 = u32::MAX;
 
 /// The engine's state of the plugin's programs.
 #[derive(Debug)]
 pub(super) struct Programs {
-    /// The factory preset that MIDI Program Change asked for last, until the
-    /// next tick loads it. The audio thread writes it, and nothing waits.
+    /// The bank and the program that MIDI Program Change asked for last, as
+    /// `bank << 7 | program`, until the next tick selects it. The audio
+    /// thread writes it, and nothing waits.
     requested: AtomicU32,
     /// The bank that each group's channel selected last, at `group * 16 +
     /// channel`, which a Program Change that names no bank stays in. Only
@@ -66,12 +68,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// name. `None` while none is. Any thread but audio.
     #[cfg(feature = "vst3")]
     fn program_in_effect(&self) -> Option<u32> {
-        match self.saved.marks().get().current {
-            Some(PresetRef::Factory(name)) => P::PRESETS
-                .index_of(&name)
-                .and_then(|place| u32::try_from(place).ok()),
-            _ => None,
-        }
+        let place = self.saved.marks().current_factory(&P::PRESETS)?;
+        u32::try_from(place).ok()
     }
 
     /// Returns the place that the host's program list shows: that of the
@@ -164,15 +162,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// Asks the next tick to load the factory preset of each Program Change
-    /// in `midi`, the last one winning, for a plugin that turned Program
-    /// Change on. A message that names a bank selects it for its group and
-    /// channel, and one that names none stays in the bank selected there
-    /// last, or bank 0. Thread: audio. It allocates nothing.
+    /// Asks the next tick to select the program of each Program Change in
+    /// `midi`, the last one winning. A message that names a bank selects it
+    /// for its group and channel, and one that names none stays in the bank
+    /// selected there last, or bank 0. Thread: audio. It allocates nothing.
     pub(super) fn request_programs(&self, midi: Midi<'_>) {
-        if !P::PRESETS.has_program_change() {
-            return;
-        }
         for message in midi.messages() {
             let Message::Program {
                 group,
@@ -197,20 +191,34 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 }
                 None => selected.load(Ordering::Relaxed),
             };
-            if let Some(index) = P::PRESETS.by_program(MidiProgram { bank, program }) {
-                let index = u32::try_from(index).unwrap_or(NONE);
-                self.programs.requested.store(index, Ordering::Release);
-            }
+            let requested = u32::from(bank & 0x3FFF) << 7 | u32::from(program.wire() & 0x7F);
+            self.programs.requested.store(requested, Ordering::Release);
         }
     }
 
-    /// Loads the factory preset that MIDI Program Change asked for, if any.
-    /// Thread: main.
-    pub(super) fn load_requested(&self) {
+    /// Selects the program that MIDI Program Change asked for, if any: it
+    /// reads the plugin's programs, calls its `select_program` with the
+    /// place of the first one of that bank and program, and loads the
+    /// factory preset that it returns, if any. A panic in the plugin's code
+    /// is a fault, and selects nothing. Thread: main, inside the plugin's
+    /// borrow.
+    pub(super) fn select_requested(&self, plugin: &mut P) {
         let requested = self.programs.requested.swap(NONE, Ordering::Acquire);
-        if requested != NONE
-            && let Ok(index) = usize::try_from(requested)
-        {
+        let bank = u16::try_from(requested >> 7).unwrap_or(u16::MAX);
+        let program = u8::try_from(requested & 0x7F).unwrap_or(0);
+        let Some(bank_pc) = BankPc::new(bank, program).filter(|_| requested != NONE) else {
+            return;
+        };
+        let factory = self.saved.marks().current_factory(&P::PRESETS);
+        let mut load = None;
+        let _panicked = self.faults.caught(|| {
+            let mut listed = hapto_ci::Programs::new();
+            plugin.programs(&mut listed, factory);
+            if let Some(place) = listed.place_of(bank_pc) {
+                load = plugin.select_program(place);
+            }
+        });
+        if let Some(index) = load {
             self.load_factory(index);
         }
     }

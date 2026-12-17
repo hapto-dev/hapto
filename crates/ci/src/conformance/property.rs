@@ -1,7 +1,8 @@
 //! The suite's checks of Property Exchange, from the initiator's side.
 //!
 //! The suite gets `ResourceList`, `DeviceInfo` and `ChannelList`, and checks
-//! each against its schema. It gets the first two again from another MUID
+//! each against its schema, and then `ProgramList` through `ChannelList`'s
+//! links (in `programs.rs`). It gets the first two again from another MUID
 //! that takes 512 bytes, the least that an initiator of Property Exchange may
 //! announce, and invalidates that MUID afterwards. It gets a resource that no
 //! device serves, sets `DeviceInfo`, which no device lets an initiator set,
@@ -19,6 +20,7 @@ use crate::property::{Command, Header, status};
 use crate::{Address, Body, Muid, PropertyCapabilities, PropertyRequest};
 
 mod ask;
+mod programs;
 mod schema;
 
 use ask::{Asked, Watch};
@@ -95,7 +97,8 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         self.property_capabilities();
         let list = self.resource_list(&mut watch);
         let info = self.device_info(&mut watch, list.as_deref());
-        self.channel_list(&mut watch, list.as_deref());
+        let channels = self.channel_list(&mut watch, list.as_deref());
+        self.program_list(&mut watch, list.as_deref(), channels.as_ref());
         self.at_the_least(&mut watch, info.as_deref());
         self.unknown_resource(&mut watch);
         let list = list.unwrap_or_default();
@@ -195,21 +198,27 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         asked.reply.map(|(_, data)| data)
     }
 
-    /// Gets `ChannelList`, if `ResourceList` came and lists it, and checks
-    /// it.
-    fn channel_list(&mut self, watch: &mut Watch, list: Option<&[Value]>) {
+    /// Gets `ChannelList`, if `ResourceList` came and lists it, checks it,
+    /// and returns its data, if it came.
+    fn channel_list(&mut self, watch: &mut Watch, list: Option<&[Value]>) -> Option<Value> {
+        let mut data = None;
         let outcome = match list.map(|list| named(list, "ChannelList")) {
             None => Outcome::Skipped("ResourceList didn't come back".into()),
             Some(None) => Outcome::Warned("ResourceList doesn't list it".into()),
             Some(Some(_)) => {
                 let asked = self.ask(watch, &Header::request("ChannelList"), LARGE);
-                let checked = asked
-                    .json()
-                    .and_then(|channels| schema::channel_list(&channels));
+                // The data goes on to the checks of `ProgramList` even
+                // when it fails its schema, which this check reports.
+                let checked = asked.json().and_then(|channels| {
+                    let checked = schema::channel_list(&channels);
+                    data = Some(channels);
+                    checked
+                });
                 checked.map_or_else(Outcome::Failed, |()| Outcome::Passed)
             }
         };
         self.record(CHANNEL_LIST.0, CHANNEL_LIST.1, outcome);
+        data
     }
 
     /// Gets `ResourceList` and `DeviceInfo` from another MUID that takes 512
@@ -293,12 +302,12 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     /// Starts and ends a subscription to the first resource that
     /// `ResourceList` says can be subscribed to without a resource id.
     fn subscription(&mut self, watch: &mut Watch, list: &[Value]) {
-        let flag = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_bool) == Some(true);
         let subscribable = list.iter().find_map(|entry| {
+            let can = entry.get("canSubscribe").and_then(Value::as_bool) == Some(true);
             entry
                 .get("resource")
                 .and_then(Value::as_str)
-                .filter(|_| flag(entry, "canSubscribe") && !flag(entry, "requireResId"))
+                .filter(|_| can && !requires_res_id(entry))
         });
         let outcome = match subscribable {
             None => Outcome::Skipped(
@@ -346,4 +355,16 @@ impl<P: Port + ?Sized> Suite<'_, P> {
 fn named<'a>(list: &'a [Value], resource: &str) -> Option<&'a Value> {
     list.iter()
         .find(|entry| entry.get("resource").and_then(Value::as_str) == Some(resource))
+}
+
+/// Returns whether a request of the resource of `ResourceList`'s `entry`
+/// needs a `resId`: as the entry says, or else by the resource's own
+/// default. `ProgramList` needs one by default (the `ProgramList`
+/// specification, section 2.4), and the common rules for Property Exchange
+/// default any other resource to none (section 14.3).
+fn requires_res_id(entry: &Value) -> bool {
+    match entry.get("requireResId").and_then(Value::as_bool) {
+        Some(needs) => needs,
+        None => entry.get("resource").and_then(Value::as_str) == Some("ProgramList"),
+    }
 }

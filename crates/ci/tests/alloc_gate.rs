@@ -1,8 +1,9 @@
 //! Tests that reading a MIDI-CI message allocates nothing, and that writing
 //! one into a buffer with room for it allocates nothing either. The same holds
 //! for each profile's details replies and Profile Specific Data, for cutting
-//! Property Exchange's data into chunks, and for Mcoded7 into and out of
-//! buffers with room.
+//! Property Exchange's data into chunks, for Mcoded7 into and out of buffers
+//! with room, and for a responder's ticks while initiators subscribe to
+//! `ChannelList` and `ProgramList` and nothing changes.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -101,4 +102,55 @@ fn chunks_and_mcoded7_do_not_allocate() {
     });
     assert_eq!(decoded, data);
     assert!(sent > encoded.len());
+}
+
+/// Returns a link whose initiator subscribes to `ChannelList` and to
+/// `ProgramList` of a device with programs.
+#[cfg(feature = "pe")]
+fn subscribed_to_the_lists() -> common::pe::Link {
+    use common::pe::{Link, pe_rig, programs_header, subscribe};
+    use common::rig::TestDevice;
+    use hapto_ci::property::Header;
+
+    let mut link = Link::new(pe_rig(TestDevice::with_programs()), 4096);
+    subscribe(&mut link, &Header::request("ChannelList"));
+    subscribe(&mut link, &programs_header());
+    link.events();
+    link
+}
+
+/// Asserts that ten ticks of `link`'s responder send nothing and allocate
+/// nothing.
+#[cfg(feature = "pe")]
+fn assert_quiet_ticks(link: &mut common::pe::Link, what: &str) {
+    let sent = assert_no_allocations(what, || {
+        let mut sent = 0;
+        for _ in 0..10 {
+            link.rig
+                .responder
+                .tick(&link.rig.device, &mut |_, bytes: &[u8]| sent += bytes.len());
+        }
+        sent
+    });
+    assert_eq!(sent, 0, "nothing changed");
+}
+
+#[cfg(feature = "pe")]
+#[test]
+fn ticks_with_subscribers_of_the_lists_do_not_allocate_while_nothing_changes() {
+    let mut link = subscribed_to_the_lists();
+    link.tick();
+    assert_quiet_ticks(&mut link, "ticks with subscribers and no change");
+    // The first tick after a title grows finds the change, and the ticks
+    // after it find nothing, though the list that they read into held the
+    // shorter title.
+    link.rig.device.programs[1].0 = "Upright piano with a longer title".into();
+    link.tick();
+    link.events();
+    assert_quiet_ticks(&mut link, "ticks after a title grew");
+    // A profile that turns off changes ChannelList alone.
+    link.rig.device.offers[0].on = false;
+    link.tick();
+    link.events();
+    assert_quiet_ticks(&mut link, "ticks after a profile changed");
 }

@@ -1,7 +1,8 @@
 //! The JSON schemas of the resources that the suite reads: `ResourceList`'s
-//! (the common rules for Property Exchange, section 14.8), and `DeviceInfo`'s
-//! and `ChannelList`'s (the Foundational Resources, sections 3 and 4), as the
-//! MIDI Association publishes them.
+//! (the common rules for Property Exchange, section 14.8), `DeviceInfo`'s
+//! and `ChannelList`'s (the Foundational Resources, sections 3 and 4), and
+//! `ProgramList`'s (its own specification, section 2.2), as the MIDI
+//! Association publishes them.
 //!
 //! Each schema is a list of the properties that an object may have, with the
 //! type and the range of each, and which ones it must have. A property whose
@@ -38,6 +39,8 @@ enum Kind {
     /// A non-empty array of strings, each one of these, read without
     /// regard to case, if any are given.
     Strings(&'static [&'static str]),
+    /// An array, which may be empty, of strings of at least one character.
+    Words,
     /// A JSON Schema with a title.
     Schema,
     /// An array of column objects, each with a property or a link.
@@ -150,6 +153,21 @@ const CHANNEL_LIST: Schema = &[
     ("mpeZone", Kind::Choice(&["upper", "lower"]), false),
 ];
 
+const PROGRAM_LIST: Schema = &[
+    (
+        "title",
+        Kind::Text {
+            min: 1,
+            max: usize::MAX,
+        },
+        true,
+    ),
+    ("bankPC", Kind::Bytes { len: 3 }, true),
+    ("category", Kind::Words, false),
+    ("tags", Kind::Words, false),
+    ("links", Kind::Links, false),
+];
+
 /// The encodings that `ResourceList` may name.
 const ENCODINGS: &[&str] = &["ASCII", "Mcoded7", "zlib+Mcoded7"];
 
@@ -202,6 +220,15 @@ pub(super) fn channel_list(data: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks `ProgramList`'s data, an array of program objects.
+pub(super) fn program_list(data: &Value) -> Result<(), String> {
+    let items = data.as_array().ok_or("the data isn't an array")?;
+    for (index, item) in items.iter().enumerate() {
+        object(item, PROGRAM_LIST, true).map_err(|reason| format!("entry {index}: {reason}"))?;
+    }
+    Ok(())
+}
+
 /// Checks that `value` is an object that `schema` allows, and that it has
 /// no other properties if `closed` is set.
 fn object(value: &Value, schema: Schema, closed: bool) -> Result<(), String> {
@@ -248,6 +275,11 @@ fn field(value: &Value, kind: Kind) -> Result<(), &'static str> {
                                 .any(|choice| choice.eq_ignore_ascii_case(text))
                     })
                 })
+        }),
+        Kind::Words => value.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .all(|item| item.as_str().is_some_and(|text| !text.is_empty()))
         }),
         Kind::Schema => value
             .as_object()
