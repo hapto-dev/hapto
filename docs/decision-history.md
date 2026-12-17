@@ -3988,6 +3988,39 @@ The audit renamed `Request` and `Failure` to `PropertyRequest` and
 `non_exhaustive`, which the To confirm list notes. A slice API for Mcoded7
 stays open.
 
+On 2026-12-16 one owner chose how ProgramList and the ChannelList entry that
+links to it are built, in the first of two changes, before the controller
+lists of M2-117 in the second. The programs come through new default methods
+of `hapto_ci::Device`, which the engine fills from new methods of `Plugin`
+that default to the factory presets that Program Change loads, and that a
+plugin overrides to list what it finds at run time. ChannelList gains one
+Omni On entry for a device in Mode 1, with the current program and a link to
+ProgramList, while the device has a program. That owner asked for a choice
+when a profile's entry is also at channel 1, and an Open item for a profile's
+entry at another channel. The record's "chosen by one owner on 2026-12-16"
+list holds these, and the other owner hasn't confirmed them. Pagination, the
+one collection and its `resId`, the subscriptions that know their resource,
+the current program, the lists that keep their strings, the names and the
+suite's checks were the implementer's, and the record's list of choices made
+in the implementation holds them.
+
+Reading the specifications found that M2-107 cites the common rules' section
+6.6 of version 1.1 for pagination, which version 1.2 numbers 8.6.2, that
+M2-105's own example of a device in Mode 1 names `clusterMode` where its
+table names `clusterMidiMode`, and that M2-103 names no status for a request
+without the `resId` that a resource requires. The published
+`M2-107-S_v1-0_ProgramList.json`, read on 2026-12-16, closes each entry but
+for `x-` keys, requires `title` and `bankPC`, and puts the `minItems` of
+`category` and `tags` inside their items, where it limits nothing.
+
+Building it found that the conformance suite's `Loopback` passed the device on
+through a wrapper of its own that forwarded only the methods that it knew, so
+a device's programs didn't reach the responder through it. The wrapper now
+forwards the new methods too. The allocation gates of both crates, with a
+subscriber of each list, failed when a deliberate bug made the tick read the
+programs into a new list, and the tests of the notifies failed when one made
+a change mark every subscriber.
+
 ### D158. The app as a MIDI 2.0 endpoint
 
 [The decision](decisions.md#d158-the-app-as-a-midi-20-endpoint)

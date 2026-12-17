@@ -66,12 +66,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// name. `None` while none is. Any thread but audio.
     #[cfg(feature = "vst3")]
     fn program_in_effect(&self) -> Option<u32> {
-        match self.saved.marks().get().current {
-            Some(PresetRef::Factory(name)) => P::PRESETS
-                .index_of(&name)
-                .and_then(|place| u32::try_from(place).ok()),
-            _ => None,
-        }
+        let place = self.saved.marks().current_factory(&P::PRESETS)?;
+        u32::try_from(place).ok()
     }
 
     /// Returns the place that the host's program list shows: that of the

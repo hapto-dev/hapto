@@ -3,6 +3,10 @@
 //! - Discover lists the plugin's resources, which `ResourceList` lists.
 //! - A Get shows the resource's data, laid out on lines, and a Get of a
 //!   resource that the plugin doesn't serve shows its status and message.
+//! - A plugin whose factory presets take Program Change lists `ProgramList`,
+//!   whose Get takes the `resId` that `ChannelList`'s link names once the
+//!   tab has got `ChannelList`, and shows why it needs one before. The
+//!   suite's checks of `ProgramList` pass it.
 //! - A subscription to `ChannelList` follows the plugin turning its profile
 //!   off: the notify gets the list again, which shows the change. A second
 //!   press ends the subscription. A second Discover keeps the subscription,
@@ -21,7 +25,7 @@ use std::cell::Cell;
 use hapto_host::ci::{
     Address, Body, Categories, Discovery, Identity, Initiator, Message, Muid, Offer, PropertyChunk,
 };
-use hapto_host::{Parts, Plugin, PluginInfo, ProcessSetup};
+use hapto_host::{Parts, Plugin, PluginInfo, Preset, Presets, ProcessSetup};
 
 use super::{FRAMES, IDENTITY, INFO, NoParams, PIANO, Profiled, Quiet, Rig};
 use crate::dev_host::ci::CiRequest;
@@ -120,6 +124,67 @@ impl Plugin for Longest {
     fn activate(&mut self, _: &ProcessSetup) -> Quiet {
         Quiet
     }
+}
+
+/// A plugin whose two factory presets MIDI Program Change loads.
+struct Programmed;
+
+impl Plugin for Programmed {
+    const INFO: PluginInfo = INFO;
+    const MIDI_CI: Option<Identity> = Some(IDENTITY);
+    const PRESETS: Presets = Presets::new(&[
+        Preset::new("Grand", r#"{"haptoStateVersion":1,"parameters":{}}"#),
+        Preset::new("Upright", r#"{"haptoStateVersion":1,"parameters":{}}"#),
+    ])
+    .with_program_change();
+    type Params = NoParams;
+    type Processor = Quiet;
+
+    fn new(_: NoParams, _: Parts) -> Self {
+        Programmed
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Quiet {
+        Quiet
+    }
+}
+
+#[test]
+fn program_list_takes_the_res_id_that_channel_list_s_link_names() {
+    let mut rig = Rig::new::<Programmed>();
+    rig.discovered();
+    assert_eq!(
+        rig.ci.json()["properties"]["resources"][2],
+        serde_json::json!({"resource": "ProgramList", "canSubscribe": true, "subscribed": false})
+    );
+    let get = |resource: &str| CiRequest::Get {
+        resource: resource.into(),
+    };
+    rig.ci.request(get("ProgramList"));
+    rig.settle();
+    let shown = &rig.ci.json()["properties"]["shown"];
+    assert_eq!(
+        (&shown["status"], &shown["text"]),
+        (
+            &400.into(),
+            &"ProgramList needs a resId, which ChannelList's link names.".into()
+        )
+    );
+    rig.ci.request(get("ChannelList"));
+    rig.settle();
+    rig.ci.request(get("ProgramList"));
+    rig.settle();
+    let shown = &rig.ci.json()["properties"]["shown"];
+    assert_eq!(shown["status"], 200, "{:?}", rig.texts());
+    let text = shown["text"].as_str().expect("text");
+    assert!(text.contains("\"title\": \"Upright\""), "{text}");
+    assert!(
+        rig.texts()
+            .iter()
+            .any(|text| text.contains(r#"{"resource":"ProgramList","resId":"programs"}"#)),
+        "{:?}",
+        rig.texts()
+    );
 }
 
 #[test]
@@ -260,6 +325,22 @@ fn the_suite_s_checks_of_property_exchange_pass_the_plugin() {
             .any(|check| check.rule.contains("cuts each reply to fit")),
         "{results}"
     );
+}
+
+#[test]
+fn the_suite_s_checks_of_program_list_pass_a_plugin_with_programs() {
+    let mut rig = Rig::new::<Programmed>();
+    rig.ci.request(CiRequest::Suite);
+    rig.settle();
+    let results = rig.ci.results.as_ref().expect("results");
+    assert!(results.passed(), "{results}");
+    let passed = results
+        .checks
+        .iter()
+        .filter(|check| check.rule.contains("ProgramList"))
+        .filter(|check| check.outcome == hapto_host::ci::conformance::Outcome::Passed)
+        .count();
+    assert_eq!(passed, 3, "{results}");
 }
 
 /// Plays `count` blocks with no tick between them, as a dev host does when

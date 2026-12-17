@@ -22,6 +22,7 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 
+use hapto_ci::BankPc;
 use hapto_midi::Program;
 use serde::{Deserialize, Serialize};
 
@@ -168,6 +169,23 @@ impl MidiProgram {
     /// Returns the bank as bank select's high and low halves, each 0 to 127.
     pub const fn bank_select(self) -> (u8, u8) {
         ((self.bank >> 7) as u8 & 0x7F, self.bank as u8 & 0x7F)
+    }
+
+    /// Returns the bank and the program as MIDI-CI's `ProgramList` lists
+    /// them, with the bank's 14 bits that [`bank_select`](Self::bank_select)
+    /// sends.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_host::MidiProgram;
+    /// use hapto_host::midi::Program;
+    ///
+    /// let strings = MidiProgram { bank: 130, program: Program::number(49) };
+    /// assert_eq!(strings.bank_pc().to_array(), [1, 2, 48]);
+    /// ```
+    pub fn bank_pc(self) -> BankPc {
+        BankPc::new(self.bank & 0x3FFF, self.program.wire()).unwrap_or_default()
     }
 }
 

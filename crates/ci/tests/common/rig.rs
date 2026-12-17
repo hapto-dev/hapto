@@ -41,6 +41,13 @@ pub(crate) struct TestDevice {
     pub(crate) reports: Vec<ReportRequest>,
     /// Whether it can't send a report, as a device whose queue is full.
     pub(crate) busy: bool,
+    /// The programs that it lists: each one's title, bank, program and
+    /// categories.
+    #[cfg(feature = "pe")]
+    pub(crate) programs: Vec<(String, u16, u8, Vec<&'static str>)>,
+    /// The place of the program that it plays now.
+    #[cfg(feature = "pe")]
+    pub(crate) current: Option<usize>,
 }
 
 impl TestDevice {
@@ -61,6 +68,22 @@ impl TestDevice {
                 Offer::function_block(GM2, false),
             ],
             ..TestDevice::default()
+        }
+    }
+
+    /// Returns [`TestDevice::piano`] with three programs, the first of which
+    /// it plays now: "Grand" and "Upright" in bank 0, and "Felt" in bank 1,
+    /// which has no category.
+    #[cfg(feature = "pe")]
+    pub(crate) fn with_programs() -> TestDevice {
+        TestDevice {
+            programs: vec![
+                ("Grand".into(), 0, 0, vec!["Piano"]),
+                ("Upright".into(), 0, 1, vec!["Piano", "Keys"]),
+                ("Felt".into(), 1, 0, Vec::new()),
+            ],
+            current: Some(0),
+            ..TestDevice::piano()
         }
     }
 
@@ -127,6 +150,19 @@ impl Device for TestDevice {
     fn report(&mut self, request: &ReportRequest) -> bool {
         self.reports.push(*request);
         !self.busy
+    }
+
+    #[cfg(feature = "pe")]
+    fn programs(&self, programs: &mut hapto_ci::Programs) {
+        for (title, bank, program, categories) in &self.programs {
+            let bank_pc = hapto_ci::BankPc::new(*bank, *program).expect("7 and 14 bits");
+            programs.push(title, bank_pc, categories);
+        }
+    }
+
+    #[cfg(feature = "pe")]
+    fn current_program(&self) -> Option<usize> {
+        self.current
     }
 }
 

@@ -1,6 +1,7 @@
 //! The probe's MIDI-CI through the C interface, as a host that passes SysEx
 //! drives it:
-//! - It passes every check of hapto-ci's conformance suite.
+//! - It passes every check of hapto-ci's conformance suite, but for those of
+//!   `ProgramList`, which the suite skips because the probe lists no program.
 //! - An initiator finds it under its manifest's identity, lists its profile
 //!   and turns it off and on.
 //! - The MIDI-CI that the engine replies to never reaches the probe's
@@ -86,11 +87,12 @@ impl Port for Probe {
 fn the_probe_passes_every_check_of_the_conformance_suite() {
     let mut probe = Probe::running();
     let results = conformance::run(&mut probe, 0, 0x00C0_FFEE);
+    let skipped = Outcome::Skipped("the device doesn't serve ProgramList".into());
     assert!(
-        results
-            .checks
-            .iter()
-            .all(|check| check.outcome == Outcome::Passed),
+        results.checks.iter().all(|check| match &check.outcome {
+            Outcome::Passed => true,
+            outcome => check.rule.contains("ProgramList") && *outcome == skipped,
+        }),
         "{results}"
     );
     assert_eq!(probe.host.faults(), 0);

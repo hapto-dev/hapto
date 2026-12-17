@@ -1,7 +1,8 @@
 //! The suite's checks of Property Exchange, from the initiator's side.
 //!
 //! The suite gets `ResourceList`, `DeviceInfo` and `ChannelList`, and checks
-//! each against its schema. It gets the first two again from another MUID
+//! each against its schema, and then `ProgramList` through `ChannelList`'s
+//! links (`programs`). It gets the first two again from another MUID
 //! that takes 512 bytes, the least that an initiator of Property Exchange may
 //! announce, and invalidates that MUID afterwards. It gets a resource that no
 //! device serves, sets `DeviceInfo`, which no device lets an initiator set,
@@ -19,6 +20,7 @@ use crate::property::{Command, Header, status};
 use crate::{Address, Body, Muid, PropertyCapabilities, PropertyRequest};
 
 mod ask;
+mod programs;
 mod schema;
 
 use ask::{Asked, Watch};
@@ -95,7 +97,8 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         self.property_capabilities();
         let list = self.resource_list(&mut watch);
         let info = self.device_info(&mut watch, list.as_deref());
-        self.channel_list(&mut watch, list.as_deref());
+        let channels = self.channel_list(&mut watch, list.as_deref());
+        self.program_list(&mut watch, list.as_deref(), channels.as_ref());
         self.at_the_least(&mut watch, info.as_deref());
         self.unknown_resource(&mut watch);
         let list = list.unwrap_or_default();
@@ -195,21 +198,25 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         asked.reply.map(|(_, data)| data)
     }
 
-    /// Gets `ChannelList`, if `ResourceList` came and lists it, and checks
-    /// it.
-    fn channel_list(&mut self, watch: &mut Watch, list: Option<&[Value]>) {
+    /// Gets `ChannelList`, if `ResourceList` came and lists it, checks it,
+    /// and returns its data, if it came.
+    fn channel_list(&mut self, watch: &mut Watch, list: Option<&[Value]>) -> Option<Value> {
+        let mut data = None;
         let outcome = match list.map(|list| named(list, "ChannelList")) {
             None => Outcome::Skipped("ResourceList didn't come back".into()),
             Some(None) => Outcome::Warned("ResourceList doesn't list it".into()),
             Some(Some(_)) => {
                 let asked = self.ask(watch, &Header::request("ChannelList"), LARGE);
-                let checked = asked
-                    .json()
-                    .and_then(|channels| schema::channel_list(&channels));
+                let checked = asked.json().and_then(|channels| {
+                    schema::channel_list(&channels)?;
+                    data = Some(channels);
+                    Ok(())
+                });
                 checked.map_or_else(Outcome::Failed, |()| Outcome::Passed)
             }
         };
         self.record(CHANNEL_LIST.0, CHANNEL_LIST.1, outcome);
+        data
     }
 
     /// Gets `ResourceList` and `DeviceInfo` from another MUID that takes 512

@@ -1,8 +1,9 @@
 //! Tests that reading a MIDI-CI message allocates nothing, and that writing
 //! one into a buffer with room for it allocates nothing either. The same holds
 //! for each profile's details replies and Profile Specific Data, for cutting
-//! Property Exchange's data into chunks, and for Mcoded7 into and out of
-//! buffers with room.
+//! Property Exchange's data into chunks, for Mcoded7 into and out of buffers
+//! with room, and for a responder's ticks while initiators subscribe to
+//! `ChannelList` and `ProgramList` and nothing changes.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -101,4 +102,41 @@ fn chunks_and_mcoded7_do_not_allocate() {
     });
     assert_eq!(decoded, data);
     assert!(sent > encoded.len());
+}
+
+#[cfg(feature = "pe")]
+#[test]
+fn ticks_with_subscribers_of_the_lists_do_not_allocate_while_nothing_changes() {
+    use common::pe::{Link, pe_rig};
+    use common::rig::TestDevice;
+    use hapto_ci::property::{Command, Header};
+
+    let mut link = Link::new(pe_rig(TestDevice::with_programs()), 4096);
+    let device = link.device();
+    let mut programs = Header::request("ProgramList");
+    programs.res_id = Some("programs".into());
+    for mut start in [Header::request("ChannelList"), programs] {
+        start.command = Some(Command::Start);
+        link.run(|initiator, out| {
+            initiator
+                .subscribe(0, device, &start, out)
+                .expect("room for a request");
+        });
+    }
+    link.events();
+    // A change, so the lists that the ticks read into have held both sets of
+    // programs.
+    link.rig.device.programs[1].0 = "Upright piano".into();
+    link.tick();
+    link.tick();
+    let sent = assert_no_allocations("ticks with subscribers and no change", || {
+        let mut sent = 0;
+        for _ in 0..10 {
+            link.rig
+                .responder
+                .tick(&link.rig.device, &mut |_, bytes: &[u8]| sent += bytes.len());
+        }
+        sent
+    });
+    assert_eq!(sent, 0, "nothing changed");
 }

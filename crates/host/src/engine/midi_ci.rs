@@ -74,13 +74,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 
 use hapto_ci::{
-    Body, Config, Device, Message, Muid, Offer, ProfileChange, PropertyExchange, ReportKinds,
-    ReportRequest, Responder,
+    Body, Config, Device, Message, Muid, Offer, ProfileChange, Programs, PropertyExchange,
+    ReportKinds, ReportRequest, Responder,
 };
 use hapto_ump::{Event, EventList, SysExJoin};
 
 use crate::boundary::queue::{Queue, Timed};
-use crate::{Plugin, PluginInfo, Processor, Status};
+use crate::{Plugin, PluginInfo, Processor, SavedState, Status};
 
 mod changes;
 mod outbox;
@@ -587,8 +587,14 @@ impl CiMain {
 
     /// Replies to the MIDI-CI that came since the last tick, reports what
     /// the plugin's profiles did, and passes each change to the processor's
-    /// queue. Thread: main.
-    pub(super) fn tick<P: Plugin>(&mut self, plugin: &mut P, queues: &CiQueues) {
+    /// queue. `saved` says which preset is current, for the plugin's current
+    /// program. Thread: main.
+    pub(super) fn tick<P: Plugin>(
+        &mut self,
+        plugin: &mut P,
+        queues: &CiQueues,
+        saved: &SavedState,
+    ) {
         let CiMain {
             responder,
             join,
@@ -622,6 +628,7 @@ impl CiMain {
             queues,
             to: To::Port(0),
             queued,
+            saved,
         };
         if let Some(responder) = responder
             && queues.in_band()
@@ -695,6 +702,8 @@ struct PluginDevice<'p, P> {
     to: To,
     /// The reports that wait for a block.
     queued: &'p mut Vec<Queued>,
+    /// The instance's saved state, whose marks say which preset is current.
+    saved: &'p SavedState,
 }
 
 impl<P: Plugin> Device for PluginDevice<'_, P> {
@@ -721,6 +730,17 @@ impl<P: Plugin> Device for PluginDevice<'_, P> {
             return false;
         };
         self.queues.reports.push(request, port, self.queued)
+    }
+
+    fn programs(&self, programs: &mut Programs) {
+        self.plugin.programs(programs);
+    }
+
+    /// Passes the plugin the place of the current preset among its factory
+    /// presets, when it is one, which the plugin's default returns.
+    fn current_program(&self) -> Option<usize> {
+        let factory = self.saved.marks().current_factory(&P::PRESETS);
+        self.plugin.current_program(factory)
     }
 }
 

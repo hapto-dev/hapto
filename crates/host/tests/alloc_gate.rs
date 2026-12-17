@@ -29,7 +29,9 @@
 //! - Property Exchange through the C interface: the blocks that carry a Get
 //!   and a Subscription, and those that send their replies in chunks. The
 //!   tick between them builds the replies' JSON on the main thread, which
-//!   may allocate.
+//!   may allocate. The ticks while an initiator subscribes to `ChannelList`
+//!   and `ProgramList` of a plugin with factory presets, which read the
+//!   programs and the current one at each tick, when nothing changed.
 //! - A block through the C interface that carries a bank select and a
 //!   Program Change, which a plugin with Program Change on looks up among
 //!   its factory presets.
@@ -608,6 +610,144 @@ fn the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_alloca
             }
         }
     }
+    assert_eq!(host.faults(), 0);
+}
+
+/// A plugin like [`Profiled`] whose factory presets MIDI Program Change
+/// loads, so it serves `ProgramList`.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct Programs;
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Plugin for Programs {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.programs",
+        ..Listening::INFO
+    };
+    const MIDI_CI: Option<hapto_ci::Identity> = Profiled::MIDI_CI;
+    const PRESETS: hapto_host::Presets = hapto_host::Presets::new(&[
+        hapto_host::Preset::new(
+            "Low",
+            r#"{"haptoStateVersion":1,"parameters":{"gain":0.1}}"#,
+        )
+        .with_category("Quiet"),
+        hapto_host::Preset::new(
+            "High",
+            r#"{"haptoStateVersion":1,"parameters":{"gain":0.9}}"#,
+        ),
+    ])
+    .with_program_change();
+    type Params = Gain;
+    type Processor = Silent;
+
+    fn new(_: Gain, _: Parts) -> Self {
+        Programs
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn ticks_while_an_initiator_subscribes_to_the_lists_do_not_allocate() {
+    use hapto_ci::property::{Command, Header};
+    use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid, PropertyChunk};
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+    use hapto_ump::SysEx7;
+
+    let host = TestHost::<Programs>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    let daw = Muid::new(0x0A1B2C3).expect("28 bits");
+    let packets = |message: Message<'_>| {
+        let mut bytes = Vec::new();
+        message.write(&mut bytes).expect("a message");
+        let mut packets = Vec::new();
+        SysEx7::packets(0, &bytes, |words| {
+            packets.push(HaptoPacket { frame: 0, words })
+        });
+        packets
+    };
+    let mut out = [HaptoPacket::NONE; 1024];
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    let mut block = |midi_in: &[HaptoPacket], out: &mut [HaptoPacket]| {
+        let midi = MidiBlock {
+            midi_in,
+            midi_out: out,
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi)
+            .1
+    };
+    let discovery = packets(Message::new(
+        0,
+        Address::FunctionBlock,
+        daw,
+        Muid::BROADCAST,
+        Body::Discovery(Discovery {
+            identity: Identity::default(),
+            categories: Categories::PROPERTY_EXCHANGE,
+            max_sysex: 4096,
+            output_path: 0,
+        }),
+    ));
+    block(&discovery, &mut out);
+    host.idle();
+    let sent = block(&[], &mut out);
+    let reply = whole_messages(&out[..sent])
+        .into_iter()
+        .next()
+        .expect("a Reply to Discovery");
+    let device = Message::read(0, &reply).expect("a reply").source;
+    let mut channels = Header::request("ChannelList");
+    channels.command = Some(Command::Start);
+    let mut programs = Header::request("ProgramList");
+    programs.res_id = Some("programs".into());
+    programs.command = Some(Command::Start);
+    for (request, start) in [(1, channels), (2, programs)] {
+        let mut line = Vec::new();
+        start.write(&mut line);
+        let chunk = PropertyChunk {
+            request,
+            header: &line,
+            chunks: 1,
+            chunk: 1,
+            data: b"",
+        };
+        let message = Message::new(
+            0,
+            Address::FunctionBlock,
+            daw,
+            device,
+            Body::Subscription(chunk),
+        );
+        block(&packets(message), &mut out);
+        host.idle();
+        block(&[], &mut out);
+    }
+    // Program Change loads "High", so the current program has a title.
+    let program_change = [HaptoPacket {
+        frame: 0,
+        words: [0x20C0_0100, 0, 0, 0],
+    }];
+    block(&program_change, &mut out);
+    host.idle();
+    for _ in 0..2 {
+        block(&[], &mut out);
+        host.idle();
+    }
+    let sent = assert_no_allocations("ticks with subscribers of both lists", || {
+        let mut sent = 0;
+        for _ in 0..8 {
+            sent += block(&[], &mut out);
+            host.idle();
+        }
+        sent
+    });
+    assert_eq!(sent, 0, "nothing changed, so no notify went out");
+    assert_eq!(host.get(0), f64::from(0.9_f32), "the gain is 0 to 1");
     assert_eq!(host.faults(), 0);
 }
 

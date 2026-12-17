@@ -436,4 +436,65 @@ pub trait Device {
         let _ = request;
         false
     }
+
+    /// Adds the programs that the device offers now, which bank select and
+    /// Program Change select, to `programs`, in the order that `ProgramList`
+    /// lists them.
+    ///
+    /// The responder passes an empty list, and serves `ProgramList` and the
+    /// Omni On entry of `ChannelList` while the device lists at least one
+    /// program. It calls this for a Get of `ResourceList`, `ChannelList` or
+    /// `ProgramList`, and at each tick while an initiator subscribes to
+    /// `ChannelList` or `ProgramList`. [`Programs`](crate::Programs) keeps
+    /// its strings from one call to the next, so a device that lists the
+    /// same programs again allocates nothing. The default lists none.
+    ///
+    /// # Examples
+    ///
+    /// An organ lists its two registrations, and the second is current:
+    ///
+    /// ```
+    /// use hapto_ci::{BankPc, Device, Offer, ProfileChange, Programs};
+    ///
+    /// struct Organ;
+    ///
+    /// impl Device for Organ {
+    ///     fn offers(&self, _: &mut Vec<Offer>) {}
+    ///     fn set_profile(&mut self, _: &ProfileChange) {}
+    ///
+    ///     fn programs(&self, programs: &mut Programs) {
+    ///         for (title, program) in [("Full", 0), ("Flutes", 1)] {
+    ///             let bank_pc = BankPc::new(0, program).unwrap_or_default();
+    ///             programs.push(title, bank_pc, &["Organ"]);
+    ///         }
+    ///     }
+    ///
+    ///     fn current_program(&self) -> Option<usize> {
+    ///         Some(1)
+    ///     }
+    /// }
+    ///
+    /// let mut programs = Programs::new();
+    /// Organ.programs(&mut programs);
+    /// let current = Organ.current_program().and_then(|place| programs.get(place));
+    /// assert_eq!(current.map(|program| program.title()), Some("Flutes"));
+    /// ```
+    #[cfg(feature = "pe")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    fn programs(&self, programs: &mut crate::Programs) {
+        let _ = programs;
+    }
+
+    /// Returns the place in [`programs`](Self::programs)' list of the
+    /// program that the device plays now, or `None` when it plays none of
+    /// them.
+    ///
+    /// `ChannelList` names the program as `programTitle` and `bankPC`. The
+    /// responder reads it when it reads the programs, and a place past the
+    /// list counts as none. The default returns `None`.
+    #[cfg(feature = "pe")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    fn current_program(&self) -> Option<usize> {
+        None
+    }
 }

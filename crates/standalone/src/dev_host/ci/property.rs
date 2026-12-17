@@ -8,6 +8,11 @@
 //! the resource again, so the tab shows what changed. A second Discover
 //! that finds the plugin at the same MUID keeps its subscriptions, which the
 //! plugin keeps too.
+//!
+//! A resource such as `ProgramList` takes a `resId`, which a link in another
+//! resource's data names. So for each resource the tab keeps the `resId`
+//! that a link in the data that it got last names, and sends it with each
+//! Get and subscription of that resource.
 
 use hapto_host::ci::property::{Command, Header, status};
 use hapto_host::ci::{Body, Initiator, Muid, PropertyChunk, PropertyEvent, PropertyReply};
@@ -54,6 +59,9 @@ pub(super) struct Properties {
     asked: Vec<(u8, Asked)>,
     /// Each subscription under way: its resource and its id.
     subscriptions: Vec<(String, String)>,
+    /// The `resId` that a link names for each resource, from the data that
+    /// the tab got.
+    links: Vec<(String, String)>,
 }
 
 impl Properties {
@@ -90,7 +98,7 @@ impl Properties {
         resource: &str,
         out: &mut impl FnMut(u8, &[u8]),
     ) -> Option<String> {
-        let header = Header::request(resource);
+        let header = self.header(resource);
         match initiator.get(0, to, &header, out) {
             Ok(request) => {
                 self.asked.push((request, Asked::Get(resource.into())));
@@ -120,7 +128,7 @@ impl Properties {
                 Asked::End(resource.into()),
             ),
             None => (
-                initiator.subscribe(0, to, &Header::request(resource), out),
+                initiator.subscribe(0, to, &self.header(resource), out),
                 Asked::Start(resource.into()),
             ),
         };
@@ -152,6 +160,47 @@ impl Properties {
         }
     }
 
+    /// Returns a request's header for `resource`, with the `resId` that a
+    /// link named for it, if any.
+    fn header(&self, resource: &str) -> Header {
+        let mut header = Header::request(resource);
+        header.res_id = self
+            .links
+            .iter()
+            .find(|(name, _)| name == resource)
+            .map(|(_, id)| id.clone());
+        header
+    }
+
+    /// Keeps the `resId` of each resource that a link in `data` names, the
+    /// first link's for each, in place of one that earlier data named.
+    fn keep_links(&mut self, data: &[u8]) {
+        let Ok(json) = serde_json::from_slice::<Json>(data) else {
+            return;
+        };
+        let entries = match &json {
+            Json::Array(entries) => entries.as_slice(),
+            entry => std::slice::from_ref(entry),
+        };
+        let mut found: Vec<(String, String)> = Vec::new();
+        let links = entries
+            .iter()
+            .filter_map(|entry| entry.get("links")?.as_array())
+            .flatten();
+        for link in links {
+            let (Some(resource), Some(id)) = (link["resource"].as_str(), link["resId"].as_str())
+            else {
+                continue;
+            };
+            if !found.iter().any(|(name, _)| name == resource) {
+                found.push((resource.into(), id.into()));
+            }
+        }
+        self.links
+            .retain(|(name, _)| !found.iter().any(|(new, _)| new == name));
+        self.links.extend(found);
+    }
+
     /// Returns whether a Get of `resource` is under way.
     fn getting(&self, resource: &str) -> bool {
         self.asked
@@ -173,6 +222,7 @@ impl Properties {
             Asked::Get(resource) if resource == "ResourceList" && ok => self.list(&reply.data),
             Asked::Get(resource) => {
                 let text = if ok {
+                    self.keep_links(&reply.data);
                     pretty(&reply.data)
                 } else {
                     reply.header.message.clone().unwrap_or_default()

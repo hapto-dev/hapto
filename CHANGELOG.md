@@ -485,6 +485,25 @@ Nothing is released yet. Not built: the CLAP exporter.
   with the plugin: `Contents/Resources` of its VST3 bundle, Audio Units
   component or macOS app bundle, or else the folder that holds its module.
   `cargo hapto build` copies no file there yet.
+- MIDI-CI's ProgramList in `hapto-ci`, with the `pe` feature. A `Device` lists
+  its programs with `Device::programs`, into a `Programs` whose `push` takes a
+  title, a `BankPc` and the categories, and names the one that it plays with
+  `Device::current_program`. Both default to none. While a device lists a
+  program, the responder serves ProgramList as one collection, whose `resId`
+  is `programs`, in pages by `offset` and `limit` with `totalCount`, which an
+  initiator can subscribe to. ChannelList then starts with an Omni On entry
+  that names the current program and links to the list. A subscriber now
+  hears only of a change to the list that it subscribed to. The conformance
+  suite checks that ChannelList's link reaches ProgramList, that its entries
+  follow the published schema, and that its pages agree with `totalCount`.
+- A plugin that names a MIDI-CI identity serves ProgramList from
+  `Plugin::programs`, which by default lists its factory presets when they
+  turn Program Change on, and names the current program with
+  `Plugin::current_program`, which by default is the current factory preset.
+  A plugin overrides both to list programs that it finds at run time.
+  `MidiProgram::bank_pc` gives a preset's program as ProgramList lists it.
+  The dev host's MIDI-CI tab gets ProgramList with the `resId` that
+  ChannelList's link names.
 - `hapto_host::play::Play::message` sends a typed message at a frame of the
   play, such as `NoteOn::new(Key::A4, 0.5)` or a controller's `message` on
   any channel, so a plugin's test needs no packet's words. The testing guide

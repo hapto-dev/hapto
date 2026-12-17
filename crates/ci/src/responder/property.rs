@@ -1,6 +1,6 @@
 //! The responder's Property Exchange: the capabilities, Get, Set and
 //! Subscription, chunked each way, the resources that a device's
-//! configuration and offers give, and the timeouts.
+//! configuration, offers and programs give, and the timeouts.
 //!
 //! A Get gets its whole reply at once, and a Subscription message from an
 //! initiator comes in one chunk, so only a Set that comes in several chunks
@@ -23,9 +23,12 @@ use crate::{
     Acknowledgement, Address, Body, Message, Muid, Offer, PropertyCapabilities, PropertyChunk, ack,
 };
 
+mod programs;
 mod resources;
 mod set;
 mod subscriptions;
+
+pub use programs::{BankPc, Program, Programs};
 
 /// How long a transaction waits for its next message (the common rules for
 /// Property Exchange, section 12.2).
@@ -39,9 +42,10 @@ const PEERS: usize = 32;
 /// What a responder's Property Exchange serves, beside what its
 /// [`Config`](crate::Config) already says.
 ///
-/// The responder serves three resources from it and from the device's offers:
-/// `ResourceList`, `DeviceInfo`, and `ChannelList`, which an initiator can
-/// subscribe to. None of them can be set.
+/// The responder serves four resources from it and from the device's offers
+/// and programs: `ResourceList`, `DeviceInfo`, `ChannelList` and
+/// `ProgramList`. An initiator can subscribe to the last two, and none of
+/// them can be set.
 ///
 /// - `DeviceInfo` gives the configuration's identity, the names here and the
 ///   product instance id, if any, as its serial number.
@@ -49,7 +53,14 @@ const PEERS: usize = 32;
 ///   profile that is on, from its first group. A profile that plays on more
 ///   than one channel has its Manager Channel there, and a cluster of the
 ///   channels after it. A profile at a group or the function block covers
-///   every channel, so it adds no entry.
+///   every channel, so it adds no entry. While the device lists a program,
+///   an entry for the device in MIDI's Mode 1, Omni On, comes first, at
+///   channel 1 with a cluster of the group's 16 channels. It names the
+///   current program, if any, and links to `ProgramList`.
+/// - `ProgramList` lists the device's [`Programs`] while it has any, as one
+///   collection whose `resId` is `programs`. A Get without that `resId` gets
+///   status 400, and one with another `resId` 404. A Get may ask for a page
+///   with `offset` and `limit`, and its reply carries `totalCount`.
 ///
 /// # Examples
 ///
@@ -110,6 +121,7 @@ impl PropertyExchange {
 enum Resource {
     DeviceInfo,
     ChannelList,
+    ProgramList,
 }
 
 impl Resource {
@@ -119,6 +131,7 @@ impl Resource {
         match name {
             "DeviceInfo" => Some(Resource::DeviceInfo),
             "ChannelList" => Some(Resource::ChannelList),
+            "ProgramList" => Some(Resource::ProgramList),
             _ => None,
         }
     }
@@ -162,6 +175,13 @@ pub(super) struct State {
     /// that it came from.
     channel_list: Vec<u8>,
     channel_offers: Vec<Offer>,
+    /// The programs as the subscribers of `ProgramList` last heard of them,
+    /// and the place of the current one, which `ChannelList` came from.
+    programs: Programs,
+    current: Option<usize>,
+    /// The room that a tick reads the programs into, which keeps the strings
+    /// of an earlier read.
+    fresh: Programs,
     /// The requests at once that each initiator announced.
     theirs: Vec<(Muid, u8)>,
     sent: Vec<subscriptions::Sent>,
@@ -190,6 +210,35 @@ impl State {
     /// Returns the time `wait` from now.
     fn after(&self, wait: Duration) -> Duration {
         self.now.saturating_add(wait)
+    }
+
+    /// Marks each subscriber of `resource` as one to tell of a change.
+    fn mark(&mut self, resource: Resource) {
+        for subscription in &mut self.subscriptions {
+            if subscription.resource == resource {
+                subscription.changed = true;
+            }
+        }
+    }
+}
+
+/// Checks that a request of `ProgramList` with `header` names the one
+/// collection that the device's `programs` make, or returns why not. A device
+/// without programs serves no `ProgramList`.
+fn program_collection(header: &Header, programs: &Programs) -> Result<(), Refusal> {
+    if programs.is_empty() {
+        return Err((status::NOT_FOUND, "The device has no such resource."));
+    }
+    match header.res_id.as_deref() {
+        None => Err((
+            status::BAD_REQUEST,
+            "ProgramList needs a resId, which ChannelList's link names.",
+        )),
+        Some(resources::PROGRAMS) => Ok(()),
+        Some(_) => Err((
+            status::NOT_FOUND,
+            "The device has no such program collection.",
+        )),
     }
 }
 
@@ -291,13 +340,17 @@ impl Responder {
     /// Ends what the responder's Property Exchange waits for whose time is
     /// up, and tells each subscriber of a resource that changed. Called at
     /// the end of each tick.
-    pub(super) fn property_tick(&mut self, out: &mut impl FnMut(u8, &[u8])) {
+    pub(super) fn property_tick<D: Device + ?Sized>(
+        &mut self,
+        device: &D,
+        out: &mut impl FnMut(u8, &[u8]),
+    ) {
         if self.config.property_exchange.is_none() {
             return;
         }
         self.expire_sets(out);
         self.expire_sent(out);
-        self.follow_channel_list();
+        self.follow_lists(device);
         self.notify_subscribers(out);
     }
 
@@ -349,7 +402,7 @@ impl Responder {
         self.tick(device, out);
         let reply = Header::read(chunk.header)
             .map_err(unreadable)
-            .and_then(|header| self.get_data(&header));
+            .and_then(|header| self.get_data(&header, device));
         match reply {
             Ok((header, data)) => {
                 let to = (message.group, message.source);
@@ -362,7 +415,11 @@ impl Responder {
     }
 
     /// Returns the reply's header and data for a Get with `header`.
-    fn get_data(&self, header: &Header) -> Result<(Header, Vec<u8>), Refusal> {
+    fn get_data<D: Device + ?Sized>(
+        &self,
+        header: &Header,
+        device: &D,
+    ) -> Result<(Header, Vec<u8>), Refusal> {
         if header.flow_control {
             return Err((
                 status::FLOW_CONTROL_NOT_SUPPORTED,
@@ -373,16 +430,36 @@ impl Responder {
             .resource
             .as_deref()
             .ok_or((status::BAD_REQUEST, "The header names no resource."))?;
+        let mut programs = Programs::new();
+        let mut total = None;
         let json = match (name, Resource::from_name(name)) {
-            ("ResourceList", _) => resources::resource_list(),
+            ("ResourceList", _) => {
+                device.programs(&mut programs);
+                resources::resource_list(!programs.is_empty())
+            }
             (_, Some(Resource::DeviceInfo)) => resources::device_info(&self.config),
-            (_, Some(Resource::ChannelList)) => resources::channel_list(&self.config, &self.offers),
+            (_, Some(Resource::ChannelList)) => {
+                device.programs(&mut programs);
+                let current = device.current_program();
+                resources::channel_list(&self.config, &self.offers, &programs, current)
+            }
+            (_, Some(Resource::ProgramList)) => {
+                device.programs(&mut programs);
+                program_collection(header, &programs)?;
+                let page = resources::page(programs.len(), header.offset, header.limit);
+                total = Some(u32::try_from(programs.len()).unwrap_or(u32::MAX));
+                resources::program_list(programs.as_slice().get(page).unwrap_or_default())
+            }
             (_, None) => {
                 return Err((status::NOT_FOUND, "The device has no such resource."));
             }
         };
         let encoding = header.mutual_encoding.unwrap_or(Encoding::Ascii);
         let mut reply = Header::reply(status::OK);
+        // A reply of a list that can be paged carries how many entries the
+        // whole list has, with a page or without (the common rules for
+        // Property Exchange, section 8.6.2).
+        reply.total_count = total;
         // A reply repeats the encoding that its request named (the common
         // rules for Property Exchange, Table 14).
         reply.mutual_encoding = header.mutual_encoding;

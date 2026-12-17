@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value as Json};
 
-use super::{CurrentPreset, PresetRef};
+use super::{CurrentPreset, PresetRef, Presets};
 
 /// The key of Hapto's own section, which a save writes into `extra`.
 pub(crate) const SECTION: &str = "haptoPreset";
@@ -127,6 +127,16 @@ impl Marks {
     /// Returns the mark.
     pub(crate) fn get(&self) -> Mark {
         self.lock().mark.clone()
+    }
+
+    /// Returns the place among `presets`' factory presets of the current
+    /// preset, modified or not, when it is a factory preset. It finds the
+    /// preset by its name, without allocating.
+    pub(crate) fn current_factory(&self, presets: &Presets) -> Option<usize> {
+        match &self.lock().mark.current {
+            Some(PresetRef::Factory(name)) => presets.index_of(name),
+            _ => None,
+        }
     }
 
     /// Returns how many times the mark has changed.

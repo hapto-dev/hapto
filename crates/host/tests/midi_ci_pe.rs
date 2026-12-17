@@ -11,10 +11,18 @@
 //!   without a name or a version is "Unnamed" at "0.0.0".
 //! - A Set whose second chunk never comes ends with NAK 0x42 three seconds
 //!   later on the engine's clock.
+//! - A plugin whose factory presets turn Program Change on serves them as
+//!   `ProgramList`, in pages, and `ChannelList` has an Omni On entry that
+//!   links to it. Without Program Change it serves neither.
+//! - A plugin that lists its own programs serves them, with its own current
+//!   program, and a subscriber of `ProgramList` hears when the list grows.
+//! - The current program follows a preset that Program Change or the
+//!   plugin's library loads, which a subscriber of `ChannelList` hears of,
+//!   while one of `ProgramList` doesn't.
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 use hapto_ci::property::{Command, Header, status};
@@ -23,9 +31,12 @@ use hapto_ci::{
     ProfileId, PropertyChunk, PropertyEvent, PropertyReply, nak,
 };
 use hapto_host::cabi::{HaptoPacket, MidiBlock, STATUS_CONTINUE, TestHost};
+use hapto_host::ci::{BankPc, Programs};
 use hapto_host::layout::Width;
+use hapto_host::midi::Program;
 use hapto_host::{
-    AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    AuCodes, Block, Category, Parts, Plugin, PluginInfo, Preset, PresetLibrary, PresetRef, Presets,
+    ProcessSetup, Processor, Status,
 };
 use hapto_ump::{Event, SysEx7, SysExJoin};
 use serde_json::{Value, json};
@@ -160,6 +171,123 @@ impl Plugin for Nameless {
     }
 }
 
+/// The block of a preset of a plugin without parameters.
+const EMPTY: &str = r#"{"haptoStateVersion":1,"parameters":{}}"#;
+
+/// Three factory presets, the last in bank 129 at program 3.
+const FACTORY: &[Preset] = &[
+    Preset::new("Grand", EMPTY).with_category("Piano"),
+    Preset::new("Upright", EMPTY).with_category("Piano"),
+    Preset::new("Pad", EMPTY).with_program(129, Program::number(3)),
+];
+
+thread_local! {
+    /// The factory preset that a [`Presetted`] loads through its library in
+    /// its next idle.
+    static LOAD: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// The instrument pack that a [`Packs`] finds in its next idle.
+    static FOUND: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// A plugin whose factory presets MIDI Program Change loads.
+struct Presetted {
+    presets: PresetLibrary,
+}
+
+impl Plugin for Presetted {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.pe-presetted",
+        ..INFO
+    };
+    const MIDI_CI: Option<Identity> = IDENTITY;
+    const PRESETS: Presets = Presets::new(FACTORY).with_program_change();
+    type Params = ();
+    type Processor = Silent;
+
+    fn new(_: (), parts: Parts) -> Self {
+        Presetted {
+            presets: parts.presets().clone(),
+        }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+
+    fn idle(&mut self) {
+        if let Some(name) = LOAD.take() {
+            let loaded = self.presets.load(&PresetRef::Factory(name.into()));
+            assert!(loaded.is_ok(), "{loaded:?}");
+        }
+    }
+}
+
+/// A plugin with the same factory presets, which Program Change doesn't
+/// load.
+struct Unswitched;
+
+impl Plugin for Unswitched {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.pe-unswitched",
+        ..INFO
+    };
+    const MIDI_CI: Option<Identity> = IDENTITY;
+    const PRESETS: Presets = Presets::new(FACTORY);
+    type Params = ();
+    type Processor = Silent;
+
+    fn new(_: (), _: Parts) -> Self {
+        Unswitched
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+}
+
+/// A piano that lists the instrument packs that it finds, as programs of
+/// bank 2, and plays the last that it found.
+struct Packs {
+    packs: Vec<String>,
+}
+
+impl Plugin for Packs {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.pe-packs",
+        ..INFO
+    };
+    const MIDI_CI: Option<Identity> = IDENTITY;
+    type Params = ();
+    type Processor = Silent;
+
+    fn new(_: (), _: Parts) -> Self {
+        Packs {
+            packs: vec!["Concert grand".into(), "Felt upright".into()],
+        }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+
+    fn idle(&mut self) {
+        if let Some(pack) = FOUND.take() {
+            self.packs.push(pack);
+        }
+    }
+
+    fn programs(&self, programs: &mut Programs) {
+        for (program, pack) in (0..).zip(&self.packs) {
+            let bank_pc = BankPc::new(2, program).expect("7 bits");
+            programs.push(pack, bank_pc, &["Piano", "Sampled"]);
+        }
+    }
+
+    fn current_program(&self, _factory: Option<usize>) -> Option<usize> {
+        self.packs.len().checked_sub(1)
+    }
+}
+
 struct Silent;
 
 impl Processor for Silent {
@@ -226,7 +354,13 @@ impl<P: Plugin> Session<P> {
         };
         let mut out: Out<'_> = &mut keep;
         send(&mut self.initiator, &mut out);
-        self.play(&packets);
+        self.play_and_answer(&packets)
+    }
+
+    /// Plays a block with `packets`, runs the plugin's tick, and plays
+    /// blocks as [`Session::send`] does.
+    fn play_and_answer(&mut self, packets: &[HaptoPacket]) -> Vec<u32> {
+        self.play(packets);
         let mut statuses = Vec::new();
         loop {
             self.host.idle();
@@ -289,13 +423,40 @@ impl<P: Plugin> Session<P> {
 
     /// Gets `resource`, and returns the reply.
     fn get(&mut self, resource: &str) -> PropertyReply {
+        self.get_with(&Header::request(resource))
+    }
+
+    /// Sends a Get with `header`, and returns the reply.
+    fn get_with(&mut self, header: &Header) -> PropertyReply {
         let device = self.device;
         self.send(|initiator, out| {
-            initiator
-                .get(0, device, &Header::request(resource), out)
-                .expect("room");
+            initiator.get(0, device, header, out).expect("room");
         });
         self.reply()
+    }
+
+    /// Starts a subscription with `header`, and returns its id.
+    fn subscribe(&mut self, header: &Header) -> String {
+        let device = self.device;
+        self.send(|initiator, out| {
+            initiator.subscribe(0, device, header, out).expect("room");
+        });
+        let reply = self.reply();
+        assert_eq!(reply.header.status, Some(status::OK), "{reply:?}");
+        reply.header.subscribe_id.expect("a subscription id")
+    }
+
+    /// Returns the subscription id of each update since the last call.
+    fn updates(&mut self) -> Vec<String> {
+        self.initiator
+            .property_events()
+            .map(|event| match event {
+                PropertyEvent::Update(update) => {
+                    update.header.subscribe_id.expect("a subscription id")
+                }
+                other => panic!("not an update: {other:?}"),
+            })
+            .collect()
     }
 
     /// Returns the one event, a reply.
@@ -306,6 +467,45 @@ impl<P: Plugin> Session<P> {
             other => panic!("not one reply: {other:?}"),
         }
     }
+}
+
+/// Returns the header of a request of `ProgramList`'s one collection.
+fn programs_header() -> Header {
+    let mut header = Header::request("ProgramList");
+    header.res_id = Some("programs".into());
+    header
+}
+
+/// Returns `ChannelList`'s Omni On entry, with the current program's title
+/// and `bankPC`, if any.
+fn omni_on(current: Option<(&str, [u8; 3])>) -> Value {
+    let mut entry = json!({
+        "title": "Omni On",
+        "channel": 1,
+        "clusterChannelStart": 1,
+        "clusterLength": 16,
+        "clusterMidiMode": 1,
+        "links": [{"resource": "ProgramList", "resId": "programs", "title": "Programs"}],
+    });
+    if let Some((title, bank_pc)) = current {
+        entry["programTitle"] = json!(title);
+        entry["bankPC"] = json!(bank_pc);
+    }
+    entry
+}
+
+/// Returns the MIDI 1.0 packets of a bank select of `bank` and a Program
+/// Change to `program`, 0 to 127, on the first channel.
+fn program_change(bank: u16, program: u8) -> [HaptoPacket; 3] {
+    let packet = |word: u32| HaptoPacket {
+        frame: 0,
+        words: [word, 0, 0, 0],
+    };
+    [
+        packet(0x20B0_0000 | u32::from(bank >> 7)),
+        packet(0x20B0_2000 | u32::from(bank & 0x7F)),
+        packet(0x20C0_0000 | u32::from(program) << 8),
+    ]
 }
 
 /// Returns a reply's data as JSON.
@@ -434,4 +634,106 @@ fn a_set_that_stops_ends_three_seconds_later_on_the_engine_s_clock() {
         (timeout.original, timeout.status, timeout.details[0]),
         (0x36, nak::TIMEOUT, 5)
     );
+}
+
+#[test]
+fn a_plugin_whose_factory_presets_take_program_change_serves_them_as_program_list() {
+    let mut session = Session::<Presetted>::new();
+    let list = json(&session.get("ResourceList"));
+    assert_eq!(
+        list[2],
+        json!({
+            "resource": "ProgramList",
+            "canSubscribe": true,
+            "requireResId": true,
+            "canPaginate": true,
+            "encodings": ["ASCII", "Mcoded7", "zlib+Mcoded7"],
+        })
+    );
+    let reply = session.get_with(&programs_header());
+    assert_eq!(reply.header.total_count, Some(3));
+    assert_eq!(
+        json(&reply),
+        json!([
+            {"title": "Grand", "bankPC": [0, 0, 0], "category": ["Piano"]},
+            {"title": "Upright", "bankPC": [0, 0, 1], "category": ["Piano"]},
+            {"title": "Pad", "bankPC": [1, 1, 2]},
+        ])
+    );
+    let mut page = programs_header();
+    page.offset = Some(1);
+    page.limit = Some(1);
+    let reply = session.get_with(&page);
+    assert_eq!(reply.header.total_count, Some(3));
+    assert_eq!(json(&reply)[0]["title"], "Upright");
+    // No preset has loaded yet, so no program is current.
+    assert_eq!(json(&session.get("ChannelList")), json!([omni_on(None)]));
+    assert_eq!(session.host.faults(), 0);
+}
+
+#[test]
+fn a_plugin_whose_presets_don_t_take_program_change_serves_no_program_list() {
+    let mut session = Session::<Unswitched>::new();
+    let list = json(&session.get("ResourceList"));
+    assert_eq!(list.as_array().map(Vec::len), Some(2));
+    assert_eq!(json(&session.get("ChannelList")), json!([]));
+    let reply = session.get_with(&programs_header());
+    assert_eq!(reply.header.status, Some(status::NOT_FOUND));
+}
+
+#[test]
+fn a_plugin_that_lists_its_own_programs_serves_them_and_its_subscribers_hear_of_more() {
+    let mut session = Session::<Packs>::new();
+    let programs = session.subscribe(&{
+        let mut start = programs_header();
+        start.command = Some(Command::Start);
+        start
+    });
+    assert_eq!(
+        json(&session.get_with(&programs_header())),
+        json!([
+            {"title": "Concert grand", "bankPC": [0, 2, 0], "category": ["Piano", "Sampled"]},
+            {"title": "Felt upright", "bankPC": [0, 2, 1], "category": ["Piano", "Sampled"]},
+        ])
+    );
+    assert_eq!(
+        json(&session.get("ChannelList")),
+        json!([omni_on(Some(("Felt upright", [0, 2, 1])))])
+    );
+    FOUND.set(Some("Honky-tonk".into()));
+    session.send(|_, _| {});
+    assert_eq!(session.updates(), [programs]);
+    let reply = session.get_with(&programs_header());
+    assert_eq!(reply.header.total_count, Some(3));
+    assert_eq!(json(&reply)[2]["title"], "Honky-tonk");
+    assert_eq!(session.host.faults(), 0);
+}
+
+#[test]
+fn the_current_program_follows_a_preset_that_program_change_or_the_library_loads() {
+    let mut session = Session::<Presetted>::new();
+    let mut start = Header::request("ChannelList");
+    start.command = Some(Command::Start);
+    let channels = session.subscribe(&start);
+    let mut start = programs_header();
+    start.command = Some(Command::Start);
+    session.subscribe(&start);
+    // Bank select and Program Change, as an initiator sends them from
+    // ProgramList's `bankPC`, load "Pad" at the next tick.
+    session.play_and_answer(&program_change(129, 2));
+    assert_eq!(session.updates(), [channels.as_str()]);
+    assert_eq!(
+        json(&session.get("ChannelList")),
+        json!([omni_on(Some(("Pad", [1, 1, 2])))])
+    );
+    LOAD.set(Some("Upright"));
+    session.send(|_, _| {});
+    assert_eq!(session.updates(), [channels.as_str()]);
+    assert_eq!(
+        json(&session.get("ChannelList")),
+        json!([omni_on(Some(("Upright", [0, 0, 1])))])
+    );
+    session.send(|_, _| {});
+    assert_eq!(session.updates(), Vec::<String>::new());
+    assert_eq!(session.host.faults(), 0);
 }

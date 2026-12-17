@@ -158,10 +158,16 @@ impl Link {
 
     /// Gets `resource` and returns the reply's header and its data as JSON.
     pub(crate) fn get(&mut self, resource: &str) -> (Header, Value) {
+        self.get_with(&Header::request(resource))
+    }
+
+    /// Sends a Get with `header` and returns the reply's header and its data
+    /// as JSON.
+    pub(crate) fn get_with(&mut self, header: &Header) -> (Header, Value) {
         let device = self.device();
         self.run(|initiator, out| {
             initiator
-                .get(0, device, &Header::request(resource), out)
+                .get(0, device, header, out)
                 .expect("room for a request");
         });
         let reply = self.reply();

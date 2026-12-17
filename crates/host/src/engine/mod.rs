@@ -1222,7 +1222,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             return;
         };
         if let Some(ci) = ci.as_mut() {
-            let _panicked = self.faults.caught(|| ci.tick(plugin, queues));
+            let _panicked = self.faults.caught(|| ci.tick(plugin, queues, &self.saved));
         }
     }
 

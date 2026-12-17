@@ -189,7 +189,7 @@ comments never cite an id: they state the reason in words, and
 | D154 | [What does a plugin's MIDI-CI profile bring to VST3, which lists no profiles? (D24, D130, D132, D147, D150)](#d154-what-a-plugins-profiles-bring-to-vst3) | The items that the profile's specification defines and the plugin declares, listed through VST3's own interfaces only where an offer of the profile that is on reaches: the Orchestral Articulation Profile's articulations, their note-on attribute types, playing position and the mute's controllers, the Piano Profile's positions and bank 0x41, the Drawbar Organ's bank 0x40 and the Rotary Speaker's bank 0x60. An item that no offer claims lists as before, a profile with no counterpart lists nothing, and a change restarts the component once, with the flags of the lists that it moved. | to confirm |
 | D155 | [Which controllers can a plugin keep working beside the user's learned mappings, as a profile requires? (D142, D143, D147)](#d155-controllers-that-learn-shares) | Those that `Plugin::shared_controllers` names, by group and channel, which the engine reads at creation and at each tick, so the list follows a profile as it turns on and off. A shared message moves its target and stays in the block, a remap whose own controller is shared plays from both controllers, and a shared message that plays a remap on another controller is followed by a copy as that remap, so a shared controller taught to a pedal plays both. Learn captures and maps a shared message as it does any other, and the list is empty by default. | to confirm |
 | D156 | [How does a plugin reply to MIDI-CI's MIDI Message Report with its state? (D24, D146, D147)](#d156-the-midi-message-report) | A plugin declares the kinds that it reports in `Plugin::MIDI_REPORT`, and its processor writes its state through `Processor::report` into a `MidiReport`, in any order. The responder replies at the tick, and the next block calls `report` before `process` and sends the report whole, at frame 0 after the replies and ahead of the plugin's own MIDI, to the port that asked: the beginning, the messages that the request covers in MIDI-CI's order with a note-off after each note-on, and the end. A report that never fits the replies' room gets a NAK, and one that doesn't fit beside the block's other replies waits for the next block. Built through the C interface, the standalone app and the dev host. | to confirm |
-| D157 | [How does a plugin take part in MIDI-CI's Property Exchange, before it declares programs or controllers of its own? (D24, D146, D147, D148)](#d157-property-exchange) | Through `hapto-ci`'s `pe` feature, which hapto-host turns on, so a plugin with a MIDI-CI identity serves ResourceList, DeviceInfo from its `PluginInfo`, and ChannelList from its profiles, with no code of its own, wherever the engine replies in-band. The responder chunks each reply to the initiator's largest SysEx, refuses a Set of each of the three with status 405, and sends a subscriber of ChannelList a notify when it changes. Time reaches it through `set_time`, and chunks that don't fit a block wait on the main thread. The initiator gets, sets and subscribes, and the suite checks a device from the initiator's side. ProgramList and the controller lists will come from the plugin's declarations, in a later change. | to confirm |
+| D157 | [How does a plugin take part in MIDI-CI's Property Exchange, and what does it serve from what Hapto knows and from its programs, before it declares controllers of its own? (D24, D146, D147, D148, D160)](#d157-property-exchange) | Through `hapto-ci`'s `pe` feature, which hapto-host turns on, so a plugin with a MIDI-CI identity serves ResourceList, DeviceInfo from its `PluginInfo`, ChannelList from its profiles, and ProgramList from `Plugin::programs`, which lists the factory presets that Program Change loads unless the plugin lists its own, wherever the engine replies in-band. ChannelList then has an Omni On entry that names the current program and links to ProgramList, which pages by offset and limit. The responder chunks each reply to the initiator's largest SysEx, refuses a Set of each resource with status 405, and sends a subscriber of ChannelList or ProgramList a notify when that list changes. Time reaches it through `set_time`, and chunks that don't fit a block wait on the main thread. The initiator gets, sets and subscribes, and the suite checks a device from the initiator's side. The controller lists will come from the plugin's declarations, in a later change. | to confirm |
 | D158 | [How does the standalone app offer itself to a DAW as a MIDI 2.0 device? (D24, D115, D121, D124)](#d158-the-app-as-a-midi-20-endpoint) | Through `App::with_endpoint`, which makes the app's own UMP endpoint with `hapto-midi-devices`' `VirtualEndpoint`: a virtual device of Windows MIDI Services, or a UMP endpoint of CoreMIDI's on macOS 15 and later. It declares a name, a product instance id, a device identity and function blocks, which the plugin fills in, and replies to UMP Stream messages. Its input and output pair with each other, so a DAW plays the plugin and reaches its MIDI-CI responder through it. The app's own lists leave it out, no filter decides it, and the app makes it again after the MIDI service restarts. Not on Linux or in the dev host. | to confirm |
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
 | D160 | [How does a plugin ship factory presets, offer them in a host's preset menu, and let its page list, load and save the user's own? (D58, D80, D84, D103, D122, D128)](#d160-factory-presets-and-the-hosts-program-list) | `Plugin::PRESETS` lists factory presets, each a saved block that loads through the saved state and its migration, keeping the bypass, MIDI learn and the keys the plugin names, checked at compile time and by `check_presets`. VST3 offers them as a program list whose parameter shows the factory preset in effect by its name, Audio Units as factory presets, and the page's `usePresets` hook lists, loads and saves the user's own as JSON files in the data folder, each refusal with a reason. A load or a save reads the state as it is at the call. MIDI Program Change loads one only in a plugin that turns it on. | to confirm |
@@ -9371,9 +9371,10 @@ reports a change itself.
 - **Property Exchange.** The engine serves ResourceList, DeviceInfo from the
   plugin's `PluginInfo` and ChannelList from its profiles, with no method of
   the plugin's own (D157). A profile that turns on or off changes ChannelList,
-  which its subscribers then hear of. ProgramList, the controller lists and a
-  plugin's own `X-` resources come later, through methods that the plugin
-  implements.
+  which its subscribers then hear of. ProgramList comes from
+  `Plugin::programs`, which lists the factory presets that Program Change
+  loads unless the plugin lists its own. The controller lists and a plugin's
+  own `X-` resources come later, through methods that the plugin implements.
 
 Built so far: the offer, on and off, the details of target 0x00 and those
 that `Plugin::profile_details` writes, profile data, the three resources of
@@ -9479,26 +9480,28 @@ device or a DAW? (D24, D135, D146) Not applicable.
   to that device's paired output, so an outside initiator can check the plugin
   through a loopback port.
 
-Built so far: the tab in the C interface. It shows the plugin's identity and
-the MUID, identity and largest SysEx that Discover finds, and lists the
-plugin's profiles at each address, with buttons to turn each on and off and
-to read its details at target 0x00. It runs the conformance suite, asks for a
-MIDI Message Report, and logs its messages and the plugin's replies,
-decoded. The dev host's C interface
-gives the plugin's MIDI out room for the replies. It lists the plugin's
-Property Exchange resources, gets each one and shows its data, and starts and
-ends a subscription, which gets the resource again at each notify and which a
-second Discover of the same MUID keeps. An exchange whose reply comes in
-chunks lasts until its last chunk, waiting for each next chunk for four ticks
-in which blocks played, because the plugin sends one chunk a tick. In VST3 the
-tab shows that the host handles MIDI-CI. Not built yet:
+Built so far: the tab in the C interface. It shows the plugin's identity and the
+MUID, identity and largest SysEx that Discover finds, and lists the plugin's
+profiles at each address, with buttons to turn each on and off and to read its
+details at target 0x00. It runs the conformance suite, asks for a MIDI Message
+Report, and logs its messages and the plugin's replies, decoded. The dev host's
+C interface gives the plugin's MIDI out room for the replies. It lists the
+plugin's Property Exchange resources, gets each one and shows its data, and
+starts and ends a subscription, which gets the resource again at each notify and
+which a second Discover of the same MUID keeps. A resource that needs a `resId`,
+such as ProgramList, takes the one that a link in the data that the tab got last
+names, so its Get works once the tab has got ChannelList. An exchange whose
+reply comes in chunks lasts until its last chunk, waiting for each next chunk
+for four ticks in which blocks played, because the plugin sends one chunk a
+tick. In VST3 the tab shows that the host handles MIDI-CI. Not built yet:
 
 - playing the DAW in VST3 from the plugin's declarations through VST3's
   interfaces (D154), and the switch for in-band answering
 - each details reply decoded by the types of `hapto-ci`'s profile modules
   (D146)
-- a Set of a resource, a request's encoding, and pagination, which no
-  resource that the engine serves needs yet
+- a Set of a resource, a request's encoding, and pagination, which the tab
+  doesn't need, because a Get without `offset` and `limit` gets the whole
+  list
 - a reply to a device on its paired output, as the app sends one. Until
   then the dev host sends none of the plugin's MIDI-CI to the devices, so
   D24's condition holds, and an outside initiator gets no reply.
@@ -9523,6 +9526,9 @@ To confirm, chosen in the implementation:
 - the tab's Property Exchange: a Get of each resource, a subscription that gets
   the resource again at each notify and that a second Discover of the same
   MUID keeps, and an exchange that lasts for its chunks, counted in ticks
+- the `resId` of a resource taken from the first link to it in the data that
+  the tab got last (D157). The alternative was a field on the page for the
+  `resId`.
 
 **Alternatives.** An author could test with an outside initiator alone, such
 as JUCE's CapabilityInquiryDemo, which needs a loopback port and shows nothing
@@ -10274,12 +10280,14 @@ every plugin. A full report with a note-off for every idle key would take
 ### D157. Property Exchange
 
 **Question and C++ Seam.** How does a plugin take part in MIDI-CI's Property
-Exchange, and what does it serve before it declares programs or controllers of
-its own? (D24, D146, D147, D148) Not applicable.
+Exchange, and what does it serve from what Hapto knows and from its programs,
+before it declares controllers of its own? (D24, D146, D147, D148, D160) Not
+applicable.
 
 **Rust.** `hapto-ci`'s `pe` feature (D146) holds the protocol, and hapto-host
-turns it on, so a plugin that names a MIDI-CI identity serves three resources
-with no code of its own wherever the engine replies in-band (D24).
+turns it on, so a plugin that names a MIDI-CI identity serves ResourceList,
+DeviceInfo and ChannelList with no code of its own, and ProgramList from its
+programs, wherever the engine replies in-band (D24).
 
 - **The protocol.** The responder replies to the capabilities inquiry with 4
   requests at once and version 0.0, which MIDI-CI's Table 31 gives the common
@@ -10298,7 +10306,9 @@ with no code of its own wherever the engine replies in-band (D24).
   `\u` escape (M2-103 sections 6.1.1 and 7.1.1). A configuration with Property
   Exchange takes SysEx of at least 512 bytes, as MIDI-CI's Appendix F asks.
 - **The resources.** The responder builds ResourceList, DeviceInfo and
-  ChannelList from its `Config` and the device's offers (M2-105).
+  ChannelList from its `Config` and the device's offers (M2-105), and
+  ProgramList and ChannelList's Omni On entry from the device's programs
+  (M2-107).
   - DeviceInfo names the plugin's vendor as the manufacturer, its name as both
     the family and the model, and its version. An empty vendor gives way to
     the name, an empty name to "Unnamed", and an empty version to "0.0.0",
@@ -10311,18 +10321,69 @@ with no code of its own wherever the engine replies in-band (D24).
     `profile`, because a Manager Channel isn't a member of its cluster (M2-105
     section 4.4). A profile at a group or the function block adds none,
     because it names no channel of its own.
+  - While the device lists a program, ChannelList's first entry is the
+    device in Mode 1, Omni On, which M2-105 section 4.4 asks for. The entry,
+    titled "Omni On", is at channel 1 of the responder's first group, with
+    `clusterChannelStart` 1, `clusterLength` 16 and `clusterMidiMode` 1. It
+    names the current program as `programTitle` and `bankPC` while one is
+    current, and links to ProgramList with the `resId` `programs` and the
+    title "Programs". A profile's entry at channel 1 follows it, as it was.
+  - ProgramList lists each program, as one collection whose `resId` is
+    `programs`, with its title, its bank's two halves and its program as
+    `bankPC`, and its categories as `category` when it has any. A Get pages
+    by `offset` and `limit` (M2-103 version 1.2, section 8.6.2, which M2-107
+    cites as section 6.6 of version 1.1), and every reply carries
+    `totalCount`, the whole list's length. Without an offset the page starts
+    at 0, and without a limit it runs to the end. An offset past the end and
+    a limit of 0, which M2-103 doesn't allow, get an empty page.
   - ResourceList lists DeviceInfo and ChannelList, each in ASCII, Mcoded7 and
     zlib with Mcoded7, and ChannelList as one that can be subscribed to.
-- **Refusals.** A resource that the device doesn't serve gets status 404. A
-  Set of one of the three, and a subscription to DeviceInfo or ResourceList,
-  get 405, as JUCE refuses a subscription. A header that can't be read gets
+    While the device lists a program it lists ProgramList too, in the same
+    encodings, as one that can be subscribed to, with `requireResId` and
+    `canPaginate` stated. M2-107 sets both by default, but an initiator that
+    reads only M2-103 takes them as false.
+- **Programs.** `hapto_ci::Device::programs` writes the device's programs
+  into a `Programs`, and `Device::current_program` returns the place in that
+  list of the one that it plays now. Both default to none. `Programs::push`
+  takes a title, a `BankPc`, which holds a bank of 14 bits and a program of
+  7, and the categories, and writes them into the strings of an entry that
+  the list kept. The engine's device passes on `Plugin::programs` and
+  `Plugin::current_program`. By default the first lists each factory preset
+  when the presets turn Program Change on (D160), with the preset's name as
+  the title, its MIDI program and its category. The second returns the place
+  of the current preset, modified or not, when that is a factory preset, as
+  `PresetLibrary::current` names it, which the engine finds by its name and
+  passes in. A plugin overrides both to list what it finds at run time, such
+  as a piano whose instrument packs are files on disk.
+- **When the programs are read.** The responder reads the programs and the
+  current one for a Get of ResourceList, ChannelList or ProgramList, and at
+  each tick while an initiator subscribes to ChannelList or ProgramList. A
+  tick reads them into a list that keeps its strings, and builds ChannelList
+  again only when the offers, the programs or the current program changed.
+  So a tick without a subscriber reads nothing, and a tick with one that
+  finds them unchanged allocates nothing, but copies and compares each
+  program's strings, which a list of thousands of programs makes take some
+  microseconds.
+- **Refusals.** A resource that the device doesn't serve gets status 404, and
+  so does ProgramList while the device lists no program. A Get or a
+  subscription of ProgramList without a `resId` gets 400, and one with
+  another `resId` 404, because M2-103 section 8.5 asks for the `resId` and
+  its status table names nothing closer. A Set of any of the four, and a
+  subscription to DeviceInfo or ResourceList, get 405, as JUCE refuses a
+  subscription. A header that can't be read gets
   400, an unknown encoding 415, a Get or a Set that asks for flow control 406,
   the Set at its first chunk, a fifth Set in chunks from one initiator, a 33rd
   from all, or a 33rd subscription 343, and a reply too large for 14 bits of
   chunks 413.
-- **Subscriptions.** A subscription to ChannelList gets an id of `sub` and a
-  number below 100,000 that counts up from 1, wraps to 0 and skips an id in
-  use. When the list changes, the next tick sends each subscriber a notify,
+- **Subscriptions.** A subscription to ChannelList or ProgramList gets an id
+  of `sub` and a number below 100,000 that counts up from 1, wraps to 0 and
+  skips an id in use. A subscription knows its resource, and a change marks
+  only the subscribers of the list that changed. ProgramList changes when a
+  program is added, removed or changed. ChannelList changes with a profile,
+  with whether the device lists a program, and with the current program's
+  title and `bankPC`. So a change to a program that isn't current marks
+  ProgramList's subscribers alone, and a change of the current program
+  ChannelList's alone. The next tick sends each marked subscriber a notify,
   which asks it to get the list again, as many at once as the initiator's
   capabilities inquiry announced, or one. A notify fits any size of data, and
   M2-103 contradicts itself on a full update of a list (sections 11.1 and
@@ -10361,32 +10422,37 @@ with no code of its own wherever the engine replies in-band (D24).
   `Command` and `PropertyReply` are `non_exhaustive`.
 - **The conformance suite.** For a device that announces Property Exchange, it
   checks the capabilities reply, ResourceList, DeviceInfo and ChannelList
-  against their published schemas, each reply's header and chunks, the replies
-  to another MUID of its own that takes 512 bytes, which it invalidates
+  against their published schemas, and ProgramList through ChannelList's
+  links: that each link's `resId` gets the list and ResourceList lists it,
+  that its entries follow `M2-107-S_v1-0_ProgramList.json`, and that
+  `totalCount` counts the whole list and three pages hold the entries at
+  their places. It checks each reply's header and chunks, the replies to
+  another MUID of its own that takes 512 bytes, which it invalidates
   afterwards, a Get of a resource that no device serves, a Set of DeviceInfo
   and a subscription's start and end, to a resource that needs no resId. It
   keeps no more of a reply than the initiator does, and replies to a device's
-  Subscription message. Each rule that M2-101, M2-103 or M2-105 states with
-  "shall" fails, and the status that only the status table suggests, such as
-  404, an encoding spelt in another case, such as M2-103's own `MCoded7`, and
-  a reply that ends early with a chunk numbered 0 warn.
+  Subscription message. Each rule that M2-101, M2-103, M2-105 or M2-107
+  states with "shall" fails, and the status that only the status table
+  suggests, such as 404, an encoding spelt in another case, such as M2-103's
+  own `MCoded7`, a reply that ends early with a chunk numbered 0, and a
+  ProgramList that no link reaches warn.
 - **Formats.** The C interface and the standalone app serve the resources, and
   so would the JUCE adapter's Audio Units builds, through the C interface.
   VST3 serves none (D24), and the Audio Units exporter serves them once it
   replies in-band. A plugin without an identity links none of it, because the
   engine's tick returns first on a constant.
-- **What comes later.** ProgramList (M2-107) and the controller lists (M2-117)
-  come from what the plugin declares, through new default methods of
-  `hapto_ci::Device`, which the responder adds to ResourceList after the two
-  that it lists, and methods of `Plugin` that the engine's device passes on.
-  ChannelList's entries then gain each channel's program and links. A plugin's
-  own `X-` resources come the same way. None of this changes what is built.
+- **What comes later.** The controller lists (M2-117) come from what the
+  plugin declares, through new default methods of `hapto_ci::Device`, which
+  the responder adds to ResourceList after those that it lists, and methods
+  of `Plugin` that the engine's device passes on, in a change of their own.
+  ChannelList's entries then gain links to them. A plugin's own `X-`
+  resources come the same way. None of this changes what is built.
 
 Built so far: all of the above but what comes later, through the C interface
-and the standalone app, with the dev host browsing the resources (D148). The
-JUCE adapter's Audio Units builds haven't been tried with Property Exchange.
-Not built yet: Set of a resource, flow control, pagination, and ProgramList
-and the controller lists.
+and the standalone app, with the dev host browsing the resources (D148),
+ProgramList among them. The JUCE adapter's Audio Units builds haven't been
+tried with Property Exchange. Not built yet: Set of a resource, flow control,
+ProgramList's `tags`, which no preset has, and the controller lists.
 
 Open: M2-117 declares `requireId`, which M2-103 doesn't define, beside
 M2-103's `requireResId`, and allows only `a` to `z`, `0` to `9` and `_` in its
@@ -10398,32 +10464,66 @@ it refuses M2-105 version 1.1's clusters. The suite checks version 1.1's
 schema.
 
 Open: the protocol has run against JUCE 8.0.12's `juce_midi_ci` in the same
-process, both ways, but not yet over a MIDI port or in a DAW.
+process, both ways, but not yet over a MIDI port or in a DAW. ProgramList and
+the Omni On entry haven't run against it yet.
+
+Open: M2-105 section 4.4 asks a device in Mode 1 to declare a single
+ChannelList entry, but a plugin that lists programs and has a profile on at a
+channel other than 1 lists the Omni On entry and the profile's entry, so it
+declares more than one.
+
+Open: M2-105's own example of a device in Mode 1 (Table 20) names the mode
+`clusterMode`, where its Table 10 and the schema of version 1.1 name
+`clusterMidiMode`, which the responder writes.
+
+Open: the published ProgramList schema puts `minItems` inside the items of
+`category` and `tags`, where it limits nothing, so the suite takes an empty
+array of either.
 
 Open: Mcoded7 writes into anything that extends a byte list, so firmware
 without an allocator has no way to encode or decode into a slice with an
 error for one too short. A slice API can come later.
 
+To confirm, chosen by one owner on 2026-12-16:
+
+- ProgramList's programs given to the responder through new default methods
+  of `hapto_ci::Device`, which the engine's device fills from new methods of
+  `Plugin`. Those default to each factory preset in `PRESETS` that has a
+  MIDI program, when the presets turn Program Change on, with the preset's
+  name as `title`, its bank's two 7-bit halves and its program as `bankPC`,
+  and its category as a one-item `category`. A plugin overrides them to list
+  what it finds at run time.
+- one Omni On entry in ChannelList, as M2-105 section 4.4 asks of a device
+  in Mode 1. It sits on channel 1 of the responder's first group, with
+  `clusterChannelStart` 1, `clusterLength` 16 and `clusterMidiMode` 1, the
+  current program as `programTitle` and `bankPC` where it is known, and one
+  link to ProgramList with a `resId` and a `title`. It appears when the
+  device has at least one program, and the profiles' entries stay as they
+  were.
+- ProgramList and the Omni On entry in one change, and the controller lists
+  of M2-117 in a second
+
 To confirm, each chosen in the implementation (D146's list holds `pe` without
 `std` and the time through `set_time`):
 
 - hapto-host turning `pe` on for every plugin, so each one with an identity
-  serves the three resources
-- the three resources built by the responder from `Config` and the offers,
-  with DeviceInfo's names from `PluginInfo` as above
+  serves the resources
+- ResourceList, DeviceInfo and ChannelList built by the responder from
+  `Config` and the offers, with DeviceInfo's names from `PluginInfo` as
+  above
 - ChannelList listing each channel profile that is on, at its Manager Channel
   with a cluster of the channels after it, and no group or function block
   profile (changed by the audit, which found the Manager Channel inside the
   cluster)
-- ResourceList offering the three encodings for both resources
+- ResourceList offering the three encodings for every resource
 - the status of each refusal above, 405 for a Set of a resource that can only
   be read
 - a Set refused only once its last chunk has come, unless it asks for flow
   control, and NAK 0x42 to one that stops
-- a notify, never a full or partial update, for each change of ChannelList,
-  and a subscription ended, with an end of the responder's own, when its
-  notify is refused or not replied to (changed by the audit, from sending no
-  notify again)
+- a notify, never a full or partial update, for each change of ChannelList
+  or ProgramList, and a subscription ended, with an end of the responder's
+  own, when its notify is refused or not replied to (changed by the audit,
+  from sending no notify again)
 - 4 requests at once, counting only Sets in several chunks, and 32 Sets and
   the requests at once of 32 initiators in all
 - chunks that wait on the main thread for room, up to 131,072 packets, a reply
@@ -10439,15 +10539,62 @@ To confirm, each chosen in the implementation (D146's list holds `pe` without
   shape that the style guide asks for
 - the suite's checks, which fail and which warn, and none of them for a device
   that doesn't announce Property Exchange
-- ProgramList, the controller lists and `X-` resources through default methods
-  of `Device` and `Plugin`, in a later change
+- the controller lists and `X-` resources through default methods of `Device`
+  and `Plugin`, in a later change
+- ProgramList's pages by `offset` and `limit`, with `totalCount` in every
+  reply, an offset past the end and a limit of 0 answered with an empty page,
+  an offset alone running to the end, and a limit alone starting at 0. The
+  alternative was status 400 for a limit of 0, or for an offset without a
+  limit, which M2-103 doesn't allow either.
+- ProgramList's entry in ResourceList stating `canSubscribe`, `requireResId`
+  and `canPaginate`, though M2-107 sets the last two by default. The
+  alternative was leaving M2-107's defaults out, as section 14.3 allows.
+- one program collection, whose `resId` is `programs` and whose link is
+  titled "Programs", with 400 for a request without a `resId` and 404 for
+  another. The alternatives were a collection for each bank or each
+  category, which a plugin's list doesn't name.
+- ProgramList served only while the device lists a program, with 404
+  otherwise, so a subscriber of a list that empties gets 404 for its next
+  Get. The alternative was an empty list for a device without programs,
+  which ResourceList would then list for every plugin.
+- a subscription that knows its resource, and a notify only to the
+  subscribers of the list that changed
+- the current program as a place in the device's list
+  (`Device::current_program`), and in the engine the current preset, modified
+  or not, when it is a factory preset, which `Plugin::current_program` takes
+  as its place among the factory presets. A place past the list counts as
+  none. The alternatives were the current program held in `Programs`, and a
+  modified preset counted as no program.
+- `Programs` keeping its entries' strings, so a tick with subscribers that
+  finds the lists unchanged allocates nothing, and the programs read only
+  for a Get that needs them and at a tick with a subscriber of either list
+- the names and shapes `Programs`, with `new`, `push(title, BankPc,
+  categories)`, `clear`, `len`, `is_empty`, `get`, `as_slice` and `iter`,
+  `Program`, with `title`, `bank_pc` and `categories`, and `BankPc`, with
+  `new`, which refuses a bank past 14 bits or a program past 7, `bank`,
+  `program` and `to_array`, all behind `pe`, `Plugin::programs(&self, &mut
+  ci::Programs)`, `Plugin::current_program(&self, factory: Option<usize>) ->
+  Option<usize>`, and `MidiProgram::bank_pc`. The alternative was `push`
+  taking the bank and the program as integers, which it would then have to
+  refuse past their widths at run time.
+- the Omni On entry titled "Omni On", coming before a profile's entry at
+  channel 1, which stays beside it. The alternatives were one entry for
+  both, which can't hold the profile's cluster and the Omni On cluster, and
+  the Omni On entry in place of the profile's, which would hide the profile.
+- the suite's three checks of ProgramList, skipped for a device that neither
+  lists ProgramList nor links to it. The link's check fails when a link's
+  Get fails or ResourceList doesn't list ProgramList that a link reaches,
+  and warns when no link reaches a listed ProgramList, because M2-105
+  section 4.5 says "should". The entries' check reads the published schema,
+  closed but for `x-` keys, and the pages' check asks for three pages. The
+  suite follows at most 8 collections.
 
 **Alternatives.** A full or partial update would save the initiator a Get, but
 M2-103 asks that each fit one chunk and defines a full update of a list two
 ways. The time could come as an argument of `tick` and `receive`, which would
 break every caller, or through a clock trait, which a test would implement
-anyway. The plugin could serve the three resources itself, as JUCE leaves them
-to the developer, but each author would then write the same JSON. Chunks that
+anyway. The plugin could serve the resources itself, as JUCE leaves them to
+the developer, but each author would then write the same JSON. Chunks that
 don't fit a block could be dropped, and the initiator would time out.
 ChannelList could list every channel that the plugin takes, which Hapto
 doesn't know, or every profile offered, on or off. A subscription whose notify
@@ -11068,9 +11215,10 @@ block, so a plugin's migration upgrades an old one.
 - **Program numbers.** Each factory preset has a MIDI program: a bank of 14
   bits and a program from 0 to 127. By default the preset at place `i` of the
   list has program `i % 128` in bank `i / 128`, and `Preset::with_program`
-  sets another. MIDI-CI's ProgramList resource can then list each preset with
-  its name as `title`, its bank's two halves and its program as `bankPC`, and
-  its category as `category`.
+  sets another. With Program Change on, MIDI-CI's ProgramList lists each
+  preset with its name as `title`, its bank's two halves and its program as
+  `bankPC`, and its category as `category`, and ChannelList names the
+  current one (D157).
 - **Program Change.** MIDI Program Change loads a factory preset only in a
   plugin that turns it on with `Presets::with_program_change`, as MIDI-CI is
   opt-in. In the formats whose host passes MIDI, the engine reads each block's

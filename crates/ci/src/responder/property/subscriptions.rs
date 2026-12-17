@@ -1,16 +1,21 @@
 //! The responder's subscriptions: their start and end, the notify that each
 //! subscriber gets when its resource changes, and the end that the responder
 //! sends when a notify fails.
+//!
+//! A subscription is to `ChannelList` or to `ProgramList`, and a change marks
+//! only the subscribers of the list that changed. `ChannelList` comes from
+//! the offers, from whether the device lists a program, and from the current
+//! one, and `ProgramList` from the programs alone.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use super::{Kind, Refusal, Resource, TIMEOUT, resources, unreadable};
+use super::{Kind, Refusal, Resource, TIMEOUT, program_collection, resources, unreadable};
 use crate::property::{Command, Header, status};
 use crate::responder::{Device, Responder, request_of};
-use crate::{Message, Muid, PropertyChunk, nak};
+use crate::{Message, Muid, Programs, PropertyChunk, nak};
 
 /// The most subscriptions that a responder keeps at once, from every
 /// initiator.
@@ -22,6 +27,8 @@ pub(super) struct Subscription {
     pub(super) to: Muid,
     pub(super) group: u8,
     pub(super) id: String,
+    /// `ChannelList` or `ProgramList`.
+    pub(super) resource: Resource,
     /// Whether its resource changed since the initiator last heard.
     pub(super) changed: bool,
 }
@@ -98,30 +105,37 @@ impl Responder {
             .resource
             .as_deref()
             .ok_or((status::BAD_REQUEST, "The header names no resource."))?;
-        match (name, Resource::from_name(name)) {
-            (_, Some(Resource::ChannelList)) => {}
+        let resource = match (name, Resource::from_name(name)) {
+            (_, Some(Resource::ChannelList)) => Resource::ChannelList,
+            (_, Some(Resource::ProgramList)) => {
+                let mut programs = Programs::new();
+                device.programs(&mut programs);
+                program_collection(header, &programs)?;
+                Resource::ProgramList
+            }
             ("ResourceList", _) | (_, Some(Resource::DeviceInfo)) => {
                 return Err((status::NOT_ALLOWED, "The resource can't be subscribed to."));
             }
             (_, None) => return Err((status::NOT_FOUND, "The device has no such resource.")),
-        }
+        };
         if self.property.subscriptions.len() >= SUBSCRIPTIONS {
             return Err((
                 status::TOO_MANY_REQUESTS,
                 "The device takes no more subscriptions now.",
             ));
         }
+        // The lists as they are now are what the new subscriber starts from.
+        // The tick follows them for the subscribers that there are already.
+        self.tick(device, out);
         if self.property.subscriptions.is_empty() {
-            // The list as it is now is what the new subscriber starts from.
-            self.tick(device, out);
-            self.property.channel_list = resources::channel_list(&self.config, &self.offers);
-            self.property.channel_offers.clone_from(&self.offers);
+            self.keep_lists(device);
         }
         let id = self.next_subscription_id();
         self.property.subscriptions.push(Subscription {
             to: message.source,
             group: message.group,
             id: id.clone(),
+            resource,
             changed: false,
         });
         let mut reply = Header::reply(status::OK);
@@ -166,20 +180,58 @@ impl Responder {
         Ok(Header::reply(status::OK))
     }
 
-    /// Builds the `ChannelList` again when the offers changed while it has
-    /// subscribers, and marks them when it differs.
-    pub(super) fn follow_channel_list(&mut self) {
+    /// Keeps the programs, the current one and `ChannelList` as they are
+    /// now, which the first subscriber starts from.
+    fn keep_lists<D: Device + ?Sized>(&mut self, device: &D) {
         let property = &mut self.property;
-        if property.subscriptions.is_empty() || property.channel_offers == self.offers {
+        property.programs.clear();
+        device.programs(&mut property.programs);
+        property.current = device.current_program();
+        property.channel_offers.clone_from(&self.offers);
+        property.channel_list = resources::channel_list(
+            &self.config,
+            &self.offers,
+            &property.programs,
+            property.current,
+        );
+    }
+
+    /// Reads the programs and the current one again while `ChannelList` or
+    /// `ProgramList` has subscribers, and marks the subscribers of each list
+    /// that changed.
+    ///
+    /// The programs go into a list that keeps its strings, and `ChannelList`
+    /// is built again only when the offers, the programs or the current
+    /// program changed, so a tick that finds them as they were allocates
+    /// nothing.
+    pub(super) fn follow_lists<D: Device + ?Sized>(&mut self, device: &D) {
+        let property = &mut self.property;
+        if property.subscriptions.is_empty() {
             return;
         }
+        property.fresh.clear();
+        device.programs(&mut property.fresh);
+        let current = device.current_program();
+        let programs_changed = property.fresh != property.programs;
+        if programs_changed {
+            core::mem::swap(&mut property.fresh, &mut property.programs);
+            property.mark(Resource::ProgramList);
+        }
+        let same = current == property.current && property.channel_offers == self.offers;
+        if same && !programs_changed {
+            return;
+        }
+        property.current = current;
         property.channel_offers.clone_from(&self.offers);
-        let now = resources::channel_list(&self.config, &self.offers);
+        let now = resources::channel_list(
+            &self.config,
+            &self.offers,
+            &property.programs,
+            property.current,
+        );
         if now != property.channel_list {
             property.channel_list = now;
-            for subscription in &mut property.subscriptions {
-                subscription.changed = true;
-            }
+            property.mark(Resource::ChannelList);
         }
     }
 
