@@ -237,14 +237,21 @@ What keeps that true:
 
   `hapto_host::play::Play`, under the same feature, plays a plugin with no
   host, through the standalone exporter: MIDI 1.0's bytes, MIDI 2.0's
-  messages and notes named as VST3 names them, each at a frame of the whole
-  play, in blocks of any sizes, rendered into a `Sound`. `render` plays an
-  instrument, with silent inputs, and `render_through` plays an effect's input
-  through it (`examples/gain/tests/gain.rs`). A `Sound` gives its `peak` and
-  its `rms` over any frames. An instrument's tests
+  messages, notes named as VST3 names them and any typed message, each at a
+  frame of the whole play, in blocks of any sizes, rendered into a `Sound`.
+  `render` plays an instrument, with silent inputs, and `render_through`
+  plays an effect's input through it (`examples/gain/tests/gain.rs`). A
+  `Sound` gives its `peak` and its `rms` over any frames. An instrument's tests
   check that a phrase sounds the same, bit for bit, in every form that `Play`
   sends and at every block size (`examples/synth/tests/synth.rs`). A render
   panics when the plugin did.
+
+  A typed message, such as `NoteOn::new(Key::A4, 0.5)` or a controller's
+  `message` on any group and channel, goes through `Play::message` as the
+  packets that `MidiOut::send` makes of it, so a plugin's test needs no
+  packet's words. A test that drives a processor itself puts typed messages
+  on its `EventList` with `MidiOut::new(&mut events).send`, and
+  `hapto_midi::packets_of` returns the same packets as a `Vec`.
 
   A test reaches the plugin itself through the same `Play`. `with_plugin`
   runs a closure with the plugin on its main thread, to arm learn or to call

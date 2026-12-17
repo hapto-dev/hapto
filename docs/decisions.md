@@ -5361,9 +5361,10 @@ that went quiet still renders to the end of its span.
 
 `hapto-host`'s `play::Play`, under its `test-host` feature, plays a plugin in a
 test as an exporter does, through the standalone exporter's engine: MIDI 1.0's
-bytes through the same upgrade as a host's, MIDI 2.0's messages, and notes
-named as VST3 names them, with their tuning and pressure, each at a frame of
-the whole play, in blocks of any sizes, into a `Sound`. The example synth's
+bytes through the same upgrade as a host's, MIDI 2.0's messages, notes named
+as VST3 names them, with their tuning and pressure, and any typed message as
+the packets that `MidiOut::send` makes of it, each at a frame of the whole
+play, in blocks of any sizes, into a `Sound`. The example synth's
 tests hold a phrase to the same sound, bit for bit, in every form and at every
 block size, and hold `Play`'s named notes, which it builds by hand, to what the
 VST3 exporter makes of a host's. `Play` is not a host: it keeps the packets at
@@ -5434,6 +5435,11 @@ asks that such a note move without one.
 - A test that builds a `Driver` and runs learn's audio side itself, to arm
   learn or to call a command. It repeats the engine's order by hand and proves
   that order, where a test through `Play::with_plugin` proves the engine's.
+- `Event::of`, an event from a typed message that fits one packet, for a test
+  that drives a processor itself. `Event` lives in `hapto-ump`, which the
+  typed messages' crate depends on, so neither crate can give it that method,
+  and `MidiOut::send` already puts any message, a SysEx's several packets
+  included, on a test's `EventList`.
 
 [History](decision-history.md#d117-an-instruments-voices)
 

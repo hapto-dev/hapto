@@ -1,8 +1,9 @@
 //! The synth played with no host: one phrase in each form that a host can
-//! send, at any block size, and the rule for a key struck twice.
+//! send and as typed messages, at any block size, and the rule for a key
+//! struck twice.
 
 use hapto_example_synth::Synth;
-use hapto_host::midi::Key;
+use hapto_host::midi::{Centred, Channel, Group, Key, Message, NoteOff, NoteOn};
 use hapto_host::play::{Play, Sound};
 use hapto_ump::{Attribute, ChannelMessage, scale};
 
@@ -53,6 +54,7 @@ fn a_phrase_sounds_the_same_however_the_host_sends_it() {
     assert_eq!(render(in_midi2), midi1);
     assert_eq!(render(in_midi2_per_note), midi1);
     assert_eq!(render(with_note_ids), midi1);
+    assert_eq!(render(in_messages), midi1);
 }
 
 #[test]
@@ -129,6 +131,30 @@ fn in_midi1(play: &mut Play<Synth>) {
     play.midi1(2_400, &[0xE0, 0x7F, 0x7F]);
     play.midi1(2_880, &[0xD0, 127]);
     play.midi1(4_800, &[0x80, A4, 0]);
+}
+
+/// Sends it as typed messages, which go as MIDI 2.0.
+fn in_messages(play: &mut Play<Synth>) {
+    let (group, channel) = (Group::FIRST, Channel::FIRST);
+    play.message(0, NoteOn::new(Key::A4, 1.0));
+    let value = Centred::new(1.0);
+    play.message(
+        2_400,
+        Message::Bend {
+            group,
+            channel,
+            value,
+        },
+    );
+    play.message(
+        2_880,
+        Message::Pressure {
+            group,
+            channel,
+            value: 1.0,
+        },
+    );
+    play.message(4_800, NoteOff::new(Key::A4, 0.0));
 }
 
 /// Sends it in MIDI 2.0, on the channel.

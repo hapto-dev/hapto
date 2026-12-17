@@ -468,6 +468,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_host::play::Play::message` sends a typed message at a frame of the
+  play, such as `NoteOn::new(Key::A4, 0.5)` or a controller's `message` on
+  any channel, so a plugin's test needs no packet's words. The testing guide
+  says how a test that drives a processor itself sends one.
 - A quick start, [docs/quick-start.md](docs/quick-start.md): one page from a
   checkout to a plugin of your own that runs, takes one change in Rust and
   on its page, and loads in a host, with a short walk through the

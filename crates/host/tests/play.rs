@@ -1,12 +1,14 @@
 //! `Play` reaching the plugin itself, with a call on its main thread and ticks
-//! until its work is done, and playing audio through an effect.
+//! until its work is done, sending typed MIDI at frames of the play, and
+//! playing audio through an effect.
 
 #![cfg(feature = "test-host")]
 
 use std::time::Duration;
 
 use hapto_host::layout::{Bus, Stereo};
-use hapto_host::midi::{Key, NoteOn};
+use hapto_host::midi::controller::SUSTAIN;
+use hapto_host::midi::{Channel, Group, Key, Message, NoteId, NoteOn, Pedal};
 use hapto_host::play::Play;
 use hapto_host::{
     AuCodes, Block, Category, Event, MidiSender, Parts, Plugin, PluginInfo, ProcessSetup,
@@ -14,7 +16,7 @@ use hapto_host::{
 };
 use hapto_learn::{Config, Takes};
 use hapto_params::{Declarer, Float, FloatDecl, Params};
-use hapto_ump::ChannelMessage;
+use hapto_ump::{ChannelMessage, Origin, SysEx7};
 
 #[derive(Clone)]
 struct Level(Float);
@@ -181,6 +183,60 @@ fn a_packet_that_the_plugin_sends_is_at_its_frame_of_its_own_render() {
     let [(30, ChannelMessage::ControlChange { controller: 21, .. })] = read[..] else {
         panic!("{read:?}");
     };
+}
+
+#[test]
+fn a_typed_message_reaches_the_plugin_at_its_frame_on_its_own_channel() {
+    let mut play = Play::<Taught>::new(48_000.0).with_blocks(&[64]);
+    let tenth = Channel::number(10);
+    play.message(0, NoteOn::new(Key::A4, 1.0));
+    // Frame 70 of the play, which is frame 6 of the second block.
+    play.message(70, SUSTAIN.message(Group::FIRST, tenth, Pedal::DOWN));
+    let sound = play.render(128);
+    let read: Vec<(u32, u8, ChannelMessage)> = sound
+        .sent()
+        .iter()
+        .filter_map(|event| {
+            let voice = event.channel_voice()?;
+            Some((event.offset, voice.channel, voice.message))
+        })
+        .collect();
+    let [
+        (0, 0, ChannelMessage::NoteOn { note: 69, .. }),
+        (70, channel, ChannelMessage::ControlChange { controller: 64, .. }),
+    ] = read[..]
+    else {
+        panic!("{read:?}");
+    };
+    assert_eq!(channel, tenth.wire());
+}
+
+#[test]
+fn a_typed_note_goes_under_a_host_s_name_only_when_its_id_is_a_host_s() {
+    let mut play = Play::<Taught>::new(48_000.0).with_blocks(&[64]);
+    play.message(0, NoteOn::new(Key::A4, 1.0));
+    play.message(10, NoteOn::new(Key::A4, 1.0).with_id(NoteId::hosts(7)));
+    let sound = play.render(64);
+    let origins: Vec<Origin> = sound.sent().iter().map(|event| event.origin).collect();
+    assert_eq!(origins, [Origin::Midi2, Origin::Note { id: 7 }]);
+}
+
+#[test]
+fn a_typed_sysex_reaches_the_plugin_as_its_packets_in_order_at_one_frame() {
+    let mut play = Play::<Taught>::new(48_000.0).with_blocks(&[64]);
+    // Eight bytes, which take two packets of at most six bytes each.
+    let data = [0x7D, 1, 2, 3, 4, 5, 6, 7];
+    let group = Group::FIRST;
+    play.message(40, Message::SysEx { group, data: &data });
+    let sound = play.render(64);
+    let sent: Vec<(u32, [u32; 4])> = sound
+        .sent()
+        .iter()
+        .map(|event| (event.offset, event.words))
+        .collect();
+    let mut packets = Vec::new();
+    SysEx7::packets(group.wire(), &data, |words| packets.push((40, words)));
+    assert_eq!(sent, packets);
 }
 
 /// An effect that scales its two channels by its level and sends on each
