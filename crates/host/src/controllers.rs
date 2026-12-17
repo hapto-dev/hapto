@@ -69,10 +69,13 @@ const MILLION: f32 = 1_000_000.0;
 /// The most bytes of a `paramPath`.
 const MAX_PATH: usize = 256;
 
-/// The most steps that a tied parameter's controller is listed and routed with,
-/// half of the 16,384 values of MIDI 1.0's 14 bits, as MIDI 2.0's bit scaling
-/// asks of a step count.
-const MOST_STEPS: u32 = 8_192;
+/// The most steps that a tied parameter's controller is listed and routed with.
+///
+/// A MIDI 1.0 sender that puts each step in the middle of its share of the 14
+/// bits reaches every step of up to 5,497 after the block scales its RPN up by
+/// Min-Center-Max, which moves the values above the centre a little. The cap
+/// is the power of two below that.
+pub(crate) const MOST_STEPS: u32 = 4_096;
 
 impl ListedController {
     /// Returns a controller that is `message`, titled `title`, resting at
@@ -389,8 +392,10 @@ impl ListedController {
     }
 }
 
-/// Checks plugin `P`'s [`Plugin::CONTROLLERS`] by the rules that
-/// `CONTROLLERS` states.
+/// Checks a plugin's [`Plugin::CONTROLLERS`], `controllers`, by the rules
+/// that `CONTROLLERS` states, for a plugin that takes MIDI input if
+/// `midi_input`, has a MIDI-CI identity if `midi_ci`, and ties `registered`
+/// to its parameters.
 ///
 /// # Panics
 ///
@@ -434,8 +439,10 @@ pub(crate) const fn check_controllers(
             while tied < registered.len() {
                 if registered[tied].bank() == bank && registered[tied].index() == index {
                     panic!(
-                        "a registered controller in `CONTROLLERS` is tied to a parameter in \
-                         `registered_controllers`, which lists it already: name it once"
+                        "a registered controller in `CONTROLLERS` is also tied to a parameter \
+                         in `registered_controllers`, which lists it and moves the parameter, \
+                         so remove it from `CONTROLLERS` and read the parameter instead of \
+                         the message"
                     );
                 }
                 tied += 1;
@@ -511,11 +518,19 @@ fn add_tied(
         index: tied.index(),
     };
     let steps = listed_steps(kind);
+    let normalized = kind.normalize(default);
+    let rests_at = match steps {
+        // The step that the default is, at its own value.
+        Some(steps) => {
+            let last = steps.saturating_sub(1);
+            let step = (normalized * f64::from(last)).round() as u32;
+            step_value(step.min(last), steps).unwrap_or_default()
+        }
+        None => bits(normalized),
+    };
     let path = Pointer::new(group, name);
     let mut entry = list.push(name, message);
-    entry
-        .default_value(rest(kind.normalize(default) as f32, steps))
-        .param_path(path.as_str());
+    entry.default_value(rests_at).param_path(path.as_str());
     if let Some(steps) = steps {
         entry.steps(steps);
     }

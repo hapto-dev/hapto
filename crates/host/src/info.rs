@@ -309,11 +309,11 @@ pub struct PluginInfo {
     /// Each one moves its parameter in every format: the VST3 exporter lists
     /// it through `IMidiMapping2`, so a host that reads the list sends it to
     /// its parameter at full resolution, and the engine moves the parameter
-    /// itself wherever the controller reaches the plugin's MIDI, as
-    /// [`RegisteredController`] says. Once the plugin offers a profile that
-    /// claims one, as the Piano Profile claims the lid's position, it moves
-    /// its parameter only where the profile is on, as
-    /// [`Plugin::profiles`](crate::Plugin::profiles) says.
+    /// itself wherever the controller reaches the plugin's MIDI and takes the
+    /// message out of the block, as [`RegisteredController`] says. Once the
+    /// plugin offers a profile that claims one, as the Piano Profile claims
+    /// the lid's position, it moves its parameter only where the profile is
+    /// on, as [`Plugin::profiles`](crate::Plugin::profiles) says.
     ///
     /// A plugin fails to build if it declares one but doesn't take MIDI
     /// input, declares the same controller twice, or ties two controllers to

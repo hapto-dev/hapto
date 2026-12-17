@@ -1178,7 +1178,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 self.set.tick_live(playing);
                 // Before the parts' tick, which applies the sections of a
                 // preset that the program loads.
-                self.select_requested(&mut plugin);
+                let selected = self.select_requested(&mut plugin);
                 match &main.on_thread {
                     Some(on_thread) => {
                         on_thread.driver.tick_parts();
@@ -1196,6 +1196,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                         self.mailbox.handoffs().tick();
                         self.run_posted(&mut *plugin);
                     }
+                }
+                // After the parts' tick has applied the preset that a
+                // Program Change loaded, so a tied controller that followed
+                // the Program Change keeps its value. Only at the tick that
+                // took the Program Change, which a block may have played
+                // after the select read nothing.
+                if let Some(loaded) = selected {
+                    self.tied.after_program(&self.host, loaded);
                 }
                 plugin.idle();
                 // After the plugin's idle too, which may declare.
@@ -1466,7 +1474,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             (false, false)
         };
         let mut restart = Restart {
-            values: linked && self.set.take_rescan() || preset,
+            // Both are read, so neither waits behind the other.
+            values: linked && (self.set.take_rescan() | self.tied.rescan_due()) || preset,
             latency: false,
             controllers: linked && self.sync_controllers(main),
             articulations: false,

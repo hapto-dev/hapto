@@ -415,16 +415,24 @@ fn a_priority_of_0_is_refused() {
 fn a_tied_controller_is_listed_as_its_parameter_is_and_stepped_as_the_engine_steps_it() {
     let mut list = Controllers::new();
     let tied = |index| RegisteredController::new(0x41, index, "key");
-    // A choice resting at its first label rests at that label's value, not 0.
+    // The Piano Profile's lid, resting at Full Stick, rests at the profile's
+    // default for it.
+    const POSITIONS: &[&str] = &[
+        "Closed",
+        "Short Stick",
+        "Half Stick",
+        "Full Stick",
+        "Lid Off",
+    ];
     add_tied(
         &mut list,
         &tied(7),
         "Lid",
         "Case",
-        &Kind::Choice(&["Closed", "Half", "Open"]),
-        0.0,
+        &Kind::Choice(POSITIONS),
+        3.0,
     );
-    add_tied(&mut list, &tied(3), "Soft", "", &Kind::Bool, 1.0);
+    add_tied(&mut list, &tied(0x20), "Sordino", "", &Kind::Bool, 1.0);
     add_tied(
         &mut list,
         &tied(8),
@@ -447,16 +455,16 @@ fn a_tied_controller_is_listed_as_its_parameter_is_and_stepped_as_the_engine_ste
     assert_eq!((lid.title(), lid.param_path()), ("Lid", "/Case/Lid"));
     assert_eq!(
         (lid.steps(), lid.hint()),
-        (Some(3), Some(TypeHint::ValueSelect))
+        (Some(5), Some(TypeHint::ValueSelect))
     );
-    assert_eq!(lid.default_value(), step_value(0, 3));
-    assert_eq!(lid.labels().len(), 3);
-    let soft = get(1);
+    assert_eq!(lid.default_value(), Some(0xB333_3333));
+    assert_eq!(lid.labels().len(), 5);
+    let sordino = get(1);
     assert_eq!(
-        (soft.steps(), soft.hint()),
+        (sordino.steps(), sordino.hint()),
         (Some(2), Some(TypeHint::Momentary))
     );
-    assert_eq!(soft.default_value(), Some(u32::MAX));
+    assert_eq!(sordino.default_value(), Some(u32::MAX));
     let count = get(2);
     assert_eq!(
         (count.steps(), count.hint()),
@@ -471,4 +479,70 @@ fn a_tied_controller_is_listed_as_its_parameter_is_and_stepped_as_the_engine_ste
         (None, Some(TypeHint::Continuous))
     );
     assert_eq!(cutoff.default_value(), Some(0x8000_0000));
+}
+
+#[test]
+fn a_tied_parameter_with_many_steps_rests_at_its_default_s_own_step() {
+    // Defaults near the end of ranges of thousands of steps, where a step's
+    // share of the range is smallest. The last two land a step low when the
+    // step is taken from an f32 and floored.
+    for (kind, default, step, steps) in [
+        (
+            Kind::continuous(0.0, 4_095.0, 1.0, None),
+            4_094.0,
+            4_094,
+            4_096,
+        ),
+        (Kind::continuous(0.0, 409.5, 0.1, None), 409.3, 4_093, 4_096),
+        (
+            Kind::continuous(-4_095.0, 0.0, 1.0, None),
+            -1.0,
+            4_094,
+            4_096,
+        ),
+        (Kind::continuous(0.0, 4_095.0, 1.0, None), 1.0, 1, 4_096),
+        (
+            Kind::continuous(-100.0, -59.06, 0.01, None),
+            -59.07,
+            4_093,
+            4_095,
+        ),
+        (
+            Kind::continuous(-100.0, -70.01, 0.01, None),
+            -70.02,
+            2_998,
+            3_000,
+        ),
+    ] {
+        let mut list = Controllers::new();
+        let tied = RegisteredController::new(0, 0x40, "key");
+        add_tied(&mut list, &tied, "Many", "", &kind, default);
+        let listed = list.get(0).expect("listed");
+        assert_eq!(listed.steps(), Some(steps), "{default}");
+        assert_eq!(listed.default_value(), step_value(step, steps), "{default}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "tied to a parameter")]
+fn a_registered_controller_both_listed_and_tied_is_refused() {
+    check_controllers(
+        true,
+        true,
+        &[ListedController::registered(0x41, 7, "Lid")],
+        &[RegisteredController::new(0x41, 7, "lid")],
+    );
+}
+
+#[test]
+fn a_listed_controller_and_a_tied_one_of_another_bank_or_index_pass_the_check() {
+    let listed = [ListedController::registered(0x41, 7, "Lid")];
+    for (bank, index) in [(0x40, 7), (0x41, 8)] {
+        check_controllers(
+            true,
+            true,
+            &listed,
+            &[RegisteredController::new(bank, index, "lid")],
+        );
+    }
 }

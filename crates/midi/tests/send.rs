@@ -145,6 +145,26 @@ fn a_bend_range_carries_its_cents_and_a_nan_is_none() {
         }
     };
     assert_eq!(range(12.5), 12.5);
+    // As registered parameter 0 scales up, with no low bits of its own.
+    let mut packets = EventList::with_capacity(4);
+    let message = Message::BendRange {
+        group: Group::FIRST,
+        channel: Channel::FIRST,
+        semitones: 127.99,
+    };
+    MidiOut::new(&mut packets).send(0, message);
+    let sent = packets.as_slice()[0]
+        .channel_voice()
+        .map(|voice| voice.message);
+    let bits = hapto_ump::scale::extend_14_to_32(127 << 7 | 99);
+    assert_eq!(
+        sent,
+        Some(hapto_ump::ChannelMessage::RegisteredController {
+            bank: 0,
+            index: 0,
+            value: bits
+        })
+    );
     assert_eq!(range(1.999), 2.0, "100 cents carry to the next semitone");
     assert_eq!(range(f32::NAN), 0.0);
     assert_eq!(range(500.0), 127.99, "held to the most MIDI carries");

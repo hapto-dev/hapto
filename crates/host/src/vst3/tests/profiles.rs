@@ -565,17 +565,27 @@ fn a_profile_with_no_counterpart_in_vst3_lists_nothing_and_restarts_nothing() {
 }
 
 #[test]
-fn a_change_that_moves_no_item_restarts_nothing() {
+fn a_change_that_moves_no_item_restarts_nothing_and_more_channels_claim_more() {
     let host = offering(&[Offer::channel(PIANO, 0, 3, true)]);
-    // The same profile on the same channel, with another count.
+    // The same profile on the same channel, with room for more.
     offer(&[Offer {
-        channels: 2,
         max_channels: 4,
         ..Offer::channel(PIANO, 0, 3, true)
     }]);
     host.tick();
     assert_eq!(host.calls(), []);
     assert_eq!(places(&host, LID), [(0, 3)]);
+    // On two channels from there, as MIDI-CI's controller lists and the
+    // engine's route take it.
+    offer(&[Offer {
+        channels: 2,
+        max_channels: 4,
+        ..Offer::channel(PIANO, 0, 3, true)
+    }]);
+    host.tick();
+    let both = RESTART_CONTROLLERS | RESTART_NOTE_EXPRESSIONS;
+    assert_eq!(host.calls(), [HostCall::Restart(both)]);
+    assert_eq!(places(&host, LID), [(0, 3), (0, 4)]);
 }
 
 #[test]

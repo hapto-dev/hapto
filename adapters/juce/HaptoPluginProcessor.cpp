@@ -149,8 +149,16 @@ public:
 
     // Any thread, the audio thread included: a host write, which the
     // plugin snaps and stores. The host knows the stored value from then on.
+    //
+    // A write of the value that the host was last told, after the plugin
+    // moved the parameter since, is the host's echo of a stale value: JUCE's
+    // VST3 wrapper writes its own copy back through here. It is ignored, so
+    // the newer value stands, and the next sync tells the host of it.
     void setValue (float newValue) override
     {
+        const auto told = told_.load();
+        if (newValue == told && getValue() != told)
+            return;
         plugin_.set (instance_, index_, newValue);
         told_.store (getValue());
     }
@@ -715,9 +723,10 @@ void PluginProcessor::onRestart (void* context, std::uint32_t flags) noexcept
     // JUCE offers no "re-read every value" for a plugin with one program:
     // each parameter that moved tells the host instead, which JUCE's
     // wrappers send on as an edit outside any gesture. A host in latch mode
-    // may record those; a sync is rare, and a stale value in the host
-    // would be worse. Open: whether Logic and Pro Tools record them through
-    // AU is not checked yet.
+    // may record those. That is rare, because a sync is rare and a moving
+    // tied registered controller asks for one at most about six times a
+    // second, and a stale value in the host would be worse. Open: whether
+    // Logic and Pro Tools record them through AU is not checked yet.
     if ((flags & HAPTO_RESTART_VALUES) != 0)
         for (auto* parameter : self.parameters_)
             parameter->tellIfMoved();

@@ -26,10 +26,11 @@ use std::sync::atomic::Ordering;
 use hapto_learn::LearnAudio;
 use hapto_midi::controller::number;
 use hapto_midi::{Decoder, MidiList, MidiOut};
-use hapto_params::audio_thread;
+use hapto_params::{AudioParams, audio_thread};
 use hapto_ump::{ChannelMessage, Midi1Message, SysEx7, Upgrade};
 
 use super::midi_ci::{self, CiQueues, To};
+use super::tied::Tied;
 use super::{Engine, HostLink, Points, Setup};
 use crate::boundary::queue::Timed;
 use crate::boundary::{AudioSlot, Channels, FlushDenormals};
@@ -983,11 +984,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             if self.faults.caught(|| fill(audio, midi)) {
                 return Outcome::Silent;
             }
-            // Before learn and the processor, which then read the moved
-            // parameters in this block.
-            self.tied.apply(&audio.events, &self.host);
+            let (inbox, route) = (&self.midi_inbox, (&self.tied, &self.host));
             // SAFETY: this function's contract.
-            let status = unsafe { pieces(audio, &self.midi_inbox, frames, inputs, outputs) };
+            let status = unsafe { pieces(audio, inbox, route, frames, inputs, outputs) };
             self.blocks.played();
             self.request_programs(audio.midi.midi());
             // `sent` is the exporter's code too. The block has already
@@ -1055,6 +1054,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 unsafe fn pieces<R: Processor>(
     audio: &mut Active<R>,
     inbox: &MidiInbox,
+    (tied, params): (&Tied, &AudioParams),
     frames: usize,
     inputs: &[*mut f32],
     outputs: &[*mut f32],
@@ -1091,6 +1091,10 @@ unsafe fn pieces<R: Processor>(
             ci_changes,
         );
     }
+    // After the take, which reads each packet's port at its index, so the
+    // route can take the tied controllers out of the block, and before learn
+    // and the processor, which then read the moved parameters.
+    tied.apply(events, params);
     if let Some(learn) = learn {
         learn.process(events);
     }

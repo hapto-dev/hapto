@@ -236,7 +236,7 @@ fn a_high_byte_alone_goes_out_before_the_channel_s_later_messages() {
     let range = ChannelMessage::RegisteredController {
         bank: 0,
         index: 0,
-        value: scale::up_14_to_32(12 << 7),
+        value: scale::extend_14_to_32(12 << 7),
     };
     let first = upgraded.first().map(|event| (event.offset, event.origin));
     assert_eq!(first, Some((1, Origin::Midi1HighByte)));
@@ -293,7 +293,7 @@ fn an_mpe_zone_s_configuration_goes_out_before_its_member_s_note() {
     let configuration = ChannelMessage::RegisteredController {
         bank: 0,
         index: 6,
-        value: scale::up_14_to_32(15 << 7),
+        value: scale::extend_14_to_32(15 << 7),
     };
     let note = ChannelMessage::NoteOn {
         note: 60,
@@ -358,9 +358,32 @@ fn an_rpn_is_a_registered_controller() {
             ChannelMessage::RegisteredController {
                 bank: 0,
                 index: 0,
-                value: scale::up_14_to_32(12 << 7)
+                value: scale::extend_14_to_32(12 << 7)
             }
         )]
+    );
+}
+
+#[test]
+fn an_rpn_of_index_0_to_31_scales_up_by_zero_extension_and_any_other_by_min_center_max() {
+    let at = |bank, index| {
+        let sent = [cc(101, bank), cc(100, index), cc(6, 0x7F), cc(38, 0x7F)].map(|cc| (0, cc));
+        match upgrade(&mut Upgrade::new(), &sent)[..] {
+            [(0, ChannelMessage::RegisteredController { value, .. })] => value,
+            ref other => panic!("not one registered controller: {other:?}"),
+        }
+    };
+    // The most value of 14 bits, which zero extension leaves short of the
+    // most of 32, whatever the bank.
+    assert_eq!(at(0, 0), 0xFFFC_0000);
+    assert_eq!(at(0x41, 31), 0xFFFC_0000);
+    assert_eq!(at(0, 32), u32::MAX);
+    assert_eq!(at(0x41, 0x20), u32::MAX);
+    // An assignable controller scales by Min-Center-Max at any index.
+    let sent = [cc(99, 0), cc(98, 1), cc(6, 0x7F), cc(38, 0x7F)].map(|cc| (0, cc));
+    assert_eq!(
+        upgrade(&mut Upgrade::new(), &sent),
+        [(0, assignable(0, 1, 0x3FFF))]
     );
 }
 
@@ -387,7 +410,7 @@ fn a_lone_address_high_byte_keeps_the_low_byte_held() {
     let registered = |value| ChannelMessage::RegisteredController {
         bank: 0,
         index: 0,
-        value: scale::up_14_to_32(value),
+        value: scale::extend_14_to_32(value),
     };
     let mut up = Upgrade::new();
     let first = [cc(101, 0), cc(100, 0), cc(6, 2), cc(38, 0)].map(|cc| (0, cc));
@@ -792,7 +815,7 @@ fn a_controller_becomes_its_four_and_a_program_its_bank_first() {
     let rpn = ChannelMessage::RegisteredController {
         bank: 0,
         index: 0,
-        value: scale::up_14_to_32(12 << 7 | 5),
+        value: scale::extend_14_to_32(12 << 7 | 5),
     };
     assert_eq!(
         downgrade(&[rpn]),

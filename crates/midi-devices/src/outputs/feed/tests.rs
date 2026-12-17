@@ -112,7 +112,7 @@ fn each_event_goes_out_as_midi_1_at_its_time_and_a_late_one_at_once() {
 fn a_registered_controller_goes_out_as_its_four_and_a_sysex_whole() {
     let (mut producer, mut ring, mut feed, mut device) = rig(8);
     // A pitch bend range of 12 semitones, then a SysEx of eight bytes.
-    let range = hapto_ump::scale::up_14_to_32(12 << 7);
+    let range = hapto_ump::scale::extend_14_to_32(12 << 7);
     producer.push(START, [0x4020_0000, range, 0, 0]);
     producer.push(START, sysex(SysExForm::Start, &[1, 2, 3, 4, 5, 6]));
     producer.push(START, sysex(SysExForm::End, &[7, 8]));

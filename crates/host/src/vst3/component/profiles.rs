@@ -8,7 +8,7 @@
 //! ([`changed`]). While no offer that the host read claims an item, every
 //! list is the one that the plugin's declarations make, on any thread.
 
-use hapto_ci::{Address, Offer, ProfileId};
+use hapto_ci::{Offer, ProfileId};
 use hapto_midi::{Articulations, Channel, Group};
 
 use super::Component;
@@ -82,20 +82,19 @@ impl<'a> Told<'a> {
     }
 
     /// Returns whether an offer that is on, of the profile that claims
-    /// `item`, reaches `channel` of `group`'s bus.
+    /// `item`, reaches `channel` of `group`'s bus, as
+    /// [`claims::reached`] says, so the engine's route and MIDI-CI's
+    /// controller lists agree with the list.
     pub(super) fn reaches(self, item: Item, group: Group, channel: Channel) -> bool {
         let Some(profile) = item.profile() else {
             return false;
         };
-        self.offers.iter().any(|offer| {
-            offer.on
-                && is(offer, profile)
-                && match offer.address {
-                    Address::Channel(at) => offer.group == group.wire() && at == channel.wire(),
-                    Address::Group => offer.group == group.wire(),
-                    Address::FunctionBlock => true,
-                }
-        })
+        let bit = 1_u16.checked_shl(u32::from(channel.wire())).unwrap_or(0);
+        let mut reached = false;
+        claims::reached(self.offers, profile, |at, channels| {
+            reached |= at == group.wire() && channels & bit != 0;
+        });
+        reached
     }
 
     /// Returns the articulations that the plugin played on `channel` of

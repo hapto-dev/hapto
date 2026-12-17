@@ -3,8 +3,11 @@
 //!
 //! Scaling up uses Min-Center-Max, which keeps the minimum, the centre and the
 //! maximum. A value up to the centre is shifted left, and one above it also
-//! fills its new low bits by repeating its own. Scaling down drops the low
-//! bits, so a value scaled up and back down is unchanged.
+//! fills its new low bits by repeating its own. A registered controller of
+//! index 0 to 31, such as the pitch bend range, scales up by zero extension
+//! instead, because its value is a number in fixed units, and its new low
+//! bits are 0 ([`extend_14_to_32`]). Scaling down drops the low bits, so a
+//! value scaled up and back down is unchanged.
 //!
 //! # Examples
 //!
@@ -76,6 +79,25 @@ pub const fn up_7_to_32(value: u8) -> u32 {
 /// ```
 pub const fn up_14_to_32(value: u16) -> u32 {
     up(value as u32 & 0x3FFF, 14, 32)
+}
+
+/// Scales a 14-bit value up to 32 bits by zero extension, with its new low
+/// bits 0, as a registered controller of index 0 to 31 scales.
+///
+/// # Examples
+///
+/// ```
+/// use hapto_ump::scale;
+///
+/// // A pitch bend range of 12 semitones and 50 cents, 12 and 50 in its two
+/// // bytes, is the same number at 32 bits.
+/// assert_eq!(scale::extend_14_to_32(12 << 7 | 50), 0x18C8_0000);
+/// assert_eq!(scale::down_32_to_14(0x18C8_0000), 12 << 7 | 50);
+/// // The most value isn't the most of 32 bits.
+/// assert_eq!(scale::extend_14_to_32(0x3FFF), 0xFFFC_0000);
+/// ```
+pub const fn extend_14_to_32(value: u16) -> u32 {
+    (value as u32 & 0x3FFF) << 18
 }
 
 /// Scales a 16-bit value, such as a MIDI 2.0 velocity, down to 7 bits.

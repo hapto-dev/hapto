@@ -21,7 +21,9 @@
 //! - A processor's take of a value that the plugin handed it.
 //! - A plugin's idle tick when nothing changed, which every instance runs
 //!   about 60 times a second, with a preset loaded too, and the quiet ticks of
-//!   a burst that the host hears.
+//!   a burst that the host hears. The same for a plugin with MIDI-CI that ties
+//!   a controller that its profile claims, whose tick sets the channels where
+//!   the controller moves its parameter.
 //! - MIDI-CI through the C interface: the block that carries an initiator's
 //!   message, the tick that replies to it, and the block that sends the
 //!   reply. The same through the standalone exporter, with each packet's
@@ -1007,6 +1009,49 @@ fn sixteen_midi_message_reports_in_a_tick_and_those_that_wait_do_not_allocate() 
     // Sixteen of 12 packets and a NAK of 4, then twelve of 102.
     assert_eq!((warm, again), (16 * 12 + 4 + 12 * 102, warm));
     assert_eq!(rig.host.faults(), 0);
+}
+
+/// A [`Profiled`] that ties the Piano Profile's lid (0x41 0x07) to its gain,
+/// so each tick sets the channels where the lid moves it.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct TiedProfiled(Profiled);
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Plugin for TiedProfiled {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.tied-profiled",
+        registered_controllers: &[hapto_host::RegisteredController::new(0x41, 7, "gain")],
+        ..Profiled::INFO
+    };
+    const MIDI_CI: Option<hapto_ci::Identity> = Profiled::MIDI_CI;
+    type Params = Gain;
+    type Processor = Silent;
+
+    fn new(gain: Gain, parts: Parts) -> Self {
+        TiedProfiled(Profiled::new(gain, parts))
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+
+    fn profiles(&self, offers: &mut Vec<hapto_ci::Offer>) {
+        self.0.profiles(offers);
+    }
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn an_idle_tick_of_a_plugin_that_ties_a_claimed_controller_does_not_allocate() {
+    let host = hapto_host::cabi::TestHost::<TiedProfiled>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    host.idle();
+    assert_no_allocations("idle ticks that set a tied controller's channels", || {
+        for _ in 0..64 {
+            host.idle();
+        }
+    });
+    assert_eq!(host.faults(), 0);
 }
 
 #[cfg(all(feature = "cabi", feature = "test-host"))]

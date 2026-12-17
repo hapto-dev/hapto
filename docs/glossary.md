@@ -526,9 +526,12 @@ starves another ([watch](#watch)).
 
 ### Sync
 
-A program write that opens no gesture and asks the host to re-read values, for a
-preset recall or a randomise. It runs on any thread but audio
-([`ProgramParams::sync`](../crates/params/src/program.rs)).
+A write that opens no gesture and asks the host to re-read values, for a preset
+recall or a randomise. [`ProgramParams::sync`](../crates/params/src/program.rs)
+runs on any thread but audio, and
+[`AudioParams::sync`](../crates/params/src/set.rs) on the audio thread. The
+engine writes the parameter of a tied registered controller as a sync too, and
+asks the host to re-read at most every 10 ticks while such controllers move.
 
 ### Target
 

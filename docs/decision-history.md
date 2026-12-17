@@ -3774,15 +3774,37 @@ change of the profiles that moves one restarts the component with
 Later on 2026-12-12 one owner confirmed each choice on the To confirm list, and
 the other has not confirmed them.
 
-On 2026-12-17 P73 gave the engine a route of its own. MIDI-CI's controller
+On 2026-12-17 the engine gained a route of its own. MIDI-CI's controller
 lists (D157) had named each declared controller, though only VST3, which
-serves no list, moved its parameter, and P71b's audit left them out until
+serves no list, moved its parameter, and the lists' audit left them out until
 every format did. Now wherever a declared controller reaches the plugin's
 MIDI, the engine moves its parameter in the block, as a sync that the host
-re-reads and records no automation for, and the message still reaches the
+re-reads and records no automation for, and the message still reached the
 processor. A stepped parameter takes M2-115's bins, and a controller that a
 profile claims moves its parameter only where the profile is on. One owner
 chose each of these, and the lists name the controllers again.
+
+The same day three reviewers audited the route: one for real hosts, plugin
+authors and the cost, one against the MIDI specifications and VST3's model,
+and one for Rust correctness and real time, with planted bugs. They found
+that a sweep had the host re-read every value at every tick, about 257,000
+reads a second in a VST3 host that lists the controller proxies, and that
+the JUCE adapter told its host each moved value, which its VST3 wrapper wrote
+back stale. They found that a synth written from the docs' example of the
+fine tuning tuned twice, because `Poly` read the message too, that a Program
+Change before a tied controller in one block let the preset overwrite it at
+the next tick, and that learn's write won in a block whatever the order,
+where this record said the later message won. Against the specifications
+they found the step cap of 8,192 too high for a MIDI 1.0 sender that centres
+its steps in 14 bits, and the upgrade scaling an RPN of index 0 to 31 by
+Min-Center-Max, where M2-115 requires zero extension. The test fixtures tied
+the Piano Profile's lid as three positions and its pedal noise as a switch,
+VST3's lists read only an offer's first channel, and a large stepped range's
+listed default could name the next step. The owner chose to throttle the
+re-reads with an echo guard in the adapter, to take the message out of the
+block, and to write a tied controller again after a Program Change's load.
+The rest were fixed as the record now says, and the planted bugs that
+survived each gained a test.
 
 ### D154. What a plugin's profiles bring to VST3
 
@@ -4105,12 +4127,12 @@ plugin that doesn't use MIDI-CI and how they read to one that does. Against the
 first commit, a plugin without MIDI-CI paid 448 bytes of binary and no work at
 run time. The audit found that the lists named each registered controller that a
 plugin ties to a parameter, though only VST3, which serves no list, moves the
-parameter with it, and the owner chose to leave them out until P73 moves them in
-every format. It found that the declaration's type shared its name with
-`hapto_host::midi::Controller`, which the owner renamed `ListedController`, and
-that a controller claimed by a profile was listed on every channel where VST3
-lists it only where the profile is on, which the owner chose to follow. In the
-implementation it found a device's own list able to break two of M2-117's
+parameter with it, and the owner chose to leave them out until a later change
+moves them in every format. It found that the declaration's type shared its name
+with `hapto_host::midi::Controller`, which the owner renamed `ListedController`,
+and that a controller claimed by a profile was listed on every channel where
+VST3 lists it only where the profile is on, which the owner chose to follow. In
+the implementation it found a device's own list able to break two of M2-117's
 "shall" rules, a choice's default off its label's value, a large AllCtrlList
 dropped with no reply, 14-bit pairs that shared a control change, a suite too
 loose on `ctrlIndex` and too strict on an empty `paramPath`, and four public

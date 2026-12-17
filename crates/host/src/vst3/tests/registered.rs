@@ -12,7 +12,7 @@ use ::vst3::Steinberg::Vst::{BusDirections, BusDirections_, IComponent};
 use ::vst3::Steinberg::kInternalError;
 use hapto_midi::{Channel, Group, Message};
 use hapto_params::{Declarer, Kind, ParamDecl, Params, host_id};
-use hapto_ump::scale::{unit_of_32, up_14_to_32};
+use hapto_ump::scale::{extend_14_to_32, unit_of_32};
 use hapto_ump::{ChannelMessage, ChannelVoice, Event, Midi1Message, Midi1Voice};
 
 use super::super::TestHost;
@@ -221,7 +221,7 @@ fn a_registered_controller_sent_through_the_list_moves_its_parameter_at_full_res
 }
 
 #[test]
-fn an_rpn_through_the_controller_proxies_reaches_the_plugin_s_midi_and_moves_the_parameter() {
+fn an_rpn_through_the_controller_proxies_moves_the_parameter_and_leaves_the_plugin_s_midi() {
     let host = playing::<Spatial>();
     // The azimuth as MIDI 1.0's RPN 0x3D/0, which is its address and then
     // its value's high and low bytes.
@@ -234,25 +234,15 @@ fn an_rpn_through_the_controller_proxies_reaches_the_plugin_s_midi_and_moves_the
         voice.event(2)
     });
     assert_eq!(play_midi(&host, &rpn), 0, "the proxies carry all four");
-    let heard = registered_heard(&host);
-    let [(frame, channel, bank, index, value)] = heard[..] else {
-        panic!("one registered controller: {heard:?}");
-    };
-    assert_eq!(
-        (frame, channel, bank, index),
-        (2, Channel::from_wire(3), 0x3D, 0)
-    );
-    let fourteen = unit_of_32(up_14_to_32(0x50 << 7 | 0x21));
-    assert!(
-        (f64::from(value) - fourteen).abs() < 1e-6,
-        "{value} at 14 bits"
-    );
-    // The engine moves the parameter from the message, at its 14 bits.
+    // The engine moves the parameter from the message, at its 14 bits, which
+    // index 0 scales up by zero extension, and takes the message.
+    let fourteen = unit_of_32(extend_14_to_32(0x50 << 7 | 0x21));
     let moved = host.normalized(host_id("azimuth"));
     assert!(
         (moved - fourteen).abs() < 1e-6,
         "{moved} against {fourteen}"
     );
+    assert_eq!(registered_heard(&host), []);
 }
 
 #[test]

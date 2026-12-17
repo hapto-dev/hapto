@@ -6,7 +6,7 @@ use crate::controller::{
     NRPN_LSB, NRPN_MSB, NULL, RESET_ALL_CONTROLLERS, RPN_LSB, RPN_MSB, is_parameter_number,
 };
 use crate::head::join_14;
-use crate::scale::{up_7_to_16, up_7_to_32, up_14_to_32};
+use crate::scale::{extend_14_to_32, up_7_to_16, up_7_to_32, up_14_to_32};
 use crate::{
     Attribute, Bank, ChannelMessage, ChannelVoice, Event, EventList, Midi1Message, Midi1Voice,
     Origin,
@@ -114,6 +114,11 @@ struct Channel {
     /// program change.
     bank: [Option<u8>; 2],
 }
+
+/// The first registered controller index whose value scales up by
+/// Min-Center-Max. The indexes below it hold numbers in fixed units, which
+/// scale up by zero extension.
+const FIRST_SCALED: u8 = 32;
 
 /// Whether a parameter number is registered (an RPN in MIDI 1.0) or
 /// assignable (an NRPN).
@@ -524,10 +529,17 @@ impl Entry {
     /// Returns this entry's MIDI 2.0 controller, with an origin that says
     /// whether it had a low byte.
     ///
-    /// A high byte alone goes out as if its low byte were 0.
+    /// A high byte alone goes out as if its low byte were 0. A registered
+    /// controller of index 0 to 31 scales up by zero extension, and any
+    /// other by Min-Center-Max.
     fn message(self) -> (ChannelMessage, Origin) {
         let Number { kind, bank, index } = self.number;
-        let value = up_14_to_32(join_14(self.low.unwrap_or(0), self.high));
+        let entry = join_14(self.low.unwrap_or(0), self.high);
+        let value = if kind == Kind::Registered && index < FIRST_SCALED {
+            extend_14_to_32(entry)
+        } else {
+            up_14_to_32(entry)
+        };
         let origin = if self.low.is_some() {
             Origin::Midi1
         } else {

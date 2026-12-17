@@ -202,13 +202,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// factory preset that it returns, if any. A panic in the plugin's code
     /// is a fault, and selects nothing. Thread: main, inside the plugin's
     /// borrow.
-    pub(super) fn select_requested(&self, plugin: &mut P) {
+    ///
+    /// Returns `None` when no Program Change asked for a program since the
+    /// last call, and otherwise whether a preset loaded.
+    pub(super) fn select_requested(&self, plugin: &mut P) -> Option<bool> {
         let requested = self.programs.requested.swap(NONE, Ordering::Acquire);
         let bank = u16::try_from(requested >> 7).unwrap_or(u16::MAX);
         let program = u8::try_from(requested & 0x7F).unwrap_or(0);
-        let Some(bank_pc) = BankPc::new(bank, program).filter(|_| requested != NONE) else {
-            return;
-        };
+        let bank_pc = BankPc::new(bank, program).filter(|_| requested != NONE)?;
         let factory = self.saved.marks().current_factory(&P::PRESETS);
         let mut load = None;
         let _panicked = self.faults.caught(|| {
@@ -218,9 +219,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 load = plugin.select_program(place);
             }
         });
-        if let Some(index) = load {
-            self.load_factory(index);
-        }
+        Some(load.is_some_and(|index| self.load_factory(index)))
     }
 
     /// Returns whether the instance named a preset since the last call, so
