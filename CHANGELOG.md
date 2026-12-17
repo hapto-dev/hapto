@@ -490,7 +490,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   `hapto_host::resources_folder` returns the folder for the files that ship
   with the plugin: `Contents/Resources` of its VST3 bundle, Audio Units
   component or macOS app bundle, or else the folder that holds its module.
-  `cargo hapto build` copies no file there yet.
+- `[package.metadata.hapto]` takes `resources`, a list of files and folders,
+  and `cargo hapto build` copies each into `Contents/Resources` of the
+  plugin's VST3 bundle and of its Audio Units component, and `cargo hapto
+  dev` beside the app that it runs, where `hapto_host::resources_folder`
+  finds them. A listed path that is not there fails either command before it
+  builds anything.
 - MIDI-CI's ProgramList in `hapto-ci`, with the `pe` feature. A `Device` adds
   its programs to a `Programs` with `Device::programs`, and marks the one
   that it plays with `Programs::set_current`. `Programs::push` takes a title

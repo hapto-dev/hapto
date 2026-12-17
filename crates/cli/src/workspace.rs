@@ -36,6 +36,9 @@ pub(crate) struct Package {
     pub(crate) hapto_name: Option<String>,
     /// The plugin's id, from `[package.metadata.hapto]`.
     pub(crate) hapto_id: Option<String>,
+    /// The files and folders that ship in the plugin's bundles, from
+    /// `[package.metadata.hapto]`, each as the manifest writes it.
+    pub(crate) hapto_resources: Vec<PathBuf>,
 }
 
 /// A build target of a package.
@@ -74,6 +77,9 @@ pub(crate) struct Plugin {
     pub(crate) lib: String,
     /// The crate's folder.
     pub(crate) dir: PathBuf,
+    /// The files and folders that ship with the plugin, each a path from
+    /// the crate's folder.
+    pub(crate) resources: Vec<PathBuf>,
     /// The library's root source file, which exports the plugin.
     pub(crate) lib_source: PathBuf,
     /// The binary that runs the plugin standalone, when the crate has one:
@@ -113,9 +119,9 @@ impl Plugin {
 #[cfg(test)]
 impl Plugin {
     /// The plugin of the package `package`, named `name`, in `dir`, with its
-    /// library's source at `src/lib.rs`, version 0.1.0, no id, no standalone
-    /// binary and none of the generating tests. A test sets any other field
-    /// with struct update syntax.
+    /// library's source at `src/lib.rs`, version 0.1.0, no id, no resources,
+    /// no standalone binary and none of the generating tests. A test sets
+    /// any other field with struct update syntax.
     pub(crate) fn for_tests(package: &str, name: &str, dir: impl Into<PathBuf>) -> Plugin {
         let dir = dir.into();
         Plugin {
@@ -126,6 +132,7 @@ impl Plugin {
             lib: package.replace('-', "_"),
             lib_source: dir.join("src").join("lib.rs"),
             dir,
+            resources: Vec::new(),
             standalone: None,
             has_juce_settings_test: false,
         }
@@ -293,6 +300,7 @@ impl Package {
             version: self.version.clone(),
             lib: lib.name.replace('-', "_"),
             dir: self.dir.clone(),
+            resources: self.hapto_resources.clone(),
             lib_source: lib
                 .src_path
                 .clone()
@@ -357,6 +365,18 @@ fn package(value: &serde_json::Value) -> Result<Package> {
         })
         .collect();
     let hapto = |key: &str| value["metadata"]["hapto"][key].as_str().map(str::to_owned);
+    // `manifest_info!` refuses the same while compiling, but the bundle of a
+    // crate that writes its `PluginInfo` by hand would silently lack a
+    // resource that the manifest wrote as something other than a string.
+    let hapto_resources = match &value["metadata"]["hapto"]["resources"] {
+        serde_json::Value::Null => Vec::new(),
+        serde_json::Value::Array(paths) => paths
+            .iter()
+            .map(|path| path.as_str().map(PathBuf::from))
+            .collect::<Option<_>>()
+            .with_context(|| format!("{name}: `resources` holds paths, each a string"))?,
+        _ => bail!("{name}: `resources` in [package.metadata.hapto] is an array of paths"),
+    };
     Ok(Package {
         name: name.to_owned(),
         version: version.to_owned(),
@@ -364,5 +384,6 @@ fn package(value: &serde_json::Value) -> Result<Package> {
         targets,
         hapto_name: hapto("name"),
         hapto_id: hapto("id"),
+        hapto_resources,
     })
 }

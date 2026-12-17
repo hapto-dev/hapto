@@ -326,19 +326,20 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   binary and restarts it after
   each rebuild, with the page from its dev server (`dev.rs`, `watch.rs`);
   `serve` runs that server alone, for a debug bundle in a real host
-  (`serve.rs`); `build` builds a plugin crate's page and module and lays out its
-  VST3 bundle, with the page's helper beside an ELF module (`helper.rs`, which
-  `dev` uses too), and on macOS joins the module's builds into one universal
-  file and signs the bundle (`bundle/mach_o.rs`), and lays out an Audio Units
-  component beside it from the record that the module holds
-  (`bundle/component.rs`); `validate` runs pluginval on the VST3 bundle, and on
-  macOS `auval` on the component. `dev` and `build` write the page's bindings
-  through the plugin's standalone app, and `check` checks
-  them for CI and writes nothing (`page_bindings.rs`, `check.rs`). `main.rs`
-  declares the command
-  line, which clap reads. It links no Hapto crate: it runs Cargo, npm, Node and
-  the plugin's app. `info` checks the tools and libraries that building and
-  running a plugin need (`info.rs`).
+  (`serve.rs`); `build` builds a plugin crate's page and module and lays out
+  its VST3 bundle, with the files that its manifest lists as resources
+  (`bundle/resources.rs`, which `dev` uses too, for the app that it runs) and
+  with the page's helper beside an ELF module (`helper.rs`, which `dev` uses
+  too), and on macOS joins the module's builds into one universal file and
+  signs the bundle (`bundle/mach_o.rs`), and lays out an Audio Units component
+  beside it, with the same resources, from the record that the module holds
+  (`bundle/component.rs`); `validate` runs pluginval on the VST3 bundle, and
+  on macOS `auval` on the component. `dev` and `build` write the page's
+  bindings through the plugin's standalone app, and `check` checks them for CI
+  and writes nothing (`page_bindings.rs`, `check.rs`). `main.rs` declares the
+  command line, which clap reads. It links no Hapto crate: it runs Cargo, npm,
+  Node and the plugin's app. `info` checks the tools and libraries that
+  building and running a plugin need (`info.rs`).
 - `xtask`: `cargo xtask gen` writes every generated file; each has a drift gate.
 - `bench`: the comparison against plain JUCE.
 

@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, ensure};
 
-use crate::bundle::{Format, Profile, cargo_build};
+use crate::bundle::{Format, Profile, Resources, cargo_build};
 use crate::helper;
 use crate::page::{self, DEV_PORT, DevServer, PAGE_DEV_URL};
 use crate::page_bindings;
@@ -268,8 +268,9 @@ fn check_system(os: &str) -> Result<()> {
 pub(crate) fn run(options: &Options) -> Result<()> {
     check_system(std::env::consts::OS)?;
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
-    // A crate with no standalone binary is told so before the page's
-    // packages and server, which take time.
+    // A crate with no standalone binary, or with a resource that is not
+    // there, is told so before the page's packages and server, which take
+    // time.
     let session = workspace
         .target
         .join("hapto")
@@ -279,6 +280,7 @@ pub(crate) fn run(options: &Options) -> Result<()> {
     // keyboard closed.
     let _removed = std::fs::remove_file(session.join(KEYBOARD_CLOSED));
     let app = App::of(&plugin, options, &session)?;
+    let resources = Resources::of(&plugin)?;
     let source = page_source(plugin.page().is_some(), options.page, options.profile);
     let server = match (source, plugin.page()) {
         (PageSource::Server, Some(page)) => Some(DevServer::start(&page, options.port)?),
@@ -296,7 +298,9 @@ pub(crate) fn run(options: &Options) -> Result<()> {
         println!("the page is served from {}", server.url);
     }
     let url = server.as_ref().map(|s| s.url.as_str());
-    in_app(&workspace, &plugin, options, &app, &session, url)
+    in_app(
+        &workspace, &plugin, options, &app, &resources, &session, url,
+    )
 }
 
 /// The app's binary and how it is built and run, for a mode that runs it.
@@ -372,6 +376,7 @@ fn in_app(
     plugin: &Plugin,
     options: &Options,
     app: &App,
+    resources: &Resources,
     session: &Path,
     url: Option<&str>,
 ) -> Result<()> {
@@ -381,6 +386,10 @@ fn in_app(
     let mut built = watch.fingerprint();
     let folder = session.join("app");
     let mut copies = Copies::new(folder.clone());
+    // Beside the app, where `hapto_host::resources_folder` is for a program
+    // outside a bundle. They are copied once, so a change to one, or to the
+    // list, shows when this command starts again.
+    resources.copy_to(&folder)?;
     let build_all = || -> Result<(PathBuf, Build)> {
         let built = build_app(workspace, plugin, app, options.profile)?;
         let kept = keep(&built.exe, &session.join("build"))?;
@@ -548,12 +557,18 @@ pub(crate) struct Copies {
 }
 
 impl Copies {
-    /// Copies builds into `dir`, one for each run, clearing the copies an
-    /// earlier session left there, each a whole build, when Ctrl+C ended it
-    /// before it could. A copy still running stays, and is passed over.
+    /// Copies builds into `dir`, one for each run, clearing what an earlier
+    /// session left there: its copies, each a whole build, when Ctrl+C ended
+    /// it before it could, and the plugin's resources beside them. A copy
+    /// still running stays, and is passed over.
     pub(crate) fn new(dir: PathBuf) -> Copies {
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let _ = std::fs::remove_file(entry.path());
+            let path = entry.path();
+            let _ = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
         }
         Copies { dir, count: 0 }
     }

@@ -223,8 +223,8 @@ impl Universal {
     /// and, for a component's bundle, its `AudioComponents` entry, `entry`.
     /// Then clears the bundle's extended attributes, because `codesign`
     /// refuses a file with Finder information or a resource fork, and signs
-    /// the bundle ad hoc. The signature covers the module and the
-    /// `Info.plist`.
+    /// the bundle ad hoc. The signature covers the module, the `Info.plist`
+    /// and the bundle's resources.
     ///
     /// # Errors
     ///

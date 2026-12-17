@@ -57,11 +57,20 @@ pub fn module_file() -> io::Result<PathBuf> {
 ///   `cargo hapto` runs, and for a test. For a VST3 plugin installed as a
 ///   single file it is the folder that every such plugin shares.
 ///
-/// The function names the folder and doesn't check that it is there.
-/// `cargo hapto build` lays the bundle out afresh and copies no file into
-/// it, and `--install` makes the installed bundle match the built one, so it
-/// removes a file put there by hand. An installer or a script puts the files
-/// there after each build.
+/// The function names the folder and doesn't check that it is there. The
+/// manifest lists the files and folders that go there, and each goes in
+/// under its own last name:
+///
+/// ```toml
+/// [package.metadata.hapto]
+/// resources = ["room.wav", "presets/"]
+/// ```
+///
+/// `cargo hapto build` copies them into each bundle. It lays the bundle out
+/// afresh, and `--install` makes the installed bundle match the built one,
+/// so a file put there by hand is removed. `cargo hapto dev` copies them
+/// beside the app that it runs. Nothing copies them beside a test or a
+/// program that `cargo run` starts, which find no file there.
 ///
 /// Thread: any but audio.
 ///
@@ -79,7 +88,7 @@ pub fn module_file() -> io::Result<PathBuf> {
 ///
 /// # Errors
 ///
-/// Returns [`module_file`]'s error.
+/// Returns [`module_file`]'s error, or an error for a module in no folder.
 pub fn resources_folder() -> io::Result<PathBuf> {
     let module = module_file()?;
     resources_of(&module)

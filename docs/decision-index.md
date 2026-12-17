@@ -2625,6 +2625,16 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/bundle.rs`: module, `module_file`, `resources_folder`, `resources_of`
 - `crates/host/src/engine/module.rs`: `file`, `mapped_file`
 - `crates/host/Cargo.toml`: `au`
+- `crates/cli/src/bundle/resources.rs`: module, `Resources`, `Resources::of`, `Resources::copy_into_bundle`, `Resources::copy_to`, `holds`, `copy`, `let_owner_write`
+- `crates/cli/src/dev.rs`: `run`, `in_app`, `Copies::new`
+- `crates/cli/src/bundle.rs`: `Site`, `Site::lay_out`
+- `crates/cli/src/workspace.rs`: `Plugin`, `package`
+- `crates/macros/src/manifest.rs`: `RESOURCES`, `Reader::resources`
+- test `crates/cli/src/bundle/resources/tests.rs`: `a_file_and_a_folder_go_in_under_their_own_names`, `a_folder_that_holds_its_own_copy_is_refused`, `a_read_only_file_s_copy_can_be_written_over`, `a_script_s_copy_can_still_be_run`, `a_link_to_a_folder_inside_a_listed_folder_is_refused`, `a_resource_that_can_t_be_read_fails_the_copy_with_its_path`, `a_resource_that_is_not_there_is_refused_with_its_path`, `two_resources_that_take_one_name_are_refused`, `two_names_that_differ_in_the_case_of_any_letter_are_one_name`, `a_path_that_ends_in_no_name_is_refused`
+- test `crates/cli/src/bundle/tests.rs`: `a_bundle_holds_the_listed_resources_before_it_is_finished_and_no_others`
+- test `crates/cli/src/dev/tests.rs`: `copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed`
+- test `crates/cli/src/workspace/tests.rs`: `the_plugin_s_resources_are_read_from_the_metadata`, `resources_that_are_no_array_of_paths_are_refused`
+- test `crates/macros/src/manifest.rs`: `the_resources_are_an_array_of_paths`
 - test `crates/host/src/engine/module/tests.rs`: `an_address_in_a_mapping_has_the_whole_path_of_its_file`, `a_mapping_ends_before_its_end_address`, `a_file_replaced_since_it_was_mapped_keeps_the_path_it_was_loaded_from`, `memory_that_maps_no_file_has_no_path`
 - test `crates/host/src/bundle/tests.rs`: `a_module_two_folders_below_contents_has_its_bundle_s_resources`, `a_module_in_no_bundle_has_the_folder_that_it_is_in`, `a_path_in_no_folder_has_no_resources_folder`, `a_test_s_module_is_its_program_and_its_resources_are_beside_it`
 

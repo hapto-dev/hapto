@@ -80,6 +80,42 @@ fn the_plugin_s_id_and_version_are_read_from_the_metadata() {
 }
 
 #[test]
+fn the_plugin_s_resources_are_read_from_the_metadata() {
+    let mut gain = gain();
+    gain["metadata"]["hapto"]["resources"] = serde_json::json!(["room.wav", "../data/presets/"]);
+    let plugin = workspace(&[gain])
+        .plugin(Some("hapto-example-gain"), Path::new("/elsewhere"))
+        .expect("a plugin");
+    assert_eq!(
+        plugin.resources,
+        [Path::new("room.wav"), Path::new("../data/presets/")]
+    );
+}
+
+#[test]
+fn resources_that_are_no_array_of_paths_are_refused() {
+    for resources in [
+        serde_json::json!("room.wav"),
+        serde_json::json!(["room.wav", 7]),
+    ] {
+        let mut gain = gain();
+        gain["metadata"]["hapto"]["resources"] = resources.clone();
+        let refused = Workspace::from_metadata(&serde_json::json!({
+            "workspace_root": "/w",
+            "target_directory": "/w/target",
+            "packages": [gain],
+        }))
+        .expect_err("refused");
+        let message = format!("{refused:#}");
+        assert!(
+            message.contains("hapto-example-gain"),
+            "{resources}: {message}"
+        );
+        assert!(message.contains("`resources`"), "{resources}: {message}");
+    }
+}
+
+#[test]
 fn a_crate_that_is_no_plugin_is_refused_by_name() {
     let tool = package("tool", "/w/tool", &["bin"], None);
     let no_name = package("no-name", "/w/no-name", &["cdylib"], None);

@@ -37,6 +37,10 @@ const KEYS: &[&str] = &[
     "features",
 ];
 
+/// The key that `cargo hapto build` reads: the files and folders that it
+/// copies into a bundle's `Contents/Resources`. The macro checks its form.
+const RESOURCES: &str = "resources";
+
 /// The `PluginInfo` fields Cargo's own `[package]` gives.
 const PACKAGE: &[&str] = &["version", "description"];
 
@@ -262,9 +266,15 @@ fn identity(manifest: &str, version: &str) -> Result<Identity, Vec<Mistake>> {
     let Some(hapto) = reader.hapto(document.get_ref()) else {
         return Err(reader.mistakes);
     };
-    // `midi_ci!` reads its own key.
-    let keys: Vec<&str> = KEYS.iter().copied().chain([midi_ci::KEY]).collect();
+    // `midi_ci!` reads its own key, and `cargo hapto build` reads the
+    // resources.
+    let keys: Vec<&str> = KEYS
+        .iter()
+        .copied()
+        .chain([midi_ci::KEY, RESOURCES])
+        .collect();
     reader.unknown(hapto, &keys, "a key of [package.metadata.hapto]");
+    reader.resources(hapto);
     let (subtype, manufacturer) = reader.au_codes(hapto);
     let identity = Identity {
         name: reader.required(hapto, "name", "the name hosts list").1,
@@ -523,6 +533,32 @@ impl Reader<'_> {
         }
         features
     }
+
+    /// Refuses a `resources` that is not an array of paths, each a string
+    /// that holds something.
+    fn resources(&mut self, table: Table<'_, '_>) {
+        let Some((name, value)) = entry(table.table, RESOURCES) else {
+            return;
+        };
+        let DeValue::Array(items) = value.get_ref() else {
+            let line = self.line(name.span());
+            let message = format!(
+                "`resources` is an array of paths, not {}",
+                kind(value.get_ref())
+            );
+            self.refuse(line, message);
+            return;
+        };
+        for item in items.iter() {
+            let message = match item.get_ref() {
+                DeValue::String(path) if !path.is_empty() => continue,
+                DeValue::String(_) => "`resources` holds an empty path".to_owned(),
+                other => format!("`resources` holds paths, not {}", kind(other)),
+            };
+            let line = self.line(item.span());
+            self.refuse(line, message);
+        }
+    }
 }
 
 /// The key and value under `key` in `table`.
@@ -689,7 +725,7 @@ category = "efect"
 features = ["equaliser", "delay", "delay"]
 "#;
         let expected = [
-            "6: `vendr` is not a key of [package.metadata.hapto]: they are name, vendor, url, email, id, vst3-class-id, au-codes, category, features and midi-ci",
+            "6: `vendr` is not a key of [package.metadata.hapto]: they are name, vendor, url, email, id, vst3-class-id, au-codes, category, features, midi-ci and resources",
             "7: `version` is the package's own: set it in [package]",
             "10: `type` is not an AU code: they are subtype and manufacturer",
             "10: `subtype` is four printable ASCII characters: \"SmG\" is not",
@@ -721,6 +757,31 @@ category = "effect"
             "9: `manufacturer` has a character that isn't a lower-case letter, because Apple keeps the codes of lower-case letters alone: \"hapt\" has none",
         ];
         assert_eq!(mistakes(manifest, "0.1.0"), expected);
+    }
+
+    #[test]
+    fn the_resources_are_an_array_of_paths() {
+        let listed = format!("{GAIN}resources = [\"presets/\", \"../data/room.wav\"]\n");
+        assert!(identity(&listed, "0.1.0").is_ok());
+        let line = GAIN.lines().count() + 1;
+        for (value, mistake) in [
+            (
+                "\"presets\"",
+                "`resources` is an array of paths, not a string",
+            ),
+            (
+                "[\"presets\", 7]",
+                "`resources` holds paths, not an integer",
+            ),
+            ("[\"\"]", "`resources` holds an empty path"),
+        ] {
+            let manifest = format!("{GAIN}resources = {value}\n");
+            assert_eq!(
+                mistakes(&manifest, "0.1.0"),
+                [format!("{line}: {mistake}")],
+                "{value}"
+            );
+        }
     }
 
     #[test]

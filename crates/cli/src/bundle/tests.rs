@@ -9,8 +9,8 @@ use anyhow::anyhow;
 
 use super::format::Arch;
 use super::{
-    Folder, Format, InstallError, Layout, Options, Profile, RootCopy, Site, copy_error, file_name,
-    joined, mirror, module_of, needs_root, quoted,
+    Folder, Format, InstallError, Layout, Options, Profile, Resources, RootCopy, Site, copy_error,
+    file_name, joined, mirror, module_of, needs_root, quoted,
 };
 use crate::tests::temp;
 use crate::tool::Artifact;
@@ -250,6 +250,7 @@ fn site_with_module(name: &str) -> (Site, PathBuf) {
         root: dir.join("bundle"),
         staging: dir.join("staging"),
         file: "Gain".to_owned(),
+        resources: Resources::default(),
     };
     (site, module)
 }
@@ -284,6 +285,36 @@ fn a_bundle_moves_into_place_only_once_it_is_whole() {
         "a fresh bundle"
     );
     let _ = std::fs::remove_dir_all(site.root.parent().expect("the test folder"));
+}
+
+#[test]
+fn a_bundle_holds_the_listed_resources_before_it_is_finished_and_no_others() {
+    let (mut site, module) = site_with_module("lay-out-resources");
+    let dir = site.root.parent().expect("the test folder").to_path_buf();
+    std::fs::write(dir.join("room.wav"), "wav").expect("written");
+    let plugin = Plugin {
+        resources: vec![PathBuf::from("room.wav")],
+        ..Plugin::for_tests("gain", "Gain", &dir)
+    };
+    site.resources = Resources::of(&plugin).expect("listed");
+    let layout = Layout::of(Format::Pe);
+    let laid = site
+        .lay_out(layout, &module, Arch::X86_64, |bundle, _| {
+            let resource = bundle.join("Contents/Resources/room.wav");
+            assert!(resource.is_file(), "there before the bundle is finished");
+            Ok(())
+        })
+        .expect("laid out");
+    let resource = laid.path.join("Contents/Resources/room.wav");
+    assert_eq!(std::fs::read_to_string(&resource).expect("copied"), "wav");
+    site.resources = Resources::default();
+    site.lay_out(layout, &module, Arch::X86_64, |_, _| Ok(()))
+        .expect("laid out");
+    assert!(
+        !laid.path.join("Contents/Resources").exists(),
+        "a build that lists none leaves none"
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
