@@ -7,12 +7,12 @@
 //! span blocks still comes whole. A notify that a subscription brings gets
 //! the resource again, so the tab shows what changed. A second Discover
 //! that finds the plugin at the same MUID keeps its subscriptions, which the
-//! plugin keeps too.
+//! plugin keeps too, and the `resId`s that they need.
 //!
 //! A resource such as `ProgramList` takes a `resId`, which a link in another
-//! resource's data names. So for each resource the tab keeps the `resId`
-//! that a link in the data that it got last names, and sends it with each
-//! Get and subscription of that resource.
+//! resource's data names. The tab sends a resource's Get and subscription
+//! with the `resId` of the latest link to that resource in data that it got,
+//! so a Get of `ProgramList` works once the tab has got `ChannelList`.
 
 use hapto_host::ci::property::{Command, Header, status};
 use hapto_host::ci::{Body, Initiator, Muid, PropertyChunk, PropertyEvent, PropertyReply};
@@ -67,23 +67,29 @@ pub(super) struct Properties {
 impl Properties {
     /// Asks the plugin `to` for its capabilities and its `ResourceList`,
     /// once a Reply to Discovery has announced Property Exchange. It forgets
-    /// what it knew of the plugin's resources, and of its subscriptions if
-    /// its MUID is new, since they ended with the old one.
+    /// what it knew of the plugin's resources, and of its subscriptions and
+    /// the `resId`s that links named if its MUID is new, since they ended
+    /// with the old one. At the same MUID it keeps both, so a notify of a
+    /// subscription that needs a `resId` still gets the resource with it.
     pub(super) fn found(
         &mut self,
         initiator: &mut Initiator,
         to: Muid,
         out: &mut impl FnMut(u8, &[u8]),
     ) {
-        let subscriptions = if self.device == Some(to) {
-            core::mem::take(&mut self.subscriptions)
+        let (subscriptions, links) = if self.device == Some(to) {
+            (
+                core::mem::take(&mut self.subscriptions),
+                core::mem::take(&mut self.links),
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         *self = Properties {
             announced: true,
             device: Some(to),
             subscriptions,
+            links,
             ..Properties::default()
         };
         initiator.inquire_properties(0, to, out);

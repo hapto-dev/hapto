@@ -5,12 +5,19 @@
 //! has. A Program Change without a bank stays in the bank that its channel
 //! selected last. The load keeps a value that the plugin set since the last
 //! tick.
+//!
+//! A plugin without MIDI-CI that lists programs of its own gets each
+//! Program Change of a listed program at the next tick, by its place in the
+//! list, the last of a block's winning, and the engine loads the factory
+//! preset that the plugin returns. A program that it doesn't list selects
+//! nothing.
 
 #![cfg(feature = "test-host")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use hapto_host::ci::{BankPc, Programs};
 use hapto_host::layout::Bus;
 use hapto_host::midi::{Message, Program};
 use hapto_host::play::Play;
@@ -259,4 +266,93 @@ fn a_midi2_program_change_without_a_bank_stays_in_the_bank_selected_before() {
         current(&mut play),
         Some(PresetRef::Factory("Banked".into()))
     );
+}
+
+/// A piano without MIDI-CI that lists its two instrument packs as programs
+/// 0 and 5 of bank 2, and records each that it selects. The second pack
+/// asks the engine to load the factory preset "High" as well.
+struct Packs {
+    level: Level,
+    selected: Vec<usize>,
+    heard: Arc<AtomicU32>,
+}
+
+impl Plugin for Packs {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Packs",
+        vendor: "Hapto",
+        url: "",
+        email: "",
+        description: "",
+        version: "0.1.0",
+        id: "dev.hapto.program-change-packs",
+        vst3_class_id: [0; 16],
+        au_codes: AuCodes {
+            subtype: *b"pgpk",
+            manufacturer: *b"Hapt",
+        },
+        category: Category::Instrument,
+        features: &[],
+        layouts: &[],
+        midi_input: true,
+        midi_output: false,
+        midi_groups: 1,
+        note_controllers: &[],
+        registered_controllers: &[],
+    };
+    const PRESETS: Presets = Presets::new(FACTORY);
+    type Params = Level;
+    type Processor = Counting;
+
+    fn new(level: Level, _: Parts) -> Self {
+        Packs {
+            level,
+            selected: Vec::new(),
+            heard: Arc::default(),
+        }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Counting {
+        Counting(Arc::clone(&self.heard))
+    }
+
+    fn programs(&self, programs: &mut Programs, _factory: Option<usize>) {
+        let slot = |program| BankPc::new(2, program).expect("7 bits");
+        programs.push("Concert grand", slot(0)).category("Piano");
+        programs.push("Upright", slot(5)).category("Piano");
+        if let Some(&place) = self.selected.last() {
+            programs.set_current(place);
+        }
+    }
+
+    fn select_program(&mut self, place: usize) -> Option<usize> {
+        self.selected.push(place);
+        (place == 1).then_some(1)
+    }
+}
+
+#[test]
+fn a_program_change_selects_a_program_that_the_plugin_lists_itself() {
+    let mut play = Play::<Packs>::new(48_000.0);
+    // Bank 2 is bank select's 0 and 2, before program 6, 5 on the wire.
+    play.midi1(0, &[0xB0, 0, 0, 0xB0, 32, 2, 0xC0, 5]);
+    play.render(64);
+    play.tick_until("the selection", |plugin| plugin.selected == [1]);
+    play.tick_until("the factory preset's load", |plugin| {
+        plugin.level.0.get() == 1.0
+    });
+    // A program that the plugin doesn't list selects nothing, and of two in
+    // one block the last wins.
+    play.midi1(64, &[0xC0, 3]);
+    play.render(64);
+    play.tick_until("the processor's read", |plugin| {
+        plugin.heard.load(Ordering::Relaxed) == 2
+    });
+    play.midi1(128, &[0xC0, 5, 0xC0, 0]);
+    play.render(64);
+    play.tick_until("the selection", |plugin| plugin.selected == [1, 0]);
+    play.tick_until("the processor's read", |plugin| {
+        plugin.heard.load(Ordering::Relaxed) == 4
+    });
+    assert_eq!(play.with_plugin(|plugin| plugin.selected.clone()), [1, 0]);
 }

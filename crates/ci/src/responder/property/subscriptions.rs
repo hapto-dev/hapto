@@ -5,7 +5,8 @@
 //! A subscription is to `ChannelList` or to `ProgramList`, and a change marks
 //! only the subscribers of the list that changed. `ChannelList` comes from
 //! the offers, from whether the device lists a program, and from the current
-//! one, and `ProgramList` from the programs alone.
+//! one, and `ProgramList` from the programs alone. A `ProgramList` that the
+//! device stops serving ends its subscriptions.
 
 use alloc::format;
 use alloc::string::String;
@@ -186,52 +187,66 @@ impl Responder {
         let property = &mut self.property;
         property.programs.clear();
         device.programs(&mut property.programs);
-        property.current = device.current_program();
         property.channel_offers.clone_from(&self.offers);
-        property.channel_list = resources::channel_list(
-            &self.config,
-            &self.offers,
-            &property.programs,
-            property.current,
-        );
+        property.channel_list =
+            resources::channel_list(&self.config, &self.offers, &property.programs);
     }
 
     /// Reads the programs and the current one again while `ChannelList` or
     /// `ProgramList` has subscribers, and marks the subscribers of each list
-    /// that changed.
+    /// that changed. When the device stops listing programs, it ends each
+    /// subscription to `ProgramList` instead, since the resource is gone.
     ///
-    /// The programs go into a list that keeps its strings, and `ChannelList`
-    /// is built again only when the offers, the programs or the current
-    /// program changed, so a tick that finds them as they were allocates
-    /// nothing.
-    pub(super) fn follow_lists<D: Device + ?Sized>(&mut self, device: &D) {
+    /// The programs go into a list that keeps its strings, a change is
+    /// copied into the kept list's strings, and `ChannelList` is built again
+    /// only when the offers, the programs or the current program changed. So
+    /// a tick that finds them as they were allocates nothing.
+    pub(super) fn follow_lists<D: Device + ?Sized>(
+        &mut self,
+        device: &D,
+        out: &mut impl FnMut(u8, &[u8]),
+    ) {
         let property = &mut self.property;
         if property.subscriptions.is_empty() {
             return;
         }
         property.fresh.clear();
         device.programs(&mut property.fresh);
-        let current = device.current_program();
-        let programs_changed = property.fresh != property.programs;
-        if programs_changed {
-            core::mem::swap(&mut property.fresh, &mut property.programs);
-            property.mark(Resource::ProgramList);
+        let listed = property.fresh.as_slice() != property.programs.as_slice();
+        let current = property.fresh.current() != property.programs.current();
+        if listed || current {
+            property.programs.copy_from(&property.fresh);
         }
-        let same = current == property.current && property.channel_offers == self.offers;
-        if same && !programs_changed {
+        if listed && property.programs.is_empty() {
+            self.end_program_list(out);
+        } else if listed {
+            self.property.mark(Resource::ProgramList);
+        }
+        let property = &mut self.property;
+        if !listed && !current && property.channel_offers == self.offers {
             return;
         }
-        property.current = current;
         property.channel_offers.clone_from(&self.offers);
-        let now = resources::channel_list(
-            &self.config,
-            &self.offers,
-            &property.programs,
-            property.current,
-        );
+        let now = resources::channel_list(&self.config, &self.offers, &property.programs);
         if now != property.channel_list {
             property.channel_list = now;
             property.mark(Resource::ChannelList);
+        }
+    }
+
+    /// Ends each subscription to `ProgramList`, with an end of the
+    /// responder's own, which the common rules for Property Exchange allow
+    /// (section 11.5).
+    fn end_program_list(&mut self, out: &mut impl FnMut(u8, &[u8])) {
+        let ended: Vec<(Muid, String)> = self
+            .property
+            .subscriptions
+            .iter()
+            .filter(|subscription| subscription.resource == Resource::ProgramList)
+            .map(|subscription| (subscription.to, subscription.id.clone()))
+            .collect();
+        for (to, id) in ended {
+            self.drop_subscription(to, &id, out);
         }
     }
 
@@ -345,7 +360,7 @@ impl Responder {
 
     /// Ends the subscription `id` of `to`, and tells it with an end of the
     /// responder's own, which the common rules for Property Exchange allow
-    /// when a Subscription message fails (sections 11.2 and 11.5).
+    /// (sections 11.2 and 11.5).
     fn drop_subscription(&mut self, to: Muid, id: &str, out: &mut impl FnMut(u8, &[u8])) {
         let subscriptions = &mut self.property.subscriptions;
         let Some(index) = subscriptions

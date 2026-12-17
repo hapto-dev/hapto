@@ -39,8 +39,7 @@ enum Kind {
     /// A non-empty array of strings, each one of these, read without
     /// regard to case, if any are given.
     Strings(&'static [&'static str]),
-    /// An array of strings of at least one character each, which may be
-    /// empty.
+    /// An array, which may be empty, of strings of at least one character.
     Words,
     /// A JSON Schema with a title.
     Schema,

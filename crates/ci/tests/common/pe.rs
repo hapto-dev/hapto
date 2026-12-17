@@ -318,3 +318,77 @@ pub(crate) fn the_header(sent: &Sent) -> (u8, u8, Header) {
     let header = Header::read(chunk.header).expect("a header");
     (*sub_id, chunk.request, header)
 }
+
+/// The Sub-ID#2 of a Subscription message.
+pub(crate) const SUBSCRIPTION: u8 = 0x38;
+
+/// Returns the header of a request of `ProgramList`'s one collection.
+pub(crate) fn programs_header() -> Header {
+    let mut header = Header::request("ProgramList");
+    header.res_id = Some("programs".into());
+    header
+}
+
+/// Starts a subscription with `header` through the link's initiator, and
+/// returns its id.
+pub(crate) fn subscribe(link: &mut Link, header: &Header) -> String {
+    let device = link.device();
+    let mut start = header.clone();
+    start.command = Some(Command::Start);
+    link.run(|initiator, out| {
+        initiator
+            .subscribe(0, device, &start, out)
+            .expect("room for a request");
+    });
+    let reply = link.reply();
+    assert_eq!(
+        reply.header.status,
+        Some(hapto_ci::property::status::OK),
+        "{header:?}"
+    );
+    reply.header.subscribe_id.expect("a subscription id")
+}
+
+/// Ends the subscription `id` through the link's initiator.
+pub(crate) fn end_subscription(link: &mut Link, id: &str) {
+    let device = link.device();
+    link.run(|initiator, out| {
+        initiator
+            .end_subscription(0, device, id, out)
+            .expect("room for a request");
+    });
+    let reply = link.reply();
+    assert_eq!(reply.header.status, Some(hapto_ci::property::status::OK));
+}
+
+/// Ticks twice, so a message that waits for the initiator's room goes out
+/// too, and returns the command and the subscription id of each
+/// Subscription message that the responder sent, in order of id.
+pub(crate) fn subscription_messages(link: &mut Link) -> Vec<(Command, String)> {
+    let mut sent = link.tick();
+    sent.extend(link.tick());
+    link.events();
+    let mut found: Vec<(Command, String)> = chunks(&sent)
+        .into_iter()
+        .filter(|(sub_id, ..)| *sub_id == SUBSCRIPTION)
+        .map(|(_, _, chunk, _)| {
+            let header = Header::read(chunk.header).expect("a header");
+            let command = header.command.expect("a command");
+            (command, header.subscribe_id.expect("a subscription id"))
+        })
+        .collect();
+    found.sort_by(|a, b| a.1.cmp(&b.1));
+    found
+}
+
+/// Returns the subscription ids of [`subscription_messages`], each of
+/// which must be a notify.
+pub(crate) fn notified(link: &mut Link) -> Vec<String> {
+    subscription_messages(link)
+        .into_iter()
+        .map(|(command, id)| {
+            assert_eq!(command, Command::Notify, "{id}");
+            id
+        })
+        .collect()
+}

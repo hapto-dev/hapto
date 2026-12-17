@@ -309,7 +309,9 @@ target named `alloc_gate` (`tests/alloc_gate.rs`): `hapto-host`, `hapto-learn`,
 too, which checks the gate itself, and so does `hapto-bridge`, whose tick runs
 on every main-thread tick of an open editor and allocates nothing while nothing
 moved. So does `hapto-ci`, whose reading, chunking and Mcoded7 allocate
-nothing, so that a device's firmware without an allocator can use them.
+nothing, so that a device's firmware without an allocator can use them, and
+whose responder's ticks allocate nothing while initiators subscribe to
+ChannelList and ProgramList and nothing changes.
 `hapto-standalone`'s audio path is
 private to the crate, so its gate reaches it through `hapto_standalone::gate`,
 a hidden module open to the gate alone. On macOS, `hapto-host`'s gate also

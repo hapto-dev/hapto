@@ -1160,13 +1160,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         main.ticking.set(true);
         let _ticking = Clear(&main.ticking);
         self.midi_inbox.tick();
-        // Before the parts' tick, which applies the preset's sections.
-        self.load_requested();
         match main.plugin.try_borrow_mut() {
             Ok(mut plugin) => {
                 // First, so that the plugin's code reads what the page shows.
                 let playing = main.active.get() && self.blocks.tick();
                 self.set.tick_live(playing);
+                // Before the parts' tick, which applies the sections of a
+                // preset that the program loads.
+                self.select_requested(&mut plugin);
                 match &main.on_thread {
                     Some(on_thread) => {
                         on_thread.driver.tick_parts();

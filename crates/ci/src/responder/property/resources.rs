@@ -4,13 +4,14 @@
 //! specification).
 
 use alloc::format;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
 use serde_json::{Map, Value, json};
 
-use super::programs::{Program, Programs};
+use super::programs::{ProgramEntry, Programs};
 use crate::property::header::write_json;
 use crate::{Address, Config, Offer};
 
@@ -79,28 +80,25 @@ pub(super) fn device_info(config: &Config) -> Vec<u8> {
     to_bytes(&info)
 }
 
-/// Returns `ChannelList`'s data: an entry for the device in Mode 1 while it
-/// lists a program, and one for each profile that is on at a channel of the
-/// responder's groups, in order of channel.
-///
-/// The Foundational Resources for Property Exchange ask a device in Mode 1,
-/// Omni On, for one entry at its Basic Channel with a cluster of the 16
-/// channels of one group (section 4.4). So the device's entry is at channel 1
-/// of the first group, with `clusterMidiMode` 1, the program at place
-/// `current` of `programs`, if any, and a link to `ProgramList`. It comes
-/// before a profile's entry at channel 1, which stays as it is.
+/// Returns `ChannelList`'s data: an entry for each profile that is on at a
+/// channel of the responder's groups, in order of channel, and while the
+/// device lists a program, its current program and a link to `ProgramList`
+/// on the entry at channel 1.
 ///
 /// Channels count from 1 at the first group and on across the groups, as
 /// `ChannelList` counts them. A profile that plays on several channels gets
 /// an entry at its first channel, which is its Manager Channel, and a cluster
 /// of the channels after it, whose type is `profile`. A Manager Channel isn't
-/// a member of its cluster (the same section).
-pub(super) fn channel_list(
-    config: &Config,
-    offers: &[Offer],
-    programs: &Programs,
-    current: Option<usize>,
-) -> Vec<u8> {
+/// a member of its cluster (the Foundational Resources for Property
+/// Exchange, section 4.4).
+///
+/// With no profile on at a channel, the entry at channel 1 is the device's
+/// in MIDI's Mode 1, Omni On, with a cluster of the first group's 16
+/// channels and `clusterMidiMode` 1. A device in Mode 1 declares only that
+/// one entry (the same section). So with a profile on at a channel, the
+/// program and the link go on the profile's entry at channel 1, or on a
+/// plain entry at channel 1 before the others.
+pub(super) fn channel_list(config: &Config, offers: &[Offer], programs: &Programs) -> Vec<u8> {
     let mut channels: Vec<(u16, u16)> = offers
         .iter()
         .filter(|offer| offer.on)
@@ -122,48 +120,69 @@ pub(super) fn channel_list(
         .collect();
     channels.sort_unstable();
     channels.dedup();
-    let omni = (!programs.is_empty()).then(|| omni_on(current.and_then(|at| programs.get(at))));
-    let profiles = channels.into_iter().map(|(first, count)| {
-        if count == 1 {
-            json!({ "title": format!("Channel {first}"), "channel": first })
-        } else {
-            let last = first.saturating_add(count).saturating_sub(1);
-            json!({
-                "title": format!("Channels {first} to {last}"),
-                "channel": first,
-                "clusterChannelStart": first.saturating_add(1),
-                "clusterLength": count.saturating_sub(1),
-                "clusterType": "profile",
-            })
+    let starts_at_one = channels.first().is_some_and(|&(first, _)| first == 1);
+    let mut list: Vec<Value> = channels
+        .into_iter()
+        .map(|(first, count)| profile_entry(first, count))
+        .collect();
+    if !programs.is_empty() {
+        if list.is_empty() {
+            list.push(mode_one());
+        } else if !starts_at_one {
+            list.insert(0, json!({ "title": "Channel 1", "channel": 1 }));
         }
-    });
-    let list: Vec<Value> = omni.into_iter().chain(profiles).collect();
+        if let Some(Value::Object(fields)) = list.first_mut() {
+            add_programs(fields, programs);
+        }
+    }
     to_bytes(&Value::Array(list))
 }
 
-/// Returns `ChannelList`'s entry for the device in Mode 1, Omni On, with the
-/// current program, if one is known, and a link to `ProgramList`.
-fn omni_on(current: Option<&Program>) -> Value {
-    let mut entry = json!({
-        "title": "Omni On",
+/// Returns `ChannelList`'s entry for a profile on at channel `first` and
+/// the `count - 1` channels after it.
+fn profile_entry(first: u16, count: u16) -> Value {
+    if count == 1 {
+        json!({ "title": format!("Channel {first}"), "channel": first })
+    } else {
+        let last = first.saturating_add(count).saturating_sub(1);
+        json!({
+            "title": format!("Channels {first} to {last}"),
+            "channel": first,
+            "clusterChannelStart": first.saturating_add(1),
+            "clusterLength": count.saturating_sub(1),
+            "clusterType": "profile",
+        })
+    }
+}
+
+/// Returns `ChannelList`'s one entry for a device in MIDI's Mode 1, Omni On:
+/// its Basic Channel 1 and a cluster of the first group's 16 channels.
+fn mode_one() -> Value {
+    json!({
+        "title": "Channels 1 to 16",
         "channel": 1,
         "clusterChannelStart": 1,
         "clusterLength": 16,
         "clusterMidiMode": 1,
-        "links": [{ "resource": "ProgramList", "resId": PROGRAMS, "title": PROGRAMS_TITLE }],
-    });
-    if let (Value::Object(fields), Some(program)) = (&mut entry, current) {
+    })
+}
+
+/// Adds to a `ChannelList` entry's `fields` the current program of
+/// `programs`, if there is one, and a link to `ProgramList`.
+fn add_programs(fields: &mut Map<String, Value>, programs: &Programs) {
+    if let Some(program) = programs.current_entry() {
         fields.insert("programTitle".into(), Value::from(program.title()));
         let bank_pc = program.bank_pc().to_array();
         fields.insert("bankPC".into(), Value::from(bank_pc.as_slice()));
     }
-    entry
+    let link = json!({ "resource": "ProgramList", "resId": PROGRAMS, "title": PROGRAMS_TITLE });
+    fields.insert("links".into(), Value::Array(vec![link]));
 }
 
 /// Returns `ProgramList`'s data for `programs`: an object for each, with its
 /// title, its bank select and Program Change as `bankPC`, and its
-/// categories, if it has any.
-pub(super) fn program_list(programs: &[Program]) -> Vec<u8> {
+/// categories and tags, if it has any.
+pub(super) fn program_list(programs: &[ProgramEntry]) -> Vec<u8> {
     let list = programs
         .iter()
         .map(|program| {
@@ -174,19 +193,23 @@ pub(super) fn program_list(programs: &[Program]) -> Vec<u8> {
             if !program.categories().is_empty() {
                 fields.insert("category".into(), Value::from(program.categories()));
             }
+            if !program.tags().is_empty() {
+                fields.insert("tags".into(), Value::from(program.tags()));
+            }
             Value::Object(fields)
         })
         .collect();
     to_bytes(&Value::Array(list))
 }
 
-/// Returns the places of the entries of a list of `len` that a Get with
-/// `offset` and `limit` asks for (the common rules for Property Exchange,
-/// section 8.6.2).
+/// Returns the places of the entries of a list of `len` entries that a Get
+/// with `offset` and `limit` asks for (the common rules for Property
+/// Exchange, section 8.6.2).
 ///
 /// Without an offset the page starts at 0, and without a limit it runs to
 /// the end, so a Get with neither gets the whole list. An offset past the end
-/// and a limit of 0, which the common rules don't allow, get no entry.
+/// gets no entry, and so does a limit of 0, which the common rules don't
+/// allow.
 pub(super) fn page(len: usize, offset: Option<u32>, limit: Option<u32>) -> Range<usize> {
     let wide = |value: u32| usize::try_from(value).unwrap_or(usize::MAX);
     let start = offset.map_or(0, wide).min(len);

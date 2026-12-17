@@ -587,8 +587,8 @@ impl CiMain {
 
     /// Replies to the MIDI-CI that came since the last tick, reports what
     /// the plugin's profiles did, and passes each change to the processor's
-    /// queue. `saved` says which preset is current, for the plugin's current
-    /// program. Thread: main.
+    /// queue. `saved` says which preset is current, for the plugin's
+    /// programs. Thread: main.
     pub(super) fn tick<P: Plugin>(
         &mut self,
         plugin: &mut P,
@@ -732,15 +732,11 @@ impl<P: Plugin> Device for PluginDevice<'_, P> {
         self.queues.reports.push(request, port, self.queued)
     }
 
+    /// Passes the plugin the current preset's place among the factory
+    /// presets, when the current preset is a factory preset.
     fn programs(&self, programs: &mut Programs) {
-        self.plugin.programs(programs);
-    }
-
-    /// Passes the plugin the place of the current preset among its factory
-    /// presets, when it is one, which the plugin's default returns.
-    fn current_program(&self) -> Option<usize> {
         let factory = self.saved.marks().current_factory(&P::PRESETS);
-        self.plugin.current_program(factory)
+        self.plugin.programs(programs, factory);
     }
 }
 

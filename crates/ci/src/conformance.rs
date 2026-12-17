@@ -173,11 +173,6 @@ impl<D: Device + ?Sized> Device for Framing<'_, D> {
     fn programs(&self, programs: &mut crate::Programs) {
         self.device.programs(programs);
     }
-
-    #[cfg(feature = "pe")]
-    fn current_program(&self) -> Option<usize> {
-        self.device.current_program()
-    }
 }
 
 /// What a check found.
@@ -332,10 +327,10 @@ const NOBODY_S: ProfileId = ProfileId([0x7D, 0x00, 0x00, 0x7F, 0x7F]);
 ///    it: the capabilities inquiry, Gets of `ResourceList`, `DeviceInfo` and
 ///    `ChannelList` checked against their schemas, `ProgramList` got by
 ///    each link of `ChannelList` and checked against its schema, in pages
-///    too, the first two again from another MUID that takes 512 bytes, a Get
-///    of a resource that no device serves, a Set of `DeviceInfo`, a
-///    subscription started and ended, and the header and the chunks of every
-///    reply.
+///    too, `ResourceList` and `DeviceInfo` again from another MUID that takes
+///    512 bytes, a Get of a resource that no device serves, a Set of
+///    `DeviceInfo`, a subscription started and ended, and the header and the
+///    chunks of every reply.
 /// 5. Process Inquiry, when the device announces it: the capabilities, and
 ///    the reply and the end of a MIDI Message Report that asks for no data.
 /// 6. An Invalidate MUID for the device's MUID, and a Discovery after it.

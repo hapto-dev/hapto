@@ -4021,6 +4021,53 @@ subscriber of each list, failed when a deliberate bug made the tick read the
 programs into a new list, and the tests of the notifies failed when one made
 a change mark every subscriber.
 
+On 2026-12-16, before the pull request, four reviewers audited ProgramList:
+one against the specifications, one for Rust and the main thread's cost with
+53 deliberate bugs, one who wrote a synth and a sampler against the API, and
+one for the docs and tests. The same owner chose four changes from what they
+found, which the record's owner list now holds:
+
+- ChannelList's Omni On entry stood beside every profile's entry, so a
+  plugin with the Piano Profile on had two entries for channel 1, though
+  M2-105 section 4.4 asks a device in Mode 1 for a single entry. The Mode 1
+  entry now comes only when no profile is on at a channel. Otherwise the
+  program and the link go on the profile's entry at channel 1, or on a plain
+  entry there.
+- A plugin that lists its own programs had no hook for a DAW's choice of
+  one, so the sampler read bank select and Program Change in its processor,
+  about 35 lines. `Plugin::select_program` now takes the place of the
+  program that they chose, for every plugin that lists programs, and its
+  default loads the factory preset there.
+- `programs` and `current_program` had to agree, and a plugin that changed
+  one alone named the wrong program with no error. The current program is now
+  marked inside `Programs`, by the one method that lists them.
+- `push` took categories as `&[&str]`, which a plugin's `Vec<String>` isn't,
+  and left no room for tags, `ci::Program` shared its name with
+  `midi::Program`, and the examples' `unwrap_or_default` gave a program past
+  the last bank the first program's number. `push` now returns a builder
+  with `category` and `tag`, the entry is `ProgramEntry`, `push` takes
+  anything that converts into a `BankPc`, `MidiProgram` among them, and
+  `BankPc::from_place` numbers a list's places.
+
+The rest were fixed in the implementation. A second Discover in the dev host
+kept a ProgramList subscription but forgot the `resId` that its notify's Get
+needed, which then got status 400. The tick swapped its two lists after a
+change, so the next quiet tick read into the shorter strings and allocated.
+An empty title or category was served, which M2-103 section 8.3 and the
+published schema refuse, and a list that emptied sent its subscribers a
+notify whose Get got 404, where the responder now ends their subscriptions.
+In the suite, a refused page past the end failed though no "shall" covers
+it, the subscription check read ProgramList's `requireResId` as false, as
+before this change, ChannelList data that failed its schema hid the links,
+and nothing flagged an entry that turned off ProgramList's defaults. The
+docs said "three resources", "some microseconds" for a cost of about 0.2 ms
+for 10,000 programs, and that the current program was read with every Get
+of the programs. Of the 53 deliberate bugs, 15 got past the tests, and the
+tests now catch those that change what a device or an initiator sees. One
+more case of the old design is gone: a Program Change that names no listed
+program now replaces an earlier one before the same tick, where before only
+one that named a factory preset counted.
+
 ### D158. The app as a MIDI 2.0 endpoint
 
 [The decision](decisions.md#d158-the-app-as-a-midi-20-endpoint)

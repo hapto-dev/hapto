@@ -28,7 +28,7 @@ mod resources;
 mod set;
 mod subscriptions;
 
-pub use programs::{BankPc, Program, Programs};
+pub use programs::{BankPc, ProgramBuilder, ProgramEntry, Programs};
 
 /// How long a transaction waits for its next message (the common rules for
 /// Property Exchange, section 12.2).
@@ -54,13 +54,16 @@ const PEERS: usize = 32;
 ///   than one channel has its Manager Channel there, and a cluster of the
 ///   channels after it. A profile at a group or the function block covers
 ///   every channel, so it adds no entry. While the device lists a program,
-///   an entry for the device in MIDI's Mode 1, Omni On, comes first, at
-///   channel 1 with a cluster of the group's 16 channels. It names the
-///   current program, if any, and links to `ProgramList`.
+///   the entry at channel 1 names the current program, if any, and links to
+///   `ProgramList`. With no profile on at a channel, that entry is the
+///   device's in MIDI's Mode 1, Omni On, with a cluster of the group's 16
+///   channels, and it is the only entry.
 /// - `ProgramList` lists the device's [`Programs`] while it has any, as one
-///   collection whose `resId` is `programs`. A Get without that `resId` gets
-///   status 400, and one with another `resId` 404. A Get may ask for a page
-///   with `offset` and `limit`, and its reply carries `totalCount`.
+///   collection whose `resId` is `programs`. A Get or a subscription without
+///   that `resId` gets status 400, and one with another `resId` 404. A Get
+///   may ask for a page with `offset` and `limit`, and its reply carries
+///   `totalCount`. When the device stops listing programs, the responder
+///   ends each subscription to it.
 ///
 /// # Examples
 ///
@@ -175,10 +178,9 @@ pub(super) struct State {
     /// that it came from.
     channel_list: Vec<u8>,
     channel_offers: Vec<Offer>,
-    /// The programs as the subscribers of `ProgramList` last heard of them,
-    /// and the place of the current one, which `ChannelList` came from.
+    /// The programs and the current one as the last read found them, which
+    /// `channel_list` was built from.
     programs: Programs,
-    current: Option<usize>,
     /// The room that a tick reads the programs into, which keeps the strings
     /// of an earlier read.
     fresh: Programs,
@@ -350,7 +352,7 @@ impl Responder {
         }
         self.expire_sets(out);
         self.expire_sent(out);
-        self.follow_lists(device);
+        self.follow_lists(device, out);
         self.notify_subscribers(out);
     }
 
@@ -440,8 +442,7 @@ impl Responder {
             (_, Some(Resource::DeviceInfo)) => resources::device_info(&self.config),
             (_, Some(Resource::ChannelList)) => {
                 device.programs(&mut programs);
-                let current = device.current_program();
-                resources::channel_list(&self.config, &self.offers, &programs, current)
+                resources::channel_list(&self.config, &self.offers, &programs)
             }
             (_, Some(Resource::ProgramList)) => {
                 device.programs(&mut programs);

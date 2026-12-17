@@ -140,8 +140,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   and the replies, the profiles' changes and the MIDI Message Reports to
   write back to the audio thread, and the main thread's part, which runs the
   responder at each tick. The responder's device there passes on the plugin's
-  profiles and its programs (`Plugin::programs`), and the current factory
-  preset, which the saved block's marks name, as the current program. Replies
+  profiles and its programs (`Plugin::programs`), to which it passes the
+  current factory preset's place, which the saved block's marks name. The
+  engine's `engine/presets.rs` keeps the last Program Change on the audio
+  thread and has `Plugin::select_program` select it at the next tick. Replies
   that don't fit a block's room wait on the main thread, and each message
   goes to its destination's port
   (`engine/midi_ci/outbox.rs`). `engine/midi_ci/take.rs` takes MIDI-CI out

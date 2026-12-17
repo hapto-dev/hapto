@@ -129,9 +129,9 @@ impl Marks {
         self.lock().mark.clone()
     }
 
-    /// Returns the place among `presets`' factory presets of the current
-    /// preset, modified or not, when it is a factory preset. It finds the
-    /// preset by its name, without allocating.
+    /// Returns the current preset's place among `presets`' factory presets,
+    /// when the current preset is a factory preset, modified or not. It
+    /// finds the preset by its name, without allocating.
     pub(crate) fn current_factory(&self, presets: &Presets) -> Option<usize> {
         match &self.lock().mark.current {
             Some(PresetRef::Factory(name)) => presets.index_of(name),

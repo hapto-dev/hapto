@@ -45,9 +45,16 @@ pub(crate) struct TestDevice {
     /// categories.
     #[cfg(feature = "pe")]
     pub(crate) programs: Vec<(String, u16, u8, Vec<&'static str>)>,
+    /// The tags of the program at each place, for as many places as have
+    /// any.
+    #[cfg(feature = "pe")]
+    pub(crate) tags: Vec<Vec<&'static str>>,
     /// The place of the program that it plays now.
     #[cfg(feature = "pe")]
     pub(crate) current: Option<usize>,
+    /// How many times the responder read the programs.
+    #[cfg(feature = "pe")]
+    pub(crate) reads: std::cell::Cell<usize>,
 }
 
 impl TestDevice {
@@ -73,7 +80,7 @@ impl TestDevice {
 
     /// Returns [`TestDevice::piano`] with three programs, the first of which
     /// it plays now: "Grand" and "Upright" in bank 0, and "Felt" in bank 1,
-    /// which has no category.
+    /// which has no category. "Upright" alone has a tag.
     #[cfg(feature = "pe")]
     pub(crate) fn with_programs() -> TestDevice {
         TestDevice {
@@ -82,6 +89,7 @@ impl TestDevice {
                 ("Upright".into(), 0, 1, vec!["Piano", "Keys"]),
                 ("Felt".into(), 1, 0, Vec::new()),
             ],
+            tags: vec![Vec::new(), vec!["Bright"]],
             current: Some(0),
             ..TestDevice::piano()
         }
@@ -154,15 +162,20 @@ impl Device for TestDevice {
 
     #[cfg(feature = "pe")]
     fn programs(&self, programs: &mut hapto_ci::Programs) {
-        for (title, bank, program, categories) in &self.programs {
+        self.reads.set(self.reads.get() + 1);
+        for (place, (title, bank, program, categories)) in self.programs.iter().enumerate() {
             let bank_pc = hapto_ci::BankPc::new(*bank, *program).expect("7 and 14 bits");
-            programs.push(title, bank_pc, categories);
+            let mut entry = programs.push(title, bank_pc);
+            for category in categories {
+                entry.category(category);
+            }
+            for tag in self.tags.get(place).into_iter().flatten() {
+                entry.tag(tag);
+            }
         }
-    }
-
-    #[cfg(feature = "pe")]
-    fn current_program(&self) -> Option<usize> {
-        self.current
+        if let Some(place) = self.current {
+            programs.set_current(place);
+        }
     }
 }
 

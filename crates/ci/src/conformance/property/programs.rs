@@ -1,11 +1,12 @@
-//! The suite's checks of `ProgramList`: that a link in `ChannelList` reaches
-//! it, that its entries follow its schema, and that its pages and its
-//! `totalCount` agree with the whole list.
+//! The suite's checks of `ProgramList`: that `ResourceList`'s entry keeps
+//! its defaults, that a link in `ChannelList` reaches it, that its entries
+//! follow its schema, and that its pages and its `totalCount` agree with the
+//! whole list.
 //!
 //! The suite gets each collection that a link names by the link's `resId`,
-//! and checks the entries and the pages of the first. A device that neither
-//! lists `ProgramList` in `ResourceList` nor links to it gets the three
-//! checks skipped.
+//! up to eight, and checks the entries and the pages of the first. A device
+//! that neither lists `ProgramList` in `ResourceList` nor links to it gets
+//! the four checks skipped.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -14,10 +15,15 @@ use alloc::vec::Vec;
 use serde_json::Value;
 
 use super::ask::{Asked, Watch};
-use super::{LARGE, Rule, named, schema};
+use super::{LARGE, Rule, named, requires_res_id, schema};
 use crate::conformance::{Outcome, Port, Suite};
 use crate::property::Header;
 
+const DEFAULTS: Rule = (
+    "ResourceList's entry for ProgramList keeps requireResId and canPaginate true, as the \
+     ProgramList specification sets them",
+    "the common rules for Property Exchange, sections 8.5, 8.6.2 and 14.3",
+);
 const LINK: Rule = (
     "A link in ChannelList reaches ProgramList, which ResourceList lists, and a Get with the \
      link's resId gets the list",
@@ -25,9 +31,10 @@ const LINK: Rule = (
      Exchange, section 4.5, and the common rules for Property Exchange, section 14",
 );
 const ENTRIES: Rule = (
-    "Each ProgramList entry follows its schema, with a title and a bankPC of three numbers from \
-     0 to 127",
-    "the ProgramList specification, section 2.2",
+    "Each ProgramList entry follows its schema, with a title that isn't empty, a bankPC of three \
+     numbers from 0 to 127, and categories and tags that aren't empty",
+    "the ProgramList specification, section 2.2, its published schema, and the common rules for \
+     Property Exchange, section 8.3",
 );
 const PAGES: Rule = (
     "A Get of ProgramList carries a totalCount that counts its entries, and a page that offset \
@@ -39,8 +46,9 @@ const PAGES: Rule = (
 /// many costs a bounded number of Gets.
 const COLLECTIONS: usize = 8;
 
-/// The pages that the suite asks for, as an offset and a limit, from a list
-/// of `len` entries: the first entry, the two after it, and one past the end.
+/// Returns the pages that the suite asks for, as an offset and a limit, from
+/// a list of `len` entries: the first entry, the two after it, and one past
+/// the end.
 fn pages(len: usize) -> [(usize, usize); 3] {
     [(0, 1), (1, 2), (len, 1)]
 }
@@ -63,14 +71,25 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         if entry.is_none() && !linked {
             return self.skip_programs("the device doesn't serve ProgramList");
         }
-        let flag = |key: &str| {
-            entry
-                .and_then(|entry| entry.get(key))
-                .and_then(Value::as_bool)
-        };
         // The ProgramList specification sets both by default.
-        let needs_id = flag("requireResId").unwrap_or(true);
-        let pages = flag("canPaginate").unwrap_or(true);
+        let needs_id = entry.is_none_or(requires_res_id);
+        let pages = entry
+            .and_then(|entry| entry.get("canPaginate"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let defaults = match (entry, needs_id, pages) {
+            (None, ..) => Outcome::Skipped("ResourceList doesn't list ProgramList".into()),
+            (Some(_), true, true) => Outcome::Passed,
+            (Some(_), needs_id, _) => {
+                let flag = if needs_id {
+                    "canPaginate"
+                } else {
+                    "requireResId"
+                };
+                Outcome::Warned(format!("{flag} is false"))
+            }
+        };
+        self.record(DEFAULTS.0, DEFAULTS.1, defaults);
         let ids: Vec<Option<String>> = match (links, needs_id) {
             (Some(links), _) if !links.is_empty() => links,
             (_, false) => alloc::vec![None],
@@ -103,7 +122,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         pages: bool,
     ) {
         let Some((id, first)) = first else {
-            let reason = "no link to ProgramList names a resId";
+            let reason = "the suite had no resId to get ProgramList with";
             self.record(ENTRIES.0, ENTRIES.1, Outcome::Skipped(reason.into()));
             self.record(PAGES.0, PAGES.1, Outcome::Skipped(reason.into()));
             return;
@@ -133,9 +152,9 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         self.record(PAGES.0, PAGES.1, paged);
     }
 
-    /// Records the three checks as skipped, for `reason`.
+    /// Records the four checks as skipped, for `reason`.
     fn skip_programs(&mut self, reason: &str) {
-        for (rule, source) in [LINK, ENTRIES, PAGES] {
+        for (rule, source) in [DEFAULTS, LINK, ENTRIES, PAGES] {
             self.record(rule, source, Outcome::Skipped(reason.to_string()));
         }
     }
@@ -160,6 +179,10 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     /// Checks that the whole list's `total` counts `whole`'s entries, and
     /// that each page that the suite asks for holds the entries at its
     /// places, with the same `totalCount`.
+    ///
+    /// The common rules say nothing of a page that starts past the end, so a
+    /// refusal of one is a warning, but a reply of status 200 to it still
+    /// needs no entry and the same `totalCount`.
     fn check_pages(
         &mut self,
         watch: &mut Watch,
@@ -175,10 +198,17 @@ impl<P: Port + ?Sized> Suite<'_, P> {
                 "the whole list of {len} entries came with totalCount {total:?}"
             ));
         }
+        let mut refused = None;
         for (offset, limit) in pages(len) {
             let asked = self.get_programs(watch, id, Some((offset, limit)));
             let page = match asked.json() {
                 Ok(page) => page,
+                Err(problem) if offset >= len && asked.status().is_some() => {
+                    refused = Some(format!(
+                        "offset {offset}, past the end, and limit {limit}: {problem}"
+                    ));
+                    continue;
+                }
                 Err(problem) => {
                     return Outcome::Failed(format!(
                         "offset {offset} and limit {limit}: {problem}"
@@ -203,7 +233,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
                 ));
             }
         }
-        Outcome::Passed
+        refused.map_or(Outcome::Passed, Outcome::Warned)
     }
 }
 
@@ -230,7 +260,8 @@ fn program_links(channels: &Value) -> Vec<Option<String>> {
     ids
 }
 
-/// Returns whether each Get by a link's `resId` got a list.
+/// Returns `Passed` when each Get by a link's `resId` got a list, or
+/// `Failed` for the first that didn't.
 fn reached(got: &[(Option<String>, Asked)]) -> Outcome {
     for (id, asked) in got {
         let problem = match asked.json() {

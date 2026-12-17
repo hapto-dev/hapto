@@ -104,32 +104,26 @@ fn chunks_and_mcoded7_do_not_allocate() {
     assert!(sent > encoded.len());
 }
 
+/// Returns a link whose initiator subscribes to `ChannelList` and to
+/// `ProgramList` of a device with programs.
 #[cfg(feature = "pe")]
-#[test]
-fn ticks_with_subscribers_of_the_lists_do_not_allocate_while_nothing_changes() {
-    use common::pe::{Link, pe_rig};
+fn subscribed_to_the_lists() -> common::pe::Link {
+    use common::pe::{Link, pe_rig, programs_header, subscribe};
     use common::rig::TestDevice;
-    use hapto_ci::property::{Command, Header};
+    use hapto_ci::property::Header;
 
     let mut link = Link::new(pe_rig(TestDevice::with_programs()), 4096);
-    let device = link.device();
-    let mut programs = Header::request("ProgramList");
-    programs.res_id = Some("programs".into());
-    for mut start in [Header::request("ChannelList"), programs] {
-        start.command = Some(Command::Start);
-        link.run(|initiator, out| {
-            initiator
-                .subscribe(0, device, &start, out)
-                .expect("room for a request");
-        });
-    }
+    subscribe(&mut link, &Header::request("ChannelList"));
+    subscribe(&mut link, &programs_header());
     link.events();
-    // A change, so the lists that the ticks read into have held both sets of
-    // programs.
-    link.rig.device.programs[1].0 = "Upright piano".into();
-    link.tick();
-    link.tick();
-    let sent = assert_no_allocations("ticks with subscribers and no change", || {
+    link
+}
+
+/// Asserts that ten ticks of `link`'s responder send nothing and allocate
+/// nothing.
+#[cfg(feature = "pe")]
+fn assert_quiet_ticks(link: &mut common::pe::Link, what: &str) {
+    let sent = assert_no_allocations(what, || {
         let mut sent = 0;
         for _ in 0..10 {
             link.rig
@@ -139,4 +133,24 @@ fn ticks_with_subscribers_of_the_lists_do_not_allocate_while_nothing_changes() {
         sent
     });
     assert_eq!(sent, 0, "nothing changed");
+}
+
+#[cfg(feature = "pe")]
+#[test]
+fn ticks_with_subscribers_of_the_lists_do_not_allocate_while_nothing_changes() {
+    let mut link = subscribed_to_the_lists();
+    link.tick();
+    assert_quiet_ticks(&mut link, "ticks with subscribers and no change");
+    // The first tick after a title grows finds the change, and the ticks
+    // after it find nothing, though the list that they read into held the
+    // shorter title.
+    link.rig.device.programs[1].0 = "Upright piano with a longer title".into();
+    link.tick();
+    link.events();
+    assert_quiet_ticks(&mut link, "ticks after a title grew");
+    // A profile that turns off changes ChannelList alone.
+    link.rig.device.offers[0].on = false;
+    link.tick();
+    link.events();
+    assert_quiet_ticks(&mut link, "ticks after a profile changed");
 }

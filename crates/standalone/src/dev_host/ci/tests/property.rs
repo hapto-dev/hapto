@@ -3,10 +3,12 @@
 //! - Discover lists the plugin's resources, which `ResourceList` lists.
 //! - A Get shows the resource's data, laid out on lines, and a Get of a
 //!   resource that the plugin doesn't serve shows its status and message.
-//! - A plugin whose factory presets take Program Change lists `ProgramList`,
-//!   whose Get takes the `resId` that `ChannelList`'s link names once the
-//!   tab has got `ChannelList`, and shows why it needs one before. The
-//!   suite's checks of `ProgramList` pass it.
+//! - A plugin whose factory presets take Program Change lists `ProgramList`.
+//!   Before the tab has got `ChannelList`, a Get of it shows status 400 and
+//!   the reason, and after, it carries the `resId` that `ChannelList`'s link
+//!   names. The suite's checks of `ProgramList` pass it.
+//! - A subscription to `ProgramList` carries the `resId` too, and after a
+//!   second Discover, the Get that its notify asks for still does.
 //! - A subscription to `ChannelList` follows the plugin turning its profile
 //!   off: the notify gets the list again, which shows the change. A second
 //!   press ends the subscription. A second Discover keeps the subscription,
@@ -340,7 +342,8 @@ fn the_suite_s_checks_of_program_list_pass_a_plugin_with_programs() {
         .filter(|check| check.rule.contains("ProgramList"))
         .filter(|check| check.outcome == hapto_host::ci::conformance::Outcome::Passed)
         .count();
-    assert_eq!(passed, 3, "{results}");
+    // ResourceList's entry, the link, the entries and the pages.
+    assert_eq!(passed, 4, "{results}");
 }
 
 /// Plays `count` blocks with no tick between them, as a dev host does when
@@ -534,4 +537,79 @@ fn a_notify_asks_for_no_second_get_while_one_is_under_way_and_a_bad_list_is_note
         Body::Subscription(one(10, notify, b"")),
     );
     assert_eq!(followed, [(None, None)]);
+}
+
+thread_local! {
+    /// Set to have a [`Growing`] plugin list a second program in its next
+    /// idle.
+    static MORE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A plugin that lists one program, and a second once [`MORE`] is set.
+struct Growing {
+    two: bool,
+}
+
+impl Plugin for Growing {
+    const INFO: PluginInfo = INFO;
+    const MIDI_CI: Option<Identity> = Some(IDENTITY);
+    type Params = NoParams;
+    type Processor = Quiet;
+
+    fn new(_: NoParams, _: Parts) -> Self {
+        Growing { two: false }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Quiet {
+        Quiet
+    }
+
+    fn idle(&mut self) {
+        if MORE.replace(false) {
+            self.two = true;
+        }
+    }
+
+    fn programs(&self, programs: &mut hapto_host::ci::Programs, _factory: Option<usize>) {
+        use hapto_host::ci::BankPc;
+        programs.push("Grand", BankPc::default());
+        if self.two {
+            programs.push("Upright", BankPc::new(0, 1).expect("7 bits"));
+        }
+    }
+}
+
+#[test]
+fn a_program_list_subscription_carries_its_res_id_after_a_second_discover() {
+    let mut rig = Rig::new::<Growing>();
+    rig.discovered();
+    rig.ci.request(CiRequest::Get {
+        resource: "ChannelList".into(),
+    });
+    rig.settle();
+    rig.ci.request(CiRequest::Subscribe {
+        resource: "ProgramList".into(),
+    });
+    rig.settle();
+    let subscribed = |rig: &Rig| rig.ci.json()["properties"]["resources"][2]["subscribed"].clone();
+    assert_eq!(subscribed(&rig), true, "{:?}", rig.texts());
+    rig.discovered();
+    assert_eq!(subscribed(&rig), true);
+    MORE.set(true);
+    rig.settle();
+    rig.step();
+    rig.settle();
+    let shown = &rig.ci.json()["properties"]["shown"];
+    assert_eq!(
+        (&shown["resource"], &shown["status"]),
+        (&"ProgramList".into(), &200.into()),
+        "{:?}",
+        rig.texts()
+    );
+    assert!(
+        shown["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("Upright")),
+        "{shown}"
+    );
 }

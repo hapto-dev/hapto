@@ -437,21 +437,25 @@ pub trait Device {
         false
     }
 
-    /// Adds the programs that the device offers now, which bank select and
-    /// Program Change select, to `programs`, in the order that `ProgramList`
-    /// lists them.
+    /// Adds the device's programs to `programs`, in the order that
+    /// `ProgramList` lists them, and marks the one that it plays now with
+    /// [`Programs::set_current`](crate::Programs::set_current). An initiator
+    /// selects a program with bank select and Program Change.
     ///
-    /// The responder passes an empty list, and serves `ProgramList` and the
-    /// Omni On entry of `ChannelList` while the device lists at least one
-    /// program. It calls this for a Get of `ResourceList`, `ChannelList` or
-    /// `ProgramList`, and at each tick while an initiator subscribes to
-    /// `ChannelList` or `ProgramList`. [`Programs`](crate::Programs) keeps
-    /// its strings from one call to the next, so a device that lists the
-    /// same programs again allocates nothing. The default lists none.
+    /// The responder passes an empty list. It calls this for a Get of
+    /// `ResourceList`, `ChannelList` or `ProgramList` and at the start of a
+    /// subscription to `ProgramList`, and while an initiator subscribes to
+    /// `ChannelList` or `ProgramList`, at each tick. A tick without a
+    /// subscriber doesn't call it. While the device lists at least one
+    /// program, the responder serves `ProgramList` and names the current
+    /// program in `ChannelList`. Because [`Programs`](crate::Programs) keeps
+    /// its strings, a device that lists the same programs again allocates
+    /// nothing, as long as this method allocates nothing of its own. The
+    /// default lists none.
     ///
     /// # Examples
     ///
-    /// An organ lists its two registrations, and the second is current:
+    /// An organ lists its two registrations, and plays the second:
     ///
     /// ```
     /// use hapto_ci::{BankPc, Device, Offer, ProfileChange, Programs};
@@ -463,38 +467,24 @@ pub trait Device {
     ///     fn set_profile(&mut self, _: &ProfileChange) {}
     ///
     ///     fn programs(&self, programs: &mut Programs) {
-    ///         for (title, program) in [("Full", 0), ("Flutes", 1)] {
-    ///             let bank_pc = BankPc::new(0, program).unwrap_or_default();
-    ///             programs.push(title, bank_pc, &["Organ"]);
+    ///         for (place, title) in ["Full", "Flutes"].into_iter().enumerate() {
+    ///             let Some(bank_pc) = BankPc::from_place(place) else {
+    ///                 break;
+    ///             };
+    ///             programs.push(title, bank_pc).category("Organ");
     ///         }
-    ///     }
-    ///
-    ///     fn current_program(&self) -> Option<usize> {
-    ///         Some(1)
+    ///         programs.set_current(1);
     ///     }
     /// }
     ///
     /// let mut programs = Programs::new();
     /// Organ.programs(&mut programs);
-    /// let current = Organ.current_program().and_then(|place| programs.get(place));
-    /// assert_eq!(current.map(|program| program.title()), Some("Flutes"));
+    /// let current = programs.current_entry().map(|program| program.title());
+    /// assert_eq!(current, Some("Flutes"));
     /// ```
     #[cfg(feature = "pe")]
     #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
     fn programs(&self, programs: &mut crate::Programs) {
         let _ = programs;
-    }
-
-    /// Returns the place in [`programs`](Self::programs)' list of the
-    /// program that the device plays now, or `None` when it plays none of
-    /// them.
-    ///
-    /// `ChannelList` names the program as `programTitle` and `bankPC`. The
-    /// responder reads it when it reads the programs, and a place past the
-    /// list counts as none. The default returns `None`.
-    #[cfg(feature = "pe")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
-    fn current_program(&self) -> Option<usize> {
-        None
     }
 }

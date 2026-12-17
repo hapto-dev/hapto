@@ -28,7 +28,7 @@ mod property;
 
 pub use device::{Config, ConfigError, Device, Offer, ProfileChange};
 #[cfg(feature = "pe")]
-pub use property::{BankPc, Program, Programs, PropertyExchange};
+pub use property::{BankPc, ProgramBuilder, ProgramEntry, Programs, PropertyExchange};
 
 /// How many initiators' largest SysEx sizes a responder keeps.
 const PEERS: usize = 32;
@@ -273,12 +273,13 @@ impl Responder {
     /// With the `pe` feature and Property Exchange configured, it also ends
     /// each Set whose next chunk hasn't come in time, with a NAK, ends each
     /// subscription whose notify went unanswered, and sends a notify to each
-    /// subscriber of `ChannelList` or `ProgramList` whose list changed. While
-    /// either has a subscriber, it reads the device's programs and its current
-    /// program for that, into lists that keep their room, so a tick that
-    /// finds the offers and the programs as they were allocates nothing. A
-    /// reply to a Get, and the start of a subscription, call it first too, so
-    /// that these messages may go out within [`Responder::receive`] as well.
+    /// subscriber of `ChannelList` or `ProgramList` whose list changed, which
+    /// it finds by reading the device's
+    /// [`programs`](crate::Device::programs). A tick that finds the offers,
+    /// the programs and the current program as they were allocates nothing.
+    /// A reply to a Get, and the start of a subscription, call it first too,
+    /// so that these messages may go out within [`Responder::receive`] as
+    /// well.
     ///
     /// # Examples
     ///

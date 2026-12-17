@@ -141,19 +141,25 @@ impl Preset {
 /// sets, its two 7-bit halves as one number, and the program that Program
 /// Change sends.
 ///
+/// It converts into MIDI-CI's [`BankPc`], which counts the program from 0 as
+/// Program Change sends it, so
+/// [`Programs::push`](hapto_ci::Programs::push) takes it as it is.
+///
 /// # Examples
 ///
 /// ```
-/// use hapto_host::{MidiProgram, Preset, Presets};
+/// use hapto_host::ci::BankPc;
 /// use hapto_host::midi::Program;
+/// use hapto_host::{MidiProgram, Preset, Presets};
 ///
 /// const PRESETS: Presets = Presets::new(&[Preset::new("Init", "{}"), Preset::new("Pad", "{}")]);
 ///
 /// // By its place in the list: the second preset is program 2 of bank 0.
 /// let pad = PRESETS.program(1).ok_or("listed")?;
 /// assert_eq!(pad, MidiProgram { bank: 0, program: Program::number(2) });
-/// // MIDI-CI's ProgramList writes the bank as its two halves.
 /// assert_eq!(pad.bank_select(), (0, 0));
+/// // Program 2 is 1 on the wire, which MIDI-CI's ProgramList lists.
+/// assert_eq!(BankPc::from(pad).to_array(), [0, 0, 1]);
 /// # Ok::<(), &str>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -170,22 +176,15 @@ impl MidiProgram {
     pub const fn bank_select(self) -> (u8, u8) {
         ((self.bank >> 7) as u8 & 0x7F, self.bank as u8 & 0x7F)
     }
+}
 
+impl From<MidiProgram> for BankPc {
     /// Returns the bank and the program as MIDI-CI's `ProgramList` lists
-    /// them, with the bank's 14 bits that [`bank_select`](Self::bank_select)
-    /// sends.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use hapto_host::MidiProgram;
-    /// use hapto_host::midi::Program;
-    ///
-    /// let strings = MidiProgram { bank: 130, program: Program::number(49) };
-    /// assert_eq!(strings.bank_pc().to_array(), [1, 2, 48]);
-    /// ```
-    pub fn bank_pc(self) -> BankPc {
-        BankPc::new(self.bank & 0x3FFF, self.program.wire()).unwrap_or_default()
+    /// them, with the bank's 14 bits that
+    /// [`bank_select`](MidiProgram::bank_select) sends.
+    fn from(program: MidiProgram) -> BankPc {
+        // Both fit once masked, so `new` always returns one.
+        BankPc::new(program.bank & 0x3FFF, program.program.wire() & 0x7F).unwrap_or_default()
     }
 }
 
@@ -265,8 +264,12 @@ impl Presets {
     }
 
     /// Returns these presets loaded by MIDI Program Change, each by its
-    /// [`program`](Self::program). Without it, Program Change reaches only the
-    /// processor. It needs MIDI input
+    /// [`program`](Self::program), through the default
+    /// [`Plugin::programs`](crate::Plugin::programs) and
+    /// [`Plugin::select_program`](crate::Plugin::select_program), which a
+    /// plugin with a MIDI-CI identity also serves as MIDI-CI's `ProgramList`.
+    /// Without it, Program Change reaches only the processor, unless the
+    /// plugin lists programs of its own. It needs MIDI input
     /// ([`PluginInfo::midi_input`](crate::PluginInfo::midi_input)). A VST3
     /// host routes Program Change through the program list too, which
     /// needs two or more presets, each at its program's place in bank 0;

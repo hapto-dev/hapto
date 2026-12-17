@@ -12,17 +12,21 @@
 //! - A Set whose second chunk never comes ends with NAK 0x42 three seconds
 //!   later on the engine's clock.
 //! - A plugin whose factory presets turn Program Change on serves them as
-//!   `ProgramList`, in pages, and `ChannelList` has an Omni On entry that
-//!   links to it. Without Program Change it serves neither.
+//!   `ProgramList`, in pages, and `ChannelList` has the one entry of a device
+//!   in Mode 1, which links to it. Without Program Change it serves neither.
 //! - A plugin that lists its own programs serves them, with its own current
-//!   program, and a subscriber of `ProgramList` hears when the list grows.
+//!   program, a subscriber of `ProgramList` hears when the list grows, and
+//!   bank select and Program Change select one through the plugin.
 //! - The current program follows a preset that Program Change or the
 //!   plugin's library loads, which a subscriber of `ChannelList` hears of,
-//!   while one of `ProgramList` doesn't.
+//!   while one of `ProgramList` doesn't. A factory preset that the user
+//!   modified stays the current program, and a user's preset, even one with
+//!   a factory preset's name, is none.
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use hapto_ci::property::{Command, Header, status};
@@ -38,6 +42,7 @@ use hapto_host::{
     AuCodes, Block, Category, Parts, Plugin, PluginInfo, Preset, PresetLibrary, PresetRef, Presets,
     ProcessSetup, Processor, Status,
 };
+use hapto_params::{Declarer, Float, FloatDecl, Params};
 use hapto_ump::{Event, SysEx7, SysExJoin};
 use serde_json::{Value, json};
 
@@ -185,13 +190,42 @@ thread_local! {
     /// The factory preset that a [`Presetted`] loads through its library in
     /// its next idle.
     static LOAD: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// The level that a [`Presetted`] sets in its next idle, as a user's
+    /// turn of a knob.
+    static LEVEL: Cell<Option<f32>> = const { Cell::new(None) };
+    /// The folder where a [`Presetted`] saves the user's preset "Upright" in
+    /// its next idle.
+    static SAVE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    /// Whether a [`Presetted`]'s current preset was modified, as its last
+    /// idle found it.
+    static MODIFIED: Cell<Option<bool>> = const { Cell::new(None) };
     /// The instrument pack that a [`Packs`] finds in its next idle.
     static FOUND: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// A plugin's one parameter, which the presets leave alone.
+struct Tone {
+    level: Float,
+}
+
+impl Params for Tone {
+    fn declare(p: &mut Declarer) -> Self {
+        Tone {
+            level: p.add(FloatDecl::new("level", "Level", 0.0..=1.0, 0.5)),
+        }
+    }
+}
+
 /// A plugin whose factory presets MIDI Program Change loads.
 struct Presetted {
-    presets: PresetLibrary,
+    tone: Tone,
+    parts: Parts,
+}
+
+impl Presetted {
+    fn presets(&self) -> &PresetLibrary {
+        self.parts.presets()
+    }
 }
 
 impl Plugin for Presetted {
@@ -201,13 +235,11 @@ impl Plugin for Presetted {
     };
     const MIDI_CI: Option<Identity> = IDENTITY;
     const PRESETS: Presets = Presets::new(FACTORY).with_program_change();
-    type Params = ();
+    type Params = Tone;
     type Processor = Silent;
 
-    fn new(_: (), parts: Parts) -> Self {
-        Presetted {
-            presets: parts.presets().clone(),
-        }
+    fn new(tone: Tone, parts: Parts) -> Self {
+        Presetted { tone, parts }
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Silent {
@@ -216,9 +248,18 @@ impl Plugin for Presetted {
 
     fn idle(&mut self) {
         if let Some(name) = LOAD.take() {
-            let loaded = self.presets.load(&PresetRef::Factory(name.into()));
+            let loaded = self.presets().load(&PresetRef::Factory(name.into()));
             assert!(loaded.is_ok(), "{loaded:?}");
         }
+        if let Some(level) = LEVEL.take() {
+            self.parts.ui().write(&self.tone.level, level);
+        }
+        if let Some(folder) = SAVE.take() {
+            self.presets().set_folder(folder);
+            let saved = self.presets().save("Upright");
+            assert!(saved.is_ok(), "{saved:?}");
+        }
+        MODIFIED.set(self.presets().current().map(|current| current.modified));
     }
 }
 
@@ -246,9 +287,10 @@ impl Plugin for Unswitched {
 }
 
 /// A piano that lists the instrument packs that it finds, as programs of
-/// bank 2, and plays the last that it found.
+/// bank 2, and plays the one that it selected last, at first the second.
 struct Packs {
     packs: Vec<String>,
+    loaded: Option<usize>,
 }
 
 impl Plugin for Packs {
@@ -263,6 +305,7 @@ impl Plugin for Packs {
     fn new(_: (), _: Parts) -> Self {
         Packs {
             packs: vec!["Concert grand".into(), "Felt upright".into()],
+            loaded: Some(1),
         }
     }
 
@@ -276,15 +319,22 @@ impl Plugin for Packs {
         }
     }
 
-    fn programs(&self, programs: &mut Programs) {
+    fn programs(&self, programs: &mut Programs, _factory: Option<usize>) {
         for (program, pack) in (0..).zip(&self.packs) {
             let bank_pc = BankPc::new(2, program).expect("7 bits");
-            programs.push(pack, bank_pc, &["Piano", "Sampled"]);
+            programs
+                .push(pack, bank_pc)
+                .category("Piano")
+                .category("Sampled");
+        }
+        if let Some(place) = self.loaded {
+            programs.set_current(place);
         }
     }
 
-    fn current_program(&self, _factory: Option<usize>) -> Option<usize> {
-        self.packs.len().checked_sub(1)
+    fn select_program(&mut self, place: usize) -> Option<usize> {
+        self.loaded = Some(place);
+        None
     }
 }
 
@@ -476,11 +526,17 @@ fn programs_header() -> Header {
     header
 }
 
-/// Returns `ChannelList`'s Omni On entry, with the current program's title
-/// and `bankPC`, if any.
-fn omni_on(current: Option<(&str, [u8; 3])>) -> Value {
+/// Returns the start of a subscription with `header`.
+fn start(mut header: Header) -> Header {
+    header.command = Some(Command::Start);
+    header
+}
+
+/// Returns `ChannelList`'s one entry for a plugin in Mode 1, with the
+/// current program's title and `bankPC`, if any.
+fn mode_one(current: Option<(&str, [u8; 3])>) -> Value {
     let mut entry = json!({
-        "title": "Omni On",
+        "title": "Channels 1 to 16",
         "channel": 1,
         "clusterChannelStart": 1,
         "clusterLength": 16,
@@ -667,7 +723,7 @@ fn a_plugin_whose_factory_presets_take_program_change_serves_them_as_program_lis
     assert_eq!(reply.header.total_count, Some(3));
     assert_eq!(json(&reply)[0]["title"], "Upright");
     // No preset has loaded yet, so no program is current.
-    assert_eq!(json(&session.get("ChannelList")), json!([omni_on(None)]));
+    assert_eq!(json(&session.get("ChannelList")), json!([mode_one(None)]));
     assert_eq!(session.host.faults(), 0);
 }
 
@@ -698,7 +754,7 @@ fn a_plugin_that_lists_its_own_programs_serves_them_and_its_subscribers_hear_of_
     );
     assert_eq!(
         json(&session.get("ChannelList")),
-        json!([omni_on(Some(("Felt upright", [0, 2, 1])))])
+        json!([mode_one(Some(("Felt upright", [0, 2, 1])))])
     );
     FOUND.set(Some("Honky-tonk".into()));
     session.send(|_, _| {});
@@ -706,6 +762,13 @@ fn a_plugin_that_lists_its_own_programs_serves_them_and_its_subscribers_hear_of_
     let reply = session.get_with(&programs_header());
     assert_eq!(reply.header.total_count, Some(3));
     assert_eq!(json(&reply)[2]["title"], "Honky-tonk");
+    // Program 3 of bank 2 selects the new pack through the plugin, and
+    // ChannelList names it.
+    session.play_and_answer(&program_change(2, 2));
+    assert_eq!(
+        json(&session.get("ChannelList")),
+        json!([mode_one(Some(("Honky-tonk", [0, 2, 2])))])
+    );
     assert_eq!(session.host.faults(), 0);
 }
 
@@ -724,16 +787,44 @@ fn the_current_program_follows_a_preset_that_program_change_or_the_library_loads
     assert_eq!(session.updates(), [channels.as_str()]);
     assert_eq!(
         json(&session.get("ChannelList")),
-        json!([omni_on(Some(("Pad", [1, 1, 2])))])
+        json!([mode_one(Some(("Pad", [1, 1, 2])))])
     );
     LOAD.set(Some("Upright"));
     session.send(|_, _| {});
     assert_eq!(session.updates(), [channels.as_str()]);
     assert_eq!(
         json(&session.get("ChannelList")),
-        json!([omni_on(Some(("Upright", [0, 0, 1])))])
+        json!([mode_one(Some(("Upright", [0, 0, 1])))])
     );
     session.send(|_, _| {});
     assert_eq!(session.updates(), Vec::<String>::new());
+    assert_eq!(session.host.faults(), 0);
+}
+
+#[test]
+fn a_modified_factory_preset_stays_the_current_program_and_a_user_preset_is_none() {
+    let mut session = Session::<Presetted>::new();
+    let channels = session.subscribe(&start(Header::request("ChannelList")));
+    LOAD.set(Some("Upright"));
+    session.send(|_, _| {});
+    assert_eq!(session.updates(), [channels.as_str()]);
+    let upright = json!([mode_one(Some(("Upright", [0, 0, 1])))]);
+    // The user turns the level, so the preset is modified, and it stays
+    // the current program, which no subscriber hears of.
+    LEVEL.set(Some(0.9));
+    session.send(|_, _| {});
+    session.send(|_, _| {});
+    assert_eq!(MODIFIED.get(), Some(true));
+    assert_eq!(session.updates(), Vec::<String>::new());
+    assert_eq!(json(&session.get("ChannelList")), upright);
+    // The user saves the sound as their own "Upright", which becomes the
+    // current preset, and is no program.
+    let folder =
+        std::env::temp_dir().join(format!("hapto-pe-user-programs-{}", std::process::id()));
+    SAVE.set(Some(folder.clone()));
+    session.send(|_, _| {});
+    let _ = std::fs::remove_dir_all(&folder);
+    assert_eq!(session.updates(), [channels.as_str()]);
+    assert_eq!(json(&session.get("ChannelList")), json!([mode_one(None)]));
     assert_eq!(session.host.faults(), 0);
 }

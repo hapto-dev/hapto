@@ -29,12 +29,12 @@
 //! - Property Exchange through the C interface: the blocks that carry a Get
 //!   and a Subscription, and those that send their replies in chunks. The
 //!   tick between them builds the replies' JSON on the main thread, which
-//!   may allocate. The ticks while an initiator subscribes to `ChannelList`
-//!   and `ProgramList` of a plugin with factory presets, which read the
-//!   programs and the current one at each tick, when nothing changed.
+//!   may allocate. It also gates the ticks of a plugin with factory presets
+//!   while an initiator subscribes to `ChannelList` and `ProgramList` and
+//!   nothing changes, though each tick reads the programs and the current
+//!   one.
 //! - A block through the C interface that carries a bank select and a
-//!   Program Change, which a plugin with Program Change on looks up among
-//!   its factory presets.
+//!   Program Change, which the engine keeps for the next tick to select.
 //! - A MIDI Message Report through the C interface: the tick that accepts
 //!   it, and the block that writes the processor's state, puts it in order
 //!   and sends it, or the NAK that refuses one too large. Sixteen reports
@@ -510,59 +510,105 @@ fn whole_messages(packets: &[hapto_host::cabi::HaptoPacket]) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// Returns the UMP packets of `message`, at frame 0.
 #[cfg(all(feature = "cabi", feature = "test-host"))]
-#[test]
-fn the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_allocate() {
-    use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid, PropertyChunk};
-    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
-    use hapto_ump::SysEx7;
+fn packets_of(message: &hapto_ci::Message<'_>) -> Vec<hapto_host::cabi::HaptoPacket> {
+    let mut bytes = Vec::new();
+    message.write(&mut bytes).expect("a message");
+    let mut packets = Vec::new();
+    hapto_ump::SysEx7::packets(0, &bytes, |words| {
+        packets.push(hapto_host::cabi::HaptoPacket { frame: 0, words });
+    });
+    packets
+}
 
-    let host = TestHost::<Profiled>::new();
-    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
-    let daw = Muid::new(0x0A1B2C3).expect("28 bits");
-    let packets = |message: Message<'_>| {
-        let mut bytes = Vec::new();
-        message.write(&mut bytes).expect("a message");
-        let mut packets = Vec::new();
-        SysEx7::packets(0, &bytes, |words| {
-            packets.push(HaptoPacket { frame: 0, words })
-        });
-        packets
-    };
-    // An initiator that takes 128 bytes, so each reply comes in chunks.
-    let discovery = packets(Message::new(
-        0,
-        Address::FunctionBlock,
-        daw,
-        Muid::BROADCAST,
-        Body::Discovery(Discovery {
-            identity: Identity::default(),
-            categories: Categories::PROPERTY_EXCHANGE,
-            max_sysex: 128,
-            output_path: 0,
-        }),
-    ));
-    let mut out = [HaptoPacket::NONE; 1024];
-    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
-    let mut block = |midi_in: &[HaptoPacket], out: &mut [HaptoPacket]| {
-        let midi = MidiBlock {
+/// A DAW's side of Property Exchange with a plugin through the C interface:
+/// the host, the blocks' room, and the MUIDs of the DAW and the plugin that
+/// it found.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct PeBlocks<P: Plugin> {
+    host: hapto_host::cabi::TestHost<P>,
+    out: Vec<hapto_host::cabi::HaptoPacket>,
+    left: Vec<f32>,
+    right: Vec<f32>,
+    daw: hapto_ci::Muid,
+    plugin: hapto_ci::Muid,
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl<P: Plugin> PeBlocks<P> {
+    /// Activates `P`, and has a DAW that takes `max_sysex` bytes discover it.
+    fn found(max_sysex: u32) -> PeBlocks<P> {
+        use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
+
+        let host = hapto_host::cabi::TestHost::<P>::new();
+        assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+        let daw = Muid::new(0x0A1B2C3).expect("28 bits");
+        let mut blocks = PeBlocks {
+            host,
+            out: vec![hapto_host::cabi::HaptoPacket::NONE; 1024],
+            left: vec![0.0; 256],
+            right: vec![0.0; 256],
+            daw,
+            plugin: Muid::BROADCAST,
+        };
+        let discovery = packets_of(&Message::new(
+            0,
+            Address::FunctionBlock,
+            daw,
+            Muid::BROADCAST,
+            Body::Discovery(Discovery {
+                identity: Identity::default(),
+                categories: Categories::PROPERTY_EXCHANGE,
+                max_sysex,
+                output_path: 0,
+            }),
+        ));
+        blocks.block(&discovery);
+        blocks.host.idle();
+        let sent = blocks.block(&[]);
+        let reply = whole_messages(&blocks.out[..sent])
+            .into_iter()
+            .next()
+            .expect("a Reply to Discovery");
+        blocks.plugin = Message::read(0, &reply).expect("a reply").source;
+        blocks
+    }
+
+    /// Plays a block with `midi_in`, and returns how many packets it sent
+    /// into `out`.
+    fn block(&mut self, midi_in: &[hapto_host::cabi::HaptoPacket]) -> usize {
+        let midi = hapto_host::cabi::MidiBlock {
             midi_in,
-            midi_out: out,
+            midi_out: &mut self.out,
             midi_1_out: false,
             midi_in_dropped: 0,
         };
-        host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi)
-            .1
-    };
-    block(&discovery, &mut out);
-    host.idle();
-    let sent = block(&[], &mut out);
-    let reply = whole_messages(&out[..sent])
-        .into_iter()
-        .next()
-        .expect("a Reply to Discovery");
-    let piano = Message::read(0, &reply).expect("a reply").source;
-    let request = |body| packets(Message::new(0, Address::FunctionBlock, daw, piano, body));
+        let audio = &mut [&mut self.left[..], &mut self.right[..]];
+        self.host.process_with_midi(audio, 256, midi).1
+    }
+
+    /// Returns the packets of a message with `body` from the DAW to the
+    /// plugin.
+    fn to_plugin(&self, body: hapto_ci::Body<'_>) -> Vec<hapto_host::cabi::HaptoPacket> {
+        let message = hapto_ci::Message::new(
+            0,
+            hapto_ci::Address::FunctionBlock,
+            self.daw,
+            self.plugin,
+            body,
+        );
+        packets_of(&message)
+    }
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_allocate() {
+    use hapto_ci::{Body, Message, PropertyChunk};
+
+    // An initiator that takes 128 bytes, so each reply comes in chunks.
+    let mut blocks = PeBlocks::<Profiled>::found(128);
     let one = |header| PropertyChunk {
         request: 1,
         header,
@@ -574,17 +620,17 @@ fn the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_alloca
     // needs more than one chunk of 128 bytes.
     let round = [
         (
-            request(Body::PropertyGet(one(br#"{"resource":"DeviceInfo"}"#))),
+            blocks.to_plugin(Body::PropertyGet(one(br#"{"resource":"DeviceInfo"}"#))),
             0x35,
             true,
         ),
         (
-            request(Body::PropertyGet(one(br#"{"resource":"ResourceList"}"#))),
+            blocks.to_plugin(Body::PropertyGet(one(br#"{"resource":"ResourceList"}"#))),
             0x35,
             true,
         ),
         (
-            request(Body::Subscription(one(
+            blocks.to_plugin(Body::Subscription(one(
                 br#"{"command":"start","resource":"ChannelList"}"#,
             ))),
             0x39,
@@ -593,13 +639,12 @@ fn the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_alloca
     ];
     for (index, (message, reply_to, chunked)) in round.iter().enumerate() {
         assert_no_allocations("a block that carries Property Exchange", || {
-            block(message, &mut out)
+            blocks.block(message)
         });
-        host.idle();
-        let sent = assert_no_allocations("a block that sends a reply's chunks", || {
-            block(&[], &mut out)
-        });
-        let replies = whole_messages(&out[..sent]);
+        blocks.host.idle();
+        let sent =
+            assert_no_allocations("a block that sends a reply's chunks", || blocks.block(&[]));
+        let replies = whole_messages(&blocks.out[..sent]);
         assert_eq!(replies.len() > 1, *chunked, "message {index}: {replies:?}");
         for reply in &replies {
             let message = Message::read(0, reply).expect("a reply");
@@ -610,7 +655,7 @@ fn the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_alloca
             }
         }
     }
-    assert_eq!(host.faults(), 0);
+    assert_eq!(blocks.host.faults(), 0);
 }
 
 /// A plugin like [`Profiled`] whose factory presets MIDI Program Change
@@ -653,54 +698,10 @@ impl Plugin for Programs {
 #[test]
 fn ticks_while_an_initiator_subscribes_to_the_lists_do_not_allocate() {
     use hapto_ci::property::{Command, Header};
-    use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid, PropertyChunk};
-    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
-    use hapto_ump::SysEx7;
+    use hapto_ci::{Body, PropertyChunk};
+    use hapto_host::cabi::HaptoPacket;
 
-    let host = TestHost::<Programs>::new();
-    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
-    let daw = Muid::new(0x0A1B2C3).expect("28 bits");
-    let packets = |message: Message<'_>| {
-        let mut bytes = Vec::new();
-        message.write(&mut bytes).expect("a message");
-        let mut packets = Vec::new();
-        SysEx7::packets(0, &bytes, |words| {
-            packets.push(HaptoPacket { frame: 0, words })
-        });
-        packets
-    };
-    let mut out = [HaptoPacket::NONE; 1024];
-    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
-    let mut block = |midi_in: &[HaptoPacket], out: &mut [HaptoPacket]| {
-        let midi = MidiBlock {
-            midi_in,
-            midi_out: out,
-            midi_1_out: false,
-            midi_in_dropped: 0,
-        };
-        host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, midi)
-            .1
-    };
-    let discovery = packets(Message::new(
-        0,
-        Address::FunctionBlock,
-        daw,
-        Muid::BROADCAST,
-        Body::Discovery(Discovery {
-            identity: Identity::default(),
-            categories: Categories::PROPERTY_EXCHANGE,
-            max_sysex: 4096,
-            output_path: 0,
-        }),
-    ));
-    block(&discovery, &mut out);
-    host.idle();
-    let sent = block(&[], &mut out);
-    let reply = whole_messages(&out[..sent])
-        .into_iter()
-        .next()
-        .expect("a Reply to Discovery");
-    let device = Message::read(0, &reply).expect("a reply").source;
+    let mut blocks = PeBlocks::<Programs>::found(4096);
     let mut channels = Header::request("ChannelList");
     channels.command = Some(Command::Start);
     let mut programs = Header::request("ProgramList");
@@ -716,39 +717,33 @@ fn ticks_while_an_initiator_subscribes_to_the_lists_do_not_allocate() {
             chunk: 1,
             data: b"",
         };
-        let message = Message::new(
-            0,
-            Address::FunctionBlock,
-            daw,
-            device,
-            Body::Subscription(chunk),
-        );
-        block(&packets(message), &mut out);
-        host.idle();
-        block(&[], &mut out);
+        let message = blocks.to_plugin(Body::Subscription(chunk));
+        blocks.block(&message);
+        blocks.host.idle();
+        blocks.block(&[]);
     }
     // Program Change loads "High", so the current program has a title.
     let program_change = [HaptoPacket {
         frame: 0,
         words: [0x20C0_0100, 0, 0, 0],
     }];
-    block(&program_change, &mut out);
-    host.idle();
+    blocks.block(&program_change);
+    blocks.host.idle();
     for _ in 0..2 {
-        block(&[], &mut out);
-        host.idle();
+        blocks.block(&[]);
+        blocks.host.idle();
     }
     let sent = assert_no_allocations("ticks with subscribers of both lists", || {
         let mut sent = 0;
         for _ in 0..8 {
-            sent += block(&[], &mut out);
-            host.idle();
+            sent += blocks.block(&[]);
+            blocks.host.idle();
         }
         sent
     });
     assert_eq!(sent, 0, "nothing changed, so no notify went out");
-    assert_eq!(host.get(0), f64::from(0.9_f32), "the gain is 0 to 1");
-    assert_eq!(host.faults(), 0);
+    assert_eq!(blocks.host.get(0), f64::from(0.9_f32), "the gain is 0 to 1");
+    assert_eq!(blocks.host.faults(), 0);
 }
 
 /// A plugin like [`Profiled`] whose processor reports its state, which

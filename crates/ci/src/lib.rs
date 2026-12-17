@@ -151,7 +151,7 @@ pub use profile::{ProfileId, ProfileIds, ProfileIter, level};
 pub use property::{PropertyCapabilities, PropertyChunk};
 #[cfg(feature = "pe")]
 #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
-pub use responder::{BankPc, Program, Programs, PropertyExchange};
+pub use responder::{BankPc, ProgramBuilder, ProgramEntry, Programs, PropertyExchange};
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 pub use responder::{Config, ConfigError, Device, Offer, ProfileChange, Responder};
