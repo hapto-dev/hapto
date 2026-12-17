@@ -1396,8 +1396,9 @@ pub trait Processor: Send + 'static {
     /// it, and a setting sent right after a Set Profile On follows the reset
     /// that the change makes. A Set Profile On at a channel brings the
     /// channels that it asks for, from 1 to the offer's most. A block takes
-    /// up to 16 requests this way, each of at most 24 bytes, which holds
-    /// every Set Profile On and Off that MIDI-CI version 2 writes.
+    /// this way the first 16 Set Profile On and Off that it carries, for any
+    /// device or profile, each of at most 24 bytes, which holds every one
+    /// that MIDI-CI version 2 writes.
     ///
     /// [`Plugin::set_profile`] runs at the next tick. Where the plugin
     /// refuses the request, grants another number of channels, or turns

@@ -1042,6 +1042,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 /// processor knows of ends a piece at its frame, and reaches the processor
 /// before the next piece starts. So the messages before it in the block
 /// play before the change, and those at its frame or after play after it.
+/// One at a frame past the block's end, which only a faulty host sends,
+/// reaches the processor after the last piece, so the messages past the
+/// end, which play in the last piece, come before it.
 ///
 /// # Safety
 ///

@@ -189,10 +189,12 @@ fn keep(taking: &mut Taking, found: &mut Vec<Found>, frame: u32, group: u8, pack
         }
         taking.length = taking.length.saturating_add(1);
     }
-    let set_profile = taking
-        .bytes
-        .get(3)
-        .is_some_and(|sub| SET_PROFILE.contains(sub));
+    // The fourth byte is the message's own only when it has four.
+    let set_profile = taking.length > 3
+        && taking
+            .bytes
+            .get(3)
+            .is_some_and(|sub| SET_PROFILE.contains(sub));
     if packet.form.ends() && set_profile && taking.length <= SHORT && found.len() < found.capacity()
     {
         found.push(Found {

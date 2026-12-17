@@ -492,6 +492,9 @@ pub(crate) struct CiMain {
     /// The places where blocks passed a Set Profile On or Off at its frame,
     /// whose offer the tick sends as it stands.
     passed: Vec<Offer>,
+    /// The places whose offer a tick sent as it stands, for the rest of the
+    /// tick.
+    settled: Vec<Offer>,
     /// The number of the last request that the tick read from
     /// [`CiQueues::passed`].
     seen: u32,
@@ -560,6 +563,7 @@ impl CiMain {
             started: Instant::now(),
             queued: Vec::with_capacity(report::REPORTS),
             passed: Vec::with_capacity(CHANGES),
+            settled: Vec::with_capacity(CHANGES),
             seen: 0,
         }
     }
@@ -586,6 +590,7 @@ impl CiMain {
             started,
             queued,
             passed,
+            settled,
             seen,
         } = self;
         // Before the inbox: a block pushes a request's packets to the inbox
@@ -642,8 +647,8 @@ impl CiMain {
         device.plugin.profiles(fresh);
         keep_first(fresh);
         listed.clone_from(fresh);
-        settle(passed, fresh, &queues.changes, *seen);
-        pass_changes(offers, fresh, &queues.changes, *seen);
+        settle(passed, fresh, &queues.changes, *seen, settled);
+        pass_changes(offers, fresh, &queues.changes, *seen, settled);
         std::mem::swap(offers, fresh);
     }
 }

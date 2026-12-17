@@ -85,15 +85,18 @@ pub(in crate::engine) fn keep_first(offers: &mut Vec<Offer>) {
 /// Pushes to `changes` the offer at each place in `passed` as it stands in
 /// `fresh`, or as gone when the plugin no longer lists it, so a block undoes
 /// a request that it passed at its frame and the plugin refused or never
-/// read. `seen` is the number of the last request that the tick read. A
-/// place whose packet doesn't fit stays in `passed` for the next tick. The
-/// tick pushes these before its other changes, so a full queue keeps them.
+/// read. `seen` is the number of the last request that the tick read. Each
+/// place whose packet fits goes to `settled`, emptied first, and a place
+/// whose packet doesn't fit stays in `passed` for the next tick. The tick
+/// pushes these before its other changes, so a full queue keeps them.
 pub(super) fn settle(
     passed: &mut Vec<Offer>,
     fresh: &[Offer],
     changes: &Queue<CHANGES>,
     seen: u32,
+    settled: &mut Vec<Offer>,
 ) {
+    settled.clear();
     passed.retain(|place| {
         let packet = match fresh.iter().find(|now| same_place(now, place)) {
             Some(now) => encode(now, Kind::State, seen),
@@ -106,7 +109,11 @@ pub(super) fn settle(
                 seen,
             ),
         };
-        packet.is_some_and(|packet| !changes.push_whole(&[packet]))
+        let sent = packet.is_some_and(|packet| changes.push_whole(&[packet]));
+        if sent {
+            settled.push(*place);
+        }
+        packet.is_some() && !sent
     });
 }
 
@@ -122,18 +129,26 @@ pub(super) fn settle(
 /// - Each offer that left the list, as [`Kind::Gone`]. One that doesn't fit
 ///   goes back into `fresh`, so the next tick sends it again.
 ///
-/// `seen` is the number of the last request that the tick read.
+/// `seen` is the number of the last request that the tick read. A place in
+/// `settled`, whose offer as it stands [`settle`] sent this tick, has
+/// nothing more to send, and nothing to undo when its change doesn't fit.
 pub(super) fn pass_changes(
     offers: &[Offer],
     fresh: &mut Vec<Offer>,
     changes: &Queue<CHANGES>,
     seen: u32,
+    settled: &[Offer],
 ) {
+    let sent = |offer: &Offer| settled.iter().any(|place| same_place(place, offer));
     let push = |offer: &Offer, kind| {
         encode(offer, kind, seen).is_some_and(|packet| changes.push_whole(&[packet]))
     };
     let mut index = 0_usize;
     while let Some(&now) = fresh.get(index) {
+        if sent(&now) {
+            index = index.saturating_add(1);
+            continue;
+        }
         let was = offers.iter().find(|was| same_place(was, &now)).copied();
         let changed = match was {
             Some(was) => was.on != now.on || (now.on && was.channels != now.channels),
@@ -152,6 +167,7 @@ pub(super) fn pass_changes(
     }
     for gone in offers {
         if !fresh.iter().any(|now| same_place(gone, now))
+            && !sent(gone)
             && !push(&Offer { on: false, ..*gone }, Kind::Gone)
         {
             fresh.push(*gone);

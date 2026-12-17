@@ -19,6 +19,11 @@
 //!   the block's last piece.
 //! - A block passes its first 16 requests at their frames, and the tick
 //!   passes the change that the rest make.
+//! - A profile past the room of the offers that the processor was told of
+//!   reaches it on and then off.
+//! - The plugin's own change reaches the processor after a tick whose copy
+//!   of a granted request's change found no room behind 300 offers listed
+//!   ahead of the piano.
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
@@ -57,6 +62,16 @@ static EXTRA: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
 static OWN_OFF: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
 /// Set to have the plugin in slot `N` stop listing its piano.
 static HIDE: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
+/// Set to have the plugin in slot `N` list its extra offers ahead of the
+/// piano.
+static AHEAD: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
+/// Set to have the plugin in slot `N` turn its last extra offer on.
+static LAST_ON: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
+/// Set to have the plugin in slot `N` turn its piano on itself at its next
+/// idle.
+static OWN_ON: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
+/// The changes of the other profiles that a processor in slot `N` received.
+static OTHERS: [Mutex<Vec<bool>>; SLOTS] = [const { Mutex::new(Vec::new()) }; SLOTS];
 
 /// A piano that offers the Piano Profile on channel 1, on, in slot `N`.
 struct Piano<const N: usize>;
@@ -106,18 +121,29 @@ impl<const N: usize> Plugin for Piano<N> {
         if OWN_OFF[N].swap(false, Ordering::Relaxed) {
             ON[N].store(false, Ordering::Relaxed);
         }
+        if OWN_ON[N].swap(false, Ordering::Relaxed) {
+            ON[N].store(true, Ordering::Relaxed);
+        }
     }
 
     fn profiles(&self, offers: &mut Vec<Offer>) {
-        if !HIDE[N].load(Ordering::Relaxed) {
-            offers.push(Offer::channel(PIANO, 0, 0, ON[N].load(Ordering::Relaxed)));
+        let ahead = AHEAD[N].load(Ordering::Relaxed);
+        let piano = Offer::channel(PIANO, 0, 0, ON[N].load(Ordering::Relaxed));
+        let listed = !HIDE[N].load(Ordering::Relaxed);
+        if listed && !ahead {
+            offers.push(piano);
         }
         // Each a profile of its own.
-        for index in 0..EXTRA[N].load(Ordering::Relaxed) {
+        let extra = EXTRA[N].load(Ordering::Relaxed);
+        for index in 0..extra {
             let high = u8::try_from(index / 128).unwrap_or(0);
             let low = u8::try_from(index % 128).unwrap_or(0);
             let profile = ProfileId::standard(0x30 + high, low, 1, 1);
-            offers.push(Offer::channel(profile, 0, 0, false));
+            let on = LAST_ON[N].load(Ordering::Relaxed) && index + 1 == extra;
+            offers.push(Offer::channel(profile, 0, 0, on));
+        }
+        if listed && ahead {
+            offers.push(piano);
         }
     }
 
@@ -140,12 +166,14 @@ impl<const N: usize> Processor for Logs<N> {
     }
 
     fn profile(&mut self, offer: &Offer) {
-        if offer.profile == PIANO {
-            SEEN[N]
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(offer.on);
-        }
+        let log = if offer.profile == PIANO {
+            &SEEN[N]
+        } else {
+            &OTHERS[N]
+        };
+        log.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(offer.on);
     }
 }
 
@@ -442,4 +470,45 @@ fn a_block_passes_its_first_16_requests_at_their_frames_and_the_tick_the_rest() 
     assert_eq!(seen::<12>(), [true; 16]);
     assert_eq!(settle(&host), [false]);
     assert!(!plugin_on::<12>());
+}
+
+#[test]
+fn a_profile_past_the_room_of_the_offers_told_reaches_the_processor_on_and_off() {
+    let (host, _) = found::<13>();
+    // The processor was built with the piano alone, so its list has room for
+    // 256 offers.
+    EXTRA[13].store(300, Ordering::Relaxed);
+    assert_eq!(settle(&host), NONE);
+    let others = || {
+        std::mem::take(
+            &mut *OTHERS[13]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    };
+    assert_eq!(others(), NONE, "all off");
+    LAST_ON[13].store(true, Ordering::Relaxed);
+    settle(&host);
+    assert_eq!(others(), [true]);
+    LAST_ON[13].store(false, Ordering::Relaxed);
+    settle(&host);
+    assert_eq!(others(), [false]);
+}
+
+#[test]
+fn the_plugin_s_own_change_reaches_it_after_a_granted_request_s_copy_found_no_room() {
+    let (host, piano) = found::<14>();
+    play(&host, &set(piano, false, 4));
+    assert_eq!(seen::<14>(), [false]);
+    // The tick that grants it lists 300 offers ahead of the piano, which
+    // fill the queue before the tick's own copy of the piano's change.
+    AHEAD[14].store(true, Ordering::Relaxed);
+    EXTRA[14].store(300, Ordering::Relaxed);
+    host.idle();
+    play(&host, &[]);
+    assert_eq!(seen::<14>(), NONE);
+    assert!(!plugin_on::<14>(), "granted");
+    // At the next tick, the plugin turns the piano on itself.
+    OWN_ON[14].store(true, Ordering::Relaxed);
+    assert_eq!(settle(&host), [true]);
 }

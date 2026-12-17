@@ -343,7 +343,7 @@ fn a_profile_turned_on_or_off_recounted_while_on_or_removed_while_on_is_passed()
         // The same profile on another group is another offer.
         Offer::group(DRUMS, 1, true),
     ];
-    pass_changes(&before, &mut fresh, &changes, 0);
+    pass_changes(&before, &mut fresh, &changes, 0, &[]);
     assert_eq!(
         passed(&changes),
         [
@@ -370,7 +370,7 @@ fn a_profile_that_stays_off_is_listed_or_gone_and_reaches_no_processor() {
         Offer { channels: 4, ..mpe },
         Offer::channel(PIANO, 0, 0, false),
     ];
-    pass_changes(&before, &mut fresh, &changes, 0);
+    pass_changes(&before, &mut fresh, &changes, 0, &[]);
     let sent = kinds(&changes);
     assert_eq!(
         sent,
@@ -408,12 +408,12 @@ fn a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick() {
         drums,
     ];
     let mut fresh = now.clone();
-    pass_changes(&before, &mut fresh, &changes, 0);
+    pass_changes(&before, &mut fresh, &changes, 0, &[]);
     // None fit, so what the processor was sent stays as it was.
     assert_eq!(fresh, [mpe, Offer { on: false, ..drums }, piano]);
     let _ = changes.drain(|_| {});
     let mut again = now.clone();
-    pass_changes(&fresh, &mut again, &changes, 0);
+    pass_changes(&fresh, &mut again, &changes, 0, &[]);
     assert_eq!(
         passed(&changes),
         [
@@ -1079,7 +1079,9 @@ fn the_tick_sends_the_offer_at_each_passed_place_as_it_stands_and_keeps_one_that
     // Where blocks passed requests, as they made the offers. MPE has left
     // the plugin's list.
     let mut places = vec![Offer { on: false, ..piano }, mpe];
-    settle(&mut places, &[piano], &changes, 9);
+    let mut settled = Vec::new();
+    settle(&mut places, &[piano], &changes, 9, &mut settled);
+    assert_eq!(settled, [Offer { on: false, ..piano }, mpe], "both sent");
     assert_eq!(
         numbered(&changes),
         [
@@ -1091,8 +1093,9 @@ fn the_tick_sends_the_offer_at_each_passed_place_as_it_stands_and_keeps_one_that
     let filler = encode(&piano, Kind::State, 0).expect("an address on the wire");
     while changes.push_whole(&[filler]) {}
     let mut places = vec![piano];
-    settle(&mut places, &[piano], &changes, 10);
+    settle(&mut places, &[piano], &changes, 10, &mut settled);
     assert_eq!(places, [piano], "kept for the next tick");
+    assert_eq!(settled, [], "none sent");
 }
 
 #[test]
@@ -1282,4 +1285,49 @@ fn tick_inside_a_block(refuse: bool) -> (Vec<bool>, bool) {
 fn a_tick_inside_a_block_passes_a_granted_request_once_and_undoes_a_refused_one() {
     assert_eq!(tick_inside_a_block(false), (vec![true], true));
     assert_eq!(tick_inside_a_block(true), (vec![true, false], false));
+}
+
+#[test]
+fn the_take_keeps_no_message_shorter_than_four_bytes_after_a_set_profile() {
+    let mut take = Take::<16>::new();
+    take.block(&packets(0, &SET_ON));
+    assert_eq!(take.found().len(), 1);
+    // A whole MIDI-CI SysEx of three bytes, after which the take still
+    // holds the Set Profile On's fourth byte.
+    take.block(&[packet(0, 0, &[0x7E, 0x7F, 0x0D])]);
+    assert_eq!(take.found(), []);
+}
+
+#[test]
+fn a_place_that_settle_sent_isn_t_undone_when_the_tick_s_own_copy_doesn_t_fit() {
+    let changes = Queue::<CHANGES>::new();
+    let filler =
+        encode(&Offer::channel(MPE, 0, 1, false), Kind::Listed, 0).expect("an address on the wire");
+    for _ in 1..CHANGES {
+        assert!(changes.push_whole(&[filler]));
+    }
+    let piano_on = Offer::channel(PIANO, 0, 0, true);
+    let piano_off = Offer {
+        on: false,
+        ..piano_on
+    };
+    // A block passed a Set Profile Off at its frame and the plugin granted
+    // it, so the tick sends the piano off in the queue's last slot.
+    let (mut places, mut settled) = (vec![piano_off], Vec::new());
+    let mut fresh = vec![piano_off];
+    settle(&mut places, &fresh, &changes, 1, &mut settled);
+    assert_eq!(places, []);
+    // The tick's own copy of the change would find no room, and the
+    // processor was sent the piano off, so the next tick starts from off.
+    pass_changes(&[piano_on], &mut fresh, &changes, 1, &settled);
+    assert_eq!(fresh, [piano_off]);
+    // The same for a profile that left the list.
+    let (mut places, mut fresh) = (vec![piano_on], Vec::new());
+    let _ = changes.drain(|_| {});
+    for _ in 1..CHANGES {
+        assert!(changes.push_whole(&[filler]));
+    }
+    settle(&mut places, &fresh, &changes, 2, &mut settled);
+    pass_changes(&[piano_on], &mut fresh, &changes, 2, &settled);
+    assert_eq!(fresh, [], "its removal was sent");
 }

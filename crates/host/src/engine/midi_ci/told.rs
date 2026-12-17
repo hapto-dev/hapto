@@ -30,9 +30,8 @@ use super::take::Found;
 use crate::Processor;
 use crate::boundary::queue::Queue;
 
-/// The most Set Profile On and Off that a block passes at their frames, and
-/// the most short MIDI-CI messages of any kind that its take keeps whole to
-/// find them in.
+/// The most Set Profile On and Off that a block's take keeps whole, and so
+/// the most that the block passes at their frames.
 const AT_FRAMES: usize = 16;
 
 /// The offers as the processor was told of them, and the block's Set
@@ -48,6 +47,11 @@ pub(crate) struct Told {
     at: Vec<(u32, Offer)>,
     /// How many of `at` have reached the processor.
     reached: usize,
+    /// Whether the list had no room for an offer since the processor was
+    /// built. From then on, a change to an offer that the list doesn't know
+    /// of reaches the processor as the tick sent it, because the processor
+    /// may have been told of the offer.
+    overflowed: bool,
 }
 
 /// An offer as the processor was told of it.
@@ -73,6 +77,7 @@ impl Told {
             found: Vec::with_capacity(AT_FRAMES),
             at: Vec::with_capacity(AT_FRAMES),
             reached: 0,
+            overflowed: false,
         }
     }
 
@@ -91,20 +96,24 @@ impl Told {
     /// channels while on, or one that was on and left the list, as off. A
     /// change to an offer whose last request at its frame came after `seen`
     /// is dropped, because the tick that sent it hadn't read that request,
-    /// and the tick that reads it sends the offer as it then stands.
+    /// and the tick that reads it sends the offer as it then stands. Once the
+    /// list has overflowed, a change to an offer that it doesn't know of
+    /// reaches the processor as it came.
     pub(super) fn pass(&mut self, offer: Offer, kind: Kind, seen: u32) -> Option<Offer> {
         let index = self
             .offers
             .iter()
             .position(|known| same_place(&known.offer, &offer));
-        let known = index.and_then(|index| self.offers.get_mut(index));
-        let older = known
-            .as_ref()
-            .and_then(|known| known.request)
-            .is_some_and(|request| is_after(request, seen));
-        if older {
-            return None;
+        if let Some(known) = index.and_then(|index| self.offers.get_mut(index)) {
+            match known.request {
+                Some(request) if is_after(request, seen) => return None,
+                // The tick has read the request, so no number that wraps
+                // past it later can pass for it.
+                Some(_) => known.request = None,
+                None => {}
+            }
         }
+        let known = index.and_then(|index| self.offers.get_mut(index));
         match (kind, known) {
             (Kind::State, Some(known)) => {
                 let told = known.offer;
@@ -114,7 +123,7 @@ impl Told {
             }
             (Kind::State, None) => {
                 self.keep(offer);
-                offer.on.then_some(offer)
+                (offer.on || self.overflowed).then_some(offer)
             }
             (Kind::Listed, Some(known)) => {
                 // What the processor was told of its state stands: whether
@@ -143,20 +152,21 @@ impl Told {
                 }
                 was.on.then_some(Offer { on: false, ..was })
             }
-            // Only a list that had no room for the offer doesn't know of it,
-            // so it goes off to be safe.
-            (Kind::Gone, None) => (self.offers.len() == self.offers.capacity())
-                .then_some(Offer { on: false, ..offer }),
+            // The list may have had no room for the offer when it turned on.
+            (Kind::Gone, None) => self.overflowed.then_some(Offer { on: false, ..offer }),
         }
     }
 
-    /// Adds `offer` as far as the list's room allows, so it never allocates.
+    /// Adds `offer` as far as the list's room allows, so it never allocates,
+    /// and records that the list overflowed when it has no room.
     fn keep(&mut self, offer: Offer) {
         if self.offers.len() < self.offers.capacity() {
             self.offers.push(Known {
                 offer,
                 request: None,
             });
+        } else {
+            self.overflowed = true;
         }
     }
 

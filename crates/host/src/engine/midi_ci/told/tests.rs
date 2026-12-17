@@ -15,8 +15,12 @@
 //!   one that the plugin refused is undone. A listed offer changes nothing
 //!   that it was told, and a gone one turns off what was on. A change that
 //!   a tick sent before it read a request that the processor took since is
-//!   dropped. An offer that it hears of first as on reaches it, and one
-//!   that leaves a full list reaches it as off.
+//!   dropped, and a request that a tick has read is forgotten, so a number
+//!   that wraps past it doesn't pass for it. An offer that it hears of first
+//!   as on reaches it, and so does its later off. Once the list overflows,
+//!   a change to an offer that it doesn't know of reaches it as it came.
+//! - A Set Profile On at a group keeps the offer's channels, and one at the
+//!   function block names its offer on any group.
 //! - A block passes at most its room's Set Profile messages at their frames,
 //!   and none once the tick's queue is full.
 //! - Request numbers compare across the wrap past `u32::MAX`.
@@ -346,26 +350,79 @@ fn a_kind_goes_through_a_packet_s_word() {
     }
 }
 
-#[test]
-fn an_offer_heard_of_first_as_on_reaches_it_and_one_gone_from_a_full_list_turns_off() {
-    let mut told = Told::new(Vec::new());
-    let piano_on = Offer::channel(PIANO, 0, 0, true);
-    assert_eq!(told.pass(piano_on, Kind::State, 0), Some(piano_on));
-    assert_eq!(told.pass(mpe(false, 0), Kind::State, 0), None, "off");
-    // A list as full as its room, which knows nothing of a fresh offer.
-    let full: Vec<Offer> = (0..CHANGES)
+/// Returns `CHANGES` offers, each off, which fill a new list's room.
+fn full() -> Vec<Offer> {
+    (0..CHANGES)
         .map(|index| {
             let byte = u8::try_from(index % 128).unwrap_or(0);
             let group = u8::try_from(index / 128).unwrap_or(0);
             Offer::channel(ProfileId::standard(0x40, byte, 1, 1), group, 0, false)
         })
-        .collect();
-    let mut told = Told::new(full);
-    let off = Offer {
-        on: false,
-        ..mpe(true, 2)
-    };
-    assert_eq!(told.pass(off, Kind::Gone, 0), Some(off), "off to be safe");
+        .collect()
+}
+
+#[test]
+fn an_offer_heard_of_first_as_on_reaches_it_and_so_does_its_off() {
     let mut told = Told::new(Vec::new());
-    assert_eq!(told.pass(off, Kind::Gone, 0), None, "room, so never on");
+    let piano_on = Offer::channel(PIANO, 0, 0, true);
+    assert_eq!(told.pass(piano_on, Kind::State, 0), Some(piano_on));
+    assert_eq!(told.pass(mpe(false, 0), Kind::State, 0), None, "off");
+    let piano_off = Offer::channel(PIANO, 0, 0, false);
+    assert_eq!(told.pass(piano_off, Kind::State, 0), Some(piano_off));
+    let mut told = Told::new(Vec::new());
+    assert_eq!(told.pass(piano_off, Kind::Gone, 0), None, "never on");
+}
+
+#[test]
+fn once_the_list_overflows_a_change_to_an_offer_that_it_doesn_t_know_of_reaches_it() {
+    let full = full();
+    let first = full[0];
+    let mut told = Told::new(full);
+    let (on, off) = (mpe(true, 2), mpe(false, 2));
+    assert_eq!(told.pass(on, Kind::State, 0), Some(on));
+    assert_eq!(told.pass(off, Kind::State, 0), Some(off));
+    assert_eq!(told.pass(on, Kind::State, 0), Some(on));
+    // Another offer leaves first and frees a slot.
+    assert_eq!(told.pass(first, Kind::Gone, 0), None, "it was off");
+    assert_eq!(told.pass(off, Kind::Gone, 0), Some(off));
+}
+
+#[test]
+fn a_request_that_a_tick_has_read_is_forgotten_so_a_wrapped_number_doesn_t_pass_for_it() {
+    let passed = Passed::new();
+    let mut told = Told::new(offers());
+    let set_off = [found_at(0, Address::Channel(0), responder(), off(PIANO))];
+    play(&mut told, &passed, &set_off);
+    assert_eq!(drained(&passed).1, 1, "request 1");
+    let piano_off = Offer::channel(PIANO, 0, 0, false);
+    assert_eq!(told.pass(piano_off, Kind::State, 1), None, "as taken");
+    // More than half the numbers later, the plugin turns the piano on.
+    let seen = 2_u32.wrapping_add(1 << 31);
+    let piano_on = Offer::channel(PIANO, 0, 0, true);
+    assert_eq!(told.pass(piano_on, Kind::State, seen), Some(piano_on));
+}
+
+#[test]
+fn a_set_profile_on_at_a_group_keeps_the_offer_s_channels() {
+    let passed = Passed::new();
+    let group = Offer::group(MPE, 0, false);
+    let found = [found_at(0, Address::Group, responder(), on(MPE, 0))];
+    assert_eq!(
+        play(&mut Told::new(vec![group]), &passed, &found),
+        [(0, Offer { on: true, ..group })]
+    );
+}
+
+#[test]
+fn a_set_profile_at_the_function_block_names_its_offer_on_any_group() {
+    let passed = Passed::new();
+    let block = Offer {
+        group: 1,
+        ..Offer::function_block(MPE, false)
+    };
+    let found = [found_at(0, Address::FunctionBlock, responder(), on(MPE, 0))];
+    assert_eq!(
+        play(&mut Told::new(vec![block]), &passed, &found),
+        [(0, Offer { on: true, ..block })]
+    );
 }
