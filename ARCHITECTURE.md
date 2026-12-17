@@ -150,7 +150,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   the VST3 exporter's lists read too), which `Plugin::controllers`
   changes. The
   engine's `engine/presets.rs` keeps the last Program Change on the audio
-  thread and has `Plugin::select_program` select it at the next tick. Replies
+  thread and has `Plugin::select_program` select it at the next tick, and
+  `engine/tied.rs` moves the parameter of each registered controller that
+  the plugin ties to one, in the block that it arrives in. Replies
   that don't fit a block's room wait on the main thread, and each message
   goes to its destination's port
   (`engine/midi_ci/outbox.rs`). `engine/midi_ci/take.rs` takes MIDI-CI out

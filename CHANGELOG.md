@@ -505,6 +505,15 @@ Nothing is released yet. Not built: the CLAP exporter.
   lists the factory presets when they turn Program Change on, and marks the
   current factory preset as the current program. A plugin overrides it to
   list programs that it finds at run time.
+- A registered controller that a plugin ties to a parameter moves that
+  parameter in every format, wherever it reaches the plugin's MIDI, as
+  MIDI 2.0's registered controller or MIDI 1.0's RPN. The engine writes the
+  parameter in the block as the plugin's own sync, so the host re-reads it
+  and records no automation, and the message still reaches the processor.
+  A bool, a choice or an evenly stepped range takes the bins of MIDI 2.0's
+  bit scaling, and a controller that a profile claims moves its parameter
+  only where the profile is on. MIDI-CI's controller lists name each one,
+  titled from its parameter and stepped as the engine steps it.
 - MIDI-CI's controller lists in `hapto-ci`: a `Device` adds the controllers
   that it reads and sends to a `Controllers` with `Device::controllers`, each
   a `ControllerMessage` with a title, and a `ControllerBuilder` adds its
@@ -519,10 +528,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `Plugin::CONTROLLERS` names the controllers that a plugin reads from its
   MIDI, each a `ListedController` with a title and what a DAW shows for it.
   A plugin with a MIDI-CI identity serves them in the controller lists, with
-  each per-note controller that it reads, each that a profile claims only
-  where the profile is on, and `Plugin::controllers` changes the list at run
-  time. The exporters refuse while compiling controllers without MIDI input
-  or a MIDI-CI identity, and one message named twice. The MIDI probe example
+  each registered controller that it ties to a parameter and each per-note
+  controller that it reads, each that a profile claims only where the
+  profile is on, and `Plugin::controllers` changes the list at run time. The
+  exporters refuse while compiling controllers without MIDI input or a
+  MIDI-CI identity, one message named twice, and a registered controller
+  both named and tied. The MIDI probe example
   lists the two control changes that its voices read.
 - Bank select and Program Change select a listed program in every plugin
   through `Plugin::select_program`, which by default loads the factory

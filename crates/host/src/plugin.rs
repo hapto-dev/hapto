@@ -847,23 +847,22 @@ pub trait Plugin: Sized + 'static {
     /// with what a DAW or a keyboard shows for it, which MIDI-CI's controller
     /// lists serve.
     ///
-    /// None by default. The lists hold these first and then each per-note
-    /// controller of [`PluginInfo`]'s [`note_controllers`][notes]. A plugin
-    /// names here the controllers that it reads itself, such as a piano's
-    /// pedals and its profile's settings. A registered controller that it
-    /// ties to a parameter in [`registered_controllers`][tied] isn't listed
-    /// on its own, because only the VST3 exporter, which serves no list,
-    /// moves the parameter with it, so a plugin that reads one itself names
-    /// it here too. A controller that a profile claims, such as the Piano
-    /// Profile's settings, is listed only where the profile is on, as
-    /// [`profiles`](Self::profiles) says. The declaration changes nothing
-    /// else: the plugin still reads each controller from its MIDI.
+    /// None by default. The lists hold these first, then each registered
+    /// controller that [`PluginInfo`]'s [`registered_controllers`][tied] ties
+    /// to a parameter, titled, resting and stepped as its parameter is, and
+    /// then each per-note controller of its [`note_controllers`][notes]. A
+    /// plugin names here the controllers that it reads itself, such as a
+    /// piano's pedals and its profile's settings. A controller that a profile
+    /// claims, such as the Piano Profile's settings, is listed only where the
+    /// profile is on, as [`profiles`](Self::profiles) says. The declaration
+    /// changes nothing else: the plugin still reads each controller from its
+    /// MIDI.
     ///
     /// Every exporter checks them while compiling, so a plugin fails to
     /// build if it lists controllers without MIDI input or without a
-    /// [`MIDI_CI`](Self::MIDI_CI) identity, or names one message twice,
-    /// such as control change 7 both alone and as the high half of a 14-bit
-    /// pair.
+    /// [`MIDI_CI`](Self::MIDI_CI) identity, names one message twice, such as
+    /// control change 7 both alone and as the high half of a 14-bit pair, or
+    /// names a registered controller that it ties to a parameter already.
     ///
     /// [`PluginInfo`]: crate::PluginInfo
     /// [tied]: crate::PluginInfo::registered_controllers

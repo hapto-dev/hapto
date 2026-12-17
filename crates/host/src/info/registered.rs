@@ -12,8 +12,8 @@ use hapto_params::ParamSet;
 /// A registered controller is one that MIDI defines, by a bank and an index
 /// in it, such as the channel's fine tuning (bank 0, index 1). MIDI 1.0
 /// sends one as an RPN. The declaration ties it to the parameter that the
-/// plugin declares under `key`, so a host that routes controllers to
-/// parameters can move that parameter with it.
+/// plugin declares under `key`, so the controller moves that parameter in
+/// every format.
 ///
 /// The VST3 exporter lists each one through `IMidiMapping2`, on every
 /// channel of each of the plugin's event buses, so a host that reads the
@@ -35,13 +35,28 @@ use hapto_params::ParamSet;
 /// encoding, so a plugin usually leaves such a controller out of the list and
 /// reads it from its MIDI as [`Message::Registered`].
 ///
-/// When a host sends the controller as MIDI 1.0's RPN through the controller
-/// proxies instead, it reaches the plugin's MIDI as `Message::Registered` at
-/// 14 bits, and the parameter doesn't move. Only the VST3 exporter routes a
-/// declared controller to its parameter so far, so through the other
-/// exporters the controller arrives in the plugin's MIDI alone. For the same
-/// reason MIDI-CI's controller lists don't name it, and a plugin that reads
-/// it itself names it in [`Plugin::CONTROLLERS`](crate::Plugin::CONTROLLERS).
+/// Wherever the controller reaches the plugin's MIDI instead, as MIDI 2.0's
+/// registered controller or as MIDI 1.0's RPN at 14 bits, which the engine
+/// upgrades to 32, the engine moves the parameter in the block that it
+/// arrives in, before the processor reads the block. That is every format
+/// but VST3, and VST3 too when its host sends the RPN through the controller
+/// proxies. The engine writes the parameter as the plugin's own sync, so the
+/// host re-reads its values at the next tick and records no automation,
+/// because it recorded the message. The re-read covers every parameter, so a
+/// controller that moves in every block makes the host re-read them at every
+/// tick. The message still reaches the processor as `Message::Registered`.
+///
+/// A bool, a choice, or a linear range of at most 8,192 even steps takes the
+/// bins of MIDI 2.0's bit scaling: of `n` steps, step `k` is every value from
+/// `k * 2^32 / n` up to the next, so each label of a choice of three owns a
+/// third of the range. Any other parameter takes the 32 bits as its 0 to 1, as
+/// the VST3 host sends them. A controller that a profile claims moves its
+/// parameter only where the profile is on, as the VST3 exporter lists it.
+///
+/// A plugin with a MIDI-CI identity names each one in MIDI-CI's controller
+/// lists, titled as its parameter is, resting at its default, and stepped
+/// as the engine steps it, with a choice's labels, as
+/// [`Plugin::CONTROLLERS`](crate::Plugin::CONTROLLERS) says.
 ///
 /// [`Message::Registered`]: crate::Message::Registered
 ///

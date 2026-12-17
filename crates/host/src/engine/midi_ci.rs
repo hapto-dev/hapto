@@ -76,6 +76,7 @@ use std::time::Instant;
 use hapto_ci::{
     Body, Config, Controllers, Message, Muid, Offer, PropertyExchange, ReportKinds, Responder,
 };
+use hapto_params::ParamSet;
 use hapto_ump::{Event, EventList, SysExJoin};
 
 use crate::boundary::queue::{Queue, Timed};
@@ -524,7 +525,8 @@ impl std::fmt::Debug for CiMain {
 impl CiMain {
     /// Returns the main thread's state for `plugin`, whose queues are
     /// `queues`, with the offers that it lists at creation and the
-    /// controllers that it declares.
+    /// controllers that it declares, its tied controllers titled from its
+    /// parameters in `set`.
     ///
     /// The Reply to Discovery always announces Profile Configuration, even
     /// for a plugin that lists no profiles yet, because the announcement
@@ -539,7 +541,7 @@ impl CiMain {
         clippy::panic,
         reason = "an identity that the wire can't carry is a mistake in the plugin's source, which the engine's build refuses as it refuses its other declarations"
     )]
-    pub(super) fn new<P: Plugin>(plugin: &P, queues: &CiQueues) -> CiMain {
+    pub(super) fn new<P: Plugin>(plugin: &P, queues: &CiQueues, set: &ParamSet) -> CiMain {
         let responder = match P::MIDI_CI {
             Some(identity) if queues.answers => {
                 let mut config = Config::new(identity);
@@ -565,7 +567,7 @@ impl CiMain {
         plugin.profiles(&mut offers);
         keep_first(&mut offers);
         let mut declared = Controllers::new();
-        crate::controllers::declared::<P>(&mut declared);
+        crate::controllers::declared::<P>(set, &mut declared);
         CiMain {
             responder,
             join: SysExJoin::with_room(MAX_SYSEX as usize),

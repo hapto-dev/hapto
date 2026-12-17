@@ -2385,6 +2385,12 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/standalone.rs`: `Standalone::new`
 - `crates/macros/src/manifest.rs`: `defaults`, `left_out`
 - `crates/host/src/engine/mod.rs`: `Engine::build`, `refuse`
+- `crates/host/src/engine/tied.rs`: module, `EVERY_CHANNEL`, `Route`, `Route::applies_on`, `Route::value`, `Tied`, `Tied::of`, `Tied::apply`, `Tied::follow`
+- `crates/host/src/engine/process.rs`: `Engine::play`
+- `crates/host/src/controllers.rs`: `MOST_STEPS`, `add_tied`, `listed_steps`
+- test `crates/host/src/engine/tied/tests.rs`: module, `a_stepped_parameter_takes_a_share_of_the_32_bits_for_each_step`, `any_other_parameter_takes_the_32_bits_as_its_0_to_1`, `a_tied_controller_moves_its_parameter_as_a_sync_that_the_host_re_reads`, `a_controller_that_a_profile_claims_moves_its_parameter_where_the_profile_is_on`, `a_skewed_or_uneven_range_or_one_of_too_many_steps_has_no_steps`
+- test `crates/host/tests/registered_routing.rs`: module, `a_tied_controller_moves_its_parameter_in_its_block_and_still_reaches_the_processor`, `an_rpn_of_midi_1_0_moves_the_parameter_at_its_14_bits`, `a_choice_takes_a_share_for_each_label_and_an_on_off_parameter_its_halves`, `a_claimed_controller_moves_its_parameter_only_where_the_profile_is_on`
+- test `crates/host/tests/alloc_gate.rs`: `tied_controllers_through_the_c_interface_move_their_parameters_without_allocating`
 - `crates/host/src/vst3/component/mapping.rs`: module, `Component::midi2_list`, `registered_list`, `registered`
 - `crates/host/src/vst3/test_host.rs`: `TestHost::audio_side`, `AudioSide::process_midi`, `TestHost::midi2_registered`, `TestHost::midi2_mappings`, `Registered`, `is_registered`
 - `crates/host/src/vst3/test_host/midi.rs`: module, `HostMidi::new`, `HostMidi::registered_controller`
@@ -2392,7 +2398,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/info/registered_refusals.rs`: module, `Twice`, `WithoutMidi`, `OneParameter`, `PastBank`, `PastIndex`, `NoKey`, `NullFunction`, `MpePressure`, `WithoutMidiInTheApp`
 - test `crates/host/src/info/manifest_refusals.rs`: `FieldInNeither`
 - test `crates/macros/src/manifest.rs`: `fields_left_out_take_their_defaults`
-- test `crates/host/src/vst3/tests/registered.rs`: module, `each_registered_controller_is_listed_on_every_channel_of_every_group_with_its_parameter`, `a_registered_controller_sent_through_the_list_moves_its_parameter_at_full_resolution`, `an_rpn_through_the_controller_proxies_reaches_the_plugin_s_midi_and_leaves_the_parameter`, `a_registered_controller_tied_to_no_parameter_builds_no_instance_and_says_why`, `midi_2_0_s_centre_moves_a_skewed_parameter_to_its_skew_centre`
+- test `crates/host/src/vst3/tests/registered.rs`: module, `each_registered_controller_is_listed_on_every_channel_of_every_group_with_its_parameter`, `a_registered_controller_sent_through_the_list_moves_its_parameter_at_full_resolution`, `an_rpn_through_the_controller_proxies_reaches_the_plugin_s_midi_and_moves_the_parameter`, `a_registered_controller_tied_to_no_parameter_builds_no_instance_and_says_why`, `midi_2_0_s_centre_moves_a_skewed_parameter_to_its_skew_centre`
 - test `crates/host/src/vst3/tests/learn.rs`: `the_pool_s_proxies_follow_the_registered_controllers_and_a_read_still_frees_a_slot`
 - test `crates/host/src/vst3/test_host/midi/tests.rs`: `a_registered_controller_that_the_plugin_ties_moves_its_parameter_with_all_32_bits`, `midi_2_0_s_centre_moves_a_tied_parameter_just_past_its_middle`, `a_registered_controller_sent_as_midi_1_or_not_tied_goes_through_the_proxies`
 - test `crates/host/src/cabi/tests.rs`: `a_registered_controller_tied_to_no_parameter_builds_no_instance_through_the_cabi_exporter`

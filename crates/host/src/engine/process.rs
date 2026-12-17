@@ -983,6 +983,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             if self.faults.caught(|| fill(audio, midi)) {
                 return Outcome::Silent;
             }
+            // Before learn and the processor, which then read the moved
+            // parameters in this block.
+            self.tied.apply(&audio.events, &self.host);
             // SAFETY: this function's contract.
             let status = unsafe { pieces(audio, &self.midi_inbox, frames, inputs, outputs) };
             self.blocks.played();

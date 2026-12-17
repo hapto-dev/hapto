@@ -3774,6 +3774,16 @@ change of the profiles that moves one restarts the component with
 Later on 2026-12-12 one owner confirmed each choice on the To confirm list, and
 the other has not confirmed them.
 
+On 2026-12-17 P73 gave the engine a route of its own. MIDI-CI's controller
+lists (D157) had named each declared controller, though only VST3, which
+serves no list, moved its parameter, and P71b's audit left them out until
+every format did. Now wherever a declared controller reaches the plugin's
+MIDI, the engine moves its parameter in the block, as a sync that the host
+re-reads and records no automation for, and the message still reaches the
+processor. A stepped parameter takes M2-115's bins, and a controller that a
+profile claims moves its parameter only where the profile is on. One owner
+chose each of these, and the lists name the controllers again.
+
 ### D154. What a plugin's profiles bring to VST3
 
 [The decision](decisions.md#d154-what-a-plugins-profiles-bring-to-vst3)
