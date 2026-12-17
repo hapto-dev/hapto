@@ -4322,6 +4322,19 @@ the working directory. A second pass found that this broke an app that a
 shell starts by its name alone, which glibc names by that name, so a name
 with no folder went back to `std::env::current_exe`.
 
+On 2026-12-17 a script had Python load a built module on Windows and on Linux,
+by a full path, by a relative path, through a link and by its name through
+`LD_LIBRARY_PATH`, and started a program on the same code by a full path, by a
+relative path, by its name and through a link. Windows passed the five cases
+that it runs. On Linux (Ubuntu 24.04, glibc 2.39) a module found through an
+empty entry of `LD_LIBRARY_PATH` got the host's program, because glibc gives
+it a name with no folder, and a program started through a link got the link's
+folder. The same day the Linux code stopped asking the loader and read
+`/proc/self/maps`, which passed every case, with one more for a module whose
+file is removed while it is loaded. macOS and Android keep `dladdr`, without
+the rules for a relative name, on a read of dyld's and of Android's linker's
+source, and neither has run the script.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

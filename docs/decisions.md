@@ -11391,20 +11391,25 @@ bundle from there.
 **Rust.** Two functions of `hapto-host`, `module_file` and `resources_folder`.
 
 `module_file` returns the path of the file that holds the plugin's code. Hapto
-finds it from the address of one of its own functions, with
-`GetModuleHandleExW` and `GetModuleFileNameW` on Windows and `dladdr`
-elsewhere, which is how it finds the module that it keeps loaded (D105). In a
-host the file is the plugin's module. In an app and in a test it is the
-program. A build for the C interface is linked into the adapter's module, so
-the path is that module's.
+finds it from the address of one of its own functions, as it finds the module
+that it keeps loaded (D105): with `GetModuleHandleExW` and
+`GetModuleFileNameW` on Windows, in `/proc/self/maps` on Linux, and with
+`dladdr` elsewhere, because dyld on macOS and Android's linker name every
+module in full. In a host the file is the plugin's module. In an app and in a
+test it is the program. A build for the C interface is linked into the
+adapter's module, so the path is that module's.
 
-- **A relative name.** glibc and musl name a library by the path that it was
-  loaded with, which a host may give relative to its working directory, as
-  the VST3 SDK's hosting code does. They name the program by `argv[0]` or the
-  path given to `execve`, which is a bare name for a program that a shell
-  found on the `PATH`. dyld names both in full. A name with no folder is the
-  program's, so `std::env::current_exe` names it, and any other relative name
-  is joined to the working directory at the call.
+- **On Linux.** `dladdr` returns the loader's own name for a module, and
+  glibc and musl name a library by the path that it was loaded with. A host
+  may give that path relative to its working directory, as the VST3 SDK's
+  hosting code does. A library that the loader found through an empty entry
+  of its search path has a name with no folder, and so has a program that a
+  shell found on the `PATH`, so the name alone can't say which of the two it
+  is. `/proc/self/maps` is the kernel's list of the process's mappings, with
+  the full path of the file behind each one and every link in it followed.
+  Hapto returns the path of the mapping that holds its own code. A file that
+  was removed or replaced after the module was loaded keeps the path that it
+  was loaded from. A process with no `/proc` gets an error.
 - **No loader.** A build with no exporter that a host loads is always part of
   a program, and miri runs no loader. Both return `std::env::current_exe`.
 
@@ -11438,20 +11443,18 @@ To confirm, each chosen in the implementation:
 - A module in no bundle, a test's among them, gets the folder that it is in,
   and no error.
 - A VST3 plugin installed as a single file gets the folder that it shares.
-- A relative name with no folder is the program's, and any other is joined
-  to the working directory at the call.
+- On Linux the path comes from `/proc/self/maps` and not from the loader,
+  and a process with no `/proc` gets an error.
 - A folder named `Contents` is matched in any case.
 
 Open: no test calls either function inside a module that a host loaded, on
 any system, because no test in the repository loads a built module. By hand
-on Windows, a module that another program loaded named its own file and, from
-a bundle's layout, the bundle's `Contents/Resources`. Nothing has run in a
-loaded module on macOS or Linux.
+on Windows and on Linux, a module that another program loaded named its own
+file and, from a bundle's layout, the bundle's `Contents/Resources`. Nothing
+has run in a loaded module on macOS or Android.
 
-Open: on Linux, a module loaded by a relative path, or a program started by
-one, gets a wrong path if the working directory changed before the call. A
-program started through a link is named by the link, where
-`std::env::current_exe` names the file.
+Open: on Linux, a path that holds a line break comes back with `\012` in its
+place, as the kernel writes it.
 
 Open: whether `cargo hapto build` copies a plugin's files into its bundle's
 resources, and whether a large sample pack belongs there or in a folder that
@@ -11469,13 +11472,11 @@ stay for Windows and Linux, and one rule for every system is tested on every
 system. A single-file VST3 plugin could get an error, because its folder is
 shared. But `cargo hapto` installs only bundles, and a single file that looks
 in the shared folder may find another plugin's file of the same name, which
-is the cost of this choice. A relative name could be taken as the program's
-and replaced by `std::env::current_exe`, but a host that loads a plugin by a
-relative path would then get its own program back. Telling the program from a
-library on Linux, by the address of the program's headers, would name the
-program in full in every case, though a library loaded by a relative path
-would still depend on the working directory, with more `unsafe` than a case
-that no one has met is worth.
+is the cost of this choice. On Linux `dladdr` could name the module, as it
+does on macOS. But its answer needs a rule for a relative name and a rule for
+a name with no folder, and each rule that was tried gave some module the
+host's program, or a path that depends on a working directory that may have
+changed.
 
 [History](decision-history.md#d161-a-plugins-own-files)
 

@@ -160,13 +160,60 @@ pub(crate) fn file() -> std::io::Result<std::path::PathBuf> {
 
 /// Returns the path of the file that this module was loaded from, which is
 /// the plugin's module in a host and the program in an app or a test.
-#[cfg(all(unix, hapto_hosted, not(miri)))]
+#[cfg(all(target_os = "linux", hapto_hosted, not(miri)))]
+pub(crate) fn file() -> std::io::Result<std::path::PathBuf> {
+    use std::ffi::OsStr;
+    use std::io;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::path::PathBuf;
+
+    // The loader's own name for a module, which `dladdr` returns, can be
+    // relative to a working directory that has changed since, or a name with
+    // no folder, which is the program's or a library's. The kernel lists the
+    // file behind every mapping by its full path.
+    let maps = std::fs::read("/proc/self/maps")
+        .map_err(|error| io::Error::new(error.kind(), format!("/proc/self/maps: {error}")))?;
+    mapped_file(&maps, file as *const () as usize)
+        .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+        .ok_or_else(|| io::Error::other("the system names no file for this code"))
+}
+
+/// Returns the path of the file that is mapped at `address`, from the text
+/// of `/proc/self/maps`, or `None` where the memory there maps no file.
+///
+/// A path that holds a line break comes back as the kernel wrote it, with
+/// `\012` for the break.
+#[cfg(all(target_os = "linux", hapto_hosted, not(miri)))]
+fn mapped_file(maps: &[u8], address: usize) -> Option<&[u8]> {
+    maps.split(|&byte| byte == b'\n').find_map(|line| {
+        // A line is `start-end perms offset device inode path`. The path is
+        // padded on its left. Memory that maps no file has none, or a name
+        // in brackets, which has no leading slash.
+        let mut fields = line.splitn(6, |&byte| byte == b' ');
+        let range = std::str::from_utf8(fields.next()?).ok()?;
+        let (start, end) = range.split_once('-')?;
+        let start = usize::from_str_radix(start, 16).ok()?;
+        let end = usize::from_str_radix(end, 16).ok()?;
+        if !(start..end).contains(&address) {
+            return None;
+        }
+        let path = fields.nth(4)?.trim_ascii_start();
+        // The kernel marks a file that was removed or replaced after it was
+        // mapped, which is still where the module was loaded from.
+        let path = path.strip_suffix(b" (deleted)").unwrap_or(path);
+        path.starts_with(b"/").then_some(path)
+    })
+}
+
+/// Returns the path of the file that this module was loaded from, which is
+/// the plugin's module in a host and the program in an app or a test.
+#[cfg(all(unix, not(target_os = "linux"), hapto_hosted, not(miri)))]
 pub(crate) fn file() -> std::io::Result<std::path::PathBuf> {
     use std::ffi::{CStr, OsStr, c_void};
     use std::io;
     use std::mem::MaybeUninit;
     use std::os::unix::ffi::OsStrExt as _;
-    use std::path::Path;
+    use std::path::PathBuf;
 
     let unnamed = || io::Error::other("the loader names no file for this code");
     let mut info = MaybeUninit::<libc::Dl_info>::uninit();
@@ -184,21 +231,8 @@ pub(crate) fn file() -> std::io::Result<std::path::PathBuf> {
     // SAFETY: `name` is the module's file name, a C string that the loader
     // keeps while the module is loaded, as it is.
     let name = unsafe { CStr::from_ptr(name) }.to_bytes();
-    let path = Path::new(OsStr::from_bytes(name));
-    // glibc and musl name a library by the path that it was loaded with, and
-    // the program by `argv[0]` or the path given to `execve`. Either can be
-    // relative to the working directory, as a path from the VST3 SDK's
-    // hosting code can. dyld names every module in full.
-    if path.is_absolute() {
-        Ok(path.to_path_buf())
-    } else if name.contains(&b'/') {
-        Ok(std::env::current_dir()?.join(path))
-    } else {
-        // A name with no folder is the program's, because a shell starts a
-        // program that it found on the `PATH` by its name alone, and the
-        // loader names a library that it searched for with its folder.
-        std::env::current_exe()
-    }
+    // dyld and Android's linker name every module in full.
+    Ok(PathBuf::from(OsStr::from_bytes(name)))
 }
 
 /// Returns this module's handle, found from the address of one of its own
@@ -223,3 +257,6 @@ fn find(flags: u32) -> HINSTANCE {
     };
     module
 }
+
+#[cfg(all(test, target_os = "linux", hapto_hosted, not(miri)))]
+mod tests;
