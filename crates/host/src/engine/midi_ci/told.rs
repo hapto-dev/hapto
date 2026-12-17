@@ -188,12 +188,18 @@ impl Told {
             let Some(asked) = Request::read(found, muid) else {
                 continue;
             };
-            let Some(known) = offers
+            let mut named = offers
                 .iter_mut()
-                .find(|known| names(&known.offer, asked.address, asked.group, asked.profile))
-            else {
+                .filter(|known| names(&known.offer, asked.address, asked.group, asked.profile));
+            let Some(known) = named.next() else {
                 continue;
             };
+            // Two levels of one standard profile at one place: the responder
+            // turns the first in the plugin's order, which this list may not
+            // keep, so the change waits for the tick.
+            if named.next().is_some() {
+                continue;
+            }
             let told = known.offer;
             // A Set Profile Off for a profile that is off changes nothing.
             if !asked.on && !told.on {

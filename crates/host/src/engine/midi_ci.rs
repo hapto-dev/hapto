@@ -369,7 +369,9 @@ impl CiQueues {
     /// host with one port. Thread: audio.
     ///
     /// The changes come first, so the changes of a tick that reads the
-    /// block's own requests reach the next block, after those requests.
+    /// block's own requests reach the next block, after those requests. The
+    /// loom models in `loom_models.rs` show a request passed twice in the
+    /// other order.
     pub(super) fn start(
         &self,
         in_band: bool,
@@ -568,6 +570,15 @@ impl CiMain {
         }
     }
 
+    /// Takes the offers that `plugin` lists now as what the processor was
+    /// sent, as an activation builds a new processor from them, so the next
+    /// tick passes it each change from those. Thread: main.
+    pub(super) fn built<P: Plugin>(&mut self, plugin: &P) {
+        self.offers.clear();
+        plugin.profiles(&mut self.offers);
+        keep_first(&mut self.offers);
+    }
+
     /// Returns the offers as the plugin listed them at the last tick, a
     /// change that didn't fit the processor's queue included.
     pub(super) fn listed(&self) -> &[Offer] {
@@ -596,8 +607,9 @@ impl CiMain {
         // Before the inbox: a block pushes a request's packets to the inbox
         // before it pushes the request here, so the inbox drained next holds
         // every request that these name, and the tick sends no offer as it
-        // stands before the plugin has had the request. A place stays until
-        // its offer fits the queue, through a panic in the plugin too.
+        // stands before the plugin has had the request. The loom models in
+        // `loom_models.rs` check this order. A place stays until its offer
+        // fits the queue, through a panic in the plugin too.
         queues.passed.drain(passed, seen);
         // Before the drain, so the drain holds every packet that it counts.
         let asked = queues.taken.load(Ordering::Acquire);
@@ -778,6 +790,9 @@ fn random() -> u32 {
     let bits = hasher.finish();
     (bits ^ bits >> 32) as u32
 }
+
+#[cfg(all(test, loom))]
+mod loom_models;
 
 #[cfg(test)]
 mod tests;

@@ -24,6 +24,7 @@
 //!   doesn't fit for the next tick.
 //! - A tick that runs between a block's take and its processor passes a
 //!   request that the plugin grants once, and undoes one that it refuses.
+//!   The `protocol` module tries every order of blocks and ticks.
 //! - A block's status while MIDI-CI waits for the tick or its replies wait
 //!   for a block.
 //! - The replies that each block sends under a budget: a burst of them, each
@@ -1331,3 +1332,6 @@ fn a_place_that_settle_sent_isn_t_undone_when_the_tick_s_own_copy_doesn_t_fit() 
     pass_changes(&[piano_on], &mut fresh, &changes, 2, &settled);
     assert_eq!(fresh, [], "its removal was sent");
 }
+
+/// Every order of blocks and ticks, one step at a time.
+mod protocol;

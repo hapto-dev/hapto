@@ -426,3 +426,11 @@ fn a_set_profile_at_the_function_block_names_its_offer_on_any_group() {
         [(0, Offer { on: true, ..block })]
     );
 }
+
+impl Passed {
+    /// Sets the number of the last request pushed, as if that many had
+    /// come, for the tests of numbers that wrap.
+    pub(in crate::engine::midi_ci) fn set_last(&self, last: u32) {
+        self.last.store(last, Ordering::Relaxed);
+    }
+}
