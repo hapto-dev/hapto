@@ -6,6 +6,10 @@
 //! selected last. The load keeps a value that the plugin set since the last
 //! tick.
 //!
+//! A registered controller that the plugin ties to a parameter, after a
+//! Program Change in its block, keeps its value when the preset loads, and
+//! one before the Program Change gives way to the preset.
+//!
 //! A plugin without MIDI-CI that lists programs of its own gets each
 //! Program Change of a listed program at the next tick, by its place in the
 //! list, the last of a block's winning, and the engine loads the factory
@@ -23,7 +27,7 @@ use hapto_host::midi::{Message, Program};
 use hapto_host::play::Play;
 use hapto_host::{
     AuCodes, Block, Category, Parts, Plugin, PluginInfo, Preset, PresetRef, Presets, ProcessSetup,
-    Processor, Status,
+    Processor, RegisteredController, Status,
 };
 use hapto_params::{Declarer, Float, FloatDecl, Params, Value};
 use hapto_ump::{Bank, ChannelMessage};
@@ -70,9 +74,13 @@ const FACTORY: &[Preset] = &[
 ];
 
 /// Declares a plugin whose presets are `$presets`, with a window size saved
-/// in the session.
+/// in the session, and that ties the registered controllers `$tied` to its
+/// parameters.
 macro_rules! instrument {
     ($name:ident, $presets:expr) => {
+        instrument!($name, $presets, &[]);
+    };
+    ($name:ident, $presets:expr, $tied:expr) => {
         #[allow(dead_code, reason = "each test reads some of the fields")]
         struct $name {
             level: Level,
@@ -102,7 +110,7 @@ macro_rules! instrument {
                 midi_output: false,
                 midi_groups: 1,
                 note_controllers: &[],
-                registered_controllers: &[],
+                registered_controllers: $tied,
             };
             const PRESETS: Presets = $presets;
             type Params = Level;
@@ -134,6 +142,46 @@ instrument!(
         .with_kept(&["window"])
         .with_program_change()
 );
+instrument!(
+    Tying,
+    Presets::new(FACTORY).with_program_change(),
+    &[RegisteredController::new(0x3D, 0, "level")]
+);
+
+/// MIDI 1.0's RPN 0x3D/0 (the azimuth) on channel 1, at three quarters of its
+/// 14 bits.
+const RPN: [u8; 12] = [0xB0, 101, 0x3D, 0xB0, 100, 0, 0xB0, 6, 96, 0xB0, 38, 0];
+
+#[test]
+fn a_tied_controller_after_a_program_change_keeps_its_value_through_the_load() {
+    let mut play = Play::<Tying>::new(48_000.0);
+    // Program 2, which loads "High" at 1, then the level.
+    play.midi1(0, &[0xC0, 1]);
+    play.midi1(0, &RPN);
+    play.render(64);
+    assert_eq!(play.with_plugin(|plugin| plugin.level.0.get()), 0.75);
+    play.tick_until("the preset's load", |plugin| {
+        plugin
+            .parts
+            .presets()
+            .current()
+            .map(|current| current.preset)
+            == Some(PresetRef::Factory("High".into()))
+    });
+    for _ in 0..4 {
+        play.tick_until("a tick", |_| true);
+    }
+    assert_eq!(play.with_plugin(|plugin| plugin.level.0.get()), 0.75);
+    // The level, then program 1, which loads "Low" at a quarter.
+    play.midi1(64, &RPN);
+    play.midi1(64, &[0xC0, 0]);
+    play.render(64);
+    play.tick_until("the preset's load", |plugin| plugin.level.0.get() == 0.25);
+    for _ in 0..4 {
+        play.tick_until("a tick", |_| true);
+    }
+    assert_eq!(play.with_plugin(|plugin| plugin.level.0.get()), 0.25);
+}
 
 #[test]
 fn a_program_change_loads_the_factory_preset_of_its_program_at_the_next_tick() {

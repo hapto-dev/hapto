@@ -289,6 +289,75 @@ struct Twice;
 #[cfg(feature = "cabi")]
 struct SharedHalf;
 
+/// A registered controller that the plugin both names and ties to a
+/// parameter, which `export_cabi!` refuses.
+///
+/// ```compile_fail,E0080
+#[doc = include_str!("../../doc/gain.rs")]
+/// # use hapto_host::{ListedController, RegisteredController};
+/// # use hapto_host::ci::Identity;
+/// struct Tuned(Gain);
+///
+/// impl Plugin for Tuned {
+///     const INFO: PluginInfo = PluginInfo {
+///         midi_input: true,
+///         registered_controllers: &[RegisteredController::new(0, 1, "gain")],
+///         ..Gain::INFO
+///     };
+///     const MIDI_CI: Option<Identity> = Some(Identity {
+///         manufacturer: [0x7D, 0, 0],
+///         family: 1,
+///         model: 1,
+///         revision: [0, 1, 0, 0],
+///     });
+///     const CONTROLLERS: &'static [ListedController] = &[ListedController::registered(0, 1, "Fine tuning")];
+/// #   type Params = GainParams;
+/// #   type Processor = Level;
+/// #   fn new(params: GainParams, parts: Parts) -> Self {
+/// #       Tuned(Gain::new(params, parts))
+/// #   }
+/// #   fn activate(&mut self, setup: &ProcessSetup) -> Level {
+/// #       self.0.activate(setup)
+/// #   }
+/// }
+///
+/// hapto_host::export_cabi!(Tuned);
+/// ```
+///
+/// ```standalone_crate
+#[doc = include_str!("../../doc/gain.rs")]
+/// # use hapto_host::{ListedController, RegisteredController};
+/// # use hapto_host::ci::Identity;
+/// struct Tuned(Gain);
+///
+/// impl Plugin for Tuned {
+///     const INFO: PluginInfo = PluginInfo {
+///         midi_input: true,
+///         registered_controllers: &[RegisteredController::new(0, 1, "gain")],
+///         ..Gain::INFO
+///     };
+///     const MIDI_CI: Option<Identity> = Some(Identity {
+///         manufacturer: [0x7D, 0, 0],
+///         family: 1,
+///         model: 1,
+///         revision: [0, 1, 0, 0],
+///     });
+///     const CONTROLLERS: &'static [ListedController] = &[ListedController::registered(0, 2, "Coarse tuning")];
+/// #   type Params = GainParams;
+/// #   type Processor = Level;
+/// #   fn new(params: GainParams, parts: Parts) -> Self {
+/// #       Tuned(Gain::new(params, parts))
+/// #   }
+/// #   fn activate(&mut self, setup: &ProcessSetup) -> Level {
+/// #       self.0.activate(setup)
+/// #   }
+/// }
+///
+/// hapto_host::export_cabi!(Tuned);
+/// ```
+#[cfg(feature = "cabi")]
+struct TiedAndNamed;
+
 /// A priority past 5, which the controller's constructor refuses.
 ///
 /// ```compile_fail,E0080

@@ -396,7 +396,8 @@ fn a_midi_2_event_list_takes_midi_1_s_channel_voice_messages_upgraded_with_each_
     assert!(unit.render(64, 2).is_ok());
     assert_eq!(
         ump_out(&unit.midi_out(), MidiProtocol::Midi2),
-        [(4, [0x4120_0002, 0x800C_0060, 0, 0])],
+        // Index 2 scales up by zero extension, so the low bits stay 0.
+        [(4, [0x4120_0002, 0x800C_0000, 0, 0])],
         "one registered controller on group 2, from both blocks"
     );
 }

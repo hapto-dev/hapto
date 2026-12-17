@@ -1248,7 +1248,11 @@ impl Audio {
 fn tick_inside_a_block(refuse: bool) -> (Vec<bool>, bool) {
     let queues = queues(true);
     let mut plugin = Refuses { on: false, refuse };
-    let mut main = CiMain::new(&plugin, &queues);
+    let mut main = CiMain::new(
+        &plugin,
+        &queues,
+        &hapto_params::ParamSetBuilder::new().build(),
+    );
     let muid = queues.muid().expect("a responder");
     let mut offers = Vec::new();
     plugin.profiles(&mut offers);

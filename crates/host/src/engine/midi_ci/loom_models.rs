@@ -238,7 +238,11 @@ fn request(to: Muid, body: Body<'_>) -> Vec<Event> {
 fn a_tick_racing_a_block(refuse: bool) -> (Vec<bool>, bool) {
     let queues = Arc::new(queues());
     let plugin = Piano { on: true, refuse };
-    let main = CiMain::new(&plugin, &queues);
+    let main = CiMain::new(
+        &plugin,
+        &queues,
+        &hapto_params::ParamSetBuilder::new().build(),
+    );
     let request = set_off(queues.muid().expect("a responder"));
     let tick = {
         let queues = Arc::clone(&queues);
@@ -291,7 +295,11 @@ fn loom_a_change_that_a_tick_sent_before_it_read_a_request_is_dropped() {
             on: true,
             refuse: false,
         };
-        let main = CiMain::new(&plugin, &queues);
+        let main = CiMain::new(
+            &plugin,
+            &queues,
+            &hapto_params::ParamSetBuilder::new().build(),
+        );
         let request = set_on(queues.muid().expect("a responder"));
         let tick = {
             let queues = Arc::clone(&queues);
@@ -365,7 +373,11 @@ fn a_tick_inside_a_start(take_first: bool) -> Vec<bool> {
         on: false,
         refuse: false,
     };
-    let main = CiMain::new(&plugin, &queues);
+    let main = CiMain::new(
+        &plugin,
+        &queues,
+        &hapto_params::ParamSetBuilder::new().build(),
+    );
     let request = set_on(queues.muid().expect("a responder"));
     let tick = {
         let queues = Arc::clone(&queues);

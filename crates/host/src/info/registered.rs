@@ -10,10 +10,10 @@ use hapto_params::ParamSet;
 /// [`registered_controllers`](crate::PluginInfo::registered_controllers).
 ///
 /// A registered controller is one that MIDI defines, by a bank and an index
-/// in it, such as the channel's fine tuning (bank 0, index 1). MIDI 1.0
-/// sends one as an RPN. The declaration ties it to the parameter that the
-/// plugin declares under `key`, so a host that routes controllers to
-/// parameters can move that parameter with it.
+/// in it, such as the 3D sound controllers' azimuth (bank 0x3D, index 0).
+/// MIDI 1.0 sends one as an RPN. The declaration ties it to the parameter
+/// that the plugin declares under `key`, so the controller moves that
+/// parameter in every format.
 ///
 /// The VST3 exporter lists each one through `IMidiMapping2`, on every
 /// channel of each of the plugin's event buses, so a host that reads the
@@ -28,30 +28,62 @@ use hapto_params::ParamSet;
 ///
 /// The controller's value moves the parameter along its range, so the
 /// controller suits a parameter only when its value is a position in a
-/// range, as the fine tuning's is. Some registered controllers hold a number
-/// or an entry of a list in their bits instead, such as the coarse tuning,
-/// the pitch bend range or a profile's list of tunings. A parameter reads
-/// one of these correctly only if its range matches the controller's
-/// encoding, so a plugin usually leaves such a controller out of the list and
-/// reads it from its MIDI as [`Message::Registered`].
+/// range, as the azimuth's is. Some registered controllers hold a number or
+/// an entry of a list in their bits instead, such as the coarse tuning, the
+/// pitch bend range or a profile's list of tunings. A parameter reads one of
+/// these correctly only if its range matches the controller's encoding, so a
+/// plugin usually leaves such a controller out of the list and reads it from
+/// its MIDI as [`Message::Registered`].
 ///
-/// When a host sends the controller as MIDI 1.0's RPN through the controller
-/// proxies instead, it reaches the plugin's MIDI as `Message::Registered` at
-/// 14 bits, and the parameter doesn't move. Only the VST3 exporter routes a
-/// declared controller to its parameter so far, so through the other
-/// exporters the controller arrives in the plugin's MIDI alone. For the same
-/// reason MIDI-CI's controller lists don't name it, and a plugin that reads
-/// it itself names it in [`Plugin::CONTROLLERS`](crate::Plugin::CONTROLLERS).
+/// Wherever the controller reaches the plugin's MIDI from the host instead,
+/// as MIDI 2.0's registered controller or as MIDI 1.0's RPN at 14 bits, which
+/// the engine upgrades to 32, the engine moves the parameter in the block
+/// that it arrives in, before the processor reads the block, and takes the
+/// message out of the block, as a VST3 host's mapping does. The processor
+/// reads the controller only through the parameter. That is every format but
+/// VST3, and VST3 too when its host sends the RPN through the controller
+/// proxies. A relative registered controller, and the MIDI that the plugin
+/// sends to its own processor, stay in the block and move nothing.
+///
+/// - The engine writes the parameter as the plugin's own sync, so the host
+///   re-reads its values and records no automation, because it recorded the
+///   message. The re-read covers every parameter, so while tied controllers
+///   move, the host re-reads at most about six times a second, and once more
+///   when they stop.
+/// - A learned controller of the same parameter writes after the route, so
+///   learn's value wins in a block that holds both.
+/// - A tied controller that follows a Program Change keeps its value when
+///   the preset that the Program Change loads arrives at the next tick.
+/// - `hapto-midi`'s [`Poly`] reads the fine and coarse tuning (bank 0,
+///   indexes 1 and 2), the pitch bend range (index 0), MPE's configuration
+///   (index 6) and the per-note pitch bend range (index 7) itself. One that
+///   the plugin ties reaches `Poly` only through the parameter, so a voice
+///   that should follow it reads the parameter.
+///
+/// A bool, a choice, or a linear range of at most 4,096 even steps takes the
+/// bins of MIDI 2.0's bit scaling: of `n` steps, step `k` is every value from
+/// `k * 2^32 / n` up to the next, so each of the Piano Profile's five lid
+/// positions owns a fifth of the range. Any other parameter takes the 32 bits
+/// as its 0 to 1, as the VST3 host sends them. MIDI 1.0's RPN of index 0 to
+/// 31 scales up to 32 bits by zero extension, so its top value is just
+/// under the most. A controller that a profile claims moves its parameter
+/// only where the profile is on, as the VST3 exporter lists it.
+///
+/// A plugin with a MIDI-CI identity names each one in MIDI-CI's controller
+/// lists, titled as its parameter is, resting at its default, and stepped
+/// as the engine steps it, with a choice's labels, as
+/// [`Plugin::CONTROLLERS`](crate::Plugin::CONTROLLERS) says.
 ///
 /// [`Message::Registered`]: crate::Message::Registered
+/// [`Poly`]: hapto_midi::Poly
 ///
 /// # Examples
 ///
 /// ```
 /// use hapto_host::{AuCodes, Category, PluginInfo, RegisteredController};
 ///
-/// // A synth that reads the channel's fine tuning (bank 0, index 1), a
-/// // semitone either way, through its parameter "fine".
+/// // A synth that pans its voices by the 3D sound controllers' azimuth (bank
+/// // 0x3D, index 0) through its parameter "azimuth".
 /// const INFO: PluginInfo = PluginInfo {
 ///     name: "Tone",
 ///     vendor: "Example",
@@ -69,10 +101,10 @@ use hapto_params::ParamSet;
 ///     midi_output: false,
 ///     midi_groups: 1,
 ///     note_controllers: &[],
-///     registered_controllers: &[RegisteredController::new(0, 1, "fine")],
+///     registered_controllers: &[RegisteredController::new(0x3D, 0, "azimuth")],
 /// };
-/// let fine = INFO.registered_controllers[0];
-/// assert_eq!((fine.bank(), fine.index(), fine.key()), (0, 1, "fine"));
+/// let azimuth = INFO.registered_controllers[0];
+/// assert_eq!((azimuth.bank(), azimuth.index(), azimuth.key()), (0x3D, 0, "azimuth"));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RegisteredController {

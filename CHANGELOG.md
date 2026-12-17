@@ -11,6 +11,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- The JUCE adapter ignores a host's write of the value that it last told the
+  host, while the plugin's value has moved since, because JUCE's VST3
+  wrapper writes its copy of a told value back.
+- The VST3 exporter lists an item that a profile claims on each channel that
+  a multi-channel offer of the profile spans, not only its first, as MIDI-CI's
+  controller lists do.
 - `Processor::profile` gets an initiator's Set Profile On or Off at the
   request's frame, between the calls of `process` for the frames before
   and after it, where the engine replies in-band. It used to get it before
@@ -460,8 +466,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   through `IMidiMapping2` on every channel of each of the plugin's event
   buses, before learn's proxies, so a host that reads the list can send it
   to its parameter at full resolution. No host has been checked to do so.
-  An RPN through the controller proxies still reaches the plugin's MIDI at 14
-  bits and leaves the parameter.
+  An RPN through the controller proxies reaches the plugin's MIDI at 14
+  bits, where the engine moves the parameter from it.
 - A plugin's build fails for a registered controller with a bank or an index
   past 127, for the null function (bank 127, index 127), for MPE's bipolar
   pressure and third dimension (bank 0x20, indexes 0x20 and 0x21), for an
@@ -505,6 +511,19 @@ Nothing is released yet. Not built: the CLAP exporter.
   lists the factory presets when they turn Program Change on, and marks the
   current factory preset as the current program. A plugin overrides it to
   list programs that it finds at run time.
+- A registered controller that a plugin ties to a parameter moves that
+  parameter in every format, wherever it reaches the plugin's MIDI from the
+  host, as MIDI 2.0's registered controller or MIDI 1.0's RPN, and leaves
+  the block, so the processor reads it only through the parameter. The
+  engine writes the parameter in the block as the plugin's own sync, so the
+  host records no automation, and asks the host to re-read the values at
+  most about six times a second while such controllers move. One that
+  follows a Program Change keeps its value when the preset loads. A bool, a
+  choice or an evenly stepped range of at most 4,096 steps takes the bins of
+  MIDI 2.0's bit scaling, and a controller that a profile claims moves its
+  parameter only where the profile is on. MIDI-CI's controller lists name
+  each one, titled from its parameter and stepped as the engine steps it.
+- `hapto_ump::scale::extend_14_to_32` scales 14 bits up by zero extension.
 - MIDI-CI's controller lists in `hapto-ci`: a `Device` adds the controllers
   that it reads and sends to a `Controllers` with `Device::controllers`, each
   a `ControllerMessage` with a title, and a `ControllerBuilder` adds its
@@ -519,10 +538,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `Plugin::CONTROLLERS` names the controllers that a plugin reads from its
   MIDI, each a `ListedController` with a title and what a DAW shows for it.
   A plugin with a MIDI-CI identity serves them in the controller lists, with
-  each per-note controller that it reads, each that a profile claims only
-  where the profile is on, and `Plugin::controllers` changes the list at run
-  time. The exporters refuse while compiling controllers without MIDI input
-  or a MIDI-CI identity, and one message named twice. The MIDI probe example
+  each registered controller that it ties to a parameter and each per-note
+  controller that it reads, each that a profile claims only where the
+  profile is on, and `Plugin::controllers` changes the list at run time. The
+  exporters refuse while compiling controllers without MIDI input or a
+  MIDI-CI identity, one message named twice, and a registered controller
+  both named and tied. The MIDI probe example
   lists the two control changes that its voices read.
 - Bank select and Program Change select a listed program in every plugin
   through `Plugin::select_program`, which by default loads the factory
@@ -1500,6 +1521,11 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- `hapto_ump::Upgrade` scales an RPN of index 0 to 31, such as the pitch bend
+  range or the fine tuning, up to 32 bits by zero extension, as MIDI 2.0's bit
+  scaling requires, where it used Min-Center-Max, which put noise in the low
+  bits of a value above the centre. `hapto-midi` sends the pitch bend range
+  the same way. A value read back at 14 bits is unchanged.
 - A new crate's page, the example gain's and `@hapto/page` use Vite 8.3.7,
   past the advisory GHSA-p4f5-76q4-ffq7, under which a development server
   that listens on the network lets anyone who reaches it run code. Vite 8.3.0

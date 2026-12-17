@@ -306,12 +306,14 @@ pub struct PluginInfo {
     /// [`manifest_info!`](crate::manifest_info) leaves empty unless it is
     /// given.
     ///
-    /// The VST3 exporter lists each one through `IMidiMapping2`, so a host
-    /// that reads the list can send it to its parameter at full resolution,
-    /// as [`RegisteredController`] says. Once the plugin offers a profile
-    /// that claims one, as the Piano Profile claims the lid's position, the
-    /// exporter lists that one only where the profile is on, as
-    /// [`Plugin::profiles`](crate::Plugin::profiles) says.
+    /// Each one moves its parameter in every format: the VST3 exporter lists
+    /// it through `IMidiMapping2`, so a host that reads the list sends it to
+    /// its parameter at full resolution, and the engine moves the parameter
+    /// itself wherever the controller reaches the plugin's MIDI and takes the
+    /// message out of the block, as [`RegisteredController`] says. Once the
+    /// plugin offers a profile that claims one, as the Piano Profile claims
+    /// the lid's position, it moves its parameter only where the profile is
+    /// on, as [`Plugin::profiles`](crate::Plugin::profiles) says.
     ///
     /// A plugin fails to build if it declares one but doesn't take MIDI
     /// input, declares the same controller twice, or ties two controllers to
@@ -497,7 +499,12 @@ pub const fn check_info<P: Plugin>() {
     check(P::INFO.midi_input, P::INFO.note_controllers);
     registered::check_registered(P::INFO.midi_input, P::INFO.registered_controllers);
     crate::presets::check_declared(P::PRESETS, P::INFO.midi_input);
-    crate::controllers::check_controllers(P::INFO.midi_input, P::MIDI_CI.is_some(), P::CONTROLLERS);
+    crate::controllers::check_controllers(
+        P::INFO.midi_input,
+        P::MIDI_CI.is_some(),
+        P::CONTROLLERS,
+        P::INFO.registered_controllers,
+    );
 }
 
 /// Checks `groups` by the rules of [`PluginInfo::midi_groups`], for a

@@ -3,15 +3,16 @@
 //! channel of each of the plugin's event buses, and the test host, as a host
 //! that reads the list, sends the controller to its parameter at full
 //! resolution, with MIDI 2.0's centre at a skewed range's skew centre. An RPN
-//! through the controller proxies still reaches the plugin's MIDI and leaves
-//! the parameter, and keys that name no parameter build no instance.
+//! through the controller proxies still reaches the plugin's MIDI, and the
+//! engine moves the parameter from it at 14 bits, and keys that name no
+//! parameter build no instance.
 
 use ::vst3::Steinberg::IPluginBaseTrait;
 use ::vst3::Steinberg::Vst::{BusDirections, BusDirections_, IComponent};
 use ::vst3::Steinberg::kInternalError;
 use hapto_midi::{Channel, Group, Message};
 use hapto_params::{Declarer, Kind, ParamDecl, Params, host_id};
-use hapto_ump::scale::{unit_of_32, up_14_to_32};
+use hapto_ump::scale::{extend_14_to_32, unit_of_32};
 use hapto_ump::{ChannelMessage, ChannelVoice, Event, Midi1Message, Midi1Voice};
 
 use super::super::TestHost;
@@ -220,7 +221,7 @@ fn a_registered_controller_sent_through_the_list_moves_its_parameter_at_full_res
 }
 
 #[test]
-fn an_rpn_through_the_controller_proxies_reaches_the_plugin_s_midi_and_leaves_the_parameter() {
+fn an_rpn_through_the_controller_proxies_moves_the_parameter_and_leaves_the_plugin_s_midi() {
     let host = playing::<Spatial>();
     // The azimuth as MIDI 1.0's RPN 0x3D/0, which is its address and then
     // its value's high and low bytes.
@@ -233,20 +234,15 @@ fn an_rpn_through_the_controller_proxies_reaches_the_plugin_s_midi_and_leaves_th
         voice.event(2)
     });
     assert_eq!(play_midi(&host, &rpn), 0, "the proxies carry all four");
-    let heard = registered_heard(&host);
-    let [(frame, channel, bank, index, value)] = heard[..] else {
-        panic!("one registered controller: {heard:?}");
-    };
-    assert_eq!(
-        (frame, channel, bank, index),
-        (2, Channel::from_wire(3), 0x3D, 0)
-    );
-    let fourteen = unit_of_32(up_14_to_32(0x50 << 7 | 0x21));
+    // The engine moves the parameter from the message, at its 14 bits, which
+    // index 0 scales up by zero extension, and takes the message.
+    let fourteen = unit_of_32(extend_14_to_32(0x50 << 7 | 0x21));
+    let moved = host.normalized(host_id("azimuth"));
     assert!(
-        (f64::from(value) - fourteen).abs() < 1e-6,
-        "{value} at 14 bits"
+        (moved - fourteen).abs() < 1e-6,
+        "{moved} against {fourteen}"
     );
-    assert_eq!(host.normalized(host_id("azimuth")), 0.5, "still at rest");
+    assert_eq!(registered_heard(&host), []);
 }
 
 #[test]

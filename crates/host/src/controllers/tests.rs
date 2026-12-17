@@ -3,9 +3,12 @@
 //! a profile's claim puts on them.
 
 use hapto_ci::{ControllerMessage, Controllers, Offer, ProfileId, TypeHint, step_value};
+use hapto_params::Kind;
+
+use crate::RegisteredController;
 
 use super::claims::{ORCHESTRAL, PIANO};
-use super::{ListedController, Pointer, check_controllers, limit_claimed, rest};
+use super::{ListedController, Pointer, add_tied, check_controllers, limit_claimed, rest};
 
 #[test]
 fn a_listed_controller_adds_itself_to_a_list_as_the_engine_would() {
@@ -219,9 +222,10 @@ fn controllers_of_messages_that_share_no_number_pass_the_check() {
             ListedController::assignable(0, 1, "Cutoff"),
             ListedController::pitch_bend("Bend"),
         ],
+        &[],
     );
     // A plugin without controllers needs neither MIDI nor MIDI-CI.
-    check_controllers(false, false, &[]);
+    check_controllers(false, false, &[], &[]);
 }
 
 // An exporter evaluates `check_info` while compiling, and a plugin's
@@ -231,13 +235,13 @@ fn controllers_of_messages_that_share_no_number_pass_the_check() {
 #[test]
 #[should_panic(expected = "from MIDI input")]
 fn controllers_without_midi_input_are_refused() {
-    check_controllers(false, true, &[ListedController::pitch_bend("Bend")]);
+    check_controllers(false, true, &[ListedController::pitch_bend("Bend")], &[]);
 }
 
 #[test]
 #[should_panic(expected = "give the plugin a `MIDI_CI` identity")]
 fn controllers_without_a_midi_ci_identity_are_refused() {
-    check_controllers(true, false, &[ListedController::pitch_bend("Bend")]);
+    check_controllers(true, false, &[ListedController::pitch_bend("Bend")], &[]);
 }
 
 #[test]
@@ -282,7 +286,7 @@ fn each_overlap_of_two_controllers_is_refused() {
         ),
     ];
     for (one, two) in pairs {
-        let refused = catch_unwind(|| check_controllers(true, true, &[one, two])).is_err();
+        let refused = catch_unwind(|| check_controllers(true, true, &[one, two], &[])).is_err();
         assert!(refused, "{one:?} and {two:?}");
     }
     // A registered and an assignable controller of one number are two.
@@ -293,6 +297,7 @@ fn each_overlap_of_two_controllers_is_refused() {
             ListedController::registered(0, 1, "A"),
             ListedController::assignable(0, 1, "B"),
         ],
+        &[],
     );
 }
 
@@ -404,4 +409,140 @@ fn steps_and_labels_of_one_count_agree_in_either_order() {
 #[should_panic(expected = "priority is from 1")]
 fn a_priority_of_0_is_refused() {
     let _ = ListedController::control_change(1, "Modulation").with_priority(0);
+}
+
+#[test]
+fn a_tied_controller_is_listed_as_its_parameter_is_and_stepped_as_the_engine_steps_it() {
+    let mut list = Controllers::new();
+    let tied = |index| RegisteredController::new(0x41, index, "key");
+    // The Piano Profile's lid, resting at Full Stick, rests at the profile's
+    // default for it.
+    const POSITIONS: &[&str] = &[
+        "Closed",
+        "Short Stick",
+        "Half Stick",
+        "Full Stick",
+        "Lid Off",
+    ];
+    add_tied(
+        &mut list,
+        &tied(7),
+        "Lid",
+        "Case",
+        &Kind::Choice(POSITIONS),
+        3.0,
+    );
+    add_tied(&mut list, &tied(0x20), "Sordino", "", &Kind::Bool, 1.0);
+    add_tied(
+        &mut list,
+        &tied(8),
+        "Count",
+        "",
+        &Kind::continuous(0.0, 10.0, 1.0, None),
+        5.0,
+    );
+    let skewed = Kind::continuous(20.0, 20_000.0, 1.0, Some(1_000.0));
+    add_tied(&mut list, &tied(9), "Cutoff", "", &skewed, 1_000.0);
+    let get = |place: usize| list.get(place).expect("listed");
+    let lid = get(0);
+    assert_eq!(
+        lid.message(),
+        ControllerMessage::Registered {
+            bank: 0x41,
+            index: 7
+        }
+    );
+    assert_eq!((lid.title(), lid.param_path()), ("Lid", "/Case/Lid"));
+    assert_eq!(
+        (lid.steps(), lid.hint()),
+        (Some(5), Some(TypeHint::ValueSelect))
+    );
+    assert_eq!(lid.default_value(), Some(0xB333_3333));
+    assert_eq!(lid.labels().len(), 5);
+    let sordino = get(1);
+    assert_eq!(
+        (sordino.steps(), sordino.hint()),
+        (Some(2), Some(TypeHint::Momentary))
+    );
+    assert_eq!(sordino.default_value(), Some(u32::MAX));
+    let count = get(2);
+    assert_eq!(
+        (count.steps(), count.hint()),
+        (Some(11), Some(TypeHint::Continuous))
+    );
+    assert_eq!(count.default_value(), step_value(5, 11));
+    // A skewed range's steps would land elsewhere, so it has none, and it
+    // rests at its default's 0 to 1, the skew centre at the middle.
+    let cutoff = get(3);
+    assert_eq!(
+        (cutoff.steps(), cutoff.hint()),
+        (None, Some(TypeHint::Continuous))
+    );
+    assert_eq!(cutoff.default_value(), Some(0x8000_0000));
+}
+
+#[test]
+fn a_tied_parameter_with_many_steps_rests_at_its_default_s_own_step() {
+    // Defaults near the end of ranges of thousands of steps, where a step's
+    // share of the range is smallest. The last two land a step low when the
+    // step is taken from an f32 and floored.
+    for (kind, default, step, steps) in [
+        (
+            Kind::continuous(0.0, 4_095.0, 1.0, None),
+            4_094.0,
+            4_094,
+            4_096,
+        ),
+        (Kind::continuous(0.0, 409.5, 0.1, None), 409.3, 4_093, 4_096),
+        (
+            Kind::continuous(-4_095.0, 0.0, 1.0, None),
+            -1.0,
+            4_094,
+            4_096,
+        ),
+        (Kind::continuous(0.0, 4_095.0, 1.0, None), 1.0, 1, 4_096),
+        (
+            Kind::continuous(-100.0, -59.06, 0.01, None),
+            -59.07,
+            4_093,
+            4_095,
+        ),
+        (
+            Kind::continuous(-100.0, -70.01, 0.01, None),
+            -70.02,
+            2_998,
+            3_000,
+        ),
+    ] {
+        let mut list = Controllers::new();
+        let tied = RegisteredController::new(0, 0x40, "key");
+        add_tied(&mut list, &tied, "Many", "", &kind, default);
+        let listed = list.get(0).expect("listed");
+        assert_eq!(listed.steps(), Some(steps), "{default}");
+        assert_eq!(listed.default_value(), step_value(step, steps), "{default}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "tied to a parameter")]
+fn a_registered_controller_both_listed_and_tied_is_refused() {
+    check_controllers(
+        true,
+        true,
+        &[ListedController::registered(0x41, 7, "Lid")],
+        &[RegisteredController::new(0x41, 7, "lid")],
+    );
+}
+
+#[test]
+fn a_listed_controller_and_a_tied_one_of_another_bank_or_index_pass_the_check() {
+    let listed = [ListedController::registered(0x41, 7, "Lid")];
+    for (bank, index) in [(0x40, 7), (0x41, 8)] {
+        check_controllers(
+            true,
+            true,
+            &listed,
+            &[RegisteredController::new(bank, index, "lid")],
+        );
+    }
 }

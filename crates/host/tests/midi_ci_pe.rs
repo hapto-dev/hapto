@@ -973,8 +973,8 @@ fn a_plugin_s_declared_controllers_reach_the_controller_lists() {
     PIANO_AT.set(None);
     let mut session = Session::<Knobs>::new();
     let half = 2_147_483_648_u32;
-    // The registered controllers that the plugin ties to its parameters
-    // aren't listed, because nothing but VST3 moves a parameter with one.
+    // Then the registered controllers that the plugin ties to its
+    // parameters, titled, resting and stepped as each parameter is.
     assert_eq!(
         json(&session.get_with(&controllers_header())),
         json!([
@@ -989,6 +989,16 @@ fn a_plugin_s_declared_controllers_reach_the_controller_lists() {
             {"title": "Damper resonance", "ctrlType": "rpn", "ctrlIndex": [65, 16],
              "default": 2_684_354_560_u32, "stepCount": 4, "transmit": "none",
              "paramPath": "/Damper resonance"},
+            {"title": "Hardness", "ctrlType": "rpn", "ctrlIndex": [65, 1],
+             "default": 1_073_741_824, "transmit": "none", "typeHint": "continuous",
+             "paramPath": "/Hammers/Hardness"},
+            // A choice rests at its label's value.
+            {"title": "Lid", "ctrlType": "rpn", "ctrlIndex": [65, 2], "default": half,
+             "stepCount": 3, "transmit": "none", "typeHint": "valueSelect",
+             "ctrlMapId": "rpn65_2", "paramPath": "/Lid"},
+            {"title": "Una corda", "ctrlType": "rpn", "ctrlIndex": [65, 3], "default": 0,
+             "stepCount": 2, "transmit": "none", "typeHint": "momentary",
+             "paramPath": "/Una corda"},
             {"title": "Playing Position", "ctrlType": "pnrc", "ctrlIndex": [12], "default": half,
              "transmit": "none", "typeHint": "continuous"},
             {"title": "Vibrato", "ctrlType": "pnac", "ctrlIndex": [74], "default": half,
@@ -1004,8 +1014,18 @@ fn a_plugin_s_declared_controllers_reach_the_controller_lists() {
             {"value": u32::MAX, "title": "Hall"},
         ])
     );
+    let mut lid = Header::request("CtrlMapList");
+    lid.res_id = Some("rpn65_2".into());
+    assert_eq!(
+        json(&session.get_with(&lid)),
+        json!([
+            {"value": 715_827_882, "title": "Closed"},
+            {"value": half, "title": "Half"},
+            {"value": 3_579_139_413_u32, "title": "Open"},
+        ])
+    );
     let all = json(&session.get("AllCtrlList"));
-    assert_eq!(all.as_array().map(Vec::len), Some(6 * 16));
+    assert_eq!(all.as_array().map(Vec::len), Some(9 * 16));
     assert_eq!(
         (&all[15]["channel"], &all[16]["title"]),
         (&json!(16), &json!("Room"))
@@ -1033,7 +1053,7 @@ fn a_controller_that_a_plugin_adds_at_run_time_is_served_and_its_subscriber_hear
     session.send(|_, _| {});
     assert_eq!(session.updates(), [id]);
     let list = json(&session.get_with(&controllers_header()));
-    assert_eq!(list.as_array().map(Vec::len), Some(7));
+    assert_eq!(list.as_array().map(Vec::len), Some(10));
     assert_eq!(list[1]["title"], "Patch knob", "by priority");
     assert_eq!(list[1]["ctrlType"], "nrpn");
     assert_eq!(session.host.faults(), 0);

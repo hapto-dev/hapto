@@ -150,7 +150,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   the VST3 exporter's lists read too), which `Plugin::controllers`
   changes. The
   engine's `engine/presets.rs` keeps the last Program Change on the audio
-  thread and has `Plugin::select_program` select it at the next tick. Replies
+  thread and has `Plugin::select_program` select it at the next tick, and
+  `engine/tied.rs` moves the parameter of each registered controller that
+  the plugin ties to one, in the block that it arrives in. Replies
   that don't fit a block's room wait on the main thread, and each message
   goes to its destination's port
   (`engine/midi_ci/outbox.rs`). `engine/midi_ci/take.rs` takes MIDI-CI out
@@ -370,6 +372,9 @@ Read these in order to change what happens to a block.
    the engine reply in-band, the engine first takes each MIDI-CI SysEx on the
    plugin's first group out of the block's MIDI and queues it for the tick
    (`engine/midi_ci/take.rs`), so neither learn nor the processor reads it.
+   Each registered controller that the plugin ties to a parameter then moves
+   that parameter and leaves the block (`engine/tied.rs`), so learn and the
+   processor read the new value and not the message.
    When the plugin's parts have learn on, learn's audio side, which the
    activation took through the parts' `Driver`, runs once over the block's
    MIDI, so learned writes land before the processor reads. A learned write to
@@ -432,7 +437,9 @@ Read these in order to change what happens to a block.
    empties at the tick. The drain tells the host one gesture for each burst of
    them (the [relay](docs/glossary.md#relay)), and the VST3 and C interface
    shells ignore the host's writes of a parameter meanwhile, because their
-   hosts send each told value back.
+   hosts send each told value back. A tied registered controller's write tells
+   the host nothing itself. The tick asks the host to re-read every value at
+   most every 10 ticks while such controllers move, and once when they stop.
 7. What the processor shows the page, such as a level, waits for the tick too.
    The processor writes it to a `LiveWriter` (`crates/params/src/live.rs`), and
    the next tick takes the newest for the page. While the plugin isn't active,

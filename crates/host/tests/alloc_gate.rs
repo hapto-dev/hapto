@@ -21,7 +21,9 @@
 //! - A processor's take of a value that the plugin handed it.
 //! - A plugin's idle tick when nothing changed, which every instance runs
 //!   about 60 times a second, with a preset loaded too, and the quiet ticks of
-//!   a burst that the host hears.
+//!   a burst that the host hears. The same for a plugin with MIDI-CI that ties
+//!   a controller that its profile claims, whose tick sets the channels where
+//!   the controller moves its parameter.
 //! - MIDI-CI through the C interface: the block that carries an initiator's
 //!   message, the tick that replies to it, and the block that sends the
 //!   reply. The same through the standalone exporter, with each packet's
@@ -1009,6 +1011,49 @@ fn sixteen_midi_message_reports_in_a_tick_and_those_that_wait_do_not_allocate() 
     assert_eq!(rig.host.faults(), 0);
 }
 
+/// A [`Profiled`] that ties the Piano Profile's lid (0x41 0x07) to its gain,
+/// so each tick sets the channels where the lid moves it.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+struct TiedProfiled(Profiled);
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+impl Plugin for TiedProfiled {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.tied-profiled",
+        registered_controllers: &[hapto_host::RegisteredController::new(0x41, 7, "gain")],
+        ..Profiled::INFO
+    };
+    const MIDI_CI: Option<hapto_ci::Identity> = Profiled::MIDI_CI;
+    type Params = Gain;
+    type Processor = Silent;
+
+    fn new(gain: Gain, parts: Parts) -> Self {
+        TiedProfiled(Profiled::new(gain, parts))
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+
+    fn profiles(&self, offers: &mut Vec<hapto_ci::Offer>) {
+        self.0.profiles(offers);
+    }
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn an_idle_tick_of_a_plugin_that_ties_a_claimed_controller_does_not_allocate() {
+    let host = hapto_host::cabi::TestHost::<TiedProfiled>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    host.idle();
+    assert_no_allocations("idle ticks that set a tied controller's channels", || {
+        for _ in 0..64 {
+            host.idle();
+        }
+    });
+    assert_eq!(host.faults(), 0);
+}
+
 #[cfg(all(feature = "cabi", feature = "test-host"))]
 #[test]
 fn an_idle_tick_through_the_engine_does_not_allocate() {
@@ -1640,13 +1685,13 @@ fn full_note_tables_and_sysex_rooms_through_the_vst3_exporter_do_not_allocate() 
 
 /// The fine tuning and the azimuth, which [`Tuned`] ties to registered
 /// controllers.
-#[cfg(all(feature = "vst3", feature = "test-host"))]
+#[cfg(all(feature = "test-host", any(feature = "vst3", feature = "cabi")))]
 struct Tuning {
     _fine: Float,
     _azimuth: Float,
 }
 
-#[cfg(all(feature = "vst3", feature = "test-host"))]
+#[cfg(all(feature = "test-host", any(feature = "vst3", feature = "cabi")))]
 impl Params for Tuning {
     fn declare(p: &mut Declarer) -> Self {
         Tuning {
@@ -1658,10 +1703,10 @@ impl Params for Tuning {
 
 /// Listens, and ties the channel's fine tuning (bank 0, index 1) and the 3D
 /// sound controllers' azimuth (bank 0x3D, index 0) to its parameters.
-#[cfg(all(feature = "vst3", feature = "test-host"))]
+#[cfg(all(feature = "test-host", any(feature = "vst3", feature = "cabi")))]
 struct Tuned;
 
-#[cfg(all(feature = "vst3", feature = "test-host"))]
+#[cfg(all(feature = "test-host", any(feature = "vst3", feature = "cabi")))]
 impl Plugin for Tuned {
     const INFO: PluginInfo = PluginInfo {
         name: "Tuned",
@@ -1736,6 +1781,61 @@ fn registered_controllers_through_the_vst3_test_host_s_audio_side_do_not_allocat
     for key in ["fine", "azimuth"] {
         let moved = host.normalized(hapto_params::host_id(key));
         assert!((moved - last).abs() < 1e-6, "{key} at {moved}");
+    }
+    assert_eq!(host.faults(), 0);
+}
+
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+#[test]
+fn tied_controllers_through_the_c_interface_move_their_parameters_without_allocating() {
+    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+    use hapto_ump::{ChannelMessage, ChannelVoice};
+
+    let host = TestHost::<Tuned>::new();
+    assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
+    // The two tied controllers on every channel, which the engine routes to
+    // their parameters, and one tied to nothing.
+    let mut midi = Vec::new();
+    for channel in 0..16_u8 {
+        for (bank, index) in [(0, 1), (0x3D, 0), (0x3D, 1)] {
+            let message = ChannelMessage::RegisteredController {
+                bank,
+                index,
+                value: u32::from(channel) << 27,
+            };
+            let voice = ChannelVoice {
+                group: 0,
+                channel,
+                message,
+            };
+            midi.push(HaptoPacket {
+                frame: u32::from(channel) * 8,
+                words: voice.words(),
+            });
+        }
+    }
+    let mut out = [HaptoPacket::NONE; 16];
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    let mut play = || {
+        let block = MidiBlock {
+            midi_in: &midi,
+            midi_out: &mut out,
+            midi_1_out: false,
+            midi_in_dropped: 0,
+        };
+        host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, block);
+    };
+    play();
+    assert_no_allocations("tied controllers through the C interface", || {
+        for _ in 0..8 {
+            play();
+        }
+    });
+    // The last channel's value moved each tied parameter.
+    let last = hapto_ump::scale::unit_of_32(15 << 27);
+    for index in 0..2 {
+        let moved = host.get(index);
+        assert!((moved - last).abs() < 1e-6, "parameter {index} at {moved}");
     }
     assert_eq!(host.faults(), 0);
 }

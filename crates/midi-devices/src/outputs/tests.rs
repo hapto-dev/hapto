@@ -47,7 +47,12 @@ fn a_message_of_several_midi_1_messages_waits_as_one_event() {
     outputs.take(0);
     // A pitch bend range, which MIDI 1.0 sends as four controllers, so an
     // output can never take it from its middle.
-    let range = [0x4020_0000, hapto_ump::scale::up_14_to_32(12 << 7), 0, 0];
+    let range = [
+        0x4020_0000,
+        hapto_ump::scale::extend_14_to_32(12 << 7),
+        0,
+        0,
+    ];
     writer.write(START, 48_000.0, &[Event::new(0, range)]);
     let taken = outputs.take(0).expect("no device there");
     assert_eq!(taken, [(START, range)]);

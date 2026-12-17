@@ -9,17 +9,19 @@ mod refusals;
 mod tests;
 
 use hapto_ci::{ControllerBuilder, ControllerMessage, Controllers, Offer, TypeHint, step_value};
+use hapto_params::{Kind, ParamSet};
 
 use crate::info::NoteAddress;
-use crate::{NoteController, Plugin};
+use crate::{NoteController, Plugin, RegisteredController};
 
 /// A controller that a plugin reads from its MIDI, with what a DAW or a
 /// keyboard shows for it, which the plugin names in
 /// [`Plugin::CONTROLLERS`](crate::Plugin::CONTROLLERS).
 ///
 /// A plugin with a MIDI-CI identity lists each one in MIDI-CI's controller
-/// lists, beside the per-note controllers that its
-/// [`PluginInfo`](crate::PluginInfo) declares. A DAW that reads the lists can
+/// lists, beside the registered controllers that it ties to parameters and
+/// the per-note controllers that its [`PluginInfo`](crate::PluginInfo)
+/// declares. A DAW that reads the lists can
 /// name the controller, draw an automation lane for it, and give a knob of
 /// its own to it. The declaration changes nothing else: the plugin still
 /// reads the controller from its MIDI, through
@@ -66,6 +68,14 @@ const MILLION: f32 = 1_000_000.0;
 
 /// The most bytes of a `paramPath`.
 const MAX_PATH: usize = 256;
+
+/// The most steps that a tied parameter's controller is listed and routed with.
+///
+/// A MIDI 1.0 sender that puts each step in the middle of its share of the 14
+/// bits reaches every step of up to 5,497 after the block scales its RPN up by
+/// Min-Center-Max, which moves the values above the centre a little. The cap
+/// is the power of two below that.
+pub(crate) const MOST_STEPS: u32 = 4_096;
 
 impl ListedController {
     /// Returns a controller that is `message`, titled `title`, resting at
@@ -382,8 +392,10 @@ impl ListedController {
     }
 }
 
-/// Checks plugin `P`'s [`Plugin::CONTROLLERS`] by the rules that
-/// `CONTROLLERS` states.
+/// Checks a plugin's [`Plugin::CONTROLLERS`], `controllers`, by the rules
+/// that `CONTROLLERS` states, for a plugin that takes MIDI input if
+/// `midi_input`, has a MIDI-CI identity if `midi_ci`, and ties `registered`
+/// to its parameters.
 ///
 /// # Panics
 ///
@@ -392,6 +404,7 @@ pub(crate) const fn check_controllers(
     midi_input: bool,
     midi_ci: bool,
     controllers: &[ListedController],
+    registered: &[RegisteredController],
 ) {
     if controllers.is_empty() {
         return;
@@ -420,6 +433,20 @@ pub(crate) const fn check_controllers(
                 );
             }
             earlier += 1;
+        }
+        if let ControllerMessage::Registered { bank, index } = message {
+            let mut tied = 0;
+            while tied < registered.len() {
+                if registered[tied].bank() == bank && registered[tied].index() == index {
+                    panic!(
+                        "a registered controller in `CONTROLLERS` is also tied to a parameter \
+                         in `registered_controllers`, which lists it and moves the parameter, \
+                         so remove it from `CONTROLLERS` and read the parameter instead of \
+                         the message"
+                    );
+                }
+                tied += 1;
+            }
         }
         place += 1;
     }
@@ -453,17 +480,93 @@ const fn overlap(a: ControllerMessage, b: ControllerMessage) -> bool {
 }
 
 /// Adds to `list` the controllers that plugin `P` declares: those of its
-/// [`Plugin::CONTROLLERS`] and then each per-note controller that it reads.
+/// [`Plugin::CONTROLLERS`], then each registered controller that it ties to a
+/// parameter in `set`, and then each per-note controller that it reads.
 ///
-/// A registered controller that the plugin ties to a parameter isn't listed,
-/// because only the VST3 exporter, which serves no list, moves the parameter
-/// with it.
-pub(crate) fn declared<P: Plugin>(list: &mut Controllers) {
+/// A tied controller is titled as its parameter is, with a path from the
+/// parameter's group, and rests at the parameter's default. A bool is
+/// `momentary` with 2 steps, a choice is `valueSelect` with its labels, and
+/// any other parameter is `continuous`, with the steps of
+/// [`listed_steps`] if it has them, the steps that the engine routes it by.
+pub(crate) fn declared<P: Plugin>(set: &ParamSet, list: &mut Controllers) {
     for controller in P::CONTROLLERS {
         controller.add_to(list);
     }
+    for tied in P::INFO.registered_controllers {
+        if let Some(id) = set.id(tied.key()) {
+            let decl = set.decl(id);
+            add_tied(list, tied, decl.name, decl.group, &decl.kind, decl.default);
+        }
+    }
     for note in P::INFO.note_controllers {
         add_note_controller(list, note);
+    }
+}
+
+/// Adds registered controller `tied` to `list`, titled `name` in `group` as
+/// its parameter is, of `kind`, resting at `default` in real units.
+fn add_tied(
+    list: &mut Controllers,
+    tied: &RegisteredController,
+    name: &str,
+    group: &str,
+    kind: &Kind,
+    default: f32,
+) {
+    let message = ControllerMessage::Registered {
+        bank: tied.bank(),
+        index: tied.index(),
+    };
+    let steps = listed_steps(kind);
+    let normalized = kind.normalize(default);
+    let rests_at = match steps {
+        // The step that the default is, at its own value.
+        Some(steps) => {
+            let last = steps.saturating_sub(1);
+            let step = (normalized * f64::from(last)).round() as u32;
+            step_value(step.min(last), steps).unwrap_or_default()
+        }
+        None => bits(normalized),
+    };
+    let path = Pointer::new(group, name);
+    let mut entry = list.push(name, message);
+    entry.default_value(rests_at).param_path(path.as_str());
+    if let Some(steps) = steps {
+        entry.steps(steps);
+    }
+    match kind {
+        Kind::Bool => {
+            entry.hint(TypeHint::Momentary);
+        }
+        Kind::Choice(labels) => {
+            entry.hint(TypeHint::ValueSelect);
+            add_labels(&mut entry, labels.iter().copied());
+        }
+        _ => {
+            entry.hint(TypeHint::Continuous);
+        }
+    }
+}
+
+/// Returns the steps that a parameter of `kind` takes when a controller moves
+/// it, by the bins of MIDI 2.0's bit scaling: 2 for a bool, one for each of a
+/// choice's labels, and those of a linear range whose steps run evenly to its
+/// end, at most [`MOST_STEPS`]. It is `None` for any other parameter, which
+/// takes the controller's 32 bits as its 0 to 1, because its steps would land
+/// on other values than its own.
+pub(crate) fn listed_steps(kind: &Kind) -> Option<u32> {
+    let steps = kind.steps();
+    match kind {
+        Kind::Bool | Kind::Choice(_) => (steps >= 2).then_some(steps),
+        Kind::Continuous(range) => {
+            if !(2..=MOST_STEPS).contains(&steps) || range.skew_centre().is_some() {
+                return None;
+            }
+            let span =
+                (f64::from(range.end()) - f64::from(range.start())) / f64::from(range.interval());
+            let last = f64::from(steps - 1);
+            ((span - last).abs() <= 1e-6 * last).then_some(steps)
+        }
     }
 }
 

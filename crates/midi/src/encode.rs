@@ -1,6 +1,6 @@
 //! Encodes a block's outgoing messages as MIDI 2.0 packets.
 
-use hapto_ump::scale::{self, up_14_to_32};
+use hapto_ump::scale::{self, extend_14_to_32};
 use hapto_ump::{Bank, ChannelMessage, ChannelVoice, SysEx7};
 
 use crate::message::Message;
@@ -178,7 +178,8 @@ fn pitch_7_25(pitch: Pitch, key: Key) -> u32 {
 }
 
 /// Returns a bend range as registered parameter 0's value, in semitones and
-/// cents as MIDI 1.0 sends them, scaled up as the specification does.
+/// cents as MIDI 1.0 sends them, scaled up by zero extension as the
+/// specification scales registered parameters 0 to 31.
 fn bend_range(semitones: f32) -> u32 {
     // Rounds to whole cents, so 1.999 carries to 2 semitones, and NaN gives 0.
     let cents = (held(semitones, 0.0, 127.99, 0.0) * 100.0).round() as u16;
@@ -186,5 +187,5 @@ fn bend_range(semitones: f32) -> u32 {
         cents.checked_div(100).unwrap_or(0),
         cents.checked_rem(100).unwrap_or(0),
     );
-    up_14_to_32(whole << 7 | cents)
+    extend_14_to_32(whole << 7 | cents)
 }

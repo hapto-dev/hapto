@@ -745,6 +745,14 @@ impl ParamSet {
         self.host.take_rescan()
     }
 
+    /// Asks the host to re-read every value at the next tick, as a
+    /// [`sync`](AudioParams::sync) does, for writes that
+    /// [`sync_untold`](AudioParams::sync_untold) made. Any thread.
+    #[doc(hidden)]
+    pub fn request_rescan(&self) {
+        self.host.request_rescan();
+    }
+
     /// Returns whether an edit has written a parameter this instance made at
     /// run time since the last call, clearing the mark: a user's gesture,
     /// the plugin's own [`Edit`](crate::Edit) or an undo replay, each of
@@ -1099,7 +1107,7 @@ impl AudioParams {
     #[doc(alias = "setValueNotifyingHost")]
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn edit<P: Writable>(&self, param: P, value: P::Value) -> bool {
-        self.write_own(param, value, true)
+        self.write_own(param, value, Own::Edit)
     }
 
     /// Writes `value` as the plugin's own sync from the audio thread, so the
@@ -1136,7 +1144,18 @@ impl AudioParams {
     /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn sync<P: Writable>(&self, param: P, value: P::Value) -> bool {
-        self.write_own(param, value, false)
+        self.write_own(param, value, Own::Sync)
+    }
+
+    /// Writes `value` as [`sync`](Self::sync) does, but asks the host for no
+    /// re-read. The caller asks for one with
+    /// [`ParamSet::request_rescan`] when it chooses, as the engine does for
+    /// a controller that moves in every block, so the host doesn't re-read
+    /// every value at every tick.
+    #[doc(hidden)]
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn sync_untold<P: Writable>(&self, param: P, value: P::Value) -> bool {
+        self.write_own(param, value, Own::Untold)
     }
 
     /// Whether the host hears a relayed burst of the parameter now. A shell
@@ -1149,8 +1168,10 @@ impl AudioParams {
     }
 
     /// The plugin's own write from the audio thread: an edit, which the relay
-    /// tells the host, or a sync, which asks it to re-read every value.
-    fn write_own<P: Writable>(&self, param: P, value: P::Value, edit: bool) -> bool {
+    /// tells the host, a sync, which asks it to re-read every value, or an
+    /// untold sync, which asks nothing.
+    fn write_own<P: Writable>(&self, param: P, value: P::Value, own: Own) -> bool {
+        let edit = own == Own::Edit;
         let named = param.named(Token(()));
         let (cell, listed) = match named.0 {
             Naming::Id(id) => (self.set.cell(id), Some(id)),
@@ -1165,16 +1186,27 @@ impl AudioParams {
             return false;
         }
         let host = self.set.host();
-        let changes = cell.store_then_publish(value, Origin::Program, || match (listed, edit) {
-            (Some(_), false) => host.request_rescan(),
-            (None, true) => host.mark_unlisted(),
-            (Some(_), true) | (None, false) => {}
+        let changes = cell.store_then_publish(value, Origin::Program, || match (listed, own) {
+            (Some(_), Own::Sync) => host.request_rescan(),
+            (None, Own::Edit) => host.mark_unlisted(),
+            _ => {}
         });
         if let (Some(id), true) = (listed, edit) {
             host.relay(id, changes);
         }
         true
     }
+}
+
+/// How the plugin's own write from the audio thread reaches the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Own {
+    /// The relay tells the host, as a gesture.
+    Edit,
+    /// The host re-reads every value at the next tick.
+    Sync,
+    /// The caller asks for the re-read itself.
+    Untold,
 }
 
 mod param_cell;
