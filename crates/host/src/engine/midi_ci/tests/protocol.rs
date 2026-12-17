@@ -712,30 +712,44 @@ fn run_all(schedules: &[Vec<Step>], blocks: usize) -> usize {
     runs
 }
 
+/// Whether the runs below take their full size, as in an optimised build,
+/// which the full run uses. A debug build, which a pull request's run uses,
+/// takes two blocks and two ticks, which meet each rule above, in a second
+/// in place of half a minute.
+const FULL: bool = !cfg!(debug_assertions);
+
 #[test]
 fn every_order_of_blocks_and_ticks_ends_with_the_processor_in_step_and_no_stale_change() {
-    let schedules = schedules(3, 3, &[Push::Now]);
-    assert_eq!(schedules.len(), 84);
-    run_all(&schedules, 3);
+    let (blocks, ticks) = if FULL { (3, 3) } else { (2, 2) };
+    let schedules = schedules(blocks, ticks, &[Push::Now]);
+    assert_eq!(schedules.len(), if FULL { 84 } else { 15 });
+    run_all(&schedules, blocks);
 }
 
 #[test]
 fn every_order_with_a_tick_that_pushes_after_a_block_s_start_ends_in_step() {
-    let pushes = [Push::Now, Push::Keep(0), Push::Keep(1)];
-    let schedules = schedules(3, 2, &pushes);
-    assert_eq!(schedules.len(), 28 * 9);
-    run_all(&schedules, 3);
+    let schedules = if FULL {
+        schedules(3, 2, &[Push::Now, Push::Keep(0), Push::Keep(1)])
+    } else {
+        schedules(2, 2, &[Push::Keep(0), Push::Keep(1)])
+    };
+    assert_eq!(schedules.len(), if FULL { 28 * 9 } else { 15 * 4 });
+    run_all(&schedules, if FULL { 3 } else { 2 });
 }
 
 #[test]
 fn every_order_with_an_activation_between_blocks_ends_with_the_new_processor_in_step() {
-    let pushes = [Push::Now, Push::Keep(0)];
-    let schedules: Vec<Vec<Step>> = schedules(2, 2, &pushes)
+    let pushes: &[Push] = if FULL {
+        &[Push::Now, Push::Keep(0)]
+    } else {
+        &[Push::Now]
+    };
+    let schedules: Vec<Vec<Step>> = schedules(2, 2, pushes)
         .iter()
         .flat_map(|steps| with_activations(steps))
         .collect();
     let runs = run_all(&schedules, 2);
-    assert!(runs > 10_000, "{runs}");
+    assert!(runs > if FULL { 10_000 } else { 1_000 }, "{runs}");
 }
 
 /// Returns 256 offers, off, each a profile of its own at a place of its
