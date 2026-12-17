@@ -127,6 +127,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   through the instance's mailbox (`mailbox.rs`), which its release closes. A
   plugin hands its processor a value while that plays, such as a sample that a
   worker loaded, through a [handoff](docs/glossary.md#handoff) (`handoff.rs`).
+  A plugin finds the files that ship with it through `resources_folder`, which
+  `bundle.rs` derives from its module's path, which `module_file` gets from
+  `engine/module.rs`.
   The MIDI that a plugin sends to its own processor goes through a
   `MidiSender` (`midi_sender.rs`), and waits for the next block. For a plugin
   that names a MIDI-CI identity and takes MIDI, `engine/midi_ci.rs` holds the

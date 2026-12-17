@@ -2568,6 +2568,16 @@ move its line here; when a decision gains code, add one.
 - test `page/test/usePresets.test.ts`: module
 - test `examples/synth/tests/presets.rs`: module
 
+### D161. A plugin's own files
+
+[Record section](decisions.md#d161-a-plugins-own-files)
+
+- `crates/host/src/bundle.rs`: module, `module_file`, `resources_folder`, `resources_of`
+- `crates/host/src/engine/module.rs`: `file`, `mapped_file`
+- `crates/host/Cargo.toml`: `au`
+- test `crates/host/src/engine/module/tests.rs`: `an_address_in_a_mapping_has_the_whole_path_of_its_file`, `a_mapping_ends_before_its_end_address`, `a_file_replaced_since_it_was_mapped_keeps_the_path_it_was_loaded_from`, `memory_that_maps_no_file_has_no_path`
+- test `crates/host/src/bundle/tests.rs`: `a_module_two_folders_below_contents_has_its_bundle_s_resources`, `a_module_in_no_bundle_has_the_folder_that_it_is_in`, `a_path_in_no_folder_has_no_resources_folder`, `a_test_s_module_is_its_program_and_its_resources_are_beside_it`
+
 ## Parameters
 
 ### P1. One store per parameter

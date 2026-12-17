@@ -121,6 +121,120 @@ fn pin() {
     };
 }
 
+/// Returns the path of the file that this module was loaded from, which is
+/// the plugin's module in a host and the program in an app or a test.
+#[cfg(all(windows, hapto_hosted, not(miri)))]
+pub(crate) fn file() -> std::io::Result<std::path::PathBuf> {
+    use std::ffi::OsString;
+    use std::io;
+    use std::os::windows::ffi::OsStringExt as _;
+    use std::path::PathBuf;
+
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
+    };
+
+    let module = find(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT);
+    if module.is_null() {
+        // A null handle would name the program, which in a host is the host.
+        return Err(io::Error::other("the loader found no module for this code"));
+    }
+    // The loader cuts a path that doesn't fit the buffer with its null and
+    // returns the buffer's length, so the buffer doubles until the path
+    // fits. A path has at most 32,767 characters.
+    let mut path = vec![0_u16; 260];
+    loop {
+        let room = u32::try_from(path.len()).unwrap_or(u32::MAX);
+        // SAFETY: `module` is this module's handle, and `path` is valid for
+        // writing `room` characters.
+        let written = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), room) } as usize;
+        if written == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if let Some(name) = path.get(..written).filter(|name| name.len() < path.len()) {
+            return Ok(PathBuf::from(OsString::from_wide(name)));
+        }
+        path.resize(path.len() * 2, 0);
+    }
+}
+
+/// Returns the path of the file that this module was loaded from, which is
+/// the plugin's module in a host and the program in an app or a test.
+#[cfg(all(target_os = "linux", hapto_hosted, not(miri)))]
+pub(crate) fn file() -> std::io::Result<std::path::PathBuf> {
+    use std::ffi::OsStr;
+    use std::io;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::path::PathBuf;
+
+    // The loader's own name for a module, which `dladdr` returns, can be
+    // relative to a working directory that has changed since, or a name with
+    // no folder, which is the program's or a library's. The kernel lists the
+    // file behind every mapping by its full path.
+    let maps = std::fs::read("/proc/self/maps")
+        .map_err(|error| io::Error::new(error.kind(), format!("/proc/self/maps: {error}")))?;
+    mapped_file(&maps, file as *const () as usize)
+        .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+        .ok_or_else(|| io::Error::other("the system names no file for this code"))
+}
+
+/// Returns the path of the file that is mapped at `address`, from the text
+/// of `/proc/self/maps`, or `None` where the memory there maps no file.
+///
+/// A path that holds a line break comes back as the kernel wrote it, with
+/// `\012` for the break.
+#[cfg(all(target_os = "linux", hapto_hosted, not(miri)))]
+fn mapped_file(maps: &[u8], address: usize) -> Option<&[u8]> {
+    maps.split(|&byte| byte == b'\n').find_map(|line| {
+        // A line is `start-end perms offset device inode path`. The path is
+        // padded on its left. Memory that maps no file has none, or a name
+        // in brackets, which has no leading slash.
+        let mut fields = line.splitn(6, |&byte| byte == b' ');
+        let range = std::str::from_utf8(fields.next()?).ok()?;
+        let (start, end) = range.split_once('-')?;
+        let start = usize::from_str_radix(start, 16).ok()?;
+        let end = usize::from_str_radix(end, 16).ok()?;
+        if !(start..end).contains(&address) {
+            return None;
+        }
+        let path = fields.nth(4)?.trim_ascii_start();
+        // The kernel marks a file that was removed or replaced after it was
+        // mapped, which is still where the module was loaded from.
+        let path = path.strip_suffix(b" (deleted)").unwrap_or(path);
+        path.starts_with(b"/").then_some(path)
+    })
+}
+
+/// Returns the path of the file that this module was loaded from, which is
+/// the plugin's module in a host and the program in an app or a test.
+#[cfg(all(unix, not(target_os = "linux"), hapto_hosted, not(miri)))]
+pub(crate) fn file() -> std::io::Result<std::path::PathBuf> {
+    use std::ffi::{CStr, OsStr, c_void};
+    use std::io;
+    use std::mem::MaybeUninit;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::path::PathBuf;
+
+    let unnamed = || io::Error::other("the loader names no file for this code");
+    let mut info = MaybeUninit::<libc::Dl_info>::uninit();
+    // SAFETY: the address is one of this module's own functions, and `info`
+    // is valid for writing one `Dl_info`.
+    let found = unsafe { libc::dladdr(file as *const c_void, info.as_mut_ptr()) };
+    if found == 0 {
+        return Err(unnamed());
+    }
+    // SAFETY: `dladdr` filled `info`, because it returned non-zero.
+    let name = unsafe { info.assume_init() }.dli_fname;
+    if name.is_null() {
+        return Err(unnamed());
+    }
+    // SAFETY: `name` is the module's file name, a C string that the loader
+    // keeps while the module is loaded, as it is.
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    // dyld and Android's linker name every module in full.
+    Ok(PathBuf::from(OsStr::from_bytes(name)))
+}
+
 /// Returns this module's handle, found from the address of one of its own
 /// functions, with `flags` added.
 #[cfg(all(windows, any(feature = "vst3", feature = "cabi"), not(miri)))]
@@ -143,3 +257,6 @@ fn find(flags: u32) -> HINSTANCE {
     };
     module
 }
+
+#[cfg(all(test, target_os = "linux", hapto_hosted, not(miri)))]
+mod tests;

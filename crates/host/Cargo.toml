@@ -46,9 +46,10 @@ vst3 = [
 cabi = ["dep:windows-sys", "dep:libc"]
 # Audio Units (AUv2), natively in Rust, on macOS: parameters, state, MIDI in
 # and out, and the editor as the component's Cocoa view. Elsewhere it builds
-# nothing.
+# nothing of Hapto's.
 au = [
     "dep:block2",
+    "dep:libc",
     "dep:objc2",
     "dep:objc2-app-kit",
     "dep:objc2-audio-toolbox",
@@ -111,10 +112,13 @@ windows-sys = { workspace = true, optional = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# The test host's windows on Linux, and the loader's call that keeps a VST3
-# module or a build for the C interface loaded.
+# The test host's windows on Linux.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { workspace = true, optional = true }
+
+# The loader's calls that name the plugin's own module outside Linux and,
+# on Linux, keep a VST3 module or a build for the C interface loaded.
+[target.'cfg(unix)'.dependencies]
 libc = { workspace = true, optional = true }
 
 # The test host's windows on macOS, the Audio Units exporter, and the
