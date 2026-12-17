@@ -1272,10 +1272,10 @@ fn tick_inside_a_block(refuse: bool) -> (Vec<bool>, bool) {
     .expect("a message");
     let mut processor = Turns::default();
     audio.take(&queues, &at_frames(&bytes, &[10; 4]));
-    main.tick(&mut plugin, &queues);
+    main.tick(&mut plugin, &queues, &no_state());
     audio.rest(&queues, &mut processor);
     for _ in 0..2 {
-        main.tick(&mut plugin, &queues);
+        main.tick(&mut plugin, &queues, &no_state());
         audio.take(&queues, &[]);
         audio.rest(&queues, &mut processor);
     }
@@ -1331,6 +1331,13 @@ fn a_place_that_settle_sent_isn_t_undone_when_the_tick_s_own_copy_doesn_t_fit() 
     settle(&mut places, &fresh, &changes, 2, &mut settled);
     pass_changes(&[piano_on], &mut fresh, &changes, 2, &settled);
     assert_eq!(fresh, [], "its removal was sent");
+}
+
+/// Returns the saved state of a plugin without parameters, for a tick that
+/// finds no preset current.
+fn no_state() -> SavedState {
+    let set = hapto_params::ParamSetBuilder::new().build();
+    SavedState::new(&set, &hapto_session::Session::new(&set))
 }
 
 /// Every order of blocks and ticks, one step at a time.

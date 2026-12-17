@@ -25,7 +25,7 @@ use super::{
     AtomicBool, AtomicU32, CiLists, CiMain, CiQueues, NO_MUID, ReportKinds, Taking, Timed, To,
     Told, before_process,
 };
-use crate::{Plugin, PluginInfo, Processor, Status};
+use crate::{Plugin, PluginInfo, Processor, SavedState, Status};
 
 const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
 
@@ -106,6 +106,13 @@ impl Processor for Log {
     fn profile(&mut self, offer: &Offer) {
         self.on.push(offer.on);
     }
+}
+
+/// Returns the saved state of a plugin without parameters, for a tick that
+/// finds no preset current.
+fn no_state() -> SavedState {
+    let set = hapto_params::ParamSetBuilder::new().build();
+    SavedState::new(&set, &hapto_session::Session::new(&set))
 }
 
 /// The queues of a shell that replies in-band, whose last block passed
@@ -237,7 +244,7 @@ fn a_tick_racing_a_block(refuse: bool) -> (Vec<bool>, bool) {
         let queues = Arc::clone(&queues);
         loom::thread::spawn(move || {
             let (mut main, mut plugin) = (main, plugin);
-            main.tick(&mut plugin, &queues);
+            main.tick(&mut plugin, &queues, &no_state());
             (main, plugin)
         })
     };
@@ -246,7 +253,7 @@ fn a_tick_racing_a_block(refuse: bool) -> (Vec<bool>, bool) {
     side.rest(&queues);
     let (mut main, mut plugin) = tick.join().expect("the main thread");
     for _ in 0..2 {
-        main.tick(&mut plugin, &queues);
+        main.tick(&mut plugin, &queues, &no_state());
         side.start(&queues, &[]);
         side.rest(&queues);
     }
@@ -291,7 +298,7 @@ fn loom_a_change_that_a_tick_sent_before_it_read_a_request_is_dropped() {
             loom::thread::spawn(move || {
                 let (mut main, mut plugin) = (main, plugin);
                 plugin.on = false;
-                main.tick(&mut plugin, &queues);
+                main.tick(&mut plugin, &queues, &no_state());
                 (main, plugin)
             })
         };
@@ -300,7 +307,7 @@ fn loom_a_change_that_a_tick_sent_before_it_read_a_request_is_dropped() {
         side.rest(&queues);
         let (mut main, mut plugin) = tick.join().expect("the main thread");
         for _ in 0..2 {
-            main.tick(&mut plugin, &queues);
+            main.tick(&mut plugin, &queues, &no_state());
             side.start(&queues, &[]);
             side.rest(&queues);
         }
@@ -364,7 +371,7 @@ fn a_tick_inside_a_start(take_first: bool) -> Vec<bool> {
         let queues = Arc::clone(&queues);
         loom::thread::spawn(move || {
             let (mut main, mut plugin) = (main, plugin);
-            main.tick(&mut plugin, &queues);
+            main.tick(&mut plugin, &queues, &no_state());
             (main, plugin)
         })
     };
@@ -373,7 +380,7 @@ fn a_tick_inside_a_start(take_first: bool) -> Vec<bool> {
     side.rest(&queues);
     let (mut main, mut plugin) = tick.join().expect("the main thread");
     for _ in 0..2 {
-        main.tick(&mut plugin, &queues);
+        main.tick(&mut plugin, &queues, &no_state());
         side.start(&queues, &[]);
         side.rest(&queues);
     }
