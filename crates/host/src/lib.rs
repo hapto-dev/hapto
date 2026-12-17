@@ -141,6 +141,7 @@ pub mod au;
 #[cfg(feature = "au")]
 mod au_export;
 mod audio;
+mod bundle;
 mod commands;
 mod data_folder;
 mod editor;
@@ -202,6 +203,7 @@ pub mod vst3;
 #[doc(inline)]
 pub use audio::{Block, Event, EventList, MAX_EVENTS, MAX_FRAMES, ProcessSetup, Status};
 pub use boundary::{ParentWindow, SystemMenu};
+pub use bundle::{module_file, resources_folder};
 pub use commands::{CommandMethods, Commands};
 pub use handle::{Ended, PluginHandle};
 pub use handoff::{Handoff, HandoffReceiver};

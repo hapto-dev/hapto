@@ -4293,6 +4293,35 @@ loads each preset into a fresh instance, but it uses one, and that VST3 has
 no Program Change event, but a legacy controller event carries one. Both are
 corrected.
 
+### D161. A plugin's own files
+
+[The decision](decisions.md#d161-a-plugins-own-files)
+
+Chosen in the implementation on 2026-12-16, and to confirm. The queue's card
+asked for it because an instrument's VST3 looked for its sample pack beside
+the program, which in a host is the host. The card sketched one function
+that returns a bundle with a `resources` method, and an error in a test. The
+two functions, the folder in place of that error, and the folder for a
+single-file VST3 plugin are the implementer's choices. The card left open
+whether a large sample pack belongs in a bundle or in the data folder that an
+installer fills, and this decision doesn't answer that.
+
+On 2026-12-16 a module built with the VST3 exporter was loaded by another
+program on Windows, by hand, twice. From a VST3 bundle's layout it named its
+own file and the bundle's `Contents/Resources`, by a full path and by a
+relative one. As a single file it named the folder that it was in, and a path
+of 366 characters came back whole. The Unix code was compiled for macOS and
+for Linux on ARM and has not run in a loaded module.
+
+The Unix code first took a relative name as the program's and returned
+`std::env::current_exe`. A review the same day read glibc's, musl's and
+dyld's sources and the VST3 SDK's hosting code for Linux, which passes a
+plugin's path to `dlopen` as it was given. So a host that loads a plugin by a
+relative path would have got its own program's path, and the rule changed to
+the working directory. A second pass found that this broke an app that a
+shell starts by its name alone, which glibc names by that name, so a name
+with no folder went back to `std::env::current_exe`.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

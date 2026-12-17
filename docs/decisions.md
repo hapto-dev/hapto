@@ -193,6 +193,7 @@ comments never cite an id: they state the reason in words, and
 | D158 | [How does the standalone app offer itself to a DAW as a MIDI 2.0 device? (D24, D115, D121, D124)](#d158-the-app-as-a-midi-20-endpoint) | Through `App::with_endpoint`, which makes the app's own UMP endpoint with `hapto-midi-devices`' `VirtualEndpoint`: a virtual device of Windows MIDI Services, or a UMP endpoint of CoreMIDI's on macOS 15 and later. It declares a name, a product instance id, a device identity and function blocks, which the plugin fills in, and replies to UMP Stream messages. Its input and output pair with each other, so a DAW plays the plugin and reaches its MIDI-CI responder through it. The app's own lists leave it out, no filter decides it, and the app makes it again after the MIDI service restarts. Not on Linux or in the dev host. | to confirm |
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
 | D160 | [How does a plugin ship factory presets, offer them in a host's preset menu, and let its page list, load and save the user's own? (D58, D80, D84, D103, D122, D128)](#d160-factory-presets-and-the-hosts-program-list) | `Plugin::PRESETS` lists factory presets, each a saved block that loads through the saved state and its migration, keeping the bypass, MIDI learn and the keys the plugin names, checked at compile time and by `check_presets`. VST3 offers them as a program list whose parameter shows the factory preset in effect by its name, Audio Units as factory presets, and the page's `usePresets` hook lists, loads and saves the user's own as JSON files in the data folder, each refusal with a reason. A load or a save reads the state as it is at the call. MIDI Program Change loads one only in a plugin that turns it on. | to confirm |
+| D161 | [How does a plugin find the files that ship with it? (D105, D109, D123)](#d161-a-plugins-own-files) | Through two functions of `hapto-host`. `module_file` returns the file that holds the plugin's code, which in a host is the plugin's module and not the host's program. `resources_folder` returns the bundle's `Contents/Resources` when the module is two folders below a `Contents` folder, as in a VST3 bundle, an Audio Units component and a macOS app, and the module's own folder otherwise. Neither checks that a file is there, and `cargo hapto build` copies none in. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -11377,6 +11378,106 @@ Logic's own browsers, but each host reads them from a folder that an installer
 fills, so it belongs with `cargo hapto`'s install, later.
 
 [History](decision-history.md#d160-factory-presets-and-the-hosts-program-list)
+
+### D161. A plugin's own files
+
+**Question and C++ Seam.** How does a plugin find the files that ship with it,
+such as samples or an impulse response? (D105, D109, D123) In a host,
+`std::env::current_exe` returns the host's program, so a plugin that looks
+beside it finds the host's files. JUCE's `File::getSpecialLocation` returns
+the plugin's module as `currentExecutableFile`, and a plugin walks to its
+bundle from there.
+
+**Rust.** Two functions of `hapto-host`, `module_file` and `resources_folder`.
+
+`module_file` returns the path of the file that holds the plugin's code. Hapto
+finds it from the address of one of its own functions, with
+`GetModuleHandleExW` and `GetModuleFileNameW` on Windows and `dladdr`
+elsewhere, which is how it finds the module that it keeps loaded (D105). In a
+host the file is the plugin's module. In an app and in a test it is the
+program. A build for the C interface is linked into the adapter's module, so
+the path is that module's.
+
+- **A relative name.** glibc and musl name a library by the path that it was
+  loaded with, which a host may give relative to its working directory, as
+  the VST3 SDK's hosting code does. They name the program by `argv[0]` or the
+  path given to `execve`, which is a bare name for a program that a shell
+  found on the `PATH`. dyld names both in full. A name with no folder is the
+  program's, so `std::env::current_exe` names it, and any other relative name
+  is joined to the working directory at the call.
+- **No loader.** A build with no exporter that a host loads is always part of
+  a program, and miri runs no loader. Both return `std::env::current_exe`.
+
+`resources_folder` returns the folder for the files that ship with the plugin:
+
+- **In a bundle.** The bundle's `Contents/Resources`. A module is in a bundle
+  when it is two folders below a folder named `Contents`, in any case of the
+  name. `cargo hapto build` lays out a VST3 bundle that way on every system
+  (D109) and an Audio Units component on macOS (D123), and a macOS app keeps
+  its program that way.
+- **Anywhere else.** The folder that the module is in. That is the program's
+  folder for an app outside a bundle, which is every app that `cargo hapto`
+  runs, and for a test. For a VST3 plugin installed as a single file it is
+  the folder that every such plugin shares.
+
+Neither function checks that a file or a folder is there. `cargo hapto build`
+lays the bundle out afresh and copies no file into its resources, and
+`--install` makes the installed bundle match the built one, so an installer
+or a script puts the files there. A plugin that finds no file there falls
+back as its author chooses, such as to its data folder.
+
+Every exporter that a host loads now depends on `libc` on macOS too, for
+`dladdr`, where before only the VST3 exporter and the C interface did, and
+only on Linux.
+
+To confirm, each chosen in the implementation:
+
+- Two functions, and no value that stands for the bundle.
+- `module_file` is public, though only `resources_folder` has a caller today.
+  It is what a plugin needs for a layout that the rule doesn't cover.
+- A module in no bundle, a test's among them, gets the folder that it is in,
+  and no error.
+- A VST3 plugin installed as a single file gets the folder that it shares.
+- A relative name with no folder is the program's, and any other is joined
+  to the working directory at the call.
+- A folder named `Contents` is matched in any case.
+
+Open: no test calls either function inside a module that a host loaded, on
+any system, because no test in the repository loads a built module. By hand
+on Windows, a module that another program loaded named its own file and, from
+a bundle's layout, the bundle's `Contents/Resources`. Nothing has run in a
+loaded module on macOS or Linux.
+
+Open: on Linux, a module loaded by a relative path, or a program started by
+one, gets a wrong path if the working directory changed before the call. A
+program started through a link is named by the link, where
+`std::env::current_exe` names the file.
+
+Open: whether `cargo hapto build` copies a plugin's files into its bundle's
+resources, and whether a large sample pack belongs there or in a folder that
+an installer fills.
+
+**Alternatives.** One function could return a `Bundle` value with a path and
+a `resources` method. But a module in no bundle has no bundle's path, so the
+value would hold an `Option` for a path that no plugin has asked for, and the
+folder would cost every caller a second call. An error for a module in no
+bundle would give an app on Windows, a test and a doc example a case to
+handle, and each would handle it as it handles a missing file, which the
+folder beside the program already gives it. The system could name the bundle,
+as `CFBundle` does on macOS, but only there, so the rule on the path would
+stay for Windows and Linux, and one rule for every system is tested on every
+system. A single-file VST3 plugin could get an error, because its folder is
+shared. But `cargo hapto` installs only bundles, and a single file that looks
+in the shared folder may find another plugin's file of the same name, which
+is the cost of this choice. A relative name could be taken as the program's
+and replaced by `std::env::current_exe`, but a host that loads a plugin by a
+relative path would then get its own program back. Telling the program from a
+library on Linux, by the address of the program's headers, would name the
+program in full in every case, though a library loaded by a relative path
+would still depend on the working directory, with more `unsafe` than a case
+that no one has met is worth.
+
+[History](decision-history.md#d161-a-plugins-own-files)
 
 ## How to read this
 

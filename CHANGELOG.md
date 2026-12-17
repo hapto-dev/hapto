@@ -468,6 +468,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_host::module_file` returns the file that holds the plugin's code,
+  which in a host is the plugin's module and not the host's program, and
+  `hapto_host::resources_folder` returns the folder for the files that ship
+  with the plugin: `Contents/Resources` of its VST3 bundle, Audio Units
+  component or macOS app bundle, or else the folder that holds its module.
+  `cargo hapto build` copies no file there yet.
 - `hapto_host::play::Play::message` sends a typed message at a frame of the
   play, such as `NoteOn::new(Key::A4, 0.5)` or a controller's `message` on
   any channel, so a plugin's test needs no packet's words. The testing guide

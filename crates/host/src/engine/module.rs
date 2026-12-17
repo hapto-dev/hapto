@@ -121,6 +121,86 @@ fn pin() {
     };
 }
 
+/// Returns the path of the file that this module was loaded from, which is
+/// the plugin's module in a host and the program in an app or a test.
+#[cfg(all(windows, hapto_hosted, not(miri)))]
+pub(crate) fn file() -> std::io::Result<std::path::PathBuf> {
+    use std::ffi::OsString;
+    use std::io;
+    use std::os::windows::ffi::OsStringExt as _;
+    use std::path::PathBuf;
+
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
+    };
+
+    let module = find(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT);
+    if module.is_null() {
+        // A null handle would name the program, which in a host is the host.
+        return Err(io::Error::other("the loader found no module for this code"));
+    }
+    // The loader cuts a path that doesn't fit the buffer with its null and
+    // returns the buffer's length, so the buffer doubles until the path
+    // fits. A path has at most 32,767 characters.
+    let mut path = vec![0_u16; 260];
+    loop {
+        let room = u32::try_from(path.len()).unwrap_or(u32::MAX);
+        // SAFETY: `module` is this module's handle, and `path` is valid for
+        // writing `room` characters.
+        let written = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), room) } as usize;
+        if written == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if let Some(name) = path.get(..written).filter(|name| name.len() < path.len()) {
+            return Ok(PathBuf::from(OsString::from_wide(name)));
+        }
+        path.resize(path.len() * 2, 0);
+    }
+}
+
+/// Returns the path of the file that this module was loaded from, which is
+/// the plugin's module in a host and the program in an app or a test.
+#[cfg(all(unix, hapto_hosted, not(miri)))]
+pub(crate) fn file() -> std::io::Result<std::path::PathBuf> {
+    use std::ffi::{CStr, OsStr, c_void};
+    use std::io;
+    use std::mem::MaybeUninit;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::path::Path;
+
+    let unnamed = || io::Error::other("the loader names no file for this code");
+    let mut info = MaybeUninit::<libc::Dl_info>::uninit();
+    // SAFETY: the address is one of this module's own functions, and `info`
+    // is valid for writing one `Dl_info`.
+    let found = unsafe { libc::dladdr(file as *const c_void, info.as_mut_ptr()) };
+    if found == 0 {
+        return Err(unnamed());
+    }
+    // SAFETY: `dladdr` filled `info`, because it returned non-zero.
+    let name = unsafe { info.assume_init() }.dli_fname;
+    if name.is_null() {
+        return Err(unnamed());
+    }
+    // SAFETY: `name` is the module's file name, a C string that the loader
+    // keeps while the module is loaded, as it is.
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    let path = Path::new(OsStr::from_bytes(name));
+    // glibc and musl name a library by the path that it was loaded with, and
+    // the program by `argv[0]` or the path given to `execve`. Either can be
+    // relative to the working directory, as a path from the VST3 SDK's
+    // hosting code can. dyld names every module in full.
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else if name.contains(&b'/') {
+        Ok(std::env::current_dir()?.join(path))
+    } else {
+        // A name with no folder is the program's, because a shell starts a
+        // program that it found on the `PATH` by its name alone, and the
+        // loader names a library that it searched for with its folder.
+        std::env::current_exe()
+    }
+}
+
 /// Returns this module's handle, found from the address of one of its own
 /// functions, with `flags` added.
 #[cfg(all(windows, any(feature = "vst3", feature = "cabi"), not(miri)))]
