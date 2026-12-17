@@ -843,6 +843,94 @@ pub trait Plugin: Sized + 'static {
         Self::PRESETS.has_program_change().then_some(place)
     }
 
+    /// The controllers that the plugin reads from its MIDI and names, each
+    /// with what a DAW or a keyboard shows for it, which MIDI-CI's controller
+    /// lists serve. None by default.
+    ///
+    /// The lists hold these first, then each registered controller of
+    /// [`PluginInfo`]'s [`registered_controllers`][tied], titled, resting and
+    /// stepped as the parameter that it moves is, and then each per-note
+    /// controller of its [`note_controllers`][notes].
+    ///
+    /// [`PluginInfo`]: crate::PluginInfo
+    /// [tied]: crate::PluginInfo::registered_controllers
+    /// [notes]: crate::PluginInfo::note_controllers
+    /// A plugin names here the controllers that it reads itself, such as a
+    /// piano's pedals and its profile's settings, which no parameter
+    /// declares. A plugin without a MIDI-CI identity serves no list, and the
+    /// declaration changes nothing else.
+    ///
+    /// Every exporter checks them while compiling, as
+    /// [`Controller`](crate::Controller) says, so a plugin with no MIDI
+    /// input, or one that names a message twice, fails to build.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_host::Controller;
+    ///
+    /// const CONTROLLERS: &[Controller] = &[
+    ///     Controller::control_change(64, "Sustain").momentary().with_priority(1),
+    ///     Controller::control_change(1, "Vibrato depth"),
+    /// ];
+    /// assert_eq!(CONTROLLERS.len(), 2);
+    /// ```
+    const CONTROLLERS: &'static [crate::Controller] = &[];
+
+    /// Changes the controllers that MIDI-CI's controller lists serve, which
+    /// arrive in `controllers` as the plugin declares them, for a plugin
+    /// whose controllers change while it runs.
+    ///
+    /// The list holds what [`CONTROLLERS`](Self::CONTROLLERS) and the
+    /// plugin's [`PluginInfo`](crate::PluginInfo) declare, as
+    /// `CONTROLLERS` says. The default leaves it so. A plugin overrides it to
+    /// add the controls of a patch that it loaded, to drop those that it
+    /// doesn't read now, or to clear the list and write its own. The engine
+    /// calls it whenever the responder reads the controllers, as
+    /// [`Device::controllers`](ci::Device::controllers) says, which includes
+    /// each tick while an initiator subscribes to a controller list or to
+    /// `ChannelList`. So it should change the list from what the plugin
+    /// already holds and not read a disk.
+    ///
+    /// Thread: main.
+    ///
+    /// # Examples
+    ///
+    /// A sampler lists the knobs that its loaded patch names, as assignable
+    /// controllers of bank 1:
+    ///
+    /// ```
+    #[doc = include_str!("../doc/commands.rs")]
+    /// use hapto_host::Plugin;
+    /// use hapto_host::ci::{ControllerMessage, Controllers, TypeHint};
+    ///
+    /// struct Sampler {
+    ///     /// The knobs of the loaded patch, by name.
+    ///     knobs: Vec<String>,
+    /// }
+    ///
+    /// impl Plugin for Sampler {
+    ///     fn controllers(&self, controllers: &mut Controllers) {
+    ///         for (index, knob) in (0..=127).zip(&self.knobs) {
+    ///             let message = ControllerMessage::Assignable { bank: 1, index };
+    ///             controllers.push(knob, message).hint(TypeHint::Continuous);
+    ///         }
+    ///     }
+    ///     // ...
+    /// #   rest_of_plugin!(Sampler { knobs: Vec::new() });
+    /// }
+    ///
+    /// let knobs = vec!["Attack".into(), "Brightness".into()];
+    /// let sampler = Sampler { knobs };
+    /// let mut controllers = Controllers::new();
+    /// sampler.controllers(&mut controllers);
+    /// let second = controllers.get(1).map(|knob| knob.title());
+    /// assert_eq!(second, Some("Brightness"));
+    /// ```
+    fn controllers(&self, controllers: &mut ci::Controllers) {
+        let _ = controllers;
+    }
+
     /// Adds to `shared` the controllers that MIDI learn shares with the
     /// processor now, so that they reach it whatever the user has learned.
     ///

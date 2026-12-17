@@ -3,7 +3,8 @@
 //! for each profile's details replies and Profile Specific Data, for cutting
 //! Property Exchange's data into chunks, for Mcoded7 into and out of buffers
 //! with room, and for a responder's ticks while initiators subscribe to
-//! `ChannelList` and `ProgramList` and nothing changes.
+//! `ChannelList`, `ProgramList` and the lists of controllers and nothing
+//! changes.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -104,17 +105,37 @@ fn chunks_and_mcoded7_do_not_allocate() {
     assert!(sent > encoded.len());
 }
 
-/// Returns a link whose initiator subscribes to `ChannelList` and to
-/// `ProgramList` of a device with programs.
+/// Returns a link whose initiator subscribes to `ChannelList`,
+/// `ProgramList`, `ChCtrlList` and `AllCtrlList` of a device with programs
+/// and two controllers, one with labels.
 #[cfg(feature = "pe")]
 fn subscribed_to_the_lists() -> common::pe::Link {
     use common::pe::{Link, pe_rig, programs_header, subscribe};
     use common::rig::TestDevice;
+    use hapto_ci::ControllerMessage;
     use hapto_ci::property::Header;
 
-    let mut link = Link::new(pe_rig(TestDevice::with_programs()), 4096);
-    subscribe(&mut link, &Header::request("ChannelList"));
-    subscribe(&mut link, &programs_header());
+    let mut device = TestDevice::with_programs();
+    device
+        .controllers
+        .push("Sustain", ControllerMessage::ControlChange(64))
+        .priority(1);
+    device
+        .controllers
+        .push("Mode", ControllerMessage::ControlChange(80))
+        .label(0, "Soft")
+        .label(u32::MAX, "Loud");
+    let mut link = Link::new(pe_rig(device), 4096);
+    let mut controllers = Header::request("ChCtrlList");
+    controllers.res_id = Some("controllers".into());
+    for header in [
+        Header::request("ChannelList"),
+        programs_header(),
+        controllers,
+        Header::request("AllCtrlList"),
+    ] {
+        subscribe(&mut link, &header);
+    }
     link.events();
     link
 }
@@ -153,4 +174,11 @@ fn ticks_with_subscribers_of_the_lists_do_not_allocate_while_nothing_changes() {
     link.tick();
     link.events();
     assert_quiet_ticks(&mut link, "ticks after a profile changed");
+    // A label that grows changes the lists of controllers.
+    if let Some(mut mode) = link.rig.device.controllers.edit(1) {
+        mode.label(2_147_483_648, "A label longer than the others");
+    }
+    link.tick();
+    link.events();
+    assert_quiet_ticks(&mut link, "ticks after a controller changed");
 }

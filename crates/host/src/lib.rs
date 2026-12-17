@@ -143,6 +143,7 @@ mod au_export;
 mod audio;
 mod bundle;
 mod commands;
+mod controllers;
 mod data_folder;
 mod editor;
 mod handle;
@@ -225,6 +226,7 @@ pub use menu::{ContextMenu, HostMenus, MenuItem};
 pub use typescript::page_bindings;
 pub use values::{ValueFields, Values};
 // Inlined: a block's audio is `hapto_audio`'s, shown here as this crate's.
+pub use controllers::Controller;
 #[doc(inline)]
 pub use hapto_audio::{AddSample, Audio, AudioBuf, Frame, Smoother, db_to_gain, layout};
 /// MIDI's Capability Inquiry: the identity, the profiles, the report's

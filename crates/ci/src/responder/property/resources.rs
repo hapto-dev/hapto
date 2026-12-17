@@ -1,7 +1,7 @@
 //! The data of the resources that a responder serves, from its
 //! configuration, the device's offers and its programs (the Foundational
 //! Resources for Property Exchange, sections 3 and 4, and the `ProgramList`
-//! specification).
+//! specification). The controller lists' data is in `controller_lists.rs`.
 
 use alloc::format;
 use alloc::string::String;
@@ -11,12 +11,14 @@ use core::ops::Range;
 
 use serde_json::{Map, Value, json};
 
+use super::controller_lists;
+use super::controllers::Controllers;
 use super::programs::{ProgramEntry, Programs};
 use crate::property::header::write_json;
 use crate::{Address, Config, Offer};
 
 /// The encodings in which the responder sends each resource.
-const ENCODINGS: [&str; 3] = ["ASCII", "Mcoded7", "zlib+Mcoded7"];
+pub(super) const ENCODINGS: [&str; 3] = ["ASCII", "Mcoded7", "zlib+Mcoded7"];
 
 /// The `resId` of the one collection that `ProgramList` lists, which
 /// `ChannelList`'s link names.
@@ -27,8 +29,8 @@ const PROGRAMS_TITLE: &str = "Programs";
 
 /// Returns `ResourceList`'s data: every resource that the responder serves,
 /// which never lists `ResourceList` itself (the common rules for Property
-/// Exchange, section 14), and `ProgramList` only while the device lists a
-/// program.
+/// Exchange, section 14), `ProgramList` only while the device lists a
+/// program, and the controller lists only while it lists a controller.
 ///
 /// Each entry leaves out what the common rules give by default, as section
 /// 14.3 allows, so `DeviceInfo` and `ChannelList` list only the subscription
@@ -36,7 +38,7 @@ const PROGRAMS_TITLE: &str = "Programs";
 /// `requireResId` and `canPaginate`, which its own specification sets by
 /// default, because an initiator that reads only the common rules takes both
 /// as false.
-pub(super) fn resource_list(programs: bool) -> Vec<u8> {
+pub(super) fn resource_list(programs: bool, controllers: &Controllers) -> Vec<u8> {
     let mut list = vec![
         json!({ "resource": "DeviceInfo", "encodings": ENCODINGS }),
         json!({ "resource": "ChannelList", "canSubscribe": true, "encodings": ENCODINGS }),
@@ -50,6 +52,7 @@ pub(super) fn resource_list(programs: bool) -> Vec<u8> {
             "encodings": ENCODINGS,
         }));
     }
+    list.extend(controller_lists::resource_entries(controllers));
     to_bytes(&Value::Array(list))
 }
 
@@ -81,9 +84,10 @@ pub(super) fn device_info(config: &Config) -> Vec<u8> {
 }
 
 /// Returns `ChannelList`'s data: an entry for each profile that is on at a
-/// channel of the responder's groups, in order of channel, and while the
-/// device lists a program, its current program and a link to `ProgramList`
-/// on the entry at channel 1.
+/// channel of the responder's groups, in order of channel, and on the entry
+/// at channel 1, the device's current program and a link to `ProgramList`
+/// while it lists a program, and a link to `ChCtrlList` while it lists
+/// controllers.
 ///
 /// Channels count from 1 at the first group and on across the groups, as
 /// `ChannelList` counts them. A profile that plays on several channels gets
@@ -96,9 +100,14 @@ pub(super) fn device_info(config: &Config) -> Vec<u8> {
 /// in MIDI's Mode 1, Omni On, with a cluster of the first group's 16
 /// channels and `clusterMidiMode` 1. A device in Mode 1 declares only that
 /// one entry (the same section). So with a profile on at a channel, the
-/// program and the link go on the profile's entry at channel 1, or on a
+/// program and the links go on the profile's entry at channel 1, or on a
 /// plain entry at channel 1 before the others.
-pub(super) fn channel_list(config: &Config, offers: &[Offer], programs: &Programs) -> Vec<u8> {
+pub(super) fn channel_list(
+    config: &Config,
+    offers: &[Offer],
+    programs: &Programs,
+    controllers: bool,
+) -> Vec<u8> {
     let mut channels: Vec<(u16, u16)> = offers
         .iter()
         .filter(|offer| offer.on)
@@ -125,14 +134,14 @@ pub(super) fn channel_list(config: &Config, offers: &[Offer], programs: &Program
         .into_iter()
         .map(|(first, count)| profile_entry(first, count))
         .collect();
-    if !programs.is_empty() {
+    if !programs.is_empty() || controllers {
         if list.is_empty() {
             list.push(mode_one());
         } else if !starts_at_one {
             list.insert(0, json!({ "title": "Channel 1", "channel": 1 }));
         }
         if let Some(Value::Object(fields)) = list.first_mut() {
-            add_programs(fields, programs);
+            add_links(fields, programs, controllers);
         }
     }
     to_bytes(&Value::Array(list))
@@ -168,15 +177,23 @@ fn mode_one() -> Value {
 }
 
 /// Adds to a `ChannelList` entry's `fields` the current program of
-/// `programs`, if there is one, and a link to `ProgramList`.
-fn add_programs(fields: &mut Map<String, Value>, programs: &Programs) {
-    if let Some(program) = programs.current_entry() {
-        fields.insert("programTitle".into(), Value::from(program.title()));
-        let bank_pc = program.bank_pc().to_array();
-        fields.insert("bankPC".into(), Value::from(bank_pc.as_slice()));
+/// `programs`, if there is one, a link to `ProgramList` while there are
+/// programs, and a link to `ChCtrlList` while there are `controllers`.
+fn add_links(fields: &mut Map<String, Value>, programs: &Programs, controllers: bool) {
+    let mut links = Vec::new();
+    if !programs.is_empty() {
+        if let Some(program) = programs.current_entry() {
+            fields.insert("programTitle".into(), Value::from(program.title()));
+            let bank_pc = program.bank_pc().to_array();
+            fields.insert("bankPC".into(), Value::from(bank_pc.as_slice()));
+        }
+        links
+            .push(json!({ "resource": "ProgramList", "resId": PROGRAMS, "title": PROGRAMS_TITLE }));
     }
-    let link = json!({ "resource": "ProgramList", "resId": PROGRAMS, "title": PROGRAMS_TITLE });
-    fields.insert("links".into(), Value::Array(vec![link]));
+    if controllers {
+        links.push(controller_lists::link());
+    }
+    fields.insert("links".into(), Value::Array(links));
 }
 
 /// Returns `ProgramList`'s data for `programs`: an object for each, with its
@@ -218,7 +235,7 @@ pub(super) fn page(len: usize, offset: Option<u32>, limit: Option<u32>) -> Range
 }
 
 /// Returns `value` as JSON of 7-bit ASCII.
-fn to_bytes(value: &Value) -> Vec<u8> {
+pub(super) fn to_bytes(value: &Value) -> Vec<u8> {
     let mut bytes = Vec::new();
     write_json(&mut bytes, value);
     bytes

@@ -1,8 +1,14 @@
 //! The JSON schemas of the resources that the suite reads: `ResourceList`'s
 //! (the common rules for Property Exchange, section 14.8), `DeviceInfo`'s
-//! and `ChannelList`'s (the Foundational Resources, sections 3 and 4), and
-//! `ProgramList`'s (its own specification, section 2.2), as the MIDI
+//! and `ChannelList`'s (the Foundational Resources, sections 3 and 4),
+//! `ProgramList`'s (its own specification, section 2.2), and the controller
+//! lists' (the Controller Resources, sections 2 to 4), as the MIDI
 //! Association publishes them.
+//!
+//! The published schemas of the controller lists take a channel up to 16
+//! and a `ctrlIndex` up to 127. The suite takes a channel up to 256, as the
+//! Controller Resources' own table does, and a per-note controller's index
+//! up to 255, as MIDI 2.0 sends it.
 //!
 //! Each schema is a list of the properties that an object may have, with the
 //! type and the range of each, and which ones it must have. A property whose
@@ -47,6 +53,12 @@ enum Kind {
     Columns,
     /// An array of link objects.
     Links,
+    /// An array of `min` to `max` integers, each from 0 to `most`.
+    Numbers {
+        min: usize,
+        max: usize,
+        most: u64,
+    },
 }
 
 /// A schema: each property, and whether an object must have it.
@@ -168,6 +180,107 @@ const PROGRAM_LIST: Schema = &[
     ("links", Kind::Links, false),
 ];
 
+/// What a controller list says a device does with a controller's values.
+const USAGES: &[&str] = &["absolute", "relative", "both", "none"];
+
+/// The most value of 32 bits.
+const BITS_32: i64 = 0xFFFF_FFFF;
+
+/// An entry of `ChCtrlList` or `AllCtrlList`. The title can't be empty (the
+/// common rules for Property Exchange, section 8.3).
+const CONTROLLER: Schema = &[
+    (
+        "title",
+        Kind::Text {
+            min: 1,
+            max: usize::MAX,
+        },
+        true,
+    ),
+    ("description", ANY, false),
+    (
+        "ctrlType",
+        Kind::Choice(&[
+            "cc", "chPress", "pPress", "nrpn", "rpn", "pBend", "pnrc", "pnac", "pnp",
+        ]),
+        true,
+    ),
+    (
+        "ctrlIndex",
+        Kind::Numbers {
+            min: 1,
+            max: 2,
+            most: 255,
+        },
+        false,
+    ),
+    ("channel", Kind::Integer { min: 1, max: 256 }, false),
+    ("priority", Kind::Integer { min: 1, max: 5 }, false),
+    (
+        "default",
+        Kind::Integer {
+            min: 0,
+            max: BITS_32,
+        },
+        false,
+    ),
+    ("transmit", Kind::Choice(USAGES), false),
+    ("recognize", Kind::Choice(USAGES), false),
+    ("numSigBits", Kind::Integer { min: 1, max: 32 }, false),
+    ("paramPath", Kind::Text { min: 1, max: 256 }, false),
+    (
+        "typeHint",
+        Kind::Choice(&[
+            "continuous",
+            "momentary",
+            "toggle",
+            "relative",
+            "valueSelect",
+        ]),
+        false,
+    ),
+    ("ctrlMapId", Kind::Text { min: 1, max: 36 }, false),
+    (
+        "stepCount",
+        Kind::Integer {
+            min: 1,
+            max: BITS_32,
+        },
+        false,
+    ),
+    (
+        "minMax",
+        Kind::Numbers {
+            min: 2,
+            max: 2,
+            most: 0xFFFF_FFFF,
+        },
+        false,
+    ),
+    ("defaultCCMap", Kind::Boolean, false),
+    ("links", Kind::Links, false),
+];
+
+/// An entry of `CtrlMapList`.
+const CTRL_MAP: Schema = &[
+    (
+        "value",
+        Kind::Integer {
+            min: 0,
+            max: BITS_32,
+        },
+        true,
+    ),
+    (
+        "title",
+        Kind::Text {
+            min: 1,
+            max: usize::MAX,
+        },
+        true,
+    ),
+];
+
 /// The encodings that `ResourceList` may name.
 const ENCODINGS: &[&str] = &["ASCII", "Mcoded7", "zlib+Mcoded7"];
 
@@ -225,6 +338,20 @@ pub(super) fn program_list(data: &Value) -> Result<(), String> {
     let items = data.as_array().ok_or("the data isn't an array")?;
     for (index, item) in items.iter().enumerate() {
         object(item, PROGRAM_LIST, true).map_err(|reason| format!("entry {index}: {reason}"))?;
+    }
+    Ok(())
+}
+
+/// Checks an entry of `ChCtrlList` or `AllCtrlList`, one object.
+pub(super) fn controller(item: &Value) -> Result<(), String> {
+    object(item, CONTROLLER, true)
+}
+
+/// Checks `CtrlMapList`'s data, an array of value objects.
+pub(super) fn ctrl_map_list(data: &Value) -> Result<(), String> {
+    let items = data.as_array().ok_or("the data isn't an array")?;
+    for (index, item) in items.iter().enumerate() {
+        object(item, CTRL_MAP, true).map_err(|reason| format!("entry {index}: {reason}"))?;
     }
     Ok(())
 }
@@ -290,6 +417,12 @@ fn field(value: &Value, kind: Kind) -> Result<(), &'static str> {
         Kind::Links => value
             .as_array()
             .is_some_and(|items| items.iter().all(|item| object(item, LINK, false).is_ok())),
+        Kind::Numbers { min, max, most } => value.as_array().is_some_and(|items| {
+            (min..=max).contains(&items.len())
+                && items
+                    .iter()
+                    .all(|item| item.as_u64().is_some_and(|number| number <= most))
+        }),
     };
     if fits {
         Ok(())

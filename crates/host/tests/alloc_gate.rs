@@ -31,8 +31,9 @@
 //!   tick between them builds the replies' JSON on the main thread, which
 //!   may allocate. It also gates the ticks of a plugin with factory presets
 //!   while an initiator subscribes to `ChannelList` and `ProgramList` and
-//!   nothing changes, though each tick reads the programs and the current
-//!   one.
+//!   nothing changes, though each tick reads the programs, the current one
+//!   and the controllers, and of one that names controllers while an
+//!   initiator subscribes to the lists of controllers too.
 //! - A block through the C interface that carries a bank select and a
 //!   Program Change, which the engine keeps for the next tick to select.
 //! - A MIDI Message Report through the C interface: the tick that accepts
@@ -659,7 +660,8 @@ fn the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_alloca
 }
 
 /// A plugin like [`Profiled`] whose factory presets MIDI Program Change
-/// loads, so it serves `ProgramList`.
+/// loads, so it serves `ProgramList`, and which names two controllers, so it
+/// serves the controller lists.
 #[cfg(all(feature = "cabi", feature = "test-host"))]
 struct Programs;
 
@@ -682,6 +684,10 @@ impl Plugin for Programs {
         ),
     ])
     .with_program_change();
+    const CONTROLLERS: &'static [hapto_host::Controller] = &[
+        hapto_host::Controller::control_change(64, "Sustain").momentary(),
+        hapto_host::Controller::control_change(80, "Room").with_labels(&["Small", "Hall"]),
+    ];
     type Params = Gain;
     type Processor = Silent;
 
@@ -707,7 +713,12 @@ fn ticks_while_an_initiator_subscribes_to_the_lists_do_not_allocate() {
     let mut programs = Header::request("ProgramList");
     programs.res_id = Some("programs".into());
     programs.command = Some(Command::Start);
-    for (request, start) in [(1, channels), (2, programs)] {
+    let mut controllers = Header::request("ChCtrlList");
+    controllers.res_id = Some("controllers".into());
+    controllers.command = Some(Command::Start);
+    let mut all = Header::request("AllCtrlList");
+    all.command = Some(Command::Start);
+    for (request, start) in [(1, channels), (2, programs), (3, controllers), (4, all)] {
         let mut line = Vec::new();
         start.write(&mut line);
         let chunk = PropertyChunk {

@@ -28,7 +28,10 @@ mod property;
 
 pub use device::{Config, ConfigError, Device, Offer, ProfileChange};
 #[cfg(feature = "pe")]
-pub use property::{BankPc, ProgramBuilder, ProgramEntry, Programs, PropertyExchange};
+pub use property::{
+    BankPc, ControllerBuilder, ControllerEntry, ControllerMessage, Controllers, ProgramBuilder,
+    ProgramEntry, Programs, PropertyExchange, TypeHint, Usage, step_value,
+};
 
 /// How many initiators' largest SysEx sizes a responder keeps.
 const PEERS: usize = 32;

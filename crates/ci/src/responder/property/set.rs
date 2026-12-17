@@ -172,9 +172,10 @@ pub(super) fn set_refusal(header: &Header) -> Refusal {
     }
     match header.resource.as_deref() {
         None => (status::BAD_REQUEST, "The header names no resource."),
-        Some("ResourceList" | "DeviceInfo" | "ChannelList" | "ProgramList") => {
-            (status::NOT_ALLOWED, "The resource can't be set.")
-        }
+        Some(
+            "ResourceList" | "DeviceInfo" | "ChannelList" | "ProgramList" | "ChCtrlList"
+            | "AllCtrlList" | "CtrlMapList",
+        ) => (status::NOT_ALLOWED, "The resource can't be set."),
         Some(_) => (status::NOT_FOUND, "The device has no such resource."),
     }
 }

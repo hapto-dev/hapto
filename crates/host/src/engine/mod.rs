@@ -744,7 +744,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let reports = host.as_ref().is_none_or(HostLink::reports_midi);
         let ci =
             CiQueues::of::<P>(H::ANSWERS_MIDI_CI, reports, H::MIDI_CI_REPLY_BUDGET).map(Arc::new);
-        let ci_main = ci.as_deref().map(|queues| CiMain::new(&plugin, queues));
+        let ci_main = ci
+            .as_deref()
+            .map(|queues| CiMain::new(&plugin, queues, &set));
         let profiles = match &ci_main {
             Some(ci) if H::READS_PROFILES => ci.listed().to_vec(),
             _ => Vec::new(),

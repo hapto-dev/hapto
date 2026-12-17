@@ -55,6 +55,9 @@ pub(crate) struct TestDevice {
     /// How many times the responder read the programs.
     #[cfg(feature = "pe")]
     pub(crate) reads: std::cell::Cell<usize>,
+    /// The controllers that it lists.
+    #[cfg(feature = "pe")]
+    pub(crate) controllers: hapto_ci::Controllers,
 }
 
 impl TestDevice {
@@ -93,6 +96,41 @@ impl TestDevice {
             current: Some(0),
             ..TestDevice::piano()
         }
+    }
+
+    /// Returns [`TestDevice::piano`] with four controllers: a filter mode
+    /// with three labels and no priority first, a sustain pedal of priority
+    /// 1, a volume of 14 bits of priority 2 in a group, and channel pressure
+    /// that the piano sends too.
+    #[cfg(feature = "pe")]
+    pub(crate) fn with_controllers() -> TestDevice {
+        use hapto_ci::{ControllerMessage, TypeHint, Usage, step_value};
+
+        let mut device = TestDevice::piano();
+        let controllers = &mut device.controllers;
+        let mut mode = controllers.push("Filter mode", ControllerMessage::ControlChange(80));
+        mode.steps(3).hint(TypeHint::ValueSelect);
+        for (step, title) in (0..).zip(["Low pass", "Band pass", "High pass"]) {
+            mode.label(step_value(step, 3).expect("a step"), title);
+        }
+        controllers
+            .push("Sustain", ControllerMessage::ControlChange(64))
+            .priority(1)
+            .default_value(0)
+            .hint(TypeHint::Momentary);
+        controllers
+            .push(
+                "Volume",
+                ControllerMessage::ControlChange14 { msb: 7, lsb: 39 },
+            )
+            .priority(2)
+            .default_value(3_221_225_472)
+            .param_path("/Mix/Volume");
+        controllers
+            .push("Pressure", ControllerMessage::ChannelPressure)
+            .transmit(Usage::Absolute)
+            .min_max(0, 2_147_483_648);
+        device
     }
 
     /// Returns whether the device has `profile` on at `address`.
@@ -176,6 +214,11 @@ impl Device for TestDevice {
         if let Some(place) = self.current {
             programs.set_current(place);
         }
+    }
+
+    #[cfg(feature = "pe")]
+    fn controllers(&self, controllers: &mut hapto_ci::Controllers) {
+        controllers.copy_from(&self.controllers);
     }
 }
 

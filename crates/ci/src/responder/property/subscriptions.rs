@@ -2,21 +2,25 @@
 //! subscriber gets when its resource changes, and the end that the responder
 //! sends when a notify fails.
 //!
-//! A subscription is to `ChannelList` or to `ProgramList`, and a change marks
-//! only the subscribers of the list that changed. `ChannelList` comes from
-//! the offers, from whether the device lists a program, and from the current
-//! one, and `ProgramList` from the programs alone. A `ProgramList` that the
-//! device stops serving ends its subscriptions.
+//! A subscription is to `ChannelList`, `ProgramList`, `ChCtrlList` or
+//! `AllCtrlList`, and a change marks only the subscribers of the list that
+//! changed. `ChannelList` comes from the offers, from whether the device
+//! lists a program or a controller, and from the current program,
+//! `ProgramList` from the programs alone, and the two lists of controllers
+//! from the controllers alone. A list that the device stops serving ends its
+//! subscriptions.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use super::{Kind, Refusal, Resource, TIMEOUT, program_collection, resources, unreadable};
+use super::{
+    Kind, Refusal, Resource, TIMEOUT, controller_lists, program_collection, resources, unreadable,
+};
 use crate::property::{Command, Header, status};
 use crate::responder::{Device, Responder, request_of};
-use crate::{Message, Muid, Programs, PropertyChunk, nak};
+use crate::{Controllers, Message, Muid, Programs, PropertyChunk, nak};
 
 /// The most subscriptions that a responder keeps at once, from every
 /// initiator.
@@ -28,7 +32,7 @@ pub(super) struct Subscription {
     pub(super) to: Muid,
     pub(super) group: u8,
     pub(super) id: String,
-    /// `ChannelList` or `ProgramList`.
+    /// `ChannelList`, `ProgramList`, `ChCtrlList` or `AllCtrlList`.
     pub(super) resource: Resource,
     /// Whether its resource changed since the initiator last heard.
     pub(super) changed: bool,
@@ -114,7 +118,17 @@ impl Responder {
                 program_collection(header, &programs)?;
                 Resource::ProgramList
             }
-            ("ResourceList", _) | (_, Some(Resource::DeviceInfo)) => {
+            (_, Some(resource @ (Resource::ChCtrlList | Resource::AllCtrlList))) => {
+                let mut controllers = Controllers::new();
+                device.controllers(&mut controllers);
+                if resource == Resource::ChCtrlList {
+                    controller_lists::collection(header, &controllers)?;
+                } else {
+                    controller_lists::listed(&controllers)?;
+                }
+                resource
+            }
+            ("ResourceList", _) | (_, Some(Resource::DeviceInfo | Resource::CtrlMapList)) => {
                 return Err((status::NOT_ALLOWED, "The resource can't be subscribed to."));
             }
             (_, None) => return Err((status::NOT_FOUND, "The device has no such resource.")),
@@ -181,26 +195,34 @@ impl Responder {
         Ok(Header::reply(status::OK))
     }
 
-    /// Keeps the programs, the current one and `ChannelList` as they are
-    /// now, which the first subscriber starts from.
+    /// Keeps the programs, the current one, the controllers and
+    /// `ChannelList` as they are now, which the first subscriber starts from.
     fn keep_lists<D: Device + ?Sized>(&mut self, device: &D) {
         let property = &mut self.property;
         property.programs.clear();
         device.programs(&mut property.programs);
+        property.controllers.clear();
+        device.controllers(&mut property.controllers);
         property.channel_offers.clone_from(&self.offers);
-        property.channel_list =
-            resources::channel_list(&self.config, &self.offers, &property.programs);
+        property.channel_list = resources::channel_list(
+            &self.config,
+            &self.offers,
+            &property.programs,
+            !property.controllers.is_empty(),
+        );
     }
 
-    /// Reads the programs and the current one again while `ChannelList` or
-    /// `ProgramList` has subscribers, and marks the subscribers of each list
-    /// that changed. When the device stops listing programs, it ends each
-    /// subscription to `ProgramList` instead, since the resource is gone.
+    /// Reads the programs, the current one and the controllers again while
+    /// any list has subscribers, and marks the subscribers of each list that
+    /// changed. When the device stops listing programs or controllers, it
+    /// ends each subscription to the lists that they made instead, since
+    /// those resources are gone.
     ///
-    /// The programs go into a list that keeps its strings, a change is
-    /// copied into the kept list's strings, and `ChannelList` is built again
-    /// only when the offers, the programs or the current program changed. So
-    /// a tick that finds them as they were allocates nothing.
+    /// The programs and the controllers go into lists that keep their
+    /// strings, a change is copied into the kept lists' strings, and
+    /// `ChannelList` is built again only when the offers, the programs, the
+    /// current program or the controllers changed. So a tick that finds them
+    /// as they were allocates nothing.
     pub(super) fn follow_lists<D: Device + ?Sized>(
         &mut self,
         device: &D,
@@ -217,32 +239,56 @@ impl Responder {
         if listed || current {
             property.programs.copy_from(&property.fresh);
         }
-        if listed && property.programs.is_empty() {
-            self.end_program_list(out);
-        } else if listed {
-            self.property.mark(Resource::ProgramList);
+        property.fresh_controllers.clear();
+        device.controllers(&mut property.fresh_controllers);
+        let controllers = property.fresh_controllers != property.controllers;
+        if controllers {
+            property.controllers.copy_from(&property.fresh_controllers);
+        }
+        let (no_programs, no_controllers) = (
+            property.programs.is_empty(),
+            property.controllers.is_empty(),
+        );
+        if listed {
+            self.end_or_mark(&[Resource::ProgramList], no_programs, out);
+        }
+        if controllers {
+            let lists = [Resource::ChCtrlList, Resource::AllCtrlList];
+            self.end_or_mark(&lists, no_controllers, out);
         }
         let property = &mut self.property;
-        if !listed && !current && property.channel_offers == self.offers {
+        if !listed && !current && !controllers && property.channel_offers == self.offers {
             return;
         }
         property.channel_offers.clone_from(&self.offers);
-        let now = resources::channel_list(&self.config, &self.offers, &property.programs);
+        let now = resources::channel_list(
+            &self.config,
+            &self.offers,
+            &property.programs,
+            !no_controllers,
+        );
         if now != property.channel_list {
             property.channel_list = now;
             property.mark(Resource::ChannelList);
         }
     }
 
-    /// Ends each subscription to `ProgramList`, with an end of the
+    /// Marks the subscribers of each of `lists`, or ends their
+    /// subscriptions when the list is `gone`, with an end of the
     /// responder's own, which the common rules for Property Exchange allow
     /// (section 11.5).
-    fn end_program_list(&mut self, out: &mut impl FnMut(u8, &[u8])) {
+    fn end_or_mark(&mut self, lists: &[Resource], gone: bool, out: &mut impl FnMut(u8, &[u8])) {
+        if !gone {
+            for &list in lists {
+                self.property.mark(list);
+            }
+            return;
+        }
         let ended: Vec<(Muid, String)> = self
             .property
             .subscriptions
             .iter()
-            .filter(|subscription| subscription.resource == Resource::ProgramList)
+            .filter(|subscription| lists.contains(&subscription.resource))
             .map(|subscription| (subscription.to, subscription.id.clone()))
             .collect();
         for (to, id) in ended {

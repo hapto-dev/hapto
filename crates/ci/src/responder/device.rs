@@ -487,4 +487,50 @@ pub trait Device {
     fn programs(&self, programs: &mut crate::Programs) {
         let _ = programs;
     }
+
+    /// Adds the controllers that the device reads and sends to
+    /// `controllers`, each with the labels of its values, if it has any.
+    ///
+    /// The responder passes an empty list. It calls this when it reads the
+    /// programs, as [`programs`](Self::programs) says, and for a Get of
+    /// `ChCtrlList`, `AllCtrlList` or `CtrlMapList`, at the start of a
+    /// subscription to either of the first two, and at each tick while an
+    /// initiator subscribes to one of them. While the device lists a
+    /// controller, the responder serves the three lists and links
+    /// `ChCtrlList` from `ChannelList`'s entry at channel 1. Because
+    /// [`Controllers`](crate::Controllers) keeps its strings, a device that
+    /// lists the same controllers again allocates nothing, as long as this
+    /// method allocates nothing of its own. The default lists none.
+    ///
+    /// # Examples
+    ///
+    /// A keyboard lists its sustain pedal first, and its modulation wheel:
+    ///
+    /// ```
+    /// use hapto_ci::{ControllerMessage, Controllers, Device, Offer, ProfileChange, TypeHint};
+    ///
+    /// struct Keyboard;
+    ///
+    /// impl Device for Keyboard {
+    ///     fn offers(&self, _: &mut Vec<Offer>) {}
+    ///     fn set_profile(&mut self, _: &ProfileChange) {}
+    ///
+    ///     fn controllers(&self, controllers: &mut Controllers) {
+    ///         controllers
+    ///             .push("Sustain", ControllerMessage::ControlChange(64))
+    ///             .priority(1)
+    ///             .hint(TypeHint::Momentary);
+    ///         controllers.push("Modulation", ControllerMessage::ControlChange(1));
+    ///     }
+    /// }
+    ///
+    /// let mut controllers = Controllers::new();
+    /// Keyboard.controllers(&mut controllers);
+    /// assert_eq!(controllers.len(), 2);
+    /// ```
+    #[cfg(feature = "pe")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "pe")))]
+    fn controllers(&self, controllers: &mut crate::Controllers) {
+        let _ = controllers;
+    }
 }

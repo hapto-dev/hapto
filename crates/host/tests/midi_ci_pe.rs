@@ -22,6 +22,14 @@
 //!   while one of `ProgramList` doesn't. A factory preset that the user
 //!   modified stays the current program, and a user's preset, even one with
 //!   a factory preset's name, is none.
+//! - A plugin's controllers reach the controller lists from its
+//!   `CONTROLLERS`, from each registered controller that it ties to a
+//!   parameter, titled, resting and stepped as the parameter is, with a
+//!   choice's labels in `CtrlMapList`, and from its per-note controllers.
+//!   `AllCtrlList` lists them on channels 1 to 16, and `ChannelList` links
+//!   `ChCtrlList`. A plugin that adds a controller at run time is served it,
+//!   and a subscriber hears of it. A plugin without controllers serves no
+//!   controller list.
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
@@ -36,13 +44,17 @@ use hapto_ci::{
 };
 use hapto_host::cabi::{HaptoPacket, MidiBlock, STATUS_CONTINUE, TestHost};
 use hapto_host::ci::{BankPc, Programs};
+use hapto_host::ci::{ControllerMessage, Controllers};
 use hapto_host::layout::Width;
 use hapto_host::midi::Program;
 use hapto_host::{
     AuCodes, Block, Category, Parts, Plugin, PluginInfo, Preset, PresetLibrary, PresetRef, Presets,
     ProcessSetup, Processor, Status,
 };
-use hapto_params::{Declarer, Float, FloatDecl, Params};
+use hapto_host::{Controller, NoteController, RegisteredController};
+use hapto_params::{
+    Bool, BoolDecl, Choice, ChoiceDecl, Choices, Declarer, Float, FloatDecl, Params,
+};
 use hapto_ump::{Event, SysEx7, SysExJoin};
 use serde_json::{Value, json};
 
@@ -827,4 +839,198 @@ fn a_modified_factory_preset_stays_the_current_program_and_a_user_preset_is_none
     assert_eq!(session.updates(), [channels.as_str()]);
     assert_eq!(json(&session.get("ChannelList")), json!([mode_one(None)]));
     assert_eq!(session.host.faults(), 0);
+}
+
+/// The lid of a [`Knobs`] piano, a choice of three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lid {
+    Closed,
+    Half,
+    Open,
+}
+
+impl Choices for Lid {
+    const LABELS: &'static [&'static str] = &["Closed", "Half", "Open"];
+
+    fn from_index(index: usize) -> Self {
+        match index {
+            0 => Lid::Closed,
+            1 => Lid::Half,
+            _ => Lid::Open,
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// The parameters that a [`Knobs`] piano ties registered controllers to: a
+/// float in a group, a choice and a bool.
+struct KnobParams {
+    _hardness: Float,
+    _lid: Choice<Lid>,
+    _una_corda: Bool,
+}
+
+impl Params for KnobParams {
+    fn declare(p: &mut Declarer) -> Self {
+        KnobParams {
+            _hardness: p
+                .add(FloatDecl::new("hardness", "Hardness", 0.0..=1.0, 0.25).with_group("Hammers")),
+            _lid: p.add(ChoiceDecl::new("lid", "Lid", Lid::Half)),
+            _una_corda: p.add(BoolDecl::new("una_corda", "Una corda", false)),
+        }
+    }
+}
+
+thread_local! {
+    /// Set to have a [`Knobs`] piano add a knob of its patch in its next
+    /// idle.
+    static KNOB: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A piano that names its sustain pedal and a room of two labels, ties
+/// three registered controllers to its parameters, reads two per-note
+/// controllers, and adds a knob of its patch once one loads.
+struct Knobs {
+    knob: bool,
+}
+
+impl Plugin for Knobs {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.pe-knobs",
+        note_controllers: &[
+            NoteController::registered(12),
+            NoteController::assignable(74, "Vibrato").with_default(0.5),
+        ],
+        registered_controllers: &[
+            RegisteredController::new(0x41, 1, "hardness"),
+            RegisteredController::new(0x41, 2, "lid"),
+            RegisteredController::new(0x41, 3, "una_corda"),
+        ],
+        ..INFO
+    };
+    const MIDI_CI: Option<Identity> = IDENTITY;
+    const CONTROLLERS: &'static [Controller] = &[
+        Controller::control_change(80, "Room").with_labels(&["Small", "Hall"]),
+        Controller::control_change(64, "Sustain")
+            .momentary()
+            .with_priority(1)
+            .with_group("Pedals"),
+    ];
+    type Params = KnobParams;
+    type Processor = Silent;
+
+    fn new(_: KnobParams, _: Parts) -> Self {
+        Knobs { knob: false }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+
+    fn idle(&mut self) {
+        if KNOB.take() {
+            self.knob = true;
+        }
+    }
+
+    fn controllers(&self, controllers: &mut Controllers) {
+        if self.knob {
+            let knob = ControllerMessage::Assignable { bank: 1, index: 0 };
+            controllers.push("Patch knob", knob).priority(2);
+        }
+    }
+}
+
+/// Returns the header of a request of `ChCtrlList`'s one collection.
+fn controllers_header() -> Header {
+    let mut header = Header::request("ChCtrlList");
+    header.res_id = Some("controllers".into());
+    header
+}
+
+#[test]
+fn a_plugin_s_declared_controllers_reach_the_controller_lists() {
+    let mut session = Session::<Knobs>::new();
+    let half = 2_147_483_648_u32;
+    assert_eq!(
+        json(&session.get_with(&controllers_header())),
+        json!([
+            {"title": "Sustain", "ctrlType": "cc", "ctrlIndex": [64], "priority": 1, "default": 0,
+             "transmit": "none", "typeHint": "momentary", "paramPath": "/Pedals/Sustain"},
+            {"title": "Room", "ctrlType": "cc", "ctrlIndex": [80], "default": 0, "stepCount": 2,
+             "transmit": "none", "typeHint": "valueSelect", "ctrlMapId": "cc80",
+             "paramPath": "/Room"},
+            {"title": "Hardness", "ctrlType": "rpn", "ctrlIndex": [65, 1],
+             "default": 1_073_741_824, "transmit": "none", "typeHint": "continuous",
+             "paramPath": "/Hammers/Hardness"},
+            {"title": "Lid", "ctrlType": "rpn", "ctrlIndex": [65, 2], "default": half,
+             "stepCount": 3, "transmit": "none", "typeHint": "valueSelect",
+             "ctrlMapId": "rpn65_2", "paramPath": "/Lid"},
+            {"title": "Una corda", "ctrlType": "rpn", "ctrlIndex": [65, 3], "default": 0,
+             "stepCount": 2, "transmit": "none", "typeHint": "momentary",
+             "paramPath": "/Una corda"},
+            {"title": "Playing Position", "ctrlType": "pnrc", "ctrlIndex": [12], "default": half,
+             "transmit": "none", "typeHint": "continuous"},
+            {"title": "Vibrato", "ctrlType": "pnac", "ctrlIndex": [74], "default": half,
+             "transmit": "none", "typeHint": "continuous"},
+        ])
+    );
+    let mut lid = Header::request("CtrlMapList");
+    lid.res_id = Some("rpn65_2".into());
+    assert_eq!(
+        json(&session.get_with(&lid)),
+        json!([
+            {"value": 715_827_882, "title": "Closed"},
+            {"value": half, "title": "Half"},
+            {"value": 3_579_139_413_u32, "title": "Open"},
+        ])
+    );
+    let all = json(&session.get("AllCtrlList"));
+    assert_eq!(all.as_array().map(Vec::len), Some(7 * 16));
+    assert_eq!(
+        (&all[15]["channel"], &all[16]["title"]),
+        (&json!(16), &json!("Room"))
+    );
+    let channels = json(&session.get("ChannelList"));
+    assert_eq!(
+        channels[0]["links"],
+        json!([{"resource": "ChCtrlList", "resId": "controllers", "title": "Controllers"}])
+    );
+    assert_eq!(session.host.faults(), 0);
+}
+
+#[test]
+fn a_controller_that_a_plugin_adds_at_run_time_is_served_and_its_subscriber_hears() {
+    let mut session = Session::<Knobs>::new();
+    let mut start = controllers_header();
+    start.command = Some(Command::Start);
+    let id = session.subscribe(&start);
+    KNOB.set(true);
+    session.send(|_, _| {});
+    assert_eq!(session.updates(), [id]);
+    let list = json(&session.get_with(&controllers_header()));
+    assert_eq!(list.as_array().map(Vec::len), Some(8));
+    assert_eq!(list[1]["title"], "Patch knob", "by priority");
+    assert_eq!(list[1]["ctrlType"], "nrpn");
+    assert_eq!(session.host.faults(), 0);
+}
+
+#[test]
+fn a_plugin_without_controllers_serves_no_controller_list() {
+    let mut session = Session::<Upright>::new();
+    let list = json(&session.get("ResourceList"));
+    let names: Vec<&str> = list
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(|entry| entry["resource"].as_str())
+        .collect();
+    assert_eq!(names, ["DeviceInfo", "ChannelList"]);
+    assert_eq!(
+        session.get("AllCtrlList").header.status,
+        Some(status::NOT_FOUND)
+    );
 }

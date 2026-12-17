@@ -66,7 +66,7 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             return self.skip_programs("ResourceList didn't come back");
         };
         let entry = named(list, "ProgramList");
-        let links = channels.map(program_links);
+        let links = channels.map(|channels| links_to(channels, "ProgramList"));
         let linked = links.as_ref().is_some_and(|links| !links.is_empty());
         if entry.is_none() && !linked {
             return self.skip_programs("the device doesn't serve ProgramList");
@@ -237,10 +237,10 @@ impl<P: Port + ?Sized> Suite<'_, P> {
     }
 }
 
-/// Returns the `resId` of each distinct link to `ProgramList` among
+/// Returns the `resId` of each distinct link to `resource` among
 /// `ChannelList`'s entries, `None` for a link without one, in the order that
 /// they come.
-fn program_links(channels: &Value) -> Vec<Option<String>> {
+pub(super) fn links_to(channels: &Value, resource: &str) -> Vec<Option<String>> {
     let mut ids = Vec::new();
     let links = channels
         .as_array()
@@ -249,7 +249,7 @@ fn program_links(channels: &Value) -> Vec<Option<String>> {
         .filter_map(|entry| entry.get("links")?.as_array())
         .flatten();
     for link in links {
-        if link.get("resource").and_then(Value::as_str) != Some("ProgramList") {
+        if link.get("resource").and_then(Value::as_str) != Some(resource) {
             continue;
         }
         let id = link.get("resId").and_then(Value::as_str).map(String::from);
@@ -262,7 +262,7 @@ fn program_links(channels: &Value) -> Vec<Option<String>> {
 
 /// Returns `Passed` when each Get by a link's `resId` got a list, or
 /// `Failed` for the first that didn't.
-fn reached(got: &[(Option<String>, Asked)]) -> Outcome {
+pub(super) fn reached(got: &[(Option<String>, Asked)]) -> Outcome {
     for (id, asked) in got {
         let problem = match asked.json() {
             Ok(Value::Array(_)) => continue,

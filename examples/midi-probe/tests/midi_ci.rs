@@ -1,7 +1,9 @@
 //! The probe's MIDI-CI through the C interface, as a host that passes SysEx
 //! drives it:
-//! - It passes every check of hapto-ci's conformance suite, but for those of
-//!   `ProgramList`, which the suite skips because the probe lists no program.
+//! - It passes every check of hapto-ci's conformance suite, its controller
+//!   lists' included, but for those of `ProgramList`, which the suite skips
+//!   because the probe lists no program, and the maps' check, because its
+//!   one controller has no labels.
 //! - An initiator finds it under its manifest's identity, lists its profile
 //!   and turns it off and on.
 //! - The MIDI-CI that the engine replies to never reaches the probe's
@@ -87,11 +89,17 @@ impl Port for Probe {
 fn the_probe_passes_every_check_of_the_conformance_suite() {
     let mut probe = Probe::running();
     let results = conformance::run(&mut probe, 0, 0x00C0_FFEE);
-    let skipped = Outcome::Skipped("the device doesn't serve ProgramList".into());
+    // The probe lists no program, and its one controller, the per-note
+    // modulation that it declares, has no labels to map.
+    let no_programs = Outcome::Skipped("the device doesn't serve ProgramList".into());
+    let no_maps = Outcome::Skipped("no controller names a ctrlMapId".into());
     assert!(
         results.checks.iter().all(|check| match &check.outcome {
             Outcome::Passed => true,
-            outcome => check.rule.contains("ProgramList") && *outcome == skipped,
+            outcome => {
+                (check.rule.contains("ProgramList") && *outcome == no_programs)
+                    || (check.rule.starts_with("Each ctrlMapId") && *outcome == no_maps)
+            }
         }),
         "{results}"
     );

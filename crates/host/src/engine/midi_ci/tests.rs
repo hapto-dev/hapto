@@ -36,7 +36,7 @@
 
 use super::changes::{Kind, decode, encode};
 use super::*;
-use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, ProfileId};
+use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, ProfileId, ReportRequest};
 use hapto_ump::SysEx7;
 
 const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);

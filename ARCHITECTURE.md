@@ -81,7 +81,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   `property/`, and behind the `pe` feature so are its header, its encodings
   and the joining of a message's chunks. The responder's part is in
   `responder/property.rs` and `responder/property/`, with the programs that a
-  device lists for ProgramList in `responder/property/programs.rs` and the
+  device lists for ProgramList in `responder/property/programs.rs`, the
+  controllers for the controller lists in `responder/property/controllers.rs`
+  and their data in `responder/property/controller_lists.rs`, and the
   subscriptions, each to one list, in `responder/property/subscriptions.rs`.
   The initiator's part is in `initiator/property.rs` and
   `initiator/property/`, and the suite's in `conformance/property.rs` and
@@ -139,9 +141,12 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   queues between the threads, which carry MIDI-CI's SysEx to the main thread
   and the replies, the profiles' changes and the MIDI Message Reports to
   write back to the audio thread, and the main thread's part, which runs the
-  responder at each tick. The responder's device there passes on the plugin's
-  profiles and its programs (`Plugin::programs`), to which it passes the
-  current factory preset's place, which the saved block's marks name. The
+  responder at each tick. The responder's device there
+  (`engine/midi_ci/device.rs`) passes on the plugin's profiles, its programs
+  (`Plugin::programs`), to which it passes the current factory preset's
+  place, which the saved block's marks name, and its controllers, from the
+  list of what it declares (`controllers.rs`), which `Plugin::controllers`
+  changes. The
   engine's `engine/presets.rs` keeps the last Program Change on the audio
   thread and has `Plugin::select_program` select it at the next tick. Replies
   that don't fit a block's room wait on the main thread, and each message

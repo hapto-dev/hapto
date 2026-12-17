@@ -27,6 +27,13 @@
 //!   needs none. A device without programs, and one whose `ChannelList`
 //!   doesn't come, get them skipped, and one whose `ChannelList` fails its
 //!   schema gets them still.
+//! - A device with controllers passes the checks of the controller lists,
+//!   and one fails or warns on the rule that it breaks: a controller named
+//!   twice, `minMax` with `stepCount`, `valueSelect` without a `ctrlMapId`,
+//!   an entry of `AllCtrlList` without a channel, a list out of order of
+//!   priority, no link to `ChCtrlList`, a link whose `resId` gets 404, a map
+//!   that breaks its schema, and no `CtrlMapList` in `ResourceList`. A
+//!   device without controllers gets them skipped.
 //! - Data that differs only in its whitespace at 512 bytes, and a link with
 //!   the properties of an action or another property, pass.
 //! - The suite gets the replies at 512 bytes from another MUID, which it
@@ -104,6 +111,33 @@ enum Fault {
     /// None, but `ResourceList` lists `ProgramList` first, with only the
     /// keys that differ from the defaults.
     MinimalProgramList,
+    CtrlTwice,
+    CtrlBothRanges,
+    CtrlNoMapId,
+    AllNoChannel,
+    CtrlUnordered,
+    CtrlUnlinked,
+    CtrlLinkBroken,
+    MapBroken,
+    NoMapList,
+}
+
+impl Fault {
+    /// Returns whether the fault's device lists controllers.
+    fn controllers(self) -> bool {
+        matches!(
+            self,
+            Fault::CtrlTwice
+                | Fault::CtrlBothRanges
+                | Fault::CtrlNoMapId
+                | Fault::AllNoChannel
+                | Fault::CtrlUnordered
+                | Fault::CtrlUnlinked
+                | Fault::CtrlLinkBroken
+                | Fault::MapBroken
+                | Fault::NoMapList
+        )
+    }
 }
 
 /// A port to a responder that breaks one rule of Property Exchange.
@@ -145,8 +179,12 @@ impl Faulty {
         if let Some(pe) = &mut config.property_exchange {
             pe.model = "Upright ".repeat(60);
         }
+        let mut device = TestDevice::with_programs();
+        if fault.controllers() {
+            device.controllers = TestDevice::with_controllers().controllers;
+        }
         Faulty {
-            rig: Rig::with(config, TestDevice::with_programs()),
+            rig: Rig::with(config, device),
             fault,
             discoveries: Vec::new(),
             invalidated: Vec::new(),
@@ -330,7 +368,66 @@ impl Faulty {
                     .collect();
                 data[0]["links"] = json!(links);
             }
-            _ => {}
+            _ => self.rewrite_controllers(asked, header, data, get),
+        }
+    }
+
+    /// Changes a reply as [`Faulty::rewrite`] does, for the faults of the
+    /// controller lists.
+    fn rewrite_controllers(&self, asked: &Asked, header: &mut Header, data: &mut Value, get: bool) {
+        let lists = matches!(asked.resource.as_str(), "ChCtrlList" | "AllCtrlList");
+        let entries = |data: &mut Value| data.as_array_mut().expect("a list").clone();
+        match (self.fault, asked.resource.as_str()) {
+            (Fault::CtrlTwice, "ChCtrlList") if get => {
+                let first = data[0].clone();
+                data.as_array_mut().expect("a list").push(first);
+            }
+            (Fault::CtrlBothRanges, _) if get && lists => {
+                for entry in data.as_array_mut().expect("a list") {
+                    if entry.get("stepCount").is_some() {
+                        entry["minMax"] = json!([0, 100]);
+                    }
+                }
+            }
+            (Fault::CtrlNoMapId, _) if get && lists => {
+                for entry in data.as_array_mut().expect("a list") {
+                    entry.as_object_mut().expect("an entry").remove("ctrlMapId");
+                }
+            }
+            (Fault::AllNoChannel, "AllCtrlList") if get => {
+                for entry in data.as_array_mut().expect("a list") {
+                    entry.as_object_mut().expect("an entry").remove("channel");
+                }
+            }
+            (Fault::CtrlUnordered, "ChCtrlList") if get => {
+                let mut reversed = entries(data);
+                reversed.reverse();
+                *data = Value::Array(reversed);
+            }
+            (Fault::CtrlUnlinked, "ChannelList") if get => {
+                data[0]["links"]
+                    .as_array_mut()
+                    .expect("links")
+                    .retain(|link| link["resource"] != "ChCtrlList");
+            }
+            (Fault::CtrlLinkBroken, "ChannelList") if get => {
+                for link in data[0]["links"].as_array_mut().expect("links") {
+                    if link["resource"] == "ChCtrlList" {
+                        link["resId"] = json!("nothing");
+                    }
+                }
+            }
+            (Fault::MapBroken, "CtrlMapList") if get => {
+                data[0].as_object_mut().expect("an entry").remove("title");
+            }
+            (Fault::NoMapList, "ResourceList") => {
+                data.as_array_mut()
+                    .expect("a list")
+                    .retain(|entry| entry["resource"] != "CtrlMapList");
+            }
+            _ => {
+                let _ = header;
+            }
         }
     }
 }
@@ -594,6 +691,15 @@ fn process_inquiry(check: &conformance::Check) -> bool {
 
 /// Returns whether `check` is one of `ProgramList`'s, which the suite skips
 /// for a device without it, or when `ChannelList` doesn't come.
+fn controller_lists(check: &conformance::Check) -> bool {
+    check
+        .rule
+        .starts_with("A link in ChannelList reaches ChCtrlList")
+        || check.rule.starts_with("Each entry of ChCtrlList")
+        || check.rule.starts_with("Each ctrlMapId")
+}
+
+/// Returns whether `check` is one of the checks of `ProgramList`.
 fn program_list(check: &conformance::Check) -> bool {
     check
         .rule
@@ -615,7 +721,9 @@ fn not_passed(results: &Results) -> Vec<(String, &'static str, String)> {
         .filter_map(|check| {
             let (kind, reason) = match &check.outcome {
                 Outcome::Passed => return None,
-                Outcome::Skipped(_) if process_inquiry(check) || program_list(check) => {
+                Outcome::Skipped(_)
+                    if process_inquiry(check) || program_list(check) || controller_lists(check) =>
+                {
                     return None;
                 }
                 Outcome::Failed(reason) => ("failed", reason),
@@ -645,10 +753,10 @@ fn the_responder_passes_every_check_of_property_exchange() {
             .all(|check| !program_list(check) || check.outcome == Outcome::Passed),
         "{results}"
     );
-    // Fifteen checks of management and profiles, fourteen of Property
+    // Fifteen checks of management and profiles, seventeen of Property
     // Exchange, and two of Process Inquiry, which the device doesn't
     // announce.
-    assert_eq!(results.checks.len(), 31, "{results}");
+    assert_eq!(results.checks.len(), 34, "{results}");
     assert!(
         results
             .checks
@@ -987,6 +1095,78 @@ const FAULTS: &[(Fault, Expected)] = &[
     ),
     (Fault::MinimalProgramList, &[]),
     (
+        Fault::CtrlTwice,
+        &[(
+            "Each entry of ChCtrlList and A",
+            "failed",
+            "names a controller that an earlier entry names",
+        )],
+    ),
+    (
+        Fault::CtrlBothRanges,
+        &[(
+            "Each entry of ChCtrlList and A",
+            "failed",
+            "both minMax and stepCount",
+        )],
+    ),
+    (
+        Fault::CtrlNoMapId,
+        &[(
+            "Each entry of ChCtrlList and A",
+            "failed",
+            "valueSelect names no ctrlMapId",
+        )],
+    ),
+    (
+        Fault::AllNoChannel,
+        &[(
+            "Each entry of ChCtrlList and A",
+            "failed",
+            "AllCtrlList: entry 0: channel is missing",
+        )],
+    ),
+    (
+        Fault::CtrlUnordered,
+        &[(
+            "Each entry of ChCtrlList and A",
+            "warned",
+            "ChCtrlList isn't in order of priority",
+        )],
+    ),
+    (
+        Fault::CtrlUnlinked,
+        &[(
+            "A link in ChannelList reaches ",
+            "warned",
+            "no ChannelList entry links ChCtrlList",
+        )],
+    ),
+    (
+        Fault::CtrlLinkBroken,
+        &[(
+            "A link in ChannelList reaches ",
+            "failed",
+            "resId nothing: status Some(404)",
+        )],
+    ),
+    (
+        Fault::MapBroken,
+        &[(
+            "Each ctrlMapId that the contro",
+            "failed",
+            "the map cc80: entry 0: title is missing",
+        )],
+    ),
+    (
+        Fault::NoMapList,
+        &[(
+            "Each ctrlMapId that the contro",
+            "failed",
+            "ResourceList lists no CtrlMapList",
+        )],
+    ),
+    (
         Fault::ManyLinks,
         &[(
             "A link in ChannelList reaches ",
@@ -1105,4 +1285,23 @@ fn the_suite_replies_to_a_device_s_subscription_message() {
     let results = conformance::run(&mut port, 0, 0xC0FFEE);
     assert!(not_passed(&results).is_empty(), "{results}");
     assert_eq!(port.answered, 1);
+}
+
+#[test]
+fn a_device_with_controllers_passes_the_checks_of_the_controller_lists() {
+    let mut device = TestDevice::with_programs();
+    device.controllers = TestDevice::with_controllers().controllers;
+    let mut rig = pe_rig(device);
+    let results = conformance::run(
+        &mut Loopback::new(&mut rig.responder, &mut rig.device),
+        0,
+        0xC0FFEE,
+    );
+    assert!(not_passed(&results).is_empty(), "{results}");
+    let passed = results
+        .checks
+        .iter()
+        .filter(|check| controller_lists(check) && check.outcome == Outcome::Passed)
+        .count();
+    assert_eq!(passed, 3, "{results}");
 }
