@@ -91,7 +91,6 @@ mod told;
 pub(super) use changes::keep_first;
 use changes::{decode_kind, pass_changes, settle};
 use device::PluginDevice;
-
 use outbox::Outbox;
 pub(super) use report::ReportRoom;
 use report::{Queued, Reports, send_reports};

@@ -36,6 +36,7 @@
 
 use super::changes::{Kind, decode, encode};
 use super::*;
+use hapto_ci::ProfileChange;
 use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, ProfileId, ReportRequest};
 use hapto_ump::SysEx7;
 
