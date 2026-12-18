@@ -194,6 +194,7 @@ comments never cite an id: they state the reason in words, and
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
 | D160 | [How does a plugin ship factory presets, offer them in a host's preset menu, and let its page list, load and save the user's own? (D58, D80, D84, D103, D122, D128)](#d160-factory-presets-and-the-hosts-program-list) | `Plugin::PRESETS` lists factory presets, each a saved block that loads through the saved state and its migration, keeping the bypass, MIDI learn and the keys the plugin names, checked at compile time and by `check_presets`. VST3 offers them as a program list whose parameter shows the factory preset in effect by its name, Audio Units as factory presets, and the page's `usePresets` hook lists, loads and saves the user's own as JSON files in the data folder, each refusal with a reason. A load or a save reads the state as it is at the call. MIDI Program Change loads one only in a plugin that turns it on. | to confirm |
 | D161 | [How does a plugin find the files that ship with it? (D105, D109, D123)](#d161-a-plugins-own-files) | Through two functions of `hapto-host`. `module_file` returns the file that holds the plugin's code, which in a host is the plugin's module and not the host's program. `resources_folder` returns the bundle's `Contents/Resources` when the module is two folders below a `Contents` folder, as in a VST3 bundle, an Audio Units component and a macOS app, and the module's own folder otherwise. Neither checks that a file is there. `cargo hapto build` copies into the bundle the files and folders that the manifest lists under `resources`. | to confirm |
+| D162 | [What does one `cargo hapto build` make, and how does a plugin's standalone app ship? (D109, D123, D161)](#d162-the-app-that-ships) | The manifest declares what the crate ships, and the command line narrows one run. The crate's default features declare its plugin formats, as before, and `standalone = true` in `[package.metadata.hapto]` declares that its app ships. A plain build lays out all of it under `target/bundle/`: the app as a folder that holds the program with the plugin's resources beside it on Windows and Linux, and as a signed app bundle on macOS. `--format` narrows a run to `vst3`, `au` or `standalone`, and refuses `standalone` or `au` for a crate that has none. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -12004,8 +12005,9 @@ adapter's module, so the path is that module's.
   (D109) and an Audio Units component on macOS (D123), and a macOS app keeps
   its program that way.
 - **Anywhere else.** The folder that the module is in. That is the program's
-  folder for an app outside a bundle, which is every app that `cargo hapto`
-  runs, and for a test. For a VST3 plugin installed as a single file it is
+  folder for an app outside a bundle, which is the app that `cargo hapto dev`
+  runs and the one that `cargo hapto build` lays out on Windows and Linux
+  (D162), and for a test. For a VST3 plugin installed as a single file it is
   the folder that every such plugin shares.
 
 Neither function checks that a file or a folder is there. A plugin that finds
@@ -12074,9 +12076,10 @@ has run in a loaded module on macOS or Android.
 Open: on Linux, a path that holds a line break comes back with `\012` in its
 place, as the kernel writes it.
 
-Open: `cargo hapto build` lays out no standalone app, so an app that ships
-has its program and its resources put together by hand: beside the program on
-Windows and Linux, and in an app bundle's `Contents/Resources` on macOS.
+Open: a module two folders below any folder named `Contents` is taken as a
+bundle's. An app that a user puts at `Contents/<name>/`, as the app's folder
+on Windows and Linux can be (D162), looks for its resources in
+`Contents/Resources`.
 
 Open: a test and a program that `cargo run` starts find no resource, because
 nothing copies one beside them. A test reads the file from the crate, through
@@ -12129,6 +12132,160 @@ Open: a second `cargo hapto dev` of one plugin clears the resources that the
 first session's app is still reading.
 
 [History](decision-history.md#d161-a-plugins-own-files)
+
+### D162. The app that ships
+
+**Question and C++ Seam.** What does one `cargo hapto build` make, and how does
+a plugin's standalone app reach a customer? (D109, D123, D161) The command laid
+out the plugin's bundles alone. The app was the bare program in Cargo's target
+folder, with no resources beside it and no app bundle on macOS. A JUCE project
+lists its formats in CMake, `Standalone` among them. Each is a target of its
+own, and a build makes all of them or the one that it names.
+
+**Rust.** The manifest declares what the crate ships, and the command line
+narrows one run.
+
+- **The plugin's formats.** The crate's default features declare them, as
+  before: `vst3` and `au` in a new crate. They decide what the module exports.
+  The command lays out the VST3 bundle for every crate, and on macOS the
+  component when the module records one (D109, D123).
+- **The app.** `standalone = true` in `[package.metadata.hapto]` declares that
+  the app ships. The crate's standalone binary can't say so, because every
+  crate has one for `cargo hapto dev`. A new crate leaves the key out.
+  `manifest_info!` checks that the key is `true` or `false` and reads nothing
+  from it.
+- **A plain build.** `cargo hapto build` lays out everything that the crate
+  declares, for the system that it runs on.
+- **A narrowed build.** `--format` names the outputs that one run lays out:
+  `vst3`, `au` and `standalone`, each given on its own or in a list with
+  commas. A run narrowed to the app lays out no bundle and runs no module build
+  of its own, and a run narrowed to the bundles builds no app. `--install`
+  copies the bundles that the run laid out.
+
+`cargo hapto validate` builds the plugin's bundles and no app, because the
+validators take the bundles.
+
+The app is the crate's standalone binary, built with the crate's default
+features and `standalone`, in release or with `--debug` in debug. `cargo hapto
+dev` adds a feature for its keyboard's window, and the app that ships has none
+of it. It is a second build beside the module's, and Cargo builds the plugin's
+own crate again for each of the two, because they differ in the crate's
+features. On the Gain example on Windows, a build took 4 seconds for the module
+and 24 more for the app, after a change of one line, and the same again with no
+change at all. Every plain build of a crate that ships its app costs that,
+which is why a run can be narrowed. The app takes the plugin's name, as the
+bundles do, and not the binary's.
+
+- **On Windows and Linux.** The app is the folder `target/bundle/<name>/`,
+  which holds the program, `<name>.exe` or `<name>`, with the plugin's
+  resources beside it. That is where `resources_folder` looks from a program in
+  no bundle (D161). On Linux the page's helper goes beside the program too, as
+  it goes beside a module (D109). A resource that would take the program's name
+  or the helper's fails the command before it builds anything.
+- **On macOS.** The app is `target/bundle/<name>.app`. Its program is one
+  universal file in `Contents/MacOS`, joined from a build for each kind of Mac
+  as the module is, and its resources are in `Contents/Resources`. Its
+  `Info.plist` has the keys of the plugin's bundles, with the package type of
+  an application and `NSHighResolutionCapable`. The bundle's identifier is the
+  plugin's id, which the VST3 bundle and the component have too. The command
+  signs the app ad hoc after the resources are in, so the signature covers
+  them.
+
+The app is put together aside and moved into `target/bundle/` once it is whole,
+as a bundle is, so a failed step leaves the earlier app there. The earlier one
+is renamed out of `target/bundle/` before the new one moves in, and removed
+after. Windows removes no program that is running, and a removal that stopped
+at the program would leave half an app, but it renames the folder that holds
+one. So on Windows a build replaces an app that is running, and a later build
+removes what the program ran from, once the program has ended. Windows refuses
+the rename while a program has the app's folder as its working folder or holds
+one of its files open. The build then fails, after it has built everything,
+says what to quit, and leaves the earlier app as it was. A bundle moves in the
+same way, and an app that the manifest no longer ships is removed the same way.
+No install copies the app, and an install with a run narrowed to the app alone
+fails before anything is built.
+
+Chosen by one owner on 2026-12-17: the manifest declares and the command line
+narrows, the key is `standalone = true`, a plain build makes everything
+declared, and a format that the crate doesn't declare is an error. To confirm,
+each chosen in the implementation:
+
+- `--format` takes a list, and names the app `standalone`, as the crate's
+  feature and the manifest's key do.
+- The app's layout on Windows and Linux is Hapto's own: a folder named for the
+  plugin. No bundler that was read lays out a plain folder there.
+- The app's identifier on macOS is the plugin's id, with no suffix, and its
+  oldest macOS is the bundles'.
+- The app's `Info.plist` has no `NSMicrophoneUsageDescription`, because the app
+  opens no audio input.
+- The app is universal and signed ad hoc, as the bundles are.
+- `--format au` on a crate that exports no Audio Unit fails after the build,
+  and not before it.
+- A plain build removes an app that the manifest no longer ships.
+- `cargo hapto validate` builds no app.
+- An install with a run narrowed to the app alone is an error, and not a run
+  that installs nothing.
+- `--format` refuses `standalone` for a crate whose manifest ships no app, and
+  `au` off macOS, and never `vst3`, because the command lays out a VST3 bundle
+  for every crate.
+
+Open: the command lays out a VST3 bundle whether or not the module exports
+VST3. A crate without the `vst3` feature gets a bundle that no host loads.
+
+Open: on Windows the app is a console program, so a console window opens with
+it.
+
+Open: the app has no icon, no installer and no disk image, and its signature on
+macOS is ad hoc, which is enough for the Mac that built it and not for a
+download. The bundles' signature is the same.
+
+Open: an app that opens an audio input needs the usage text that macOS shows
+when it asks for the microphone. The app opens none today.
+
+Open: an AUv3 is an extension that ships inside an app bundle, so it would go
+into this one. None is built.
+
+Open: no Mac has run `cargo hapto build` for an app by hand. The tests of the
+macOS code run in CI alone. One lays out an app bundle with resources, has
+`codesign` accept it and refuse it once a resource has changed, and starts its
+program. A test of the full run builds a new crate's app on Windows, Linux and
+macOS and starts its program from where it is laid out.
+
+Open: no test covers four steps that only a whole build runs: that a plain
+build removes an app that the manifest no longer ships, that a run narrowed to
+the bundles builds no app, that a run narrowed to the app runs no module build
+of its own, and that `validate` hands its list of outputs to the build. The
+first two were run by hand on Windows and Linux.
+
+Open: a program that still runs after its app was replaced may find the wrong
+resources. On Windows it looks in the new app, because Windows still gives it
+the path that it started from. On Linux it looks in the folder that its app was
+moved to, which the build has removed.
+
+Open: no test builds the app of a crate with a page on Linux, where the helper
+goes beside the program. By hand it did.
+
+Open: a resource of `cargo hapto dev`'s app can take the helper's name on
+Linux, which `dev` doesn't refuse.
+
+**Alternatives.** A flag could build the app, so that a plain build stays the
+bundles alone. But then each release's command line would say what ships, and a
+script that left the flag out would ship no app. Every build could make the app
+whenever the crate has the binary, as nih-plug's bundler does for a package
+with a binary. But every Hapto crate has it, so every build would pay for the
+second build. The manifest could list the formats, `vst3` and `au` among them.
+But the crate's features already say which formats its module exports, and a
+list beside them could disagree with them. The app could be a default feature.
+But `standalone` links the app's crate, which the module never links. The app
+could build into a target folder of its own, so that neither build makes Cargo
+build the plugin's crate again. But that folder would hold a second build of
+every dependency. On Windows and Linux the program could stay in Cargo's
+`target/release` with the resources copied beside it, where Tauri's build
+script puts them. But that folder holds Cargo's own folders, `deps` and `build`
+among them, and a resource of the same name would land on one. An install could
+copy the app to the system's folder for applications. But an app that ships
+goes out through an installer or a disk image, and the command's install serves
+a host's scan.
 
 ## How to read this
 

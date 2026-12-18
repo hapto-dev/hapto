@@ -879,6 +879,61 @@ fn the_quick_start_s_change_builds_in_a_new_effect() {
     written.page_builds().expect("the changed page");
 }
 
+/// A new effect whose manifest says that its app ships gets the app from
+/// `cargo hapto build`, narrowed to it: the program is where the app's
+/// layout puts it on this system, and it starts from there, which it shows
+/// by writing the page's bindings. On macOS `codesign` accepts the app
+/// bundle, whose program holds the code for both kinds of Mac.
+///
+/// It runs where `every_template_builds_and_passes_its_tests` does, and
+/// builds in the new crate's own target folder, as the command does.
+#[test]
+#[ignore = "builds a whole plugin crate"]
+fn the_app_of_a_new_effect_is_laid_out_and_starts() {
+    use crate::bundle::{self, Output, Profile};
+    use crate::workspace::Workspace;
+    let effect = Template {
+        kind: Kind::Effect,
+        page: false,
+    };
+    let written = Written::new("app-layout", "my-app", effect);
+    let manifest = written.dir.join("Cargo.toml");
+    let table = "[package.metadata.hapto]\n";
+    let text = std::fs::read_to_string(&manifest).expect("the manifest");
+    assert!(text.contains(table), "{text}");
+    let ships = text.replace(table, &format!("{table}standalone = true\n"));
+    std::fs::write(&manifest, ships).expect("written");
+    let workspace = Workspace::read(&written.dir).expect("the crate's workspace");
+    let plugin = workspace.plugin(None, &written.dir).expect("the plugin");
+    let only = [Output::Standalone];
+    let bundles =
+        bundle::build(&workspace, &plugin, true, Profile::Debug, &only).expect("the app built");
+    assert!(bundles.vst3.is_none(), "narrowed to the app");
+    let file = bundle::file_name(&plugin.name).expect("a file name");
+    let root = workspace.target.join("bundle");
+    let (app, program) = if cfg!(target_os = "macos") {
+        let app = root.join(format!("{file}.app"));
+        let program = app.join("Contents").join("MacOS").join(&file);
+        (app, program)
+    } else {
+        let app = root.join(&file);
+        let program = app.join(format!("{file}{}", std::env::consts::EXE_SUFFIX));
+        (app, program)
+    };
+    assert!(program.is_file(), "{}", program.display());
+    if cfg!(target_os = "macos") {
+        let signed = std::process::Command::new("codesign")
+            .args(["--verify", "--strict"])
+            .arg(&app)
+            .status()
+            .expect("codesign runs");
+        assert!(signed.success(), "codesign accepts {}", app.display());
+    }
+    let started = crate::page_bindings::Writer::new(program, &workspace.target, &written.name);
+    let bindings = started.bindings().expect("the program starts from the app");
+    assert!(bindings.contains("gain"), "{bindings}");
+}
+
 #[test]
 fn the_next_step_quotes_a_folder_with_a_space_and_skips_the_one_it_ran_in() {
     use std::path::Path;

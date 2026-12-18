@@ -10,10 +10,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use clap::ArgAction;
 
-use crate::bundle::{self, Component, ComponentBundle, Folder, Profile};
+use crate::bundle::{self, Component, ComponentBundle, Folder, Output, Profile};
 use crate::tool;
 use crate::workspace::Workspace;
 
@@ -26,6 +26,10 @@ pub(crate) const PLUGINVAL_ARGS: [&str; 4] = [
     "--validate-in-process",
     "--skip-gui-tests",
 ];
+
+/// What `validate` has the build lay out: the plugin's bundles, which the
+/// validators take, and not its standalone app, which is a second build.
+const BUNDLES: [Output; 2] = [Output::Vst3, Output::Au];
 
 /// The options `auval` runs with, here and in CI: its strict checks.
 const AUVAL_ARGS: [&str; 1] = ["-strict"];
@@ -126,11 +130,18 @@ impl Validator {
 /// when a bundle does not pass.
 pub(crate) fn run(options: Options) -> Result<()> {
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
-    let bundles = bundle::build(&workspace, &plugin, options.page, Profile::Release)?;
+    let bundles = bundle::build(
+        &workspace,
+        &plugin,
+        options.page,
+        Profile::Release,
+        &BUNDLES,
+    )?;
+    let bundle = bundles.vst3.context("the build laid out no VST3 bundle")?;
     let pluginval = pluginval_to_run(options.pluginval, std::env::var_os("PLUGINVAL"));
     let vst3 = run_validator(
         Validator::Pluginval,
-        &mut pluginval_command(&pluginval, &bundles.vst3.path, options.logs.as_deref()),
+        &mut pluginval_command(&pluginval, &bundle.path, options.logs.as_deref()),
     );
     let au = bundles.component.as_ref().map_or(Ok(()), run_auval);
     tool::joined([vst3, au])

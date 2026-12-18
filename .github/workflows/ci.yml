@@ -712,7 +712,9 @@ jobs:
   # standalone app of each crate with a page, which writes the page's
   # bindings. Then npm installs the page's packages, and the page
   # type-checks and builds. A second ignored test makes the quick start's
-  # change to a new effect and builds that, its page too.
+  # change to a new effect and builds that, its page too. A third has
+  # `cargo hapto build` lay out a new effect's app, and starts it. On macOS
+  # the app's program is universal, so the lane adds the targets.
   # On Linux the app links ALSA.
   template:
     name: cargo hapto init (${{ matrix.os }})
@@ -730,6 +732,9 @@ jobs:
           rustup toolchain install
           rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: The targets of a universal app
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: alsa-lib
         if: runner.os == 'Linux'
         timeout-minutes: 5

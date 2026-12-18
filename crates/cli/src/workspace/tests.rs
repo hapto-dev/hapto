@@ -93,6 +93,37 @@ fn the_plugin_s_resources_are_read_from_the_metadata() {
 }
 
 #[test]
+fn whether_the_app_ships_is_read_from_the_metadata() {
+    let plugin = |package: serde_json::Value| {
+        workspace(&[package])
+            .plugin(Some("hapto-example-gain"), Path::new("/elsewhere"))
+            .expect("a plugin")
+    };
+    assert!(
+        !plugin(gain()).ships_standalone,
+        "unless the manifest says so"
+    );
+    for ships in [true, false] {
+        let mut gain = gain();
+        gain["metadata"]["hapto"]["standalone"] = serde_json::json!(ships);
+        assert_eq!(plugin(gain).ships_standalone, ships);
+    }
+    let mut gain = gain();
+    gain["metadata"]["hapto"]["standalone"] = serde_json::json!("yes");
+    let refused = Workspace::from_metadata(&serde_json::json!({
+        "workspace_root": "/w",
+        "target_directory": "/w/target",
+        "packages": [gain],
+    }))
+    .expect_err("refused");
+    let message = format!("{refused:#}");
+    assert!(
+        message.contains("hapto-example-gain") && message.contains("`standalone`"),
+        "{message}"
+    );
+}
+
+#[test]
 fn resources_that_are_no_array_of_paths_are_refused() {
     for resources in [
         serde_json::json!("room.wav"),

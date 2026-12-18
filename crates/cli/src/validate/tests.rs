@@ -9,11 +9,16 @@ use std::process::Command;
 use anyhow::anyhow;
 
 use super::{
-    Load, Options, Validator, auval_command, pluginval_command, pluginval_to_run, program,
+    BUNDLES, Load, Options, Validator, auval_command, pluginval_command, pluginval_to_run, program,
     run_validator,
 };
-use crate::bundle::Component;
+use crate::bundle::{Component, Output};
 use crate::tool;
+
+#[test]
+fn the_build_lays_out_no_app() {
+    assert!(!BUNDLES.contains(&Output::Standalone));
+}
 
 fn parse(args: &[&str]) -> Result<Options, clap::Error> {
     crate::parse_as::<Options>(args)

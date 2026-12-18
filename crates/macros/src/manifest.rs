@@ -41,6 +41,10 @@ const KEYS: &[&str] = &[
 /// copies into a bundle's `Contents/Resources`. The macro checks its form.
 const RESOURCES: &str = "resources";
 
+/// The key that `cargo hapto build` reads: whether it lays out the plugin's
+/// standalone app too. The macro checks its form.
+const STANDALONE: &str = "standalone";
+
 /// The `PluginInfo` fields Cargo's own `[package]` gives.
 const PACKAGE: &[&str] = &["version", "description"];
 
@@ -267,14 +271,15 @@ fn identity(manifest: &str, version: &str) -> Result<Identity, Vec<Mistake>> {
         return Err(reader.mistakes);
     };
     // `midi_ci!` reads its own key, and `cargo hapto build` reads the
-    // resources.
+    // resources and whether the app ships.
     let keys: Vec<&str> = KEYS
         .iter()
         .copied()
-        .chain([midi_ci::KEY, RESOURCES])
+        .chain([midi_ci::KEY, RESOURCES, STANDALONE])
         .collect();
     reader.unknown(hapto, &keys, "a key of [package.metadata.hapto]");
     reader.resources(hapto);
+    reader.standalone(hapto);
     let (subtype, manufacturer) = reader.au_codes(hapto);
     let identity = Identity {
         name: reader.required(hapto, "name", "the name hosts list").1,
@@ -559,6 +564,21 @@ impl Reader<'_> {
             self.refuse(line, message);
         }
     }
+
+    /// Refuses a `standalone` that is not `true` or `false`.
+    fn standalone(&mut self, table: Table<'_, '_>) {
+        let Some((name, value)) = entry(table.table, STANDALONE) else {
+            return;
+        };
+        if !matches!(value.get_ref(), DeValue::Boolean(_)) {
+            let line = self.line(name.span());
+            let message = format!(
+                "`standalone` is true or false, not {}",
+                kind(value.get_ref())
+            );
+            self.refuse(line, message);
+        }
+    }
 }
 
 /// The key and value under `key` in `table`.
@@ -725,7 +745,7 @@ category = "efect"
 features = ["equaliser", "delay", "delay"]
 "#;
         let expected = [
-            "6: `vendr` is not a key of [package.metadata.hapto]: they are name, vendor, url, email, id, vst3-class-id, au-codes, category, features, midi-ci and resources",
+            "6: `vendr` is not a key of [package.metadata.hapto]: they are name, vendor, url, email, id, vst3-class-id, au-codes, category, features, midi-ci, resources and standalone",
             "7: `version` is the package's own: set it in [package]",
             "10: `type` is not an AU code: they are subtype and manufacturer",
             "10: `subtype` is four printable ASCII characters: \"SmG\" is not",
@@ -782,6 +802,22 @@ category = "effect"
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn whether_the_app_ships_is_true_or_false() {
+        for value in ["true", "false"] {
+            let manifest = format!("{GAIN}standalone = {value}\n");
+            assert!(identity(&manifest, "0.1.0").is_ok(), "{value}");
+        }
+        let line = GAIN.lines().count() + 1;
+        let manifest = format!("{GAIN}standalone = \"yes\"\n");
+        assert_eq!(
+            mistakes(&manifest, "0.1.0"),
+            [format!(
+                "{line}: `standalone` is true or false, not a string"
+            )]
+        );
     }
 
     #[test]

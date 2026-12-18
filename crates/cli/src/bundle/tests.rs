@@ -1,6 +1,6 @@
-//! `cargo hapto build` reads its arguments, lays a bundle out where a host
-//! looks without leaving a half-built one, and words failed copies so the
-//! user knows what to do.
+//! `cargo hapto build` reads its arguments, narrows a run to the outputs
+//! that `--format` names, lays a bundle or the app out without leaving a
+//! half-built one, and words failed copies so the user knows what to do.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,8 +9,8 @@ use anyhow::anyhow;
 
 use super::format::Arch;
 use super::{
-    Folder, Format, InstallError, Layout, Options, Profile, Resources, RootCopy, Site, copy_error,
-    file_name, joined, mirror, module_of, needs_root, quoted,
+    Folder, Format, InstallError, Layout, Options, Output, Profile, Resources, RootCopy, Site,
+    copy_error, file_name, joined, mirror, module_of, needs_root, quoted,
 };
 use crate::tests::temp;
 use crate::tool::Artifact;
@@ -30,6 +30,7 @@ fn the_crate_and_flags_are_read() {
             page: false,
             profile: Profile::Release,
             install: Some(Folder::User),
+            only: Vec::new(),
         }
     );
     let options = parse(&["--install-system", "--package", "gain"]).expect("valid");
@@ -37,6 +38,16 @@ fn the_crate_and_flags_are_read() {
     assert_eq!(options.install, Some(Folder::System));
     let options = parse(&["--debug"]).expect("valid");
     assert_eq!((options.package, options.profile), (None, Profile::Debug));
+}
+
+#[test]
+fn the_formats_are_read_one_by_one_or_as_a_list() {
+    let options = parse(&["--format", "vst3,standalone"]).expect("valid");
+    assert_eq!(options.only, [Output::Vst3, Output::Standalone]);
+    let options = parse(&["--format", "au", "--format", "vst3"]).expect("valid");
+    assert_eq!(options.only, [Output::Au, Output::Vst3]);
+    assert!(parse(&["--format", "clap"]).is_err(), "no such format");
+    assert!(parse(&["--format"]).is_err(), "--format with no name");
 }
 
 #[test]
@@ -332,6 +343,154 @@ fn a_bundle_that_a_build_no_longer_makes_is_removed() {
 }
 
 #[test]
+fn the_app_moves_into_place_only_once_it_is_whole_with_its_resources_beside_the_program() {
+    let (mut site, program) = site_with_module("lay-out-app");
+    let dir = site.root.parent().expect("the test folder").to_path_buf();
+    std::fs::write(dir.join("room.wav"), "wav").expect("written");
+    let plugin = Plugin {
+        resources: vec![PathBuf::from("room.wav")],
+        ..Plugin::for_tests("gain", "Gain", &dir)
+    };
+    site.resources = Resources::of(&plugin).expect("listed");
+    let first = site
+        .lay_out_app(Format::Elf, &program, |app, folder| {
+            assert!(app.starts_with(&site.staging), "put together aside");
+            assert_eq!(app, folder, "the program is in the app's folder");
+            assert!(
+                app.join("room.wav").is_file(),
+                "there before it is finished"
+            );
+            std::fs::write(folder.join("helper"), "helper").map_err(Into::into)
+        })
+        .expect("laid out");
+    assert_eq!(first, site.root.join("Gain"));
+    let read = |file: &str| std::fs::read_to_string(first.join(file)).expect("laid out");
+    assert_eq!(
+        (read("Gain"), read("room.wav"), read("helper")),
+        ("new".to_owned(), "wav".to_owned(), "helper".to_owned())
+    );
+    std::fs::write(&program, "newer").expect("written");
+    let failed = site.lay_out_app(Format::Elf, &program, |_, _| Err(anyhow!("no helper")));
+    assert!(failed.is_err());
+    assert_eq!(read("Gain"), "new", "the earlier app is left whole");
+    site.resources = Resources::default();
+    let windows = site
+        .lay_out_app(Format::Pe, &program, |_, _| Ok(()))
+        .expect("laid out");
+    assert_eq!(windows, first, "the same folder on Windows");
+    let beside = std::fs::read_dir(&site.root).expect("the bundles' folder");
+    assert_eq!(beside.count(), 1, "the earlier app isn't left beside it");
+    assert_eq!(read("Gain.exe"), "newer");
+    for gone in ["Gain", "room.wav", "helper"] {
+        assert!(!first.join(gone).exists(), "a fresh app, without {gone}");
+    }
+    site.remove_app(Format::Pe).expect("removed");
+    assert!(!first.exists());
+    site.remove_app(Format::Pe).expect("nothing to remove");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Windows removes no program that is running, though it renames the folder
+/// that holds one. So an app that runs is replaced whole, by every build,
+/// and removed whole, and what went aside is gone once the programs have
+/// ended. A copy of Windows' own `ping` stands in for the app's program.
+#[cfg(windows)]
+#[test]
+fn an_app_that_is_running_is_replaced_and_removed_whole() {
+    let (site, program) = site_with_module("lay-out-running");
+    let ping = PathBuf::from(std::env::var_os("SystemRoot").expect("Windows' folder"))
+        .join("System32")
+        .join("ping.exe");
+    let lay_out = |program: &Path| site.lay_out_app(Format::Pe, program, |_, _| Ok(()));
+    let entries = |folder: &Path| std::fs::read_dir(folder).map_or(0, Iterator::count);
+    let app = lay_out(&ping).expect("laid out");
+    let in_app = app.join("Gain.exe");
+    let run = || {
+        std::process::Command::new(&in_app)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+    };
+    let mut first = run().expect("the program runs");
+    let replaced = lay_out(&program);
+    let new = std::fs::read_to_string(&in_app);
+    let again = lay_out(&ping);
+    let in_root = entries(&site.root);
+    let mut second = run().expect("the program runs again");
+    let removed = site.remove_app(Format::Pe);
+    let gone = !app.exists();
+    let held = entries(&site.replaced());
+    for running in [&mut first, &mut second] {
+        let _ = running.kill();
+        let _ = running.wait();
+    }
+    let after = lay_out(&program);
+    let left = entries(&site.replaced());
+    let _ = std::fs::remove_dir_all(site.root.parent().expect("the test folder"));
+    replaced.expect("replaced while it ran");
+    assert_eq!(new.expect("the new program"), "new");
+    again.expect("replaced again while the first still ran");
+    assert_eq!(in_root, 1, "nothing but the app is beside it");
+    removed.expect("removed while it ran");
+    assert!(gone, "the app is out of the bundles' folder");
+    assert_eq!(held, 2, "only the apps that run are kept aside");
+    after.expect("laid out once the programs have ended");
+    assert_eq!(left, 0, "what was kept aside is gone");
+}
+
+/// Windows renames no folder that holds a file that a program has open. The
+/// build then says what to quit, and the app is as it was.
+#[cfg(windows)]
+#[test]
+fn an_app_with_a_file_held_open_stays_and_the_build_says_what_to_quit() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let (site, program) = site_with_module("lay-out-held");
+    let lay_out = |program: &Path| site.lay_out_app(Format::Pe, program, |_, _| Ok(()));
+    let app = lay_out(&program).expect("laid out");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(app.join("Gain.exe"));
+    std::fs::write(&program, "newer").expect("written");
+    let refused = lay_out(&program);
+    drop(held);
+    let kept = std::fs::read_to_string(app.join("Gain.exe"));
+    let _ = std::fs::remove_dir_all(site.root.parent().expect("the test folder"));
+    let refused = format!("{:#}", refused.expect_err("a file of the app is open"));
+    assert!(refused.contains("and build again"), "{refused}");
+    assert_eq!(kept.expect("the app is as it was"), "new");
+}
+
+#[test]
+fn a_move_that_fails_puts_the_earlier_app_back() {
+    let (site, program) = site_with_module("move-back");
+    let lay_out = |program: &Path| site.lay_out_app(Format::Elf, program, |_, _| Ok(()));
+    let app = lay_out(&program).expect("laid out");
+    let failed = site.move_in(&site.staging.join("missing"), &app);
+    let back = std::fs::read_to_string(app.join("Gain"));
+    let _ = std::fs::remove_dir_all(site.root.parent().expect("the test folder"));
+    assert!(failed.is_err(), "nothing to move in");
+    assert_eq!(back.expect("the earlier app is back"), "new");
+}
+
+#[test]
+fn run_refuses_what_it_can_before_the_build_and_a_missing_component_before_the_install() {
+    let run = include_str!("../bundle.rs")
+        .split("pub(crate) fn run(")
+        .nth(1)
+        .unwrap_or_default();
+    // Each call starts its statement, so one in a comment or behind
+    // `let _ =` isn't found.
+    let at = |call: &str| run.find(call).unwrap_or_else(|| panic!("{call} is in run"));
+    let build = at("\n    let bundles = build(&workspace");
+    assert!(at("\n    plan::refuse_undeclared(") < build);
+    assert!(at("\n    plan::refuse_install_of_the_app_alone(") < build);
+    let no_component = at("\n    plan::refuse_no_component(");
+    assert!(build < no_component && no_component < at("\n        bundles.install(folder)?;"));
+}
+
+#[test]
 fn a_path_in_the_root_commands_means_nothing_to_the_shell() {
     assert_eq!(quoted(Path::new("VST3/Gain.vst3")), "'VST3/Gain.vst3'");
     assert_eq!(
@@ -383,6 +542,7 @@ fn build_checks_what_the_bundle_needs_before_it_starts_anything() {
     for check in [
         "file_name(&plugin.name)?",
         "mach_o::Universal::new(workspace, plugin, &file)?",
+        "app::bin(plugin, &file, format, &resources)",
     ] {
         assert!(
             before.contains(check),

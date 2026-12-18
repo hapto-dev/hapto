@@ -72,6 +72,16 @@ impl Resources {
         Ok(Resources { entries })
     }
 
+    /// Returns the listed file or folder that is copied under `name`,
+    /// whatever the case of its letters.
+    pub(super) fn named(&self, name: &str) -> Option<&Path> {
+        let folded = name.to_lowercase();
+        self.entries
+            .iter()
+            .find(|(_, taken)| taken.to_string_lossy().to_lowercase() == folded)
+            .map(|(path, _)| path.as_path())
+    }
+
     /// Copies each file and folder into `bundle`'s `Contents/Resources`. The
     /// bundle of a plugin that lists none gets no such folder.
     ///

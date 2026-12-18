@@ -93,7 +93,8 @@ enum Command {
     Serve(serve::Options),
     /// Check and build the crate's page, build the crate in release, and lay
     /// out its VST3 bundle under `target/bundle/`, with its Audio Units
-    /// component beside it on macOS when the crate exports one.
+    /// component beside it on macOS when the crate exports one, and its
+    /// standalone app when the manifest has `standalone = true`.
     Build(bundle::Line),
     /// Check, for CI, that the page's bindings, `src/generated/hapto.ts`,
     /// match the plugin's code, and write nothing.

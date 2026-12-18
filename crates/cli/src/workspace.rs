@@ -39,6 +39,9 @@ pub(crate) struct Package {
     /// The files and folders that ship in the plugin's bundles, from
     /// `[package.metadata.hapto]`, each as the manifest writes it.
     pub(crate) hapto_resources: Vec<PathBuf>,
+    /// Whether the plugin's standalone app ships, from
+    /// `[package.metadata.hapto]`.
+    pub(crate) hapto_standalone: bool,
 }
 
 /// A build target of a package.
@@ -85,6 +88,9 @@ pub(crate) struct Plugin {
     /// The binary that runs the plugin standalone, when the crate has one:
     /// a `bin` target that needs the crate's `standalone` feature.
     pub(crate) standalone: Option<String>,
+    /// Whether the standalone app ships, so that `cargo hapto build` lays it
+    /// out with the plugin's bundles: the manifest's `standalone = true`.
+    pub(crate) ships_standalone: bool,
     /// Whether the crate has the `juce_settings` test, which rewrites its
     /// JUCE adapter settings when run with `HAPTO_BLESS=1`.
     pub(crate) has_juce_settings_test: bool,
@@ -120,8 +126,8 @@ impl Plugin {
 impl Plugin {
     /// The plugin of the package `package`, named `name`, in `dir`, with its
     /// library's source at `src/lib.rs`, version 0.1.0, no id, no resources,
-    /// no standalone binary and none of the generating tests. A test sets
-    /// any other field with struct update syntax.
+    /// no standalone binary, no app that ships and none of the generating
+    /// tests. A test sets any other field with struct update syntax.
     pub(crate) fn for_tests(package: &str, name: &str, dir: impl Into<PathBuf>) -> Plugin {
         let dir = dir.into();
         Plugin {
@@ -134,6 +140,7 @@ impl Plugin {
             dir,
             resources: Vec::new(),
             standalone: None,
+            ships_standalone: false,
             has_juce_settings_test: false,
         }
     }
@@ -306,6 +313,7 @@ impl Package {
                 .clone()
                 .unwrap_or_else(|| self.dir.join("src").join("lib.rs")),
             standalone,
+            ships_standalone: self.hapto_standalone,
             has_juce_settings_test,
         })
     }
@@ -377,6 +385,11 @@ fn package(value: &serde_json::Value) -> Result<Package> {
             .with_context(|| format!("{name}: `resources` holds paths, each a string"))?,
         _ => bail!("{name}: `resources` in [package.metadata.hapto] is an array of paths"),
     };
+    let hapto_standalone = match &value["metadata"]["hapto"]["standalone"] {
+        serde_json::Value::Null => false,
+        serde_json::Value::Bool(ships) => *ships,
+        _ => bail!("{name}: `standalone` in [package.metadata.hapto] is true or false"),
+    };
     Ok(Package {
         name: name.to_owned(),
         version: version.to_owned(),
@@ -385,5 +398,6 @@ fn package(value: &serde_json::Value) -> Result<Package> {
         hapto_name: hapto("name"),
         hapto_id: hapto("id"),
         hapto_resources,
+        hapto_standalone,
     })
 }
