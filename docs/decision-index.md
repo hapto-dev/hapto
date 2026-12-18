@@ -1881,10 +1881,11 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/au/params.rs`: module, `info`, `display`, `string_from_value`, `value_from_string`
 - `crates/host/src/au/host.rs`: module, `Host`, `Gestures`, `Host::MIDI_CI_REPLY_BUDGET`
 - `crates/host/src/au/state.rs`: module, `save`, `restore`
-- `crates/host/src/au/view.rs`: module, `OWNER`, `token`, `cocoa_view_info`, `instance_of`, `description`
-- `crates/host/src/au/test_host.rs`: module, `TestHost`, `Handle`, `Output`, `Told`, `Refused`, `TestHost::told`, `TestHost::view`
+- `crates/host/src/au/view.rs`: module, `OWNER`, `token`, `cocoa_view_info`, `instance_of`, `description`, `open_in`, `did_move_to_window`
+- `crates/host/src/au/test_host.rs`: module, `TestHost`, `Handle`, `Output`, `Told`, `Refused`, `TestHost::told`, `TestHost::view`, `TestHost::show`, `Shown`, `class_in`
 - `crates/host/src/au/test_host/midi.rs`: module, `MidiOut`, `MidiOutCallback`, `Recorder`, `TestHost::set_host_protocol`, `TestHost::midi_protocol`, `TestHost::midi_list`, `TestHost::record_midi_out`, `TestHost::set_midi_out_in_component`, `TestHost::midi_out`
 - `crates/host/src/engine/mod.rs`: `Engine::release`, `Engine::close_editors`, `Engine::open_editor`, `Engine::keep_editor`
+- `crates/host/src/engine/editor.rs`: `EditorSlot::release`, `EditorSlot::is_released`
 - `crates/host/src/engine/process.rs`: `MidiIn::add_dropped_sysex`, `sysex_data`
 - `crates/host/src/boundary/window.rs`: `ParentWindow::app_kit`
 - `.github/workflows/ci.yml`: `Clippy (the Audio Units exporter alone)`

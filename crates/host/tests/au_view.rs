@@ -1,10 +1,10 @@
 //! The Audio Units editor's view, as a host makes it on the main thread: the
-//! view factory makes a view and opens the plugin's editor in it, the view
-//! passes the editor the sizes that the host gives it, and the view's
-//! release, or the instance's close, closes the editor. And an instance that
-//! the main thread opened, as macOS's out-of-process hosting opens one, runs
-//! the `Initialize` and `Uninitialize` that another thread calls on the main
-//! thread.
+//! view factory makes a view, the plugin's editor opens in it once the host
+//! puts the view in a window, the view passes the editor the sizes that the
+//! host gives it, and the view's release, or the instance's close, closes the
+//! editor. And an instance that the main thread opened, as macOS's
+//! out-of-process hosting opens one, runs the `Initialize` and `Uninitialize`
+//! that another thread calls on the main thread.
 //!
 //! AppKit makes views only on the main thread, but libtest runs each test on
 //! a thread of its own. So the file runs its tests itself, through
@@ -28,7 +28,7 @@ mod view {
     use std::error::Error;
     use std::ffi::c_void;
 
-    use hapto_host::au::{Refused, TestHost};
+    use hapto_host::au::{Refused, Shown, TestHost};
     use hapto_host::layout::{AnyLayout, Width};
     use hapto_host::{
         AuCodes, Block, Category, Editor, EditorParts, ParentWindow, Parts, Plugin, PluginInfo,
@@ -57,7 +57,10 @@ mod view {
     pub(crate) fn trials() -> Vec<Trial> {
         vec![
             trial!(a_view_opens_the_editor_passes_it_the_host_s_sizes_and_closes_it_when_freed),
+            trial!(the_editor_waits_until_the_host_puts_the_view_in_a_window),
+            trial!(a_view_that_moves_to_another_window_keeps_its_editor),
             trial!(closing_the_instance_closes_the_editor_of_a_view_that_the_host_still_holds),
+            trial!(a_view_put_in_a_window_after_the_instance_closed_opens_nothing),
             trial!(each_view_has_an_editor_of_its_own_and_the_first_is_the_one_made_at_open),
             trial!(a_plugin_that_makes_no_editor_offers_no_view),
             trial!(an_initialize_and_an_uninitialize_from_another_thread_run_on_the_main_thread),
@@ -198,41 +201,103 @@ mod view {
     /// The editor's own size, in points.
     const SIZE: NSSize = NSSize::new(320.0, 200.0);
 
-    /// Returns a view that `host` makes, and checks that its editor opened in
-    /// it.
-    fn view_of(host: &TestHost<Viewed>) -> Retained<NSView> {
+    /// Returns a view that `host` makes and puts in a window, and checks that
+    /// its editor opened in it there and not before.
+    fn view_of(host: &TestHost<Viewed>) -> (Retained<NSView>, Shown) {
         let view = host.view(SIZE).expect("a view");
+        assert_eq!(PARENTS.with_borrow(Vec::len), 0, "no editor in no window");
+        let shown = host.show(&view).expect("a window");
         let parent = PARENTS.with_borrow_mut(Vec::pop);
         let address = Retained::as_ptr(&view).cast_mut().cast::<c_void>();
         assert_eq!(parent, Some(address), "the editor opened in the view");
         assert_eq!(view.frame().size, SIZE, "the editor's size");
-        view
+        (view, shown)
     }
 
     fn a_view_opens_the_editor_passes_it_the_host_s_sizes_and_closes_it_when_freed() {
         let host = TestHost::<Viewed>::new();
         assert_eq!(calls(), ["made"], "at Open");
         autoreleasepool(|_| {
-            let view = view_of(&host);
+            let (view, shown) = view_of(&host);
             assert_eq!(calls(), ["size 320x200", "open"]);
             view.setFrameSize(NSSize::new(400.4, 299.6));
             assert_eq!(calls(), ["size 400x300"], "in whole points");
+            drop(shown);
             drop(view);
         });
         assert_eq!(calls(), ["close"]);
     }
 
+    /// A host gets the view from the factory and only then puts it in a
+    /// window, and an editor such as the page's WebView opens only in a view
+    /// that is in one.
+    fn the_editor_waits_until_the_host_puts_the_view_in_a_window() {
+        let host = TestHost::<Viewed>::new();
+        calls();
+        autoreleasepool(|_| {
+            let view = host.view(SIZE).expect("a view, before the editor opens");
+            assert_eq!(calls(), Vec::<String>::new(), "nothing opened yet");
+            let shown = host.show(&view).expect("a window");
+            assert_eq!(calls(), ["size 320x200", "open"], "opened in the window");
+            drop(shown);
+            drop(view);
+        });
+        assert_eq!(calls(), ["close"]);
+        assert_eq!(host.faults(), 0, "no editor refused its view");
+    }
+
+    fn a_view_that_moves_to_another_window_keeps_its_editor() {
+        let host = TestHost::<Viewed>::new();
+        calls();
+        autoreleasepool(|_| {
+            let (view, first) = view_of(&host);
+            assert_eq!(calls(), ["size 320x200", "open"]);
+            let second = host.show(&view).expect("another window");
+            drop(first);
+            assert_eq!(calls(), Vec::<String>::new(), "the same editor");
+            drop(second);
+            drop(view);
+        });
+        assert_eq!(calls(), ["close"]);
+        assert_eq!(host.faults(), 0);
+    }
+
     fn closing_the_instance_closes_the_editor_of_a_view_that_the_host_still_holds() {
         autoreleasepool(|_| {
             let host = TestHost::<Viewed>::new();
-            let view = view_of(&host);
+            let (view, shown) = view_of(&host);
             assert_eq!(calls(), ["made", "size 320x200", "open"]);
             drop(host);
             assert_eq!(calls(), ["close"], "as the instance went");
             view.setFrameSize(NSSize::new(640.0, 400.0));
+            drop(shown);
             drop(view);
         });
         assert_eq!(calls(), Vec::<String>::new(), "nothing more");
+    }
+
+    /// AudioToolbox frees an instance at `Close` even while the host holds
+    /// its view, so a view that reaches a window afterwards has no engine to
+    /// open its editor with.
+    fn a_view_put_in_a_window_after_the_instance_closed_opens_nothing() {
+        autoreleasepool(|_| {
+            let host = TestHost::<Viewed>::new();
+            let view = host.view(SIZE).expect("a view");
+            drop(host);
+            assert_eq!(calls(), ["made"], "never opened, so nothing closed");
+            let shown = host_less_show(&view);
+            assert_eq!(calls(), Vec::<String>::new(), "no editor opened");
+            assert_eq!(PARENTS.with_borrow(Vec::len), 0);
+            drop(shown);
+            drop(view);
+        });
+        assert_eq!(calls(), Vec::<String>::new(), "nothing more");
+    }
+
+    /// Puts `view` in a window through a host of another plugin, since the
+    /// view's own host is gone.
+    fn host_less_show(view: &NSView) -> Shown {
+        TestHost::<Plain>::new().show(view).expect("a window")
     }
 
     fn each_view_has_an_editor_of_its_own_and_the_first_is_the_one_made_at_open() {
@@ -240,16 +305,19 @@ mod view {
         autoreleasepool(|_| {
             // The first view is freed as this pool drains.
             let second = autoreleasepool(|_| {
-                let first = view_of(&host);
+                let (first, first_shown) = view_of(&host);
                 assert_eq!(calls(), ["made", "size 320x200", "open"]);
-                let second = view_of(&host);
+                let (second, second_shown) = view_of(&host);
                 assert_eq!(calls(), ["made", "size 320x200", "open"], "a new one");
+                drop(first_shown);
                 drop(first);
-                second
+                (second, second_shown)
             });
             assert_eq!(calls(), ["close"], "the first's");
+            let (second, second_shown) = second;
             second.setFrameSize(NSSize::new(500.0, 300.0));
             assert_eq!(calls(), ["size 500x300"], "the second's own");
+            drop(second_shown);
             drop(second);
         });
         assert_eq!(calls(), ["close"]);

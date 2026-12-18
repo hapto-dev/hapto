@@ -11,7 +11,7 @@ mod midi;
 
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
-use std::ffi::{CString, c_void};
+use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::ptr::NonNull;
@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{MainThreadMarker, msg_send};
-use objc2_app_kit::NSView;
+use objc2_app_kit::{NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
 use objc2_audio_toolbox::{
     AUEventListenerRef, AUListenerDispose, AudioComponentDescription, AudioComponentFindNext,
     AudioComponentInstance, AudioComponentInstanceDispose, AudioComponentInstanceNew,
@@ -50,7 +50,7 @@ use objc2_core_audio_types::{
 use objc2_core_foundation::{
     CFData, CFDictionary, CFMutableDictionary, CFNumber, CFRetained, CFString, CFType, CFURL,
 };
-use objc2_foundation::NSSize;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use super::buses::{Format, RenderCallback, has_input};
 use super::data::AnyBitPattern;
@@ -976,10 +976,11 @@ impl<P: Plugin> TestHost<P> {
     }
 
     /// Returns a view of the plugin's editor, as a host makes one. It reads
-    /// the `CocoaUI` property, makes an instance of the view factory class
-    /// that the property names, and calls its `uiViewForAudioUnit:withSize:`
-    /// with `size`, in points. The editor opens in the view, and closes when
-    /// the view is freed.
+    /// the `CocoaUI` property, loads the view factory class from the bundle
+    /// that the property names, makes an instance of it, and calls its
+    /// `uiViewForAudioUnit:withSize:` with `size`, in points. The editor
+    /// opens once the view is in a window, which [`show`](Self::show) puts
+    /// it in, and closes when the view is freed.
     ///
     /// Returns `None` for a plugin that makes no editor, and on any thread
     /// but the main thread.
@@ -988,12 +989,12 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// # Panics
     ///
-    /// When the property names a class that the runtime doesn't have.
+    /// When the bundle that the property names doesn't load, or doesn't hold
+    /// the class that it names.
     pub fn view(&self, size: NSSize) -> Option<Retained<NSView>> {
         MainThreadMarker::new()?;
-        let (_bundle, name) = self.handle().cocoa_view().ok()?;
-        let name = CString::new(name.to_string()).expect("a class name has no NUL");
-        let class = AnyClass::get(&name).expect("the view factory's class");
+        let (bundle, name) = self.handle().cocoa_view().ok()?;
+        let class = class_in(&bundle, &name);
         autoreleasepool(|_| {
             // SAFETY: `new` on a subclass of `NSObject`, which returns a new
             // instance that the caller owns.
@@ -1005,6 +1006,111 @@ impl<P: Plugin> TestHost<P> {
             unsafe { msg_send![&*factory, uiViewForAudioUnit: self.unit, withSize: size] }
         })
     }
+
+    /// Puts `view` in a window of its size that is never shown, as a host
+    /// puts the view that it gets in a window of its own, so the editor opens
+    /// in it. The window closes when the [`Shown`] drops.
+    ///
+    /// Returns `None` on any thread but the main thread.
+    ///
+    /// Thread: main, because AppKit makes windows only there.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../../doc/editor.rs")]
+    /// use hapto_host::au::TestHost;
+    /// use objc2_foundation::NSSize;
+    ///
+    /// let host = TestHost::<Panel>::new();
+    /// // A view needs the main thread, which a doc test doesn't run on.
+    /// if let Some(view) = host.view(NSSize::new(320.0, 200.0)) {
+    ///     // The editor waits for a window, as it does in a host.
+    ///     let shown = host.show(&view).expect("on the main thread");
+    ///     // The editor is open in the view now, and closes when the window
+    ///     // and the view are both gone.
+    ///     drop(shown);
+    /// }
+    /// ```
+    pub fn show(&self, view: &NSView) -> Option<Shown> {
+        let main = MainThreadMarker::new()?;
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), view.frame().size);
+        // SAFETY: by default a window releases itself when it closes, so the
+        // `Retained` that owns it would release it a second time.
+        // `setReleasedWhenClosed(false)` turns that off before anything can
+        // close the window.
+        let window = unsafe {
+            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+                main.alloc(),
+                frame,
+                NSWindowStyleMask::Titled,
+                NSBackingStoreType::Buffered,
+                false,
+            );
+            window.setReleasedWhenClosed(false);
+            window
+        };
+        window.setContentView(Some(view));
+        Some(Shown { window })
+    }
+}
+
+/// A window that is never shown, which holds an editor's view as a host's
+/// window holds it. Dropping it closes the window, which then lets the view
+/// go. [`TestHost::show`] makes one.
+///
+/// # Examples
+///
+/// ```
+#[doc = include_str!("../../doc/editor.rs")]
+/// use hapto_host::au::TestHost;
+/// use objc2_foundation::NSSize;
+///
+/// let host = TestHost::<Panel>::new();
+/// if let Some(view) = host.view(NSSize::new(320.0, 200.0)) {
+///     let shown = host.show(&view).expect("on the main thread");
+///     // A view that moves to another window keeps its editor.
+///     let moved = host.show(&view).expect("on the main thread");
+///     drop(shown);
+///     drop(moved);
+/// }
+/// ```
+#[derive(Debug)]
+pub struct Shown {
+    window: Retained<NSWindow>,
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        self.window.close();
+    }
+}
+
+/// Returns the class named `name` in the bundle at `bundle`, as a host loads
+/// a view factory, through `NSBundle`'s `bundleWithURL:` and `classNamed:`.
+///
+/// # Panics
+///
+/// When the bundle doesn't load, or doesn't hold the class.
+fn class_in(bundle: &CFURL, name: &CFString) -> &'static AnyClass {
+    let bundles = AnyClass::get(c"NSBundle").expect("Foundation's bundle class");
+    autoreleasepool(|_| {
+        // SAFETY: a `CFURL` is toll-free bridged with `NSURL`, and
+        // `bundleWithURL:` returns an autoreleased bundle or nil, which the
+        // pool keeps alive through the next call.
+        let loaded: *mut AnyObject = unsafe {
+            msg_send![bundles, bundleWithURL: std::ptr::from_ref(bundle).cast::<AnyObject>()]
+        };
+        // SAFETY: a bundle object, or null, which `as_ref` turns into `None`.
+        let loaded = unsafe { loaded.as_ref() }.expect("the bundle that `CocoaUI` names");
+        // SAFETY: a `CFString` is toll-free bridged with `NSString`, and
+        // `classNamed:` returns a class, which lives as long as the process,
+        // or nil.
+        let class: *const AnyClass =
+            unsafe { msg_send![loaded, classNamed: std::ptr::from_ref(name).cast::<AnyObject>()] };
+        // SAFETY: a class, or null, which `as_ref` turns into `None`.
+        unsafe { class.as_ref() }.expect("the view factory's class in its bundle")
+    })
 }
 
 impl<P: Plugin> Drop for TestHost<P> {

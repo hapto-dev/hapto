@@ -1,5 +1,5 @@
-//! The editor's slot keeps what each exporter gives it, and refuses a scale
-//! that no editor could be told and be done with.
+//! The editor's slot keeps what each exporter gives it, refuses a scale that
+//! no editor could be told and be done with, and keeps its engine's release.
 
 use std::error::Error;
 
@@ -41,4 +41,12 @@ fn a_scale_that_is_no_positive_number_is_refused_by_the_slot_itself() {
     }
     assert!(slot.set_scale(2.0));
     assert_eq!(slot.scale(), 2.0);
+}
+
+#[test]
+fn a_slot_is_marked_once_its_engine_releases_it() {
+    let slot = EditorSlot::new(Box::new(Still));
+    assert!(!slot.is_released());
+    slot.release();
+    assert!(slot.is_released());
 }

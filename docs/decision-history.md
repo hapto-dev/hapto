@@ -2156,6 +2156,21 @@ check with a Profile Details reply of 1,021 bytes got it whole over two
 renders out of process, where before the change AudioToolbox cut it at 128
 packets. `auval -strict` passed the probe in and out of process.
 
+On 2026-12-17 the first load in Logic Pro 12.2, on an M4 with macOS 26.3, played
+an instrument built on Hapto but showed an empty window with a spinner. Logic
+ran the component out of process, in macOS's hosting service, which logged that
+the view factory returned no view. The view had opened the editor inside the
+factory's call, before any host puts the view in a window, and the page's
+WebView refuses a view in no window, so every host got no view, in process too.
+The tests missed it, because their editor opened in any view and their host
+found the factory class by name, not through the bundle. The editor now opens
+when the view first moves into a window, and the tests' editor refuses a view in
+no window, as the WebView does. Naming the component's own bundle in `CocoaUI`
+was tried and failed, because `NSBundle`'s `classNamed:` finds a class made at
+run time only in the main bundle. A probe that asks for the view through
+`AUAudioUnit`, in process and out of process, got no view before the change and
+the page after it.
+
 ### D123. The Audio Units bundle
 
 [The decision](decisions.md#d123-the-audio-units-bundle)

@@ -6136,12 +6136,19 @@ property names that bundle, as JUCE's wrapper does. The factory describes itself
 with the plugin's name, which a host shows for the view. It finds its instance
 through a private property, whose value carries the plugin's token too, so one
 plugin's factory never reads another's instance. The view holds the editor's
-slot, passes the editor the size that the host gives the view, in points (D101),
-and closes the editor when it is freed on the main thread. AudioToolbox frees an
-instance at `Close` even while the host still shows its view, so the engine's
-release closes each editor that is still open. The engine does this for every
-exporter, but a VST3 host meets it less often, because a VST3 view keeps its
-component alive.
+slot and the instance's engine. A host gets the view from the factory and only
+then puts it in a window, and the page's WebView opens only in a view that is in
+a window, so the editor opens when the view first moves into one. macOS's
+hosting service, which runs a component out of process for Logic Pro and
+GarageBand, makes and places the view the same way. A view that moves to another
+window keeps its editor. The view passes the editor the size that the host gives
+it, in points (D101), and closes the editor when it is freed on the main thread.
+AudioToolbox frees an instance at `Close` even while the host still shows its
+view, so the engine's release closes each editor that is still open and marks
+its slot as released. A view whose slot is released never reaches the engine,
+even when the host puts the view in a window later. The engine does this for
+every exporter, but a VST3 host meets it less often, because a VST3 view keeps
+its component alive.
 
 On a Mac mini with macOS 26.3, `auval -strict` passed the example gain as an
 `aumf` and the example EQ as an `aufx`, each built into a bundle by hand.
@@ -6381,7 +6388,9 @@ from `auval -strict`, in process and out of process. With its page built, the
 gain's view factory loaded and passed `auval`'s check of its Cocoa view. CI's
 full run validates the EQ and the MIDI probe on macOS.
 
-Open: nobody has loaded the component in GarageBand or Logic by hand yet. A
+On an M4 with macOS 26.3, Logic Pro 12.2 runs a component of Hapto's out of
+process, in macOS's hosting service, GarageBand loads it too, and REAPER loads
+it in its own process. Each plays it, and the page opens in each one's window. A
 component of Hapto's and one that the JUCE adapter built with the same codes
 would both be installed under one description, and the registrar would keep one
 of them. A component that people download needs a Developer ID signature and

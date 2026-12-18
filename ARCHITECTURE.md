@@ -485,7 +485,7 @@ every shell.
 | Reset the processor | a stop in `setProcessing` | `reset` | `Reset` | `reset` | `request_reset` |
 | Activate or deactivate | `setActive` | `activate`, `deactivate` | `Initialize`, `Uninitialize` | `activate`, `deactivate` | `activate`, `deactivate` |
 | A tick | the exporter's timer | `idle` | the exporter's timer | the app's `tick` | `tick`, `idle` |
-| The editor's view | `createView`, then the view's `attached`, `onSize`, `setContentScaleFactor`, `removed` (`vst3/view.rs`) | none | the `CocoaUI` property's view factory, then the view's `setFrameSize:` and `dealloc` (`au/view.rs`) | `editor`, then `StandaloneEditor`'s `open`, `set_size`, `set_scale`, `close` | `editor`, then the view's `EditorSlot` |
+| The editor's view | `createView`, then the view's `attached`, `onSize`, `setContentScaleFactor`, `removed` (`vst3/view.rs`) | none | the `CocoaUI` property's view factory, then the view's `viewDidMoveToWindow`, `setFrameSize:` and `dealloc` (`au/view.rs`) | `editor`, then `StandaloneEditor`'s `open`, `set_size`, `set_scale`, `close` | `editor`, then the view's `EditorSlot` |
 
 To prove a change, run the tests that reach it. `engine/tests.rs` tests each of
 the engine's rules through every exporter with one body.

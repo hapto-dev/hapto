@@ -1398,8 +1398,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// Closes each editor that a view still holds open. Each close is guarded
-    /// on its own, so the editors after one that panics still close.
+    /// Closes each editor that a view still holds open, and marks each slot
+    /// as released, so a view that outlives the engine never reaches it.
+    /// Each close is guarded on its own, so the editors after one that panics
+    /// still close.
     #[cfg(hapto_editor)]
     fn close_editors(&self, main: &Main<P, H>) {
         let Some(on_thread) = &main.on_thread else {
@@ -1416,7 +1418,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             Err(_) => return,
         };
         for slot in editors.iter().filter_map(Weak::upgrade) {
-            self.guard((), || slot.close());
+            self.guard((), || slot.release());
         }
     }
 
