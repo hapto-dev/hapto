@@ -3,31 +3,34 @@
 //! - A device that breaks one rule fails or warns on the check for that rule,
 //!   for the reason that it broke it: a missing reply to the capabilities
 //!   inquiry, a `ResourceList` that lists itself or no `ChannelList`, breaks
-//!   its schema, spells an encoding in another case, says `requireId` or
-//!   doesn't come, one whose resource to subscribe to needs a resId,
-//!   `DeviceInfo` without a model, with another family or with status 201, a
-//!   `ChannelList` entry at channel 0, a `ChannelList` past the suite's cap
-//!   or that ends early, replies too large for 512 bytes, a found resource
-//!   that no device serves or another error status for it, a Set of
-//!   `DeviceInfo` that succeeds or gets no reply, a subscription's start or
-//!   end refused or without a reply, a subscription id too long, headers
-//!   with spaces, the status last, a key that isn't a name, a value that is
-//!   an object or a status that isn't defined, another request id, and a
-//!   header in a later chunk.
-//! - A device with programs passes the checks of `ProgramList`, and one
-//!   fails or warns on the rule that it breaks: a link whose `resId` gets
-//!   404, a `ResourceList` that doesn't list `ProgramList` that a link
-//!   reaches, no link at all, an entry without `bankPC`, no `totalCount`, a
-//!   page without the entries that it asks for, a page past the end with an
-//!   entry, a page with another `totalCount`, a list that isn't an array, a
-//!   refused page past the end, and `ResourceList` saying that the list has
-//!   no pages or needs no `resId`. A `ResourceList` that lists `ProgramList`
-//!   first with its defaults left out passes, because the suite subscribes
-//!   to a resource that needs no `resId`. The suite follows at most eight
-//!   links, and gets the list without a `resId` when `ResourceList` says it
-//!   needs none. A device without programs, and one whose `ChannelList`
-//!   doesn't come, get them skipped, and one whose `ChannelList` fails its
-//!   schema gets them still.
+//!   its schema, spells an encoding in another case, says `requireId`, states a
+//!   schema for `DeviceInfo` or the default `canGet` or `canSet` of
+//!   `ChannelList`, or doesn't come, one whose resource to subscribe to
+//!   overrides its default and needs a resId, `DeviceInfo` without a model,
+//!   with another family or with status 201, a `ChannelList` entry at channel
+//!   0, a `ChannelList` past the suite's cap or that ends early, replies too
+//!   large for 512 bytes, a found resource that no device serves or another
+//!   error status for it, a Set of `DeviceInfo` that succeeds or gets no reply,
+//!   a subscription's start or end refused or without a reply, a subscription
+//!   id too long, headers with spaces, the status last, a key that isn't a
+//!   name, a value that is an object or a status that isn't defined, another
+//!   request id, and a header in a later chunk. A `ResourceList` that also
+//!   lists an `X-` resource with a schema and `requireResId`, and `LocalOn`
+//!   with another `canSet`, passes.
+//! - A device with programs passes the checks of `ProgramList`, and one fails
+//!   or warns on the rule that it breaks: a link whose `resId` gets 404, a
+//!   `ResourceList` that doesn't list `ProgramList` that a link reaches, no
+//!   link at all, an entry without `bankPC`, no `totalCount`, a page without
+//!   the entries that it asks for, a page past the end with an entry, a page
+//!   with another `totalCount`, a list that isn't an array, a refused page past
+//!   the end, and `ResourceList` saying that the list has no pages or needs no
+//!   `resId`, or stating the `canPaginate` that `ProgramList`'s specification
+//!   sets. A `ResourceList` that lists `ProgramList` first with its defaults
+//!   left out passes, because the suite subscribes to a resource that needs no
+//!   `resId`. The suite follows at most eight links, and gets the list without
+//!   a `resId` when `ResourceList` says it needs none. A device without
+//!   programs, and one whose `ChannelList` doesn't come, get them skipped, and
+//!   one whose `ChannelList` fails its schema gets them still.
 //! - A device with controllers passes the checks of the controller lists,
 //!   and one fails or warns on the rule that it breaks: a controller named
 //!   twice, `minMax` with `stepCount`, `valueSelect` without a `ctrlMapId`,
@@ -96,6 +99,16 @@ enum Fault {
     BadResourceList,
     MiscasedEncoding,
     RequiresResId,
+    /// `ResourceList`'s entry for `DeviceInfo` states a schema.
+    StatesSchema,
+    /// `ResourceList`'s entry for `ChannelList` states the default `canGet`.
+    StatesCanGet,
+    /// `ResourceList`'s entry for `ChannelList` states the default `canSet`.
+    StatesCanSet,
+    /// None, but `ResourceList` also lists an `X-` resource with a schema and
+    /// `requireResId`, and `LocalOn`, whose `canSet` an entry may change, with
+    /// another `canSet`.
+    ListsOthers,
     NoResourceList,
     Accepted,
     Huge,
@@ -123,6 +136,9 @@ enum Fault {
     RefusesPastTheEnd,
     NoPages,
     NoResIdNeeded,
+    /// `ResourceList`'s entry for `ProgramList` states the `canPaginate`
+    /// that `ProgramList`'s specification sets.
+    RestatedDefault,
     ManyLinks,
     /// None, but `ResourceList` lists `ProgramList` first, with only the
     /// keys that differ from the defaults.
@@ -338,6 +354,29 @@ impl Faulty {
                     }
                 }
             }
+            (Fault::StatesSchema, "ResourceList") => {
+                state(
+                    data,
+                    "DeviceInfo",
+                    "schema",
+                    json!({"title": "Device Info"}),
+                );
+            }
+            (Fault::StatesCanGet, "ResourceList") => {
+                state(data, "ChannelList", "canGet", json!(true));
+            }
+            (Fault::StatesCanSet, "ResourceList") => {
+                state(data, "ChannelList", "canSet", json!("none"));
+            }
+            (Fault::ListsOthers, "ResourceList") => {
+                let list = data.as_array_mut().expect("a list");
+                list.push(json!({
+                    "resource": "X-Patch",
+                    "requireResId": true,
+                    "schema": {"title": "Patch"},
+                }));
+                list.push(json!({"resource": "LocalOn", "canSet": "none"}));
+            }
             (Fault::NoResourceList, "ResourceList") => {
                 *header = Header::reply(404);
                 *data = Value::Null;
@@ -427,6 +466,7 @@ impl Faulty {
             }
             (Fault::NoPages, "ResourceList") => program_list("canPaginate", json!(false)),
             (Fault::NoResIdNeeded, "ResourceList") => program_list("requireResId", json!(false)),
+            (Fault::RestatedDefault, "ResourceList") => program_list("canPaginate", json!(true)),
             (Fault::MinimalProgramList, "ResourceList") => {
                 let list = data.as_array_mut().expect("a list");
                 list.retain(|entry| entry["resource"] != "ProgramList");
@@ -583,6 +623,15 @@ impl Faulty {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+/// Sets `key` to `value` in `resource`'s entry of `ResourceList`'s `data`.
+fn state(data: &mut Value, resource: &str, key: &str, value: Value) {
+    for entry in data.as_array_mut().expect("a list") {
+        if entry["resource"] == resource {
+            entry[key] = value.clone();
         }
     }
 }
@@ -1082,8 +1131,40 @@ const FAULTS: &[(Fault, Expected)] = &[
     ),
     (
         Fault::RequiresResId,
-        &[("A subscription to a resource t", "skipped", "resId")],
+        &[
+            (
+                "A Get of ResourceList gets sta",
+                "warned",
+                "its entry for ChannelList overrides the default of requireResId",
+            ),
+            ("A subscription to a resource t", "skipped", "resId"),
+        ],
     ),
+    (
+        Fault::StatesSchema,
+        &[(
+            "A Get of ResourceList gets sta",
+            "warned",
+            "its entry for DeviceInfo states a schema",
+        )],
+    ),
+    (
+        Fault::StatesCanGet,
+        &[(
+            "A Get of ResourceList gets sta",
+            "warned",
+            "its entry for ChannelList states canGet at the resource's default",
+        )],
+    ),
+    (
+        Fault::StatesCanSet,
+        &[(
+            "A Get of ResourceList gets sta",
+            "warned",
+            "its entry for ChannelList states canSet at the resource's default",
+        )],
+    ),
+    (Fault::ListsOthers, &[]),
     (
         Fault::NoResourceList,
         &[
@@ -1255,6 +1336,14 @@ const FAULTS: &[(Fault, Expected)] = &[
             "ResourceList's entry for Progr",
             "warned",
             "canPaginate is false",
+        )],
+    ),
+    (
+        Fault::RestatedDefault,
+        &[(
+            "A Get of ResourceList gets sta",
+            "warned",
+            "its entry for ProgramList states canPaginate at the resource's default",
         )],
     ),
     (

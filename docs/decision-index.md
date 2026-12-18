@@ -2345,7 +2345,7 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/initiator/property/receive.rs`: module, `Initiator::replied`, `Initiator::updated`, `Initiator::answer`, `reply_event`
 - `crates/ci/src/conformance/property.rs`: module, `Suite::properties`, `Suite::at_the_least`, `Suite::channel_list`, `Suite::subscription`, `requires_res_id`
 - `crates/ci/src/conformance/property/ask.rs`: module, `Suite::ask_with`, `Suite::answer_subscriptions`, `header_rules`
-- `crates/ci/src/conformance/property/schema.rs`: module, `resource_list`, `device_info`, `channel_list`, `program_list`, `PROGRAM_LIST`, `CONTROLLER`, `CTRL_MAP`, `controller`, `ctrl_map_list`, `require_id`
+- `crates/ci/src/conformance/property/schema.rs`: module, `resource_list`, `device_info`, `channel_list`, `program_list`, `PROGRAM_LIST`, `CONTROLLER`, `CTRL_MAP`, `controller`, `ctrl_map_list`, `require_id`, `restated`, `Stated`, `defaults`, `DEFINED`
 - `crates/ci/src/conformance/property/controllers.rs`: module, `Suite::controller_lists`, `Suite::check_maps`, `entries_outcome`, `check_entries`, `index_problem`, `pointer_problem`
 - `crates/ci/src/conformance/property/programs.rs`: module, `DEFAULTS`, `Suite::program_list`, `Suite::check_list`, `Suite::check_pages`, `links_to`, `reached`, `pages`
 - `crates/host/src/engine/midi_ci.rs`: `property_exchange`, `MAX_DATA`, `takes_part_in_midi_ci`, `CiMain::tick`

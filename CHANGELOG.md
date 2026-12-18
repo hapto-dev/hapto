@@ -14,6 +14,15 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto_host::au::TestHost::view` loads the view factory class from the bundle
   that the `CocoaUI` property names, as a host does, and returns the view before
   its editor opens. The editor opens once a `HiddenWindow` holds the view.
+- `hapto-ci`'s responder leaves `requireResId` out of ResourceList's entries for
+  ProgramList, ChCtrlList and CtrlMapList, and `canPaginate` out of
+  ProgramList's, because each resource's own specification sets them, as the
+  common rules for Property Exchange allow and as the MIDI Association's MIDI
+  2.0 Workbench expects. The conformance suite warns when an entry for a
+  resource that the MIDI Association defines states a schema, states
+  `requireResId`, `canPaginate`, `canGet` or `canSet` at the resource's default,
+  or overrides one of them. Its subscription check takes JSONSchema and State as
+  resources that need a `resId`, as their specifications set.
 - The JUCE adapter ignores a host's write of the value that it last told the
   host, while the plugin's value has moved since, because JUCE's VST3
   wrapper writes its copy of a told value back.

@@ -27,10 +27,10 @@ const CHANNELS: u16 = 16;
 /// while the device lists no controller, and no `CtrlMapList` while none of
 /// its controllers has labels.
 ///
-/// `ChCtrlList` and `CtrlMapList` state `requireResId`, which the common
-/// rules ask of a resource that needs a `resId` (section 8.5). The
-/// Controller Resources name it `requireId`, which the published schema of
-/// `ResourceList` doesn't allow, so the entries leave that out. Both lists of
+/// The Controller Resources set `requireResId` for `ChCtrlList` and
+/// `CtrlMapList`, so their entries leave it out, as the common rules for
+/// Property Exchange allow (section 14.3). They also name it `requireId`,
+/// which the published schema of `ResourceList` doesn't allow. Both lists of
 /// controllers can be subscribed to.
 pub(super) fn resource_entries(controllers: &Controllers) -> Vec<Value> {
     if controllers.is_empty() {
@@ -38,22 +38,13 @@ pub(super) fn resource_entries(controllers: &Controllers) -> Vec<Value> {
     }
     let mut entries = alloc::vec![
         json!({ "resource": "AllCtrlList", "canSubscribe": true, "encodings": ENCODINGS }),
-        json!({
-            "resource": "ChCtrlList",
-            "canSubscribe": true,
-            "requireResId": true,
-            "encodings": ENCODINGS,
-        }),
+        json!({ "resource": "ChCtrlList", "canSubscribe": true, "encodings": ENCODINGS }),
     ];
     if served(controllers)
         .iter()
         .any(|controller| !controller.labels().is_empty())
     {
-        entries.push(json!({
-            "resource": "CtrlMapList",
-            "requireResId": true,
-            "encodings": ENCODINGS,
-        }));
+        entries.push(json!({ "resource": "CtrlMapList", "encodings": ENCODINGS }));
     }
     entries
 }
