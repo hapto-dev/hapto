@@ -82,7 +82,8 @@ fn queued(role: Role) -> Rank {
 /// Room for 6 events in and 5 out, in pieces of up to 64 frames.
 fn audio() -> Active<Echo> {
     let max_frames = NonZeroUsize::new(64).expect("not 0");
-    Active::around(Echo::default(), Width::new(0, 0), max_frames, 6, 5, 16)
+    let echo = Box::new(Echo::default());
+    Active::around(echo, Width::new(0, 0), max_frames, 6, 5, 16)
 }
 
 #[test]
@@ -196,7 +197,7 @@ fn learning_with(config: Config) -> (Learn, Active<Reads>, ParamId) {
         pieces: Vec::new(),
     };
     let max_frames = NonZeroUsize::new(64).expect("not 0");
-    let mut audio = Active::around(reads, Width::new(0, 0), max_frames, 4, 0, 16);
+    let mut audio = Active::around(Box::new(reads), Width::new(0, 0), max_frames, 4, 0, 16);
     audio.learn = Some(learn_audio);
     (learn, audio, gain)
 }
@@ -602,7 +603,7 @@ impl Processor for Late {
 #[test]
 fn what_a_piece_sends_past_its_end_goes_at_its_last_frame() {
     let max_frames = NonZeroUsize::new(4).expect("not 0");
-    let mut audio = Active::around(Late, Width::new(0, 0), max_frames, 0, 4, 16);
+    let mut audio = Active::around(Box::new(Late), Width::new(0, 0), max_frames, 0, 4, 16);
     // SAFETY: a layout of no channels, so no buffer is read or written.
     let status = unsafe { untied(&mut audio, &MidiInbox::default(), 10, &[], &[]) };
     assert_eq!(status, Status::Continue);
@@ -617,7 +618,8 @@ fn what_a_piece_sends_past_its_end_goes_at_its_last_frame() {
 #[test]
 fn a_packet_on_a_group_past_the_plugin_s_is_dropped_and_a_sysex_counted_once() {
     let max_frames = NonZeroUsize::new(64).expect("not 0");
-    let mut audio = Active::around(Echo::default(), Width::new(0, 0), max_frames, 6, 5, 2);
+    let echo = Box::new(Echo::default());
+    let mut audio = Active::around(echo, Width::new(0, 0), max_frames, 6, 5, 2);
     fill(&mut audio, |into| {
         // A MIDI 2.0 note-on on each of the first three groups.
         for group in 0..3_u32 {
@@ -657,7 +659,7 @@ impl Processor for Second {
 #[test]
 fn what_a_processor_sends_on_a_group_past_the_plugin_s_is_dropped_and_a_debug_build_says_so() {
     let max_frames = NonZeroUsize::new(4).expect("not 0");
-    let mut audio = Active::around(Second, Width::new(0, 0), max_frames, 0, 4, 1);
+    let mut audio = Active::around(Box::new(Second), Width::new(0, 0), max_frames, 0, 4, 1);
     let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // SAFETY: a layout of no channels, so no buffer is read or written.
         unsafe { untied(&mut audio, &MidiInbox::default(), 4, &[], &[]) }

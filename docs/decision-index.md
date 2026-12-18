@@ -2664,6 +2664,17 @@ move its line here; when a decision gains code, add one.
 - test `crates/macros/src/manifest.rs`: `whether_the_app_ships_is_true_or_false`
 - test `crates/cli/src/init/tests.rs`: `the_app_of_a_new_effect_is_laid_out_and_starts`
 
+### D163. Where the engine keeps a processor
+
+[Record section](decisions.md#d163-where-the-engine-keeps-a-processor)
+
+- `crates/host/src/engine/process.rs`: `Active::processor`, `Active::new`, `Active::around`, `Active::into_parts`, `pieces`
+- `crates/host/src/engine/process/boxed.rs`: module, `build`, `hand_back`
+- `crates/host/src/engine/mod.rs`: `Engine`, `Engine::activate`, `Engine::deactivate`
+- `crates/host/src/plugin.rs`: `Plugin::activate`, `Processor`
+- test `crates/host/tests/large_processor.rs`: module, `vst3_activates_a_large_processor_on_a_small_stack`, `the_c_interface_activates_a_large_processor_on_a_small_stack`, `the_standalone_app_activates_a_large_processor_on_a_small_stack`, `audio_units_activates_a_large_processor_on_a_small_stack`
+- test `crates/host/src/engine/tests.rs`: `a_panic_in_deactivate_is_a_fault_and_the_processor_drops_once`, `reactivations_while_another_thread_plays_hand_each_processor_back_once`
+
 ## Parameters
 
 ### P1. One store per parameter

@@ -82,7 +82,7 @@ pub(crate) use process::Outcome;
 pub(crate) use process::SYSEX_BYTES;
 #[cfg(hapto_native_format)]
 pub(crate) use process::sysex_data;
-use process::{Active, PendingReset, install};
+use process::{Active, PendingReset, hand_back, install};
 #[cfg(feature = "vst3")]
 pub(crate) use process::{Rank, Role};
 #[cfg(hapto_native_format)]
@@ -553,9 +553,15 @@ impl<P: Plugin, H> Main<P, H> {
 ///   given and hands it to the audio thread, replacing any running one,
 ///   which goes back to the plugin. With it goes a fresh audio side of
 ///   learn, when the plugin's parts have learn on, which each block runs
-///   before the processor. An activation while active rebuilds, so
-///   a processor that panicked recovers at any activation. A reset asked of
-///   the processor it replaces is dropped: the new one has nothing to clear.
+///   before the processor. The processor stays in a box from the plugin's
+///   `activate` until it goes back to the plugin's `deactivate`, so the
+///   activation moves a pointer, and its frames don't grow with the
+///   processor's size. An activation while active rebuilds, so a processor
+///   that panicked recovers at any activation. A reset asked of the
+///   processor it replaces is dropped, because the new one has nothing to
+///   clear. A panic in the plugin's `deactivate` as the replaced processor
+///   goes back counts as a fault, and the activation still succeeds, because
+///   the new processor already plays.
 /// - **Host writes** from the audio thread always land. A write through a
 ///   controller lands too, except while the host says it is processing
 ///   (VST3's `setProcessing`). The host then sends the same value through
@@ -1056,6 +1062,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// already borrowed as the activation starts is the exception: the tick
     /// panics at learn's poll, the take of learn's audio side panics on the
     /// same borrow, and the activation is refused with a second fault.
+    ///
+    /// An activation while active hands the processor that it replaces back
+    /// to the plugin's `deactivate` once the new one is installed. A panic
+    /// there counts as a fault and the activation goes on, so it answers true
+    /// and reads the latency again, because the new processor already plays.
     pub(crate) fn activate(&self, main: &Main<P, H>, setup: Setup, layout: Width) -> bool {
         if !widths::<P>().contains(&layout) {
             return false;
@@ -1093,8 +1104,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         );
         self.answers.set_layout(layout);
         main.active.set(true);
+        // The new processor already plays, so a panic in the plugin's
+        // `deactivate` is counted here and the activation goes on. Through the
+        // exporter's guard, it would answer the host as refused.
         if let Some(previous) = previous {
-            plugin.deactivate(previous.processor);
+            self.guard((), || hand_back(&mut *plugin, previous.processor));
         }
         let latency = self.answers.read(&*plugin);
         if H::ACTIVATION_TELLS_LATENCY {
@@ -1123,7 +1137,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         if let Some(audio) = audio {
             let (processor, upgrade) = audio.into_parts();
             main.upgrade.set(Some(upgrade));
-            plugin.deactivate(processor);
+            hand_back(&mut *plugin, processor);
         }
         self.answers.read(&*plugin);
         true
