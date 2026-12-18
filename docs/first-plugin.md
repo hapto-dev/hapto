@@ -989,6 +989,17 @@ error prints. Either warns when the other folder holds a bundle of the same
 name, since the host then picks one. Rescan in the host, and it opens the page
 as the plugin's editor.
 
+A plugin that ships files with it, such as samples or an impulse response, lists
+them under `resources` in `[package.metadata.hapto]`, each a path from the
+crate's folder, as in `resources = ["room.wav", "presets/"]`. `build` copies
+each into the bundle's `Contents/Resources` under its own last name, a folder
+with all that it holds, and the plugin finds them with
+`hapto_host::resources_folder()?.join("room.wav")`. A listed path that is not
+there fails the command before it builds anything. `cargo hapto dev` copies the
+same files beside the app that it runs, once as it starts, so the same call
+finds them there. A test finds none, and reads the file from the crate, as
+`concat!(env!("CARGO_MANIFEST_DIR"), "/room.wav")` names it.
+
 What the command lays out: a VST3 bundle is a folder, and on Windows the
 library goes in as the module itself, under the architecture's folder, as CI
 lays out the EQ's bundle:

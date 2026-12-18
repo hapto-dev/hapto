@@ -169,8 +169,12 @@ fn copies_an_earlier_session_left_are_cleared_and_one_still_there_is_passed() {
     for left in ["app-1", "app-7"] {
         std::fs::write(dir.join("runs").join(exe(left)), b"old").expect("written");
     }
+    // A resource that the plugin no longer lists.
+    std::fs::create_dir_all(dir.join("runs").join("presets")).expect("made");
+    std::fs::write(dir.join("runs").join("presets").join("warm"), b"old").expect("written");
     let mut copies = Copies::new(dir.join("runs"));
     assert!(!dir.join("runs").join(exe("app-7")).exists(), "cleared");
+    assert!(!dir.join("runs").join("presets").exists(), "cleared");
     // A copy that could not be cleared, as one still running is not.
     std::fs::write(dir.join("runs").join(exe("app-1")), b"running").expect("written");
     let first = copies.next(&built).expect("copied");

@@ -193,7 +193,7 @@ comments never cite an id: they state the reason in words, and
 | D158 | [How does the standalone app offer itself to a DAW as a MIDI 2.0 device? (D24, D115, D121, D124)](#d158-the-app-as-a-midi-20-endpoint) | Through `App::with_endpoint`, which makes the app's own UMP endpoint with `hapto-midi-devices`' `VirtualEndpoint`: a virtual device of Windows MIDI Services, or a UMP endpoint of CoreMIDI's on macOS 15 and later. It declares a name, a product instance id, a device identity and function blocks, which the plugin fills in, and replies to UMP Stream messages. Its input and output pair with each other, so a DAW plays the plugin and reaches its MIDI-CI responder through it. The app's own lists leave it out, no filter decides it, and the app makes it again after the MIDI service restarts. Not on Linux or in the dev host. | to confirm |
 | D159 | [How does CI build its tests, so that a full run ends well inside its time limit and still tests what a host runs?](#d159-cis-test-builds) | The `rust`, `linux` and `loom` jobs build the tests on optimised code with the release profile's optimisation and no debug assertions, but without its fat LTO and single codegen unit. Every debug build in `ci.yml` keeps only line tables. A job that builds a shipped bundle or counts instructions keeps the release profile, which `Cargo.toml` leaves as it was. The nightly workflow runs the same tests with the release profile on Windows, macOS and Linux, so the build that ships is still tested before a release. | to confirm |
 | D160 | [How does a plugin ship factory presets, offer them in a host's preset menu, and let its page list, load and save the user's own? (D58, D80, D84, D103, D122, D128)](#d160-factory-presets-and-the-hosts-program-list) | `Plugin::PRESETS` lists factory presets, each a saved block that loads through the saved state and its migration, keeping the bypass, MIDI learn and the keys the plugin names, checked at compile time and by `check_presets`. VST3 offers them as a program list whose parameter shows the factory preset in effect by its name, Audio Units as factory presets, and the page's `usePresets` hook lists, loads and saves the user's own as JSON files in the data folder, each refusal with a reason. A load or a save reads the state as it is at the call. MIDI Program Change loads one only in a plugin that turns it on. | to confirm |
-| D161 | [How does a plugin find the files that ship with it? (D105, D109, D123)](#d161-a-plugins-own-files) | Through two functions of `hapto-host`. `module_file` returns the file that holds the plugin's code, which in a host is the plugin's module and not the host's program. `resources_folder` returns the bundle's `Contents/Resources` when the module is two folders below a `Contents` folder, as in a VST3 bundle, an Audio Units component and a macOS app, and the module's own folder otherwise. Neither checks that a file is there, and `cargo hapto build` copies none in. | to confirm |
+| D161 | [How does a plugin find the files that ship with it? (D105, D109, D123)](#d161-a-plugins-own-files) | Through two functions of `hapto-host`. `module_file` returns the file that holds the plugin's code, which in a host is the plugin's module and not the host's program. `resources_folder` returns the bundle's `Contents/Resources` when the module is two folders below a `Contents` folder, as in a VST3 bundle, an Audio Units component and a macOS app, and the module's own folder otherwise. Neither checks that a file is there. `cargo hapto build` copies into the bundle the files and folders that the manifest lists under `resources`. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -12008,11 +12008,37 @@ adapter's module, so the path is that module's.
   runs, and for a test. For a VST3 plugin installed as a single file it is
   the folder that every such plugin shares.
 
-Neither function checks that a file or a folder is there. `cargo hapto build`
-lays the bundle out afresh and copies no file into its resources, and
-`--install` makes the installed bundle match the built one, so an installer
-or a script puts the files there. A plugin that finds no file there falls
-back as its author chooses, such as to its data folder.
+Neither function checks that a file or a folder is there. A plugin that finds
+no file there falls back as its author chooses, such as to its data folder.
+
+The files get there through the manifest. `[package.metadata.hapto]` takes
+`resources`, a list of files and folders, each a path from the crate's folder.
+`cargo hapto build` copies each into `Contents/Resources` of the VST3 bundle
+and of the Audio Units component under its own last name, a file as that file
+and a folder with all that it holds. It copies them before it signs a macOS
+bundle, so the signature covers them. A path that is not there fails the
+command before it builds anything, and so do two paths that would take one
+name and a path that ends in no name, as the crate's own folder and the one
+above it do. A listed folder that holds the folder it is copied into, as one
+above the crate can, fails the copy, and so does a link inside a listed folder
+that leads to a folder. The command lays the bundle out afresh, and
+`--install` makes the installed bundle match the built one, so a file that is
+no longer listed is gone from both, and so is a file put there by hand. A copy
+keeps its file's permissions, a script's executable bit among them, and its
+owner can always write it, so the next install can copy over a file that was
+read-only. `manifest_info!` checks that the key is an array of paths and reads
+nothing from it.
+
+`cargo hapto dev` copies the same files beside the app that it runs. That app
+is a copy of the build in the session's own folder below `target/hapto`, and
+not Cargo's `target/debug`, so no resource lands on a folder of Cargo's. The
+files are copied once, as the command starts, and what an earlier session left
+there is cleared first.
+
+The VST3 SDK gives two names in a bundle's `Contents/Resources` a meaning of
+its own. A host reads `moduleinfo.json` there in place of loading the module
+to list its classes, and `Snapshots` holds the plugin's pictures. The command
+refuses neither name.
 
 Every exporter that a host loads now depends on `libc` on macOS too, for
 `dladdr`, where before only the VST3 exporter and the C interface did, and
@@ -12029,6 +12055,15 @@ To confirm, each chosen in the implementation:
 - On Linux the path comes from `/proc/self/maps` and not from the loader,
   and a process with no `/proc` gets an error.
 - A folder named `Contents` is matched in any case.
+- `resources` lists files and folders and takes no pattern, and no feature
+  chooses among them.
+- Each resource goes in under its own last name, whatever folder it is
+  listed from, so the bundle's layout doesn't follow the repository's. Chosen
+  by one owner on 2026-12-17, over a place that keeps the listed path.
+- Each build copies the files, and links none.
+- The app that `cargo hapto dev` runs gets the files themselves beside it,
+  in no folder of their own, and a change to one, or to the list, shows when
+  the command starts again.
 
 Open: no test calls either function inside a module that a host loaded, on
 any system, because no test in the repository loads a built module. By hand
@@ -12039,12 +12074,22 @@ has run in a loaded module on macOS or Android.
 Open: on Linux, a path that holds a line break comes back with `\012` in its
 place, as the kernel writes it.
 
-Open: whether `cargo hapto build` copies a plugin's files into its bundle's
-resources, and whether a large sample pack belongs there or in a folder that
-an installer fills.
+Open: `cargo hapto build` lays out no standalone app, so an app that ships
+has its program and its resources put together by hand: beside the program on
+Windows and Linux, and in an app bundle's `Contents/Resources` on macOS.
 
-**Alternatives.** One function could return a `Bundle` value with a path and
-a `resources` method. But a module in no bundle has no bundle's path, so the
+Open: a test and a program that `cargo run` starts find no resource, because
+nothing copies one beside them. A test reads the file from the crate, through
+`env!("CARGO_MANIFEST_DIR")`.
+
+Open: whether a large sample pack belongs in the bundle or in a folder that an
+installer fills. Each build copies every listed file into each bundle, and
+`--install` copies them again.
+
+Open: no build has signed a macOS bundle that holds resources.
+
+**Alternatives.** One function could return a `Bundle` value with a path and a
+`resources` method. But a module in no bundle has no bundle's path, so the
 value would hold an `Option` for a path that no plugin has asked for, and the
 folder would cost every caller a second call. An error for a module in no
 bundle would give an app on Windows, a test and a doc example a case to
@@ -12054,12 +12099,34 @@ as `CFBundle` does on macOS, but only there, so the rule on the path would
 stay for Windows and Linux, and one rule for every system is tested on every
 system. A single-file VST3 plugin could get an error, because its folder is
 shared. But `cargo hapto` installs only bundles, and a single file that looks
-in the shared folder may find another plugin's file of the same name, which
-is the cost of this choice. On Linux `dladdr` could name the module, as it
-does on macOS. But its answer needs a rule for a relative name and a rule for
-a name with no folder, and each rule that was tried gave some module the
-host's program, or a path that depends on a working directory that may have
-changed.
+in the shared folder may find another plugin's file of the same name, which is
+the cost of this choice. On Linux `dladdr` could name the module, as it does
+on macOS. But its answer needs a rule for a relative name and a rule for a
+name with no folder, and each rule that was tried gave some module the host's
+program, or a path that depends on a working directory that may have changed.
+Each resource could keep its listed path in the bundle, with each `..` as a
+folder named `_up_`, and a function could find it by the same path. That is
+the rule of Tauri's list of resources and of cargo-bundle, which Tauri's
+bundler began as a fork of. It refuses no list, and the manifest and the code
+then hold one string. But a file's place in the bundle then follows how deep
+its crate sits in the repository, so two plugins ship one shared file at two
+places and a crate that both use has no one path for it. The command and
+`hapto-host` would each hold the rule, and a command installed once lays out
+plugins built on any version of `hapto-host`, so the rule could change only in
+both at once.
+No tool for audio plugins that was read keeps a listed path: the VST3 SDK's
+own helper keeps a file's name, and JUCE and clap-wrapper copy a folder whole.
+The files could be linked into the bundle while a plugin is developed, to save
+the copy, but a link in an installed bundle points back into the checkout.
+
+Open: two files of one name can't both be listed, though listing the folder
+above them ships both. A table that gives an entry a place of its own in the
+bundle would lift that, as Tauri's and cargo-packager's second forms do, and
+it can join the list without changing a manifest that works today. No plugin
+has asked for it, or for patterns such as `impulses/*.wav`.
+
+Open: a second `cargo hapto dev` of one plugin clears the resources that the
+first session's app is still reading.
 
 [History](decision-history.md#d161-a-plugins-own-files)
 

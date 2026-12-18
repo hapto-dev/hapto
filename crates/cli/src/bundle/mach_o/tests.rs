@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use super::{MINIMUM_MACOS, Universal};
-use crate::bundle::Site;
 use crate::bundle::component::Component;
+use crate::bundle::{Resources, Site};
 use crate::tests::temp;
 use crate::workspace::Plugin;
 
@@ -31,6 +31,7 @@ fn site(dir: &Path, file: &str) -> Site {
         root: dir.join("bundle"),
         staging: dir.join("staging"),
         file: file.to_owned(),
+        resources: Resources::default(),
     }
 }
 

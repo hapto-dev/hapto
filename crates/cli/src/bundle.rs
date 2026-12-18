@@ -4,7 +4,9 @@
 //! It builds the crate's page when the crate has one, then the crate in
 //! release, or in debug with `--debug`, then lays the bundles out under
 //! `target/bundle/` and prints their paths; with `--install` or
-//! `--install-system` it copies them into the folders that hosts scan.
+//! `--install-system` it copies them into the folders that hosts scan. Each
+//! bundle holds the files that the manifest lists as its resources
+//! (`resources.rs`).
 //! [`Layout::of`] returns the VST3 bundle's layout for the system's module
 //! format. On Linux the page's helper goes beside the module. On macOS the
 //! module is universal, each bundle is signed ad hoc (`mach_o.rs`), and a
@@ -15,6 +17,7 @@ mod format;
 mod layout;
 mod mach_o;
 mod plist;
+mod resources;
 #[cfg(test)]
 mod tests;
 
@@ -35,6 +38,7 @@ pub(crate) use self::format::Format;
 pub(crate) use self::layout::Folder;
 use self::layout::Layout;
 pub(crate) use self::mach_o::{MINIMUM_MACOS, missing_targets};
+pub(crate) use self::resources::Resources;
 use crate::helper;
 use crate::page::{self, PAGE_DEV_URL};
 use crate::tool::{self, Artifact, cargo};
@@ -524,9 +528,11 @@ pub(crate) fn build(
 ) -> Result<Bundles> {
     let format = Format::of_system(std::env::consts::OS);
     // These checks come before the builds, which take minutes, so the command
-    // fails at once for a name that no file can take, or for a macOS bundle
-    // whose plugin has no id or whose targets lack Rust's standard library.
+    // fails at once for a name that no file can take, for a resource that is
+    // not there, or for a macOS bundle whose plugin has no id or whose
+    // targets lack Rust's standard library.
     let file = file_name(&plugin.name)?;
+    let resources = Resources::of(plugin)?;
     let universal = match format {
         Format::MachO => Some(mach_o::Universal::new(workspace, plugin, &file)?),
         Format::Pe | Format::Elf => None,
@@ -542,7 +548,7 @@ pub(crate) fn build(
             plugin.name
         );
     }
-    let site = Site::new(workspace, file);
+    let site = Site::new(workspace, file, resources);
     match &universal {
         Some(universal) => universal.build(workspace, plugin, profile, &site),
         None => build_native(workspace, plugin, profile, format, &site),
@@ -581,7 +587,8 @@ fn build_native(
     })
 }
 
-/// Where [`build`] lays a plugin's bundles out, and the name it gives them.
+/// Where [`build`] lays a plugin's bundles out, the name it gives them, and
+/// the resources it puts in each.
 #[derive(Debug)]
 struct Site {
     /// `target/bundle`, which holds the bundles.
@@ -591,22 +598,27 @@ struct Site {
     staging: PathBuf,
     /// The plugin's [`file_name`], which names each bundle and its module.
     file: String,
+    /// The files that each bundle holds in its `Contents/Resources`.
+    resources: Resources,
 }
 
 impl Site {
     /// Returns the site under `workspace`'s target folder for bundles named
-    /// `file`.
-    fn new(workspace: &Workspace, file: String) -> Site {
+    /// `file` that hold `resources`.
+    fn new(workspace: &Workspace, file: String, resources: Resources) -> Site {
         Site {
             root: workspace.target.join("bundle"),
             staging: workspace.target.join("hapto").join("staging"),
             file,
+            resources,
         }
     }
 
     /// Lays out the bundle of `layout` with `module`, which is built for
-    /// `arch`, as its module, and has `finish` add the rest, given the
-    /// bundle's folder and the folder that holds the module. The bundle is
+    /// `arch`, as its module, and with the site's resources, and has `finish`
+    /// add the rest, given the bundle's folder and the folder that holds the
+    /// module. The resources go in before `finish` runs, because on macOS it
+    /// signs the bundle, and the signature covers them. The bundle is
     /// put together under `staging` and replaces the one in `root` only once
     /// `finish` succeeds, so a failed step leaves no half-built bundle there.
     ///
@@ -627,6 +639,7 @@ impl Site {
             .context("a module path has no folder")?;
         fs::create_dir_all(folder).with_context(|| folder.display().to_string())?;
         fs::copy(module, &staged_module).with_context(|| module.display().to_string())?;
+        self.resources.copy_into_bundle(&staged)?;
         finish(&staged, folder)?;
         let path = layout.bundle(&self.root, &self.file);
         remove_dir(&path)?;

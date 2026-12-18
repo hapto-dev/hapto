@@ -4505,6 +4505,37 @@ file is removed while it is loaded. macOS and Android keep `dladdr`, without
 the rules for a relative name, on a read of dyld's and of Android's linker's
 source, and neither has run the script.
 
+On 2026-12-17 the queue's second card, for the resource files themselves, was
+built into this decision. Its three open questions were answered in the
+implementation, and each is to confirm: the files are copied and not linked,
+an app gets the files themselves beside it and no folder of their own, and a
+build can't choose resources by feature, which no plugin has asked for. The
+card had `cargo hapto build` put the files beside the standalone app too.
+That command lays out no app, so that part is open. `cargo hapto dev` copies
+them beside the app that it runs, once as it starts. The build of a Tauri app
+goes further: it copies them on each build to where `cargo run` finds them. On
+Windows the Gain example was built with a file, a folder and a file from
+outside its crate listed, and each was in its bundle's `Contents/Resources`.
+Nothing was built on macOS.
+
+The first build of it took a resource's name from the path joined to the
+crate's folder, so `.` named the crate itself and copied the whole crate into
+the bundle, and it copied with `fs::copy`, so a read-only file stayed
+read-only and the second `--install` on Windows failed on it. A review found
+both. The first fix wrote each copy as a new file, which lost a script's
+executable bit, and a second review found that.
+
+The same day one owner asked how Tauri ships an app's resources, and a build
+of this placed each file by Tauri's rule: the listed path kept, `..` as a
+folder named `_up_`, and a function, `resource`, that found a file by its
+listed path. A reviewer of that direction asked for it to be reversed, and a
+survey of about thirty tools, read that day, bore the reviewer out. The rule
+is in cargo-bundle, in Tauri's bundler, which its README calls a fork of
+cargo-bundle, and in no tool for audio plugins that was read. Tauri's guide
+gives no reason for it. The owner chose the file's own name again, because
+Hapto is a plugin framework first, with a table of places as the form to add
+when a plugin needs one. `resource` was removed before any push.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
