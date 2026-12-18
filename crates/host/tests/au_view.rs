@@ -1,10 +1,10 @@
 //! The Audio Units editor's view, as a host makes it on the main thread: the
-//! view factory makes a view and opens the plugin's editor in it, the view
-//! passes the editor the sizes that the host gives it, and the view's
-//! release, or the instance's close, closes the editor. And an instance that
-//! the main thread opened, as macOS's out-of-process hosting opens one, runs
-//! the `Initialize` and `Uninitialize` that another thread calls on the main
-//! thread.
+//! view factory makes a view, the plugin's editor opens in it once the host
+//! puts the view in a window, the view passes the editor the sizes that the
+//! host gives it, and the view's release, or the instance's close, closes the
+//! editor. And an instance that the main thread opened, as macOS's
+//! out-of-process hosting opens one, runs the `Initialize` and `Uninitialize`
+//! that another thread calls on the main thread.
 //!
 //! AppKit makes views only on the main thread, but libtest runs each test on
 //! a thread of its own. So the file runs its tests itself, through
@@ -28,14 +28,14 @@ mod view {
     use std::error::Error;
     use std::ffi::c_void;
 
-    use hapto_host::au::{Refused, TestHost};
+    use hapto_host::au::{HiddenWindow, Refused, TestHost};
     use hapto_host::layout::{AnyLayout, Width};
     use hapto_host::{
         AuCodes, Block, Category, Editor, EditorParts, ParentWindow, Parts, Plugin, PluginInfo,
         ProcessSetup, Processor, Size, Status,
     };
     use libtest_mimic::Trial;
-    use objc2::rc::{Retained, autoreleasepool};
+    use objc2::rc::{Retained, Weak, autoreleasepool};
     use objc2_app_kit::NSView;
     use objc2_audio_toolbox::kAudioUnitErr_CannotDoInCurrentContext;
     use objc2_foundation::NSSize;
@@ -48,6 +48,7 @@ mod view {
             Trial::test(stringify!($test), || {
                 CALLS.take();
                 PARENTS.take();
+                CLOSING.take();
                 $test();
                 Ok(())
             })
@@ -57,7 +58,14 @@ mod view {
     pub(crate) fn trials() -> Vec<Trial> {
         vec![
             trial!(a_view_opens_the_editor_passes_it_the_host_s_sizes_and_closes_it_when_freed),
+            trial!(the_editor_waits_until_the_host_puts_the_view_in_a_window),
+            trial!(a_view_that_moves_to_another_window_keeps_its_editor_and_tells_it_its_size),
+            trial!(a_view_out_of_its_window_keeps_its_editor_and_is_placed_again_when_it_returns),
+            trial!(an_editor_that_fails_to_open_in_the_window_counts_a_fault),
             trial!(closing_the_instance_closes_the_editor_of_a_view_that_the_host_still_holds),
+            trial!(a_view_put_in_a_window_after_the_instance_closed_opens_nothing),
+            trial!(a_view_put_in_a_window_after_a_close_that_leaked_the_engine_opens_nothing),
+            trial!(an_instance_closed_inside_its_editor_s_open_is_left_alone),
             trial!(each_view_has_an_editor_of_its_own_and_the_first_is_the_one_made_at_open),
             trial!(a_plugin_that_makes_no_editor_offers_no_view),
             trial!(an_initialize_and_an_uninitialize_from_another_thread_run_on_the_main_thread),
@@ -72,6 +80,8 @@ mod view {
         static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
         /// The view that each editor opened in, by its address.
         static PARENTS: RefCell<Vec<*mut c_void>> = const { RefCell::new(Vec::new()) };
+        /// The host that a [`Closing`] editor drops inside its open.
+        static CLOSING: RefCell<Option<TestHost<Closer>>> = const { RefCell::new(None) };
     }
 
     /// Takes the editors' calls since the last call.
@@ -83,8 +93,31 @@ mod view {
         CALLS.with_borrow_mut(|calls| calls.push(call));
     }
 
-    /// An editor that records each of its calls.
-    struct Recorder;
+    /// Returns the view that `parent` names, which an editor opens in.
+    #[allow(
+        unsafe_code,
+        reason = "the host's view comes as a pointer, which only an unsafe call reads"
+    )]
+    fn view_in(parent: &ParentWindow) -> Result<Retained<NSView>, Box<dyn Error>> {
+        let handle = parent
+            .window_handle()
+            .map_err(|error| format!("no handle: {error:?}"))?;
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+            return Err("not a view".into());
+        };
+        // SAFETY: an AppKit handle's pointer is an `NSView`, which the
+        // `ParentWindow` holds through the open, on the main thread.
+        let view = unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) };
+        Ok(view.ok_or("a null view")?)
+    }
+
+    /// An editor that records each of its calls. Like the page's WebView, it
+    /// opens only in a view that is in a window, and holds that view until it
+    /// closes.
+    #[derive(Default)]
+    struct Recorder {
+        parent: Option<Retained<NSView>>,
+    }
 
     impl Editor for Recorder {
         fn size(&self) -> Size {
@@ -95,19 +128,19 @@ mod view {
         }
 
         fn open(&mut self, parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
-            let handle = parent
-                .window_handle()
-                .map_err(|error| format!("no handle: {error:?}"))?;
-            let view = match handle.as_raw() {
-                RawWindowHandle::AppKit(handle) => handle.ns_view.as_ptr(),
-                other => return Err(format!("not a view: {other:?}").into()),
-            };
-            PARENTS.with_borrow_mut(|parents| parents.push(view));
+            let view = view_in(parent)?;
+            if view.window().is_none() {
+                return Err("the host's view is in no window".into());
+            }
+            let address = Retained::as_ptr(&view).cast_mut().cast::<c_void>();
+            PARENTS.with_borrow_mut(|parents| parents.push(address));
+            self.parent = Some(view);
             record("open".to_owned());
             Ok(())
         }
 
         fn close(&mut self) {
+            self.parent = None;
             record("close".to_owned());
         }
 
@@ -170,7 +203,7 @@ mod view {
 
         fn editor(&mut self, _parts: &EditorParts) -> Option<Box<dyn Editor>> {
             record("made".to_owned());
-            Some(Box::new(Recorder))
+            Some(Box::new(Recorder::default()))
         }
     }
 
@@ -195,42 +228,288 @@ mod view {
         }
     }
 
+    /// An editor that refuses every open, at the [`Recorder`]'s size.
+    struct Refusing;
+
+    impl Editor for Refusing {
+        fn size(&self) -> Size {
+            Recorder::default().size()
+        }
+
+        fn open(&mut self, _parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
+            record("refused".to_owned());
+            Err("refused".into())
+        }
+
+        fn close(&mut self) {}
+        fn set_size(&mut self, _size: Size) {}
+        fn set_scale(&mut self, _scale: f64) {}
+        fn tick(&mut self) {}
+    }
+
+    /// An effect whose editor refuses to open.
+    struct Refuser;
+
+    impl Plugin for Refuser {
+        const INFO: PluginInfo = PluginInfo {
+            name: "Refuser",
+            id: "dev.hapto.au-refuser",
+            ..Viewed::INFO
+        };
+        type Params = ();
+        type Processor = Silent;
+
+        fn new(_: (), _: Parts) -> Self {
+            Refuser
+        }
+
+        fn activate(&mut self, _: &ProcessSetup) -> Silent {
+            Silent
+        }
+
+        fn editor(&mut self, _parts: &EditorParts) -> Option<Box<dyn Editor>> {
+            Some(Box::new(Refusing))
+        }
+    }
+
+    /// An editor whose open closes its instance, as a host may from inside a
+    /// run loop that a WebView's start-up runs, and then refuses.
+    struct Closing;
+
+    impl Editor for Closing {
+        fn size(&self) -> Size {
+            Recorder::default().size()
+        }
+
+        fn open(&mut self, _parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
+            drop(CLOSING.take());
+            record("open".to_owned());
+            Err("refused after the instance closed".into())
+        }
+
+        fn close(&mut self) {
+            record("close".to_owned());
+        }
+
+        fn set_size(&mut self, _size: Size) {}
+        fn set_scale(&mut self, _scale: f64) {}
+        fn tick(&mut self) {}
+    }
+
+    /// An effect whose editor closes its instance while it opens.
+    struct Closer;
+
+    impl Plugin for Closer {
+        const INFO: PluginInfo = PluginInfo {
+            name: "Closer",
+            id: "dev.hapto.au-closer",
+            ..Viewed::INFO
+        };
+        type Params = ();
+        type Processor = Silent;
+
+        fn new(_: (), _: Parts) -> Self {
+            Closer
+        }
+
+        fn activate(&mut self, _: &ProcessSetup) -> Silent {
+            Silent
+        }
+
+        fn editor(&mut self, _parts: &EditorParts) -> Option<Box<dyn Editor>> {
+            Some(Box::new(Closing))
+        }
+    }
+
     /// The editor's own size, in points.
     const SIZE: NSSize = NSSize::new(320.0, 200.0);
 
-    /// Returns a view that `host` makes, and checks that its editor opened in
+    /// Returns a view that `host` makes and puts in a window, and checks that
+    /// its editor opened there and not before, in the child view that fills
     /// it.
-    fn view_of(host: &TestHost<Viewed>) -> Retained<NSView> {
+    fn view_of(host: &TestHost<Viewed>) -> (Retained<NSView>, HiddenWindow) {
         let view = host.view(SIZE).expect("a view");
+        assert_eq!(PARENTS.with_borrow(Vec::len), 0, "no editor in no window");
+        let window = HiddenWindow::new(&view).expect("a window");
         let parent = PARENTS.with_borrow_mut(Vec::pop);
-        let address = Retained::as_ptr(&view).cast_mut().cast::<c_void>();
-        assert_eq!(parent, Some(address), "the editor opened in the view");
+        let page = view.subviews().firstObject().expect("the page's view");
+        let address = Retained::as_ptr(&page).cast_mut().cast::<c_void>();
+        assert_eq!(
+            parent,
+            Some(address),
+            "the editor opened in the page's view"
+        );
         assert_eq!(view.frame().size, SIZE, "the editor's size");
-        view
+        assert_eq!(page.frame().size, SIZE, "the page's view fills the view");
+        (view, window)
     }
 
     fn a_view_opens_the_editor_passes_it_the_host_s_sizes_and_closes_it_when_freed() {
         let host = TestHost::<Viewed>::new();
         assert_eq!(calls(), ["made"], "at Open");
-        autoreleasepool(|_| {
-            let view = view_of(&host);
+        let freed = autoreleasepool(|_| {
+            let (view, window) = view_of(&host);
             assert_eq!(calls(), ["size 320x200", "open"]);
             view.setFrameSize(NSSize::new(400.4, 299.6));
             assert_eq!(calls(), ["size 400x300"], "in whole points");
-            drop(view);
+            let page = view.subviews().firstObject().expect("the page's view");
+            // AppKit rounds the size that it gives a child view.
+            let size = page.frame().size;
+            assert!(
+                (size.width - 400.4).abs() < 1.0 && (size.height - 299.6).abs() < 1.0,
+                "the page's view follows the view: {size:?}"
+            );
+            let weak = Weak::from_retained(&view);
+            drop((window, view, page));
+            weak
+        });
+        // The editor holds the view that it opened in, as the WebView does,
+        // and that hold doesn't keep the view itself alive.
+        assert!(freed.load().is_none(), "the view was freed");
+        assert_eq!(calls(), ["close"]);
+    }
+
+    /// A host gets the view from the factory and only then puts it in a
+    /// window, and an editor such as the page's WebView opens only in a view
+    /// that is in one.
+    fn the_editor_waits_until_the_host_puts_the_view_in_a_window() {
+        let host = TestHost::<Viewed>::new();
+        calls();
+        autoreleasepool(|_| {
+            let view = host.view(SIZE).expect("a view, before the editor opens");
+            assert_eq!(calls(), Vec::<String>::new(), "nothing opened yet");
+            let window = HiddenWindow::new(&view).expect("a window");
+            assert_eq!(calls(), ["size 320x200", "open"], "opened in the window");
+            drop((window, view));
         });
         assert_eq!(calls(), ["close"]);
+    }
+
+    fn a_view_that_moves_to_another_window_keeps_its_editor_and_tells_it_its_size() {
+        let host = TestHost::<Viewed>::new();
+        calls();
+        autoreleasepool(|_| {
+            let (view, first) = view_of(&host);
+            assert_eq!(calls(), ["size 320x200", "open"]);
+            let second = HiddenWindow::new(&view).expect("another window");
+            assert_eq!(calls(), ["size 320x200"], "the same editor, told again");
+            drop((first, second, view));
+        });
+        assert_eq!(calls(), ["close"]);
+    }
+
+    /// The page's WebView doesn't place itself while its view is in no
+    /// window, so it takes a size that came then once the view is back in
+    /// one.
+    fn a_view_out_of_its_window_keeps_its_editor_and_is_placed_again_when_it_returns() {
+        let host = TestHost::<Viewed>::new();
+        calls();
+        autoreleasepool(|_| {
+            let (view, window) = view_of(&host);
+            assert_eq!(calls(), ["size 320x200", "open"]);
+            drop(window);
+            assert!(view.window().is_none(), "out of its window");
+            assert_eq!(calls(), Vec::<String>::new(), "still open");
+            view.setFrameSize(NSSize::new(500.0, 300.0));
+            assert_eq!(calls(), ["size 500x300"], "told at once");
+            let again = HiddenWindow::new(&view).expect("a window again");
+            assert_eq!(calls(), ["size 500x300"], "and again in the window");
+            drop((again, view));
+        });
+        assert_eq!(calls(), ["close"]);
+    }
+
+    fn an_editor_that_fails_to_open_in_the_window_counts_a_fault() {
+        let host = TestHost::<Refuser>::new();
+        autoreleasepool(|_| {
+            let view = host.view(SIZE).expect("a view, before the editor opens");
+            assert_eq!(calls(), Vec::<String>::new(), "nothing refused yet");
+            let window = HiddenWindow::new(&view).expect("a window");
+            assert_eq!(calls(), ["refused"]);
+            host.expect_faults(1);
+            assert_eq!(host.faults(), 1, "the refusal, counted once");
+            assert!(view.subviews().firstObject().is_some(), "the view stays");
+            drop((window, view));
+        });
     }
 
     fn closing_the_instance_closes_the_editor_of_a_view_that_the_host_still_holds() {
         autoreleasepool(|_| {
             let host = TestHost::<Viewed>::new();
-            let view = view_of(&host);
+            let (view, window) = view_of(&host);
             assert_eq!(calls(), ["made", "size 320x200", "open"]);
             drop(host);
             assert_eq!(calls(), ["close"], "as the instance went");
             view.setFrameSize(NSSize::new(640.0, 400.0));
-            drop(view);
+            drop((window, view));
+        });
+        assert_eq!(calls(), Vec::<String>::new(), "nothing more");
+    }
+
+    /// AudioToolbox frees an instance at `Close` even while the host holds
+    /// its view, so a view that reaches a window afterwards has no engine to
+    /// open its editor with.
+    fn a_view_put_in_a_window_after_the_instance_closed_opens_nothing() {
+        autoreleasepool(|_| {
+            let host = TestHost::<Viewed>::new();
+            let view = host.view(SIZE).expect("a view");
+            drop(host);
+            assert_eq!(calls(), ["made"], "never opened, so nothing closed");
+            let window = HiddenWindow::new(&view).expect("a window");
+            assert_eq!(calls(), Vec::<String>::new(), "no editor opened");
+            assert_eq!(PARENTS.with_borrow(Vec::len), 0, "nothing opened");
+            drop((window, view));
+        });
+        assert_eq!(calls(), Vec::<String>::new(), "nothing more");
+    }
+
+    /// A `Close` on another thread can't take the engine's main thread, so
+    /// the engine leaks and marks no slot.
+    #[allow(
+        unsafe_code,
+        reason = "the test closes the instance through AudioToolbox on another thread"
+    )]
+    fn a_view_put_in_a_window_after_a_close_that_leaked_the_engine_opens_nothing() {
+        autoreleasepool(|_| {
+            let host = TestHost::<Viewed>::new();
+            let view = host.view(SIZE).expect("a view");
+            let unit = host.unit() as usize;
+            let status = std::thread::scope(|scope| {
+                scope
+                    .spawn(move || {
+                        // SAFETY: the open instance, closed once, here.
+                        unsafe {
+                            objc2_audio_toolbox::AudioComponentInstanceDispose(
+                                unit as objc2_audio_toolbox::AudioComponentInstance,
+                            )
+                        }
+                    })
+                    .join()
+                    .expect("the other thread")
+            });
+            assert_eq!(status, 0, "AudioToolbox closed it");
+            // The instance is gone, so the host has nothing left to check
+            // or close.
+            std::mem::forget(host);
+            assert_eq!(calls(), ["made"]);
+            let window = HiddenWindow::new(&view).expect("a window");
+            assert_eq!(calls(), Vec::<String>::new(), "no editor opened");
+            drop((window, view));
+        });
+        assert_eq!(calls(), Vec::<String>::new(), "nothing more");
+    }
+
+    /// The editor's refusal after the close is counted on no engine, because
+    /// the close may have freed it.
+    fn an_instance_closed_inside_its_editor_s_open_is_left_alone() {
+        autoreleasepool(|_| {
+            let host = TestHost::<Closer>::new();
+            let view = host.view(SIZE).expect("a view");
+            CLOSING.set(Some(host));
+            let window = HiddenWindow::new(&view).expect("a window");
+            assert_eq!(calls(), ["open"], "the open, which closed the instance");
+            assert!(CLOSING.with_borrow(Option::is_none), "the instance closed");
+            drop((window, view));
         });
         assert_eq!(calls(), Vec::<String>::new(), "nothing more");
     }
@@ -248,9 +527,10 @@ mod view {
                 second
             });
             assert_eq!(calls(), ["close"], "the first's");
-            second.setFrameSize(NSSize::new(500.0, 300.0));
+            let (view, window) = second;
+            view.setFrameSize(NSSize::new(500.0, 300.0));
             assert_eq!(calls(), ["size 500x300"], "the second's own");
-            drop(second);
+            drop((window, view));
         });
         assert_eq!(calls(), ["close"]);
     }

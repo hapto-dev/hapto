@@ -72,6 +72,9 @@ pub(crate) struct EditorSlot {
     /// What the editor was last told of them; `None` before it was told.
     told_size: Cell<Option<Size>>,
     told_scale: Cell<Option<f64>>,
+    /// Set when the engine that made the editor releases it, which may free
+    /// the engine right after.
+    released: Cell<bool>,
 }
 
 impl EditorSlot {
@@ -98,6 +101,7 @@ impl EditorSlot {
             scale: Cell::new(1.0),
             told_size: Cell::new(None),
             told_scale: Cell::new(None),
+            released: Cell::new(false),
         }
     }
 
@@ -184,6 +188,37 @@ impl EditorSlot {
             }
             _ => self.closing.set(true),
         }
+    }
+
+    /// Closes the editor as [`close`](Self::close) does, and marks the slot
+    /// as released by its engine, which may be freed next. An Audio Units
+    /// view can outlive its instance, and checks the mark before it reaches
+    /// the engine again.
+    pub(crate) fn release(&self) {
+        self.released.set(true);
+        self.close();
+    }
+
+    /// Whether the engine that made the editor has released it.
+    #[cfg_attr(
+        not(any(hapto_au, test)),
+        expect(dead_code, reason = "only the Audio Units view calls it")
+    )]
+    pub(crate) fn is_released(&self) -> bool {
+        self.released.get()
+    }
+
+    /// Tells an open editor in no call the size that the host gave, even if
+    /// it was told that size before, and one in a call once the call
+    /// returns. An editor may skip placing itself while its view is in no
+    /// window, so a view that moves into a window tells it again.
+    #[cfg_attr(
+        not(any(hapto_au, test)),
+        expect(dead_code, reason = "only the Audio Units view calls it")
+    )]
+    pub(crate) fn place_again(&self) {
+        self.told_size.set(None);
+        self.tell_now();
     }
 
     /// Takes the size the host gave, telling an open editor now or once the

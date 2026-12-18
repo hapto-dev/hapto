@@ -73,7 +73,9 @@ pub use protocol::MidiProtocol;
 pub use record::{record, record_len};
 #[cfg(any(test, feature = "test-host"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "test-host")))]
-pub use test_host::{Handle, MidiOut, MidiOutCallback, Output, Refused, TestHost, Told};
+pub use test_host::{
+    Handle, HiddenWindow, MidiOut, MidiOutCallback, Output, Refused, TestHost, Told,
+};
 
 /// The type code of an effect.
 const EFFECT: [u8; 4] = *b"aufx";
