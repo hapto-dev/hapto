@@ -526,6 +526,13 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_params::LiveWriter::write_with` writes a live value in place. Its
+  closure changes the writer's own copy of the last value written, so a closure
+  that sets only some fields writes the others as they were. `write` takes its
+  value by value, which may put a large value, such as a spectrum or a view of
+  every key, on the audio thread's stack, and `write_with` puts none of it
+  there. A writer keeps its copies of the value in a box, so a processor that
+  holds one stays small however large the value is.
 - `hapto_host::au::HiddenWindow` puts an Audio Units editor's view in a window
   that is never shown, as a host puts the view in its own window, and takes the
   view out of the window when it drops.

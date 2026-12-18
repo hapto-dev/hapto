@@ -721,10 +721,13 @@ weak for it shows as a data race.
 The nightly workflow runs this under both models, on Linux and again on Windows,
 because the VST3 view attaches to an X11 window on one and an `HWND` on the
 other. On Linux it also runs the core crates' unit tests, the UMP crate's
-integration tests and `hapto-learn`'s capture, dispatch, saved and targets
-tests, with `-Zmiri-disable-isolation` and four property cases. Learn's four
-take about 20 seconds under either model on Windows. Its ceiling test maps 4,096
-sources, did not finish in 25 minutes and is skipped. Its allocation gate is not
+integration tests, `hapto-learn`'s capture, dispatch, saved and targets tests
+and `hapto-params`' live value tests, with `-Zmiri-disable-isolation` and four
+property cases. Learn's four take about 20 seconds under either model on
+Windows. Its ceiling test maps 4,096 sources, did not finish in 25 minutes and
+is skipped. The live value tests drive the triple buffer from two threads and
+take a few seconds. Their test of 100,000 writes didn't finish in 3 minutes and
+is skipped. Its allocation gate is not
 run (it hits the allocator fault described below on Windows, and Linux has not
 run it yet). Among the core crates' unit tests, the parameters' check that no
 two of 65,536 small groups share an identity is ignored under miri: it takes

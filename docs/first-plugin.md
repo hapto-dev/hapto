@@ -927,7 +927,9 @@ down. `useFalling` draws the fall itself.
 
 Other values go the same way. `write` sends the newest, such as the keys that a
 synth holds down, and `merge` combines what several blocks wrote, as
-[`LiveWriter`](../crates/params/src/live.rs)'s docs show. A live value's type is
+[`LiveWriter`](../crates/params/src/live.rs)'s docs show. `write_with` sends the
+newest too, but changes the last value written in place, so the writer puts
+none of a large value on the audio thread's stack. A live value's type is
 `Copy`. For the keys Hapto has [`KeySet`](../crates/host/src/key_set.rs), a bit
 each, which the page gets as a list of key numbers. A processor collects one
 from the notes that its tracker holds.
