@@ -347,10 +347,11 @@ A debug build also checks the locking half.
 `hapto_params::audio_thread::enter()` marks the calling thread as the audio
 thread until its guard drops. These assert the mark is absent:
 
-- every call that locks (`Value`, `List`, a `LiveValue`'s `get` and `writer`,
-  `Session`, `Load::restore`, the load hold that undo replays take, a
-  `PluginHandle`'s sends, a `Handoff`'s calls, and a `Channel`'s sends, its
-  `is_closed` until its page is gone and its last clone's drop);
+- every call that locks (`Value`, `List`, a `LiveValue`'s `get`, `with`,
+  `writer` and tick, `Session`, `Load::restore`, the load hold that undo
+  replays take, a `PluginHandle`'s sends, a `Handoff`'s calls, and a
+  `Channel`'s sends, its `is_closed` until its page is gone and its last
+  clone's drop);
 - a `MidiSender`'s send, which allocates;
 - `ParamDecl::format_real` and `parse_real`, which allocate and may run a
   declaration's format or parse;
@@ -725,12 +726,17 @@ integration tests, `hapto-learn`'s capture, dispatch, saved and targets tests
 and `hapto-params`' live value tests, with `-Zmiri-disable-isolation` and four
 property cases. Learn's four take about 20 seconds under either model on
 Windows. Its ceiling test maps 4,096 sources, did not finish in 25 minutes and
-is skipped. The live value tests drive the triple buffer from two threads and
-take a few seconds. Their test of 100,000 writes didn't finish in 3 minutes and
-is skipped. Its allocation gate is not
-run (it hits the allocator fault described below on Windows, and Linux has not
-run it yet). Among the core crates' unit tests, the parameters' check that no
-two of 65,536 small groups share an identity is ignored under miri: it takes
+is skipped. Learn's allocation gate is not run (it hits the allocator fault
+described below on Windows, and Linux has not run it yet). The live value tests
+take a few seconds. One runs a writer, a tick and a reader on three threads,
+with 100 writes through the heap buffers, and checks that no read is torn or
+older than the one before. The test that no peak is lost, with 100,000 writes,
+didn't finish in 3 minutes and is skipped, so Miri checks the hand-off under
+load only as far as those 100 writes. The tests also run `hapto-params`' one
+`unsafe` block, which copies a live value into a new allocation
+(`live/heap.rs`), with a value of 1 MiB, and that file's unit tests run with
+the core crates'. Among the core crates' unit tests, the parameters' check that
+no two of 65,536 small groups share an identity is ignored under miri: it takes
 minutes in the interpreter. The other integration tests are left out:
 `hapto-undo`'s do not finish in an hour under the interpreter.
 

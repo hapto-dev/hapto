@@ -28,9 +28,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   makes [parameters at run time](docs/glossary.md#parameter-made-at-run-time),
   in no set. Plain values and lists are here too (`value.rs`, `list.rs`), and
   the [live values](docs/glossary.md#live-value) that the audio thread writes
-  for a page (`live.rs`). `meta.rs` writes a parameter's text and reads
-  typed text, through the declaration's format and parse where it has them,
-  and `text.rs` has common pairs.
+  for a page (`live.rs`), each kept on the heap (`live/heap.rs`). `meta.rs`
+  writes a parameter's text and reads typed text, through the declaration's
+  format and parse where it has them, and `text.rs` has common pairs.
 - `crates/macros`: `#[derive(Params)]` and `#[derive(Choices)]`, which
   `params` re-exports under its `derive` feature, `#[commands]`, which `host`
   re-exports and which makes an impl block's methods a plugin's commands
@@ -523,7 +523,10 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   `standalone` modules and the `boundary`, `engine` and `faults` modules they
   share allow it, and `midi-devices`' system backends (`winmm`, `midi_services`,
   `windows_backend`'s `signal`, `alsa`, `coremidi`), with a `// SAFETY:`
-  comment on every hand-written block.
+  comment on every hand-written block. `params` allows it on the one function
+  that copies a live value into a new allocation (`live/heap.rs`), because the
+  standard library has no safe call for that ([where a page's value is
+  kept][heap]).
 - A panic never unwinds into a host. An exporter catches it at the entry point,
   counts it as a fault, and a processor that panicked plays silence until the
   next activation. The first fault of each kind in an instance is reported as a
@@ -690,6 +693,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 [generator]: docs/decisions.md#d27-what-runs-the-generator
 [handoff]: docs/decisions.md#d141-values-that-the-plugin-hands-its-processor
 [header]: docs/decisions.md#d63-keeping-the-c-header-true
+[heap]: docs/decisions.md#d164-where-a-pages-value-is-kept
 [live]: docs/decisions.md#d140-values-that-the-processor-writes
 [load]: docs/decisions.md#d39-a-load-between-a-replays-check-and-its-write
 [mark]: docs/decisions.md#d67-checking-the-audio-thread-locking-rule

@@ -107,12 +107,30 @@ mod debug_checks {
     }
 
     #[test]
-    #[should_panic(expected = "a Value call must not run on the audio thread")]
+    #[should_panic(expected = "LiveValue::get must not run on the audio thread")]
     fn a_live_value_read_is_refused_on_the_audio_thread() {
         let set = set();
         let level = LiveValue::new(0.0_f32, &set);
         let _audio = audio_thread::enter();
         let _ = level.get();
+    }
+
+    #[test]
+    #[should_panic(expected = "LiveValue::with must not run on the audio thread")]
+    fn a_live_value_read_by_reference_is_refused_on_the_audio_thread() {
+        let set = set();
+        let level = LiveValue::new(0.0_f32, &set);
+        let _audio = audio_thread::enter();
+        level.with(|_| ());
+    }
+
+    #[test]
+    #[should_panic(expected = "a live value's tick must not run on the audio thread")]
+    fn a_live_value_s_tick_is_refused_on_the_audio_thread() {
+        let set = set();
+        let _level = LiveValue::new(0.0_f32, &set);
+        let _audio = audio_thread::enter();
+        set.tick_live(true);
     }
 
     #[test]

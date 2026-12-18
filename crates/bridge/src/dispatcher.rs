@@ -671,7 +671,7 @@ where
 
     fn read(&self) -> (u64, Json) {
         let changes = LiveValue::changes(self);
-        (changes, json(&self.get()))
+        (changes, self.with(json))
     }
 
     fn write(&self, _value: Json) -> Result<(), Unwritten> {
