@@ -14,6 +14,8 @@
     )
 )]
 
+mod boxed;
+
 #[cfg(loom)]
 use loom::sync::atomic::AtomicBool;
 use std::num::NonZeroUsize;
@@ -38,6 +40,8 @@ use crate::faults::Fault;
 use crate::layout::Width;
 use crate::midi_sender::MidiInbox;
 use crate::{Audio, Block, Event, EventList, Plugin, ProcessSetup, Processor, Status};
+use boxed::build;
+pub(super) use boxed::hand_back;
 
 /// The longest SysEx, in data bytes, that the engine's decoder joins, and that
 /// the VST3 exporter, the C interface and the Audio Units exporter hand it
@@ -59,7 +63,9 @@ pub(crate) fn sysex_data(bytes: &[u8]) -> &[u8] {
 /// What the audio thread works with while the plugin is active.
 #[derive(Debug)]
 pub(super) struct Active<R> {
-    pub(super) processor: R,
+    /// The plugin's processor, boxed so that moving the activation's state
+    /// moves a pointer and not the processor.
+    pub(super) processor: Box<R>,
     channels: Channels,
     /// The block's MIDI in as the exporter hands it over, before it is put
     /// in time order.
@@ -150,13 +156,16 @@ impl<R> Active<R> {
         let max_events = events(P::INFO.midi_input);
         let max_out_events = events(P::INFO.midi_output);
         let replies = ci.as_deref().is_some_and(CiQueues::answers);
-        let processor = plugin.activate(&ProcessSetup {
-            sample_rate: setup.sample_rate,
-            max_frames: setup.max_frames.get(),
-            layout,
-            max_events,
-            max_out_events,
-        });
+        let processor = build(
+            plugin,
+            &ProcessSetup {
+                sample_rate: setup.sample_rate,
+                max_frames: setup.max_frames.get(),
+                layout,
+                max_events,
+                max_out_events,
+            },
+        );
         let mut audio = Active::around(
             processor,
             layout,
@@ -193,12 +202,12 @@ impl<R> Active<R> {
 
     /// Returns its processor, and its upgrade for the next activation's
     /// processor to take.
-    pub(super) fn into_parts(self) -> (R, Upgrade) {
+    pub(super) fn into_parts(self) -> (Box<R>, Upgrade) {
         (self.processor, self.upgrade)
     }
 
     fn around(
-        processor: R,
+        processor: Box<R>,
         layout: Width,
         max_frames: NonZeroUsize,
         max_events: usize,
@@ -1077,6 +1086,7 @@ unsafe fn pieces<R: Processor>(
         own_room,
         ..
     } = audio;
+    let processor = &mut **processor;
     let in_band = ci.as_deref().is_some_and(CiQueues::in_band);
     // Before learn and the processor, so that neither reads a MIDI-CI
     // message that the responder replies to.
@@ -1221,7 +1231,7 @@ mod loom_models {
 
     fn audio(activation: u32) -> Option<Active<Built>> {
         Some(Active::around(
-            Built(activation),
+            Box::new(Built(activation)),
             Width::new(0, 0),
             NonZeroUsize::MIN,
             0,

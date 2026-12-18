@@ -577,7 +577,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 
 - [Main](docs/glossary.md#main-thread): owns the plugin, builds the `Processor`
   at activation, with learn's audio side when the parts have learn on, and takes
-  both back at deactivation. An activation ticks the parts first, so a load the
+  both back at deactivation. The processor stays in a `Box` in between, so an
+  activation moves a pointer, however large the processor is ([where the engine
+  keeps a processor][boxed]). An activation ticks the parts first, so a load the
   host made just before it is applied when the plugin builds, and plays from the
   first block. A tick, about 60 times a second, takes the plugin's live
   values, ticks the instance's parts, then runs the page's calls and the
@@ -681,6 +683,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 [applies]: docs/decisions.md#d13-when-a-session-restore-applies
 [cabi]: docs/decisions.md#d62-the-c-interface-for-the-juce-adapter
 [async]: docs/decisions.md#d127-long-work-as-async-commands
+[boxed]: docs/decisions.md#d163-where-the-engine-keeps-a-processor
 [clock]: docs/decisions.md#d52-who-makes-the-restoreclock
 [editor]: docs/decisions.md#d100-a-plugins-editor-and-its-tick
 [faults]: docs/decisions.md#d75-making-a-caught-fault-visible

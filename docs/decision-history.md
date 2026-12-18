@@ -4650,6 +4650,102 @@ removed them. The record lists both.
 The tests were repeated on Windows and on Linux after each round of fixes, and
 the runs by hand above after the last, with the same results.
 
+### D163. Where the engine keeps a processor
+
+[The decision](decisions.md#d163-where-the-engine-keeps-a-processor)
+
+Chosen on 2026-12-18, and to confirm. That day an instrument built on Hapto
+crashed at startup on Windows with a stack overflow (0xC00000FD) in
+`__chkstk`, on the main thread, whose stack is 1 MB. Its processor was 90,864
+bytes. A dump read with cdb gave the frame that each function on the stack
+reserved in the instrument's release build:
+
+- `Engine::activate`, for the standalone app's host: 0x59770, 366 KB
+- `Active::new`: 0x591B8, 365 KB
+- the plugin's `activate`: 0x40038, 262 KB
+- a function inside the constructor of the plugin's processor: 85 KB, which
+  overflowed
+
+`Engine::activate` and `Active::new` each held about four copies of the
+processor. `Active::new` took what the plugin's `activate` returned, moved it
+into the activation's state, and returned that state by value.
+`Engine::activate` held the state and the one that it replaced, moved them
+through the audio slot's install, and moved the old processor into
+`deactivate`. Two unrelated changes elsewhere moved LLVM's inlining and added
+one more copy to `Engine::activate`'s frame, which grew from 0x43488, 275 KB,
+to 0x59770. That tipped the stack over. One owner chose to keep the processor
+in a box on every path, with the trait unchanged. The instrument shrinks its
+own processor separately.
+
+The frames below were measured on Windows the same day, with a test plugin whose
+processor is 256 KiB and whose `activate` and `deactivate` are never inlined,
+built with the release profile and debug info. Each frame is the size that the
+function's prologue reserves. `Engine::activate` is inlined into each exporter's
+call, so its frame is that call's.
+
+| Function | Before | After |
+| --- | --- | --- |
+| `Active::new` | 0x80628 | 0x598 |
+| the C interface's `activate` | 0x100BF0 | 0xBF0 |
+| VST3's `setActive` | 0x100C08 | 0xBF8 |
+| the standalone app's activation | 0x100C40 | 0xC50 |
+| `Engine::deactivate`, in each exporter | 0x1007D0 | 0x7C0 |
+| the function that fills the box | none | 0x40030 |
+| the function that hands the processor back | none | 0x40028 |
+
+How deep the test's stack went, in KiB, on Windows, which rounds a thread's
+stack up to 64 KiB, so the depth says more than the smallest stack that passes:
+
+| Build | Before | After |
+| --- | --- | --- |
+| debug | about 2,326 | about 526 |
+| optimised, with CI's settings | about 1,548 | about 266 |
+| the release profile | 1,548 through the C interface, 2,060 through VST3, 2,576 through the standalone app | about 270 |
+
+After the change, an optimised build needs about one copy of the processor,
+where it goes into its box or back to `deactivate`, and a debug build needs
+about two, the plugin's own and the engine's.
+
+Three ways to fill the box were measured. `Box::new` holds one copy in its
+function's frame, 0x40030 in a release build, because the box is allocated once
+the plugin's `activate` has returned. A box allocated first, with the processor
+written through its pointer with `unsafe`, let LLVM pass the box's memory to
+`activate`, so the frame of the function that fills the box was 0x20. But that
+happened only with the release profile's fat LTO and an `activate` that can't
+unwind. With CI's optimised settings, on Windows and on an M4 Mac, and for an
+`activate` that may panic, the copy stayed, so a real plugin would gain nothing.
+`Box::write`, which needs no `unsafe`, needed about twice the stack of the other
+two in a debug build, because it passes the processor by value through more
+functions. The change uses `Box::new`.
+
+On the M4 Mac the same day, the test overflowed its stack with the engine's
+earlier code and passed with the change, in a debug build and an optimised one,
+the Audio Units case included. The smallest stack that a debug build passed on
+there, in steps of 16 KiB, was 512 KiB.
+
+The same day three reviewers audited the change, one for memory safety and real
+time, one for the Rust, with deliberately broken versions of the code, and one
+for the docs. Miri passed the engine's process tests under stacked and tree
+borrows, and the loom models passed. The test, a processor of 256 KiB on a stack
+of 1 MiB, overflowed only at two or three extra copies, so a hand-back that lost
+its `#[inline(never)]`, which costs one more copy in an optimised build, passed
+every test, and no pull request ran the test optimised. The test now has a
+processor of 1 MiB on a stack of two and a half processors in a debug build and
+one and a half in an optimised one, and the Linux lane's release step runs it.
+Each broken version that adds a copy now fails it in an optimised build. The
+audit also found that an activation while active answered its host as refused
+when the plugin's `deactivate` panicked on the processor that it replaced,
+though the new processor was installed and played, as it did before the box. The
+engine now counts that panic as a fault itself, so the activation succeeds. A
+test through every exporter checks a panic in `deactivate` at a deactivation and
+at a reactivation, and a test that reactivates while another thread plays blocks
+lets Miri check the box across the two threads. With the hand-back inside the
+engine's guard, whose closure has a frame of its own, the `#[inline(never)]`
+marks are no longer needed with today's code, and a hand-back without its mark
+passes the test. They stay, so the copies keep frames of their own however the
+code changes, and without both the guard and the mark the test overflows in an
+optimised build.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

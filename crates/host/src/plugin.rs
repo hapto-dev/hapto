@@ -264,6 +264,15 @@ pub trait Plugin: Sized + 'static {
     /// any [tick](hapto_session::SessionUi::tick): it takes its section at
     /// the next one.
     ///
+    /// `activate` returns the processor by value, so the processor may be on
+    /// the calling thread's stack more than once while it is built and
+    /// returned, and again when [`deactivate`](Self::deactivate) takes it back.
+    /// Hapto keeps it on the heap in between. A host may call this with little
+    /// stack left, and the main thread of a Windows program usually has a 1 MB
+    /// stack, which is the linker's default. So keep a large array, such as a
+    /// delay line or a table of samples, in a `Box` or a `Vec` that `activate`
+    /// allocates, so that the processor itself stays small.
+    ///
     /// The new processor holds none of the MIDI state of the one before it.
     /// The notes, pedals, controller values and bend ranges that the host
     /// sent before the activation start again, so a note that sounded then
@@ -1584,6 +1593,8 @@ pub enum Tail {
 }
 
 /// The audio-thread half of a plugin.
+///
+/// [`Plugin::activate`] says why a processor keeps a large buffer on the heap.
 ///
 /// # Examples
 ///

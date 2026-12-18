@@ -52,6 +52,7 @@ struct Seen {
     deactivations: u32,
     resets: u32,
     panic_in_process: bool,
+    panic_in_deactivate: bool,
     /// Whether every block ran with the audio-thread mark.
     marked_blocks: Option<bool>,
     /// Processors dropped, and how many of them on the audio thread.
@@ -144,6 +145,11 @@ impl Plugin for Probe {
 
     fn deactivate(&mut self, processor: Adder) {
         seen(|seen| seen.deactivations += 1);
+        // Before the processor drops, so the unwind drops it.
+        assert!(
+            !seen(|seen| seen.panic_in_deactivate),
+            "a deactivation's bug"
+        );
         drop(processor);
     }
 
@@ -184,6 +190,12 @@ trait Shell {
     /// Activates in stereo at [`SAMPLE_RATE`] for blocks of up to 64 frames.
     fn activate(&mut self) -> Result<(), Self::Refused>;
     fn deactivate(&mut self);
+    /// Deactivates, and returns what the host was answered. The C interface's
+    /// deactivation answers nothing, so it returns `Ok` there.
+    fn try_deactivate(&mut self) -> Result<(), Self::Refused>;
+    /// What the host is answered for a deactivation in which the plugin's
+    /// `deactivate` panicked.
+    const PANICKED_DEACTIVATION: Result<(), Self::Refused>;
     /// Whatever the shell's host says as it starts processing.
     fn start(&mut self);
     /// Whatever the shell's host does to ask for a reset.
@@ -278,6 +290,14 @@ impl<P: Plugin> Shell for crate::vst3::TestHost<P> {
     fn deactivate(&mut self) {
         assert_eq!(crate::vst3::TestHost::deactivate(self), Ok(()));
     }
+
+    fn try_deactivate(&mut self) -> Result<(), Self::Refused> {
+        crate::vst3::TestHost::deactivate(self)
+    }
+
+    // The component's guard answers a panic in `setActive` as an error.
+    const PANICKED_DEACTIVATION: Result<(), Self::Refused> =
+        Err(crate::vst3::Refused(::vst3::Steinberg::kInternalError));
 
     fn start(&mut self) {
         assert_eq!(crate::vst3::TestHost::start(self), Ok(()));
@@ -414,6 +434,13 @@ impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
         crate::cabi::TestHost::deactivate(self);
     }
 
+    fn try_deactivate(&mut self) -> Result<(), Self::Refused> {
+        crate::cabi::TestHost::deactivate(self);
+        Ok(())
+    }
+
+    const PANICKED_DEACTIVATION: Result<(), Self::Refused> = Ok(());
+
     fn start(&mut self) {}
 
     fn ask_reset(&mut self) {
@@ -539,6 +566,14 @@ impl<P: Plugin> Shell for crate::au::TestHost<P> {
     fn deactivate(&mut self) {
         assert_eq!(self.uninitialize(), Ok(()));
     }
+
+    fn try_deactivate(&mut self) -> Result<(), Self::Refused> {
+        self.uninitialize()
+    }
+
+    // `Uninitialize` answers success when its body panics, and the panic
+    // comes after the instance is marked uninitialized.
+    const PANICKED_DEACTIVATION: Result<(), Self::Refused> = Ok(());
 
     fn start(&mut self) {}
 
@@ -766,6 +801,7 @@ through_every_shell!(
     a_controller_write_while_processing_is_held_off_only_where_the_host_sends_it_again,
     a_fault_on_the_audio_path_is_reported_at_the_next_tick_once_per_instance_and_kind,
     the_block_runs_marked_as_the_audio_thread_and_no_processor_drops_there,
+    a_panic_in_deactivate_is_a_fault_and_the_processor_drops_once,
     a_finite_tail_never_reads_as_infinite,
     a_block_padded_with_nuls_loads_and_one_followed_by_anything_else_fails,
     a_release_reports_the_faults_no_tick_reported,
@@ -923,6 +959,93 @@ fn the_block_runs_marked_as_the_audio_thread_and_no_processor_drops_there<S: She
     host.play(1.0);
     host.deactivate();
     assert_eq!(seen(|seen| (seen.drops, seen.drops_marked)), (2, 0));
+}
+
+fn a_panic_in_deactivate_is_a_fault_and_the_processor_drops_once<S: Shell>() {
+    let mut host = S::create();
+    host.write(0.5);
+    assert_eq!(host.activate(), Ok(()));
+    // A deactivation takes the processor out of the audio slot before the
+    // plugin's `deactivate` panics, so the instance is inactive, whatever its
+    // host was answered.
+    host.expect_faults(1);
+    seen(|seen| seen.panic_in_deactivate = true);
+    let answered = host.try_deactivate();
+    seen(|seen| seen.panic_in_deactivate = false);
+    assert_eq!(answered, S::PANICKED_DEACTIVATION, "a deactivation");
+    assert_eq!(
+        seen(|seen| (seen.drops, seen.drops_marked)),
+        (1, 0),
+        "the processor dropped once, off the audio thread"
+    );
+    assert_eq!(host.play(1.0), [0.0; 8], "inactive");
+
+    // A reactivation installs the new processor before the old one goes
+    // back, so it succeeds and reads the plugin's answers again.
+    assert_eq!(host.activate(), Ok(()));
+    host.expect_faults(1);
+    seen(|seen| {
+        seen.panic_in_deactivate = true;
+        seen.tail = Some(Tail::Frames(480));
+    });
+    let answered = host.activate();
+    seen(|seen| seen.panic_in_deactivate = false);
+    assert_eq!(answered, Ok(()), "a reactivation");
+    assert_eq!(seen(|seen| (seen.drops, seen.drops_marked)), (2, 0));
+    assert_eq!(host.tail(), 480, "the answers read again");
+    assert_eq!(host.play(1.0), [6.0; 8], "the new processor plays");
+    host.deactivate();
+    assert_eq!(seen(|seen| (seen.activations, seen.deactivations)), (3, 3));
+    assert_eq!(seen(|seen| (seen.drops, seen.drops_marked)), (3, 0));
+}
+
+/// A block on another thread plays each processor that an activation while
+/// active installs, or finds the slot held and is silent, and each processor
+/// goes back to the plugin and drops once, on this thread. Under Miri, this
+/// checks the processor's box as it moves between the two threads.
+#[cfg(feature = "cabi")]
+#[test]
+fn reactivations_while_another_thread_plays_hand_each_processor_back_once() {
+    const BLOCKS: usize = if cfg!(miri) { 40 } else { 2_000 };
+    const REACTIVATIONS: u32 = if cfg!(miri) { 12 } else { 200 };
+    let mut host = crate::cabi::TestHost::<Probe>::new();
+    host.write(0.5);
+    assert_eq!(Shell::activate(&mut host), Ok(()));
+    let side = host.audio_side();
+    let heard = std::thread::scope(|scope| {
+        let audio = scope.spawn(move || {
+            let side = side;
+            let mut heard = Vec::with_capacity(BLOCKS);
+            for _ in 0..BLOCKS {
+                let input = [1.0_f32; 8];
+                let (mut left, mut right) = ([0.0_f32; 8], [0.0_f32; 8]);
+                side.process(&[&input, &input], &mut [&mut left, &mut right], 8);
+                heard.push(left);
+            }
+            heard
+        });
+        for _ in 0..REACTIVATIONS {
+            assert_eq!(
+                crate::cabi::TestHost::activate(&host, SAMPLE_RATE, 64, Width::STEREO),
+                Ok(())
+            );
+            std::thread::yield_now();
+        }
+        audio.join().expect("the audio thread")
+    });
+    Shell::deactivate(&mut host);
+    for left in heard {
+        assert!(
+            left == [6.0; 8] || left == [0.0; 8],
+            "played or silent: {left:?}"
+        );
+    }
+    let built = REACTIVATIONS + 1;
+    assert_eq!(
+        seen(|seen| (seen.activations, seen.deactivations)),
+        (built, built)
+    );
+    assert_eq!(seen(|seen| (seen.drops, seen.drops_marked)), (built, 0));
 }
 
 #[cfg(any(feature = "vst3", feature = "cabi"))]

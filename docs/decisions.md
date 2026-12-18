@@ -195,6 +195,7 @@ comments never cite an id: they state the reason in words, and
 | D160 | [How does a plugin ship factory presets, offer them in a host's preset menu, and let its page list, load and save the user's own? (D58, D80, D84, D103, D122, D128)](#d160-factory-presets-and-the-hosts-program-list) | `Plugin::PRESETS` lists factory presets, each a saved block that loads through the saved state and its migration, keeping the bypass, MIDI learn and the keys the plugin names, checked at compile time and by `check_presets`. VST3 offers them as a program list whose parameter shows the factory preset in effect by its name, Audio Units as factory presets, and the page's `usePresets` hook lists, loads and saves the user's own as JSON files in the data folder, each refusal with a reason. A load or a save reads the state as it is at the call. MIDI Program Change loads one only in a plugin that turns it on. | to confirm |
 | D161 | [How does a plugin find the files that ship with it? (D105, D109, D123)](#d161-a-plugins-own-files) | Through two functions of `hapto-host`. `module_file` returns the file that holds the plugin's code, which in a host is the plugin's module and not the host's program. `resources_folder` returns the bundle's `Contents/Resources` when the module is two folders below a `Contents` folder, as in a VST3 bundle, an Audio Units component and a macOS app, and the module's own folder otherwise. Neither checks that a file is there. `cargo hapto build` copies into the bundle the files and folders that the manifest lists under `resources`. | to confirm |
 | D162 | [What does one `cargo hapto build` make, and how does a plugin's standalone app ship? (D109, D123, D161)](#d162-the-app-that-ships) | The manifest declares what the crate ships, and the command line narrows one run. The crate's default features declare its plugin formats, as before, and `standalone = true` in `[package.metadata.hapto]` declares that its app ships. A plain build lays out all of it under `target/bundle/`: the app as a folder that holds the program with the plugin's resources beside it on Windows and Linux, and as a signed app bundle on macOS. `--format` narrows a run to `vst3`, `au` or `standalone`, and refuses `standalone` or `au` for a crate that has none. | to confirm |
+| D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -1637,8 +1638,8 @@ invalidates the run loop timer.
 A release from a host callback inside a tick deactivates, makes no further call
 to the host and leaks, and a tick that a nested message loop delivers from
 inside a host callback does nothing, so a release later in the outer tick still
-leaks. The processor sits in a slot the audio thread takes with one
-compare-and-swap that never waits.
+leaks. The processor sits in a box of its own (D163), in a slot
+that the audio thread takes with one compare-and-swap that never waits.
 
 The host's automation reaches the core as queues of points, each at its sample
 offset: the core carries every point it has room for (D72), in the host's order,
@@ -1754,12 +1755,13 @@ hand-off of what the plugin sent comes after the block played, so it is
 counted and the block stands.
 
 Any other call answers the host with an error, or a neutral value where the call
-returns one. Each is counted for its instance, on whatever thread it happens,
-and for the process (`hapto_host::boundary_faults`), with a call refused for its
-thread, and reported as D75 says; each test host checks its instance's count
-unchanged when it is dropped, less the faults a test provokes and declares.
-Needs `panic = "unwind"`, which `export_vst3!` and `export_cabi!` check at build
-time.
+returns one, except a panic that an activation counts itself and goes on after,
+as D91 and D163 say. Each is counted for its instance, on whatever thread it
+happens, and for the process (`hapto_host::boundary_faults`), with a call
+refused for its thread, and reported as D75 says; each test host checks its
+instance's count unchanged when it is dropped, less the faults a test provokes
+and declares. Needs `panic = "unwind"`, which `export_vst3!` and `export_cabi!`
+check at build time.
 
 **Alternatives.** The alternatives were to keep running a processor that
 panicked, or to answer the host's `process` with an error, which some hosts meet
@@ -2894,11 +2896,14 @@ what any tick costs when nothing changed. A panic in it, from plugin code it
 runs such as a saved value's serialisation, counts as a fault and the activation
 goes on from what the tick reached, so a bug there costs the rest of one tick,
 as at an idle, and not the activation. Learn borrowed then is the one exception,
-below. A participant that is busy then, held by an editor's code that reached
-the host, keeps its section owed as at any tick: the processor is built from
-what it held, the load's parameters made at run time wait with it, and the next
-tick applies the load. An engine bound to no thread holds no driver, so nothing
-is ticked there.
+below. A panic in the plugin's `deactivate`, as an activation while active hands
+back the processor that it replaces, counts as a fault in the same way, and the
+activation goes on, because the new processor already plays (D163). A
+participant that is busy then, held by an editor's code that reached the host,
+keeps its section owed as at any tick: the processor is built from what it held,
+the load's parameters made at run time wait with it, and the next tick applies
+the load. An engine bound to no thread holds no driver, so nothing is ticked
+there.
 
 Open: a load made while the plugin is active reaches a running processor only
 through what it reads each block: the listed parameters at once, a parameter
@@ -12308,6 +12313,115 @@ among them, and a resource of the same name would land on one. An install could
 copy the app to the system's folder for applications. But an app that ships
 goes out through an installer or a disk image, and the command's install serves
 a host's scan.
+
+### D163. Where the engine keeps a processor
+
+**Question and C++ Seam.** Where does the engine keep a plugin's processor while
+the plugin is active, so that a large processor doesn't overflow the stack of
+the thread that activates it? (D58, D59, D73) The C++ Seam's processor was
+JUCE's `AudioProcessor`, which the plugin's factory makes with `new`, so it
+lived on the heap, and a JUCE author expects a large one to work.
+
+**Rust.** The engine keeps the processor in a `Box` from the plugin's `activate`
+until its `deactivate`. The trait is unchanged, so `Plugin::activate` still
+returns the processor by value, and `Plugin::deactivate` still takes it by
+value.
+
+- **Into the box.** A function of its own calls the plugin's `activate` and
+  moves the processor into a new box. The processor is on the stack there once,
+  because `activate` returns it by value.
+- **The activation.** The activation's state for the audio thread holds the box.
+  So installing that state in the audio slot, taking back the state that it
+  replaces, and taking it out of the slot at a deactivation each move a pointer,
+  whatever the processor's size.
+- **Back to the plugin.** Another function of its own moves the processor out of
+  its box into `deactivate`, and then frees the box, on the main thread. The
+  processor is on the stack there once, because `deactivate` takes it by value.
+  A release that leaks the plugin drops the processor in its box without handing
+  it back, as it dropped the processor before (D59). A panic in the plugin's
+  `deactivate` frees the box as it unwinds, and the processor drops once. At a
+  deactivation, the exporter's guard counts it as a fault and answers the host
+  as for any panic. At an activation while active, the engine counts it itself,
+  and the activation succeeds and reads the latency again, because the new
+  processor already plays.
+- **`#[inline(never)]`.** Both functions are marked `#[inline(never)]`, so a
+  copy of the processor in either is in a frame of its own, which is freed when
+  the function returns, however the code around them changes. Neither mark is
+  needed with today's code. LLVM doesn't inline `Active::new` into
+  `Engine::activate`, and an activation while active hands the old processor
+  back inside the engine's guard, whose closure has a frame of its own. Without
+  both that guard and the hand-back's mark, the hand-back is inlined into
+  `Engine::activate`, whose frame then holds room for a copy throughout the
+  activation, under the copy that the box's function makes, and the test
+  overflows in an optimised build.
+- **The audio thread.** A block follows one more pointer to reach the processor.
+  Nothing on the audio thread allocates or frees the box, and the audio slot's
+  hand-off is unchanged.
+
+`Plugin::activate` tells authors to keep a large array in a `Box` or a `Vec`,
+because the plugin's own code may still copy the processor on the stack as it
+builds and returns it.
+
+A test activates a plugin whose processor is 1 MiB through VST3, the C
+interface, the standalone app and, on macOS, Audio Units, on a thread whose
+stack is two and a half processors in a debug build and one and a half in an
+optimised one. An activation needs about two processors' worth of stack in a
+debug build and one in an optimised build, so one more copy of the processor at
+once overflows it. The Linux lane's release step runs it on every pull request,
+because a debug build inlines nothing and so can't show a lost
+`#[inline(never)]`. The test has a binary of its own, because a stack overflow
+ends the process.
+
+To confirm, chosen by one owner:
+
+- the processor kept in a box on every path that builds, moves or hands it back,
+  with the trait unchanged
+
+To confirm, each chosen in the implementation:
+
+- the processor alone in a box, and not the activation's whole state, which
+  stays in the audio slot
+- the box made with `Box::new` once the plugin's `activate` returns, which keeps
+  one copy of the processor on the stack there
+- the two functions marked `#[inline(never)]`
+- the two functions in a module of their own, `engine/process/boxed.rs`, because
+  `process.rs` was already past 500 lines of code
+- the test's sizes, a processor of 1 MiB on a stack of two and a half processors
+  in a debug build and one and a half in an optimised one, and its run in the
+  Linux lane's release step (changed by the audit, from 256 KiB on a stack of 1
+  MiB, which one more copy didn't overflow)
+- the advice on `Plugin::activate` to keep a large array in a `Box` or a `Vec`
+- a panic in the plugin's `deactivate`, as an activation while active hands back
+  the processor that it replaces, counted as a fault by the engine itself, so
+  the activation succeeds and reads the latency again. Before, the exporter's
+  guard caught it and answered the host as refused, though the new processor was
+  installed and played, which is older than the box (added by the audit, which
+  found an activation answered as refused while the new processor played)
+
+Open: a plugin's own `activate` may still hold several copies of a large
+processor in its frame. Only the plugin can avoid that, by keeping its large
+arrays on the heap.
+
+**Alternatives.** The activation's whole state could be boxed in the audio slot.
+But that state is built with the processor inside it, so the copies in the
+function that builds it would stay, unless it were built in place with more
+`unsafe` code. Boxing both the state and the processor would make a block follow
+two pointers. The trait could hand the processor over boxed, with `activate`
+returning `Box<Self::Processor>` or writing into memory that the engine gives
+it. But that breaks every plugin, and a plugin's own code could still build the
+processor on the stack. The box could be allocated before the call, with the
+processor written through the box's pointer with `unsafe`, so that an optimised
+build could pass the box's memory to `activate` as the place for its result. But
+LLVM did that only with the release profile's fat LTO and an `activate` that
+can't unwind, and a real plugin's `activate` can, so the copy stays.
+`Box::write` would do the same without `unsafe`, but it copies the processor
+twice more in a debug build. `Engine::activate` could be rewritten to copy an
+unboxed processor fewer times. But the copies depend on how LLVM inlines, which
+two unrelated changes moved, so the frames would still grow with the processor.
+The activation could run on a thread with a larger stack. But `Plugin` need not
+be `Send`, and its `activate` runs on the main thread, inside the host's call.
+
+[History](decision-history.md#d163-where-the-engine-keeps-a-processor)
 
 ## How to read this
 

@@ -1548,6 +1548,13 @@ Nothing is released yet. Not built: the CLAP exporter.
   that is in a window, when the view first moves into one, and a view that a
   host never puts in a window opens no editor. The view is freed when the host
   lets it go, though the page's WebView holds the view that it opens in.
+- A plugin whose processor is large no longer overflows the stack when a host
+  activates it. The engine held several copies of the processor on the stack, so
+  a processor of about 90 KB could overflow the main thread of a Windows
+  program, which usually has a 1 MB stack. The engine now keeps the processor in
+  a `Box` while the plugin is active. `Plugin::activate` still returns the
+  processor by value, so a processor with a large array should keep it in a
+  `Box` or a `Vec`.
 - `hapto_ump::Upgrade` scales an RPN of index 0 to 31, such as the pitch bend
   range or the fine tuning, up to 32 bits by zero extension, as MIDI 2.0's bit
   scaling requires, where it used Min-Center-Max, which put noise in the low

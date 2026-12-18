@@ -419,8 +419,10 @@ jobs:
       # docs/testing.md says what the page's tests check.
       - name: The page in WebKitGTK
         run: xvfb-run -a cargo test $PACKAGES $FEATURES --test hidden_window --locked -- --ignored
-      - name: Allocation gates (release)
-        run: cargo test $PACKAGES $FEATURES --release --test alloc_gate --locked
+      # A large processor's test, optimised, where an extra copy of the
+      # processor that a debug build hides would show.
+      - name: Allocation gates and a large processor (release)
+        run: cargo test $PACKAGES $FEATURES --release --test alloc_gate --test large_processor --locked
       - name: Gate matrix (release)
         run: cargo test -p hapto-example-eq --no-default-features --features cabi --release --test matrix --test overflow --locked
       # A build with the C interface alone runs the engine's code for an
