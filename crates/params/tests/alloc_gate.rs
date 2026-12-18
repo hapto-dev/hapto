@@ -169,11 +169,13 @@ fn writing_a_live_value_does_not_allocate() {
                 for _ in 0..3 {
                     level_writer.write_max([peak, 1.0 - peak]);
                     bins_writer.write([peak; 1024]);
+                    bins_writer.write_with(|bins| bins[0] = 1.0 - peak);
                 }
                 set.tick_live(true);
             },
         );
         assert_eq!(level.get(), [peak, 1.0 - peak]);
+        assert_eq!(bins.get()[..2], [1.0 - peak, peak]);
         // The writers of the processor that an activation replaces, while the
         // new ones' values show.
         let (mut old_level, mut old_bins) = (level_writer, bins_writer);
@@ -181,6 +183,7 @@ fn writing_a_live_value_does_not_allocate() {
         assert_no_allocations("blocks of a processor that was replaced", || {
             old_level.write_max([peak, peak]);
             old_bins.write([peak; 1024]);
+            old_bins.write_with(|bins| bins.fill(peak));
         });
     }
 }
