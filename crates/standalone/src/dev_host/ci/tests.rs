@@ -12,10 +12,12 @@
 //!   replies.
 //! - Details at target 0x00 show the channels in use and the most, and
 //!   details there that aren't four bytes long leave the counts as they were.
-//! - The conformance suite passes the plugin from its own thread, and the
+//! - The conformance suite passes the plugin from its own thread, the
+//!   plugin's Discovery after the suite's Invalidate MUID included, and the
 //!   tab finds the plugin again afterwards under its new MUID. The tab takes
-//!   no request while the suite runs, and reaches the plugin under the MUID
-//!   that it found last.
+//!   no request while the suite runs, logs the Discovery that the plugin
+//!   sends after another initiator invalidates its MUID, and reaches the
+//!   plugin under the MUID that it found last.
 //! - An exchange with no block waits for one and notes it, the suite stops,
 //!   and a suite run after a stall reads only its own replies. Both hold for
 //!   a request made long after the blocks stopped.
@@ -508,6 +510,17 @@ fn the_suite_passes_the_plugin_and_the_tab_finds_it_again_afterwards() {
     let results = rig.ci.results.as_ref().expect("results");
     assert!(results.passed(), "{results}");
     assert!(!results.checks.is_empty());
+    // The plugin's Discovery from its new MUID reached the suite.
+    let announced = results
+        .checks
+        .iter()
+        .find(|check| check.rule.starts_with("A device whose MUID is invalidated"))
+        .expect("the check of the Discovery after an Invalidate MUID");
+    assert_eq!(
+        announced.outcome,
+        hapto_host::ci::conformance::Outcome::Passed,
+        "{results}"
+    );
     // The suite invalidated the MUID that the tab knew, and the tab found the
     // plugin again under its new one.
     let after = rig.ci.found().expect("the plugin again").muid;
@@ -565,6 +578,11 @@ fn the_tab_reaches_the_plugin_under_the_muid_that_it_found_last() {
     assert!(rig.midi.injection().send(&packets));
     rig.step();
     rig.step();
+    // The plugin announced its new MUID with a Discovery, which the tab
+    // logs and leaves alone.
+    let announced = "Discovery, at the function block, to every device";
+    assert!(rig.texts().contains(&announced), "{:?}", rig.texts());
+    assert_eq!(rig.ci.initiator.discovered().len(), 1);
     rig.discovered();
     let after = rig.ci.found().expect("the plugin again").muid;
     assert_eq!(rig.ci.initiator.discovered().len(), 2, "both MUIDs");

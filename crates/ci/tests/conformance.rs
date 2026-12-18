@@ -8,6 +8,12 @@
 //! - A device that doesn't reply fails the first check, and the suite stops.
 //! - A device that breaks one rule fails or warns on the check for that rule,
 //!   for the reason that it broke it, and passes the rest.
+//! - A device that sends no Discovery from its new MUID after an Invalidate
+//!   MUID warns, and one whose Discovery comes during the suite's next
+//!   Discovery passes. A Discovery from the old MUID, from a MUID that the
+//!   device kept, from another device or from the suite itself doesn't
+//!   count. One from a device that no longer replies to a Discovery counts,
+//!   and the suite checks it against MIDI-CI's rules.
 //! - A device that doesn't announce Profile Configuration skips its five
 //!   checks, and one that doesn't announce Process Inquiry its two.
 //! - A device that announces Process Inquiry gets a reply to its
@@ -93,6 +99,25 @@ enum Fault {
     ReservedByte,
     /// Its reply to Process Inquiry Capabilities sets a reserved feature.
     ReservedFeature,
+    /// It sends no Discovery after an Invalidate MUID for its MUID.
+    NoDiscovery,
+    /// Its Discovery after an Invalidate MUID for its MUID comes back with
+    /// the replies to the suite's next message.
+    LateDiscovery,
+    /// Its Discovery after an Invalidate MUID for its MUID comes from the old
+    /// MUID.
+    DiscoveryFromOldMuid,
+    /// It ignores an Invalidate MUID, but sends a Discovery from the MUID
+    /// that it keeps.
+    KeepsMuidAndAnnounces,
+    /// It ignores an Invalidate MUID, and another device on the port sends a
+    /// Discovery meanwhile.
+    KeepsMuidBesideAnnouncer,
+    /// It sends no Reply to Discovery after an Invalidate MUID, but still
+    /// sends its Discovery.
+    NoReplyAfterInvalidate,
+    /// The same, with its Discovery to one device.
+    NoReplyAndDiscoveryToOne,
 }
 
 /// The profile that the suite's Set Profile On names, which no device
@@ -103,6 +128,12 @@ const NOBODY_S: ProfileId = ProfileId([0x7D, 0x00, 0x00, 0x7F, 0x7F]);
 struct Faulty {
     rig: Rig,
     fault: Fault,
+    /// What a [`Fault::LateDiscovery`] holds back for the next exchange.
+    held: Vec<(u8, Vec<u8>)>,
+    /// The responder's MUID before the exchange under way.
+    before: Muid,
+    /// Whether an Invalidate MUID has come.
+    invalidated: bool,
 }
 
 /// Returns the bytes of `message`, with its group.
@@ -113,6 +144,17 @@ fn written(message: Message<'_>) -> (u8, Vec<u8>) {
 }
 
 impl Faulty {
+    /// Returns a port to `rig` that breaks the rule that `fault` names.
+    fn new(rig: Rig, fault: Fault) -> Faulty {
+        Faulty {
+            before: rig.responder.muid(),
+            rig,
+            fault,
+            held: Vec::new(),
+            invalidated: false,
+        }
+    }
+
     /// Returns a reply to details target 0x00, broken as the fault says.
     fn channels(&self, message: Message<'_>, profile: ProfileId, data: &[u8]) -> (u8, Vec<u8>) {
         let none = [0, 0, data[2], data[3]];
@@ -260,15 +302,73 @@ impl Faulty {
             _ => vec![(message.group, bytes)],
         }
     }
+
+    /// Returns what the responder sent of Discovery, broken as the fault
+    /// says, or `None` for a message that the fault leaves alone.
+    fn break_discovery(&self, message: Message<'_>) -> Option<Vec<(u8, Vec<u8>)>> {
+        Some(match (self.fault, message.body) {
+            (Fault::NoDiscovery, Body::Discovery(_)) => vec![],
+            (Fault::DiscoveryFromOldMuid, Body::Discovery(_)) => vec![written(Message {
+                source: self.before,
+                ..message
+            })],
+            (
+                Fault::NoReplyAfterInvalidate | Fault::NoReplyAndDiscoveryToOne,
+                Body::DiscoveryReply { .. },
+            ) if self.invalidated => vec![],
+            (Fault::NoReplyAndDiscoveryToOne, Body::Discovery(_)) => vec![written(Message {
+                destination: piano(),
+                ..message
+            })],
+            _ => return None,
+        })
+    }
+
+    /// Returns the Discovery that comes back on `group` in place of the
+    /// device's reaction to an Invalidate MUID: one from the MUID that the
+    /// device keeps, or one from another device on the port.
+    fn discovery_instead(&self, group: u8) -> (u8, Vec<u8>) {
+        let (from, model) = if self.fault == Fault::KeepsMuidAndAnnounces {
+            (self.before, identity().model)
+        } else {
+            (Muid::new(NEIGHBOUR).expect("28 bits"), 9)
+        };
+        let device = Discovery {
+            identity: Identity {
+                model,
+                ..identity()
+            },
+            categories: Categories::PROFILES,
+            max_sysex: 512,
+            output_path: 0,
+        };
+        let body = Body::Discovery(device);
+        written(Message::new(
+            group,
+            Address::FunctionBlock,
+            from,
+            Muid::BROADCAST,
+            body,
+        ))
+    }
 }
 
 impl Port for Faulty {
     fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
         let mut incoming = sysex.to_vec();
+        self.before = self.rig.responder.muid();
         if let Ok(message) = Message::read(group, sysex) {
-            let source = self.rig.responder.muid();
+            let source = self.before;
+            self.invalidated |= matches!(message.body, Body::InvalidateMuid { .. });
             match (self.fault, message.body) {
                 (Fault::KeepsMuid, Body::InvalidateMuid { .. }) => return,
+                (
+                    Fault::KeepsMuidAndAnnounces | Fault::KeepsMuidBesideAnnouncer,
+                    Body::InvalidateMuid { .. },
+                ) => {
+                    replies.push(self.discovery_instead(group));
+                    return;
+                }
                 (Fault::AcksInvalidate, Body::InvalidateMuid { .. }) => {
                     let ack = Message::new(
                         group,
@@ -309,8 +409,11 @@ impl Port for Faulty {
         let mut broken: Vec<(u8, Vec<u8>)> = Vec::new();
         for (group, bytes) in sent {
             let message = Message::read(group, &bytes).expect("a message");
-            match self.break_process(message) {
-                Some(process) => broken.extend(process),
+            let special = self
+                .break_process(message)
+                .or_else(|| self.break_discovery(message));
+            match special {
+                Some(special) => broken.extend(special),
                 None => broken.extend(self.break_rule(message, bytes.clone())),
             }
         }
@@ -327,6 +430,14 @@ impl Port for Faulty {
                 })
             });
         }
+        if self.fault == Fault::LateDiscovery {
+            let (late, now) = broken.into_iter().partition(|(group, bytes)| {
+                Message::read(*group, bytes)
+                    .is_ok_and(|message| matches!(message.body, Body::Discovery(_)))
+            });
+            broken = now;
+            broken.extend(std::mem::replace(&mut self.held, late));
+        }
         if self.fault == Fault::NotCi {
             broken.push((
                 group,
@@ -338,9 +449,9 @@ impl Port for Faulty {
 }
 
 /// A port that echoes what it sends, ahead of the device's replies.
-struct Echoing<'a>(Loopback<'a, TestDevice>);
+struct Echoing<P>(P);
 
-impl Port for Echoing<'_> {
+impl<P: Port> Port for Echoing<P> {
     fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
         replies.push((group, sysex.to_vec()));
         self.0.exchange(group, sysex, replies);
@@ -466,7 +577,7 @@ fn passes_and_restores(device: TestDevice) -> TestDevice {
             .all(|check| check.outcome == Outcome::Passed),
         "{results}"
     );
-    assert_eq!(results.checks.len(), 17);
+    assert_eq!(results.checks.len(), 18);
     assert_eq!(device.offers, before);
     device
 }
@@ -573,7 +684,7 @@ fn a_device_that_does_not_reply_fails_the_first_check_and_the_suite_stops() {
 }
 
 /// Each fault, with the checks that it breaks.
-const FAULTS: [(Fault, Expected); 28] = [
+const FAULTS: [(Fault, Expected); 35] = [
     (
         Fault::OutputPath,
         &[("A Reply to Discovery repeats t", "failed", "output path 0")],
@@ -597,7 +708,10 @@ const FAULTS: [(Fault, Expected); 28] = [
     ),
     (
         Fault::KeepsMuid,
-        &[("An Invalidate MUID for the dev", "failed", "kept its MUID")],
+        &[
+            ("An Invalidate MUID for the dev", "failed", "kept its MUID"),
+            ("A device whose MUID is invalid", "warned", "no Discovery"),
+        ],
     ),
     (
         Fault::NoReports,
@@ -735,15 +849,58 @@ const FAULTS: [(Fault, Expected); 28] = [
             "reserved features",
         )],
     ),
+    (
+        Fault::NoDiscovery,
+        &[("A device whose MUID is invalid", "warned", "no Discovery")],
+    ),
+    // The suite waits for the Discovery through its own Discovery after the
+    // Invalidate MUID.
+    (Fault::LateDiscovery, &[]),
+    (
+        Fault::DiscoveryFromOldMuid,
+        &[("A device whose MUID is invalid", "warned", "no Discovery")],
+    ),
+    (
+        Fault::KeepsMuidAndAnnounces,
+        &[
+            ("An Invalidate MUID for the dev", "failed", "kept its MUID"),
+            ("A device whose MUID is invalid", "warned", "no Discovery"),
+        ],
+    ),
+    (
+        Fault::KeepsMuidBesideAnnouncer,
+        &[
+            ("An Invalidate MUID for the dev", "failed", "kept its MUID"),
+            ("A device whose MUID is invalid", "warned", "no Discovery"),
+        ],
+    ),
+    // Its Discovery still counts, through the device's identity.
+    (
+        Fault::NoReplyAfterInvalidate,
+        &[(
+            "An Invalidate MUID for the dev",
+            "failed",
+            "no Reply to Discovery came back afterwards",
+        )],
+    ),
+    // And the suite checks it against the rules.
+    (
+        Fault::NoReplyAndDiscoveryToOne,
+        &[
+            (
+                "An Invalidate MUID for the dev",
+                "failed",
+                "no Reply to Discovery came back afterwards",
+            ),
+            ("Every message that the device ", "failed", "destination"),
+        ],
+    ),
 ];
 
 #[test]
 fn a_device_that_breaks_one_rule_fails_or_warns_on_that_rule_alone() {
     for (fault, expected) in FAULTS {
-        let mut port = Faulty {
-            rig: Rig::reporting(piano_device()),
-            fault,
-        };
+        let mut port = Faulty::new(Rig::reporting(piano_device()), fault);
         let results = conformance::run(&mut port, 0, 0xC0FFEE);
         let found = not_passed(&results);
         assert_eq!(found.len(), expected.len(), "{fault:?}:\n{results}");
@@ -756,6 +913,38 @@ fn a_device_that_breaks_one_rule_fails_or_warns_on_that_rule_alone() {
             assert!(reason.contains(because), "{fault:?}: {reason}");
         }
     }
+}
+
+#[test]
+fn the_suite_s_own_discovery_never_counts_as_the_device_s() {
+    // A device that announces the suite's own identity and keeps its MUID,
+    // on a port that echoes. So the suite knows no new MUID, and its own
+    // Discovery comes back with the device's identity.
+    let mut config = Config::new(Identity {
+        manufacturer: [0x7D, 0, 0],
+        family: 0x7F,
+        model: 0x7F,
+        revision: [0, 1, 0, 0],
+    });
+    config.function_block = Some(0);
+    config.product_instance_id = Some("UNIT-0001".into());
+    config.report = ReportKinds::CONTROL_CHANGE | ReportKinds::NOTES;
+    let rig = Rig::with(config, piano_device());
+    let mut port = Echoing(Faulty::new(rig, Fault::KeepsMuid));
+    let results = conformance::run(&mut port, 0, 0xC0FFEE);
+    let found = not_passed(&results);
+    let found: Vec<(&str, &str)> = found
+        .iter()
+        .map(|(start, kind, _)| (start.as_str(), *kind))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("An Invalidate MUID for the dev", "failed"),
+            ("A device whose MUID is invalid", "warned"),
+        ],
+        "{results}"
+    );
 }
 
 #[test]

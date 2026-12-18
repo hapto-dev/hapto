@@ -200,19 +200,27 @@ impl<P: Port + ?Sized> Suite<'_, P> {
         );
     }
 
-    /// Invalidates the device's MUID, and checks that it takes a new one.
+    /// Invalidates the device's MUID, and checks that it takes a new one and
+    /// sends a Discovery from it.
+    ///
+    /// The device's Discovery may come back with the replies to the
+    /// Invalidate MUID or with those to the suite's own Discovery after it,
+    /// which a port waits at least 3 seconds for. So the suite waits about
+    /// that long for it, and sends nothing extra to wait for it.
     pub(super) fn invalidate(&mut self) {
-        let body = Body::InvalidateMuid { target: self.them };
-        let replies = self.exchange(Address::FunctionBlock, Muid::BROADCAST, body);
+        let old = self.them;
+        let body = Body::InvalidateMuid { target: old };
+        let mut replies = self.exchange(Address::FunctionBlock, Muid::BROADCAST, body);
         let replied = self.to_me(&replies).next().is_some();
         let rediscovered = self.exchange(
             Address::FunctionBlock,
             Muid::BROADCAST,
             Body::Discovery(self.discovery_body()),
         );
-        let outcome = match self.rediscovered(&rediscovered) {
+        let new = self.rediscovered(&rediscovered);
+        let outcome = match new {
             _ if replied => Outcome::Failed("the device replied to the Invalidate MUID".into()),
-            Some(muid) if muid == self.them => Outcome::Failed("the device kept its MUID".into()),
+            Some(muid) if muid == old => Outcome::Failed("the device kept its MUID".into()),
             Some(muid) => {
                 self.theirs.push(muid);
                 Outcome::Passed
@@ -224,6 +232,48 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             "MIDI-CI section 5.9",
             outcome,
         );
+        replies.extend(rediscovered);
+        let outcome = self.announced(old, new.filter(|&muid| muid != old), &replies);
+        self.record(
+            "A device whose MUID is invalidated sends a Discovery from its new one",
+            "MIDI-CI sections 5.5 and 5.9",
+            outcome,
+        );
+    }
+
+    /// Returns `Passed` when `received` holds the Discovery that the device
+    /// should send from its new MUID once `old` is invalidated, and a warning
+    /// otherwise, because MIDI-CI states the rule with "should". With `new`,
+    /// the MUID of its Reply to Discovery afterwards, the Discovery must come
+    /// from that MUID. Without it, a Discovery that announces the device's
+    /// identity counts from any MUID but `old` and the suite's.
+    fn announced(&mut self, old: Muid, new: Option<Muid>, received: &[super::Received]) -> Outcome {
+        let me = self.me;
+        let identity = self.results.device.map(|device| device.device.identity);
+        let found = received
+            .iter()
+            .filter_map(read)
+            .find_map(|message| match message.body {
+                Body::Discovery(device) => {
+                    let from = message.source;
+                    let theirs = match new {
+                        Some(new) => from == new,
+                        None => from != old && from != me && Some(device.identity) == identity,
+                    };
+                    theirs.then_some(from)
+                }
+                _ => None,
+            });
+        match found {
+            Some(muid) => {
+                // So the last check reads it against MIDI-CI's rules.
+                if !self.theirs.contains(&muid) {
+                    self.theirs.push(muid);
+                }
+                Outcome::Passed
+            }
+            None => Outcome::Warned("no Discovery came from a new MUID".into()),
+        }
     }
 
     /// Checks every message that the device sent against MIDI-CI's rules.

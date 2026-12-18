@@ -202,7 +202,11 @@ impl Initiator {
     /// acts on an Invalidate MUID, which it returns whatever its source. A
     /// collision between two devices' MUIDs passes an Invalidate MUID to
     /// `out`. It ignores what the initiator itself sent, which a port that
-    /// echoes brings back, and a message from the broadcast MUID.
+    /// echoes brings back, and a message from the broadcast MUID. A device's
+    /// own Discovery, such as the one that a device sends after an
+    /// Invalidate MUID for its MUID, is returned and lists nothing. A caller
+    /// can send a Discovery of its own to list the device under its new
+    /// MUID.
     ///
     /// With the `pe` feature, it also follows a device's Property Exchange
     /// messages to the initiator: it joins the replies to its requests, and

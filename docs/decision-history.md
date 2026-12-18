@@ -248,6 +248,37 @@ builds, which set `HAPTO_MIDI_CI`, already sent reports. The same day one
 owner chose to keep reports off there until an Audio Units host is shown to
 send a plugin's MIDI to the port that asked (D156), and the Open says so.
 
+On 2026-12-17 one owner chose that the plugin send a Discovery from its new MUID
+after an Invalidate MUID for its own, as MIDI-CI's section 5.9 asks with
+"should", and the other has not confirmed it. Until then the responder took the
+new MUID and sent nothing, as an Open said, so an initiator on another port kept
+the old MUID, and the MIDI Association's MIDI 2.0 Workbench, whose checklist
+items CI4.2 and CI1.2 wait for that Discovery, never finished them against a
+Hapto plugin. The same day both items passed against an instrument built with
+the change, as it was before the audit below, through a loopback pair of Windows
+MIDI Services. The engine sends the Discovery wherever it sends a message to the
+broadcast MUID, so no exporter changed. The implementer chose the Discovery's
+group and its output path, its use of the new MUID, dropping its echo, and
+ignoring the Replies to Discovery, and these are to confirm. The Open that the
+responder sends no message about a new MUID gave way to one about the cases
+where it still sends no Discovery.
+
+The same day three reviewers audited the change, one for the Rust, one
+against MIDI-CI and the Workbench, and one for the docs. They found that the
+responder ignored an Invalidate MUID from the broadcast MUID, which the
+Workbench sends when it resets its MUID and when it quits, so it kept that
+initiator's subscriptions. They found that a port that echoed a Discovery
+after a second Invalidate MUID made the responder answer its own echo from
+its newer MUID. The responder now acts on an Invalidate MUID whatever its
+source, which was chosen in the audit and is to confirm, and keeps the last
+four MUIDs that it sent a Discovery from, to tell their echoes. Mutants
+showed that most of the suite's matching of the device's Discovery, and two
+conditions of the echo, had no test, and new tests and faults cover them.
+The record now names the Replies to Discovery that section 5.9.2 would have
+the responder check, the output path's part in that, the initiator's missing
+Reply to Discovery, the Discovery after power on, and the "shall" of section
+3.3.2.
+
 ### D30. An NRPN data entry with only its high byte
 
 [The decision](decisions.md#d30-an-nrpn-data-entry-with-only-its-high-byte)
@@ -3549,6 +3580,16 @@ Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
 those that the profile modules added and those chosen in their audit included,
 and the other has not confirmed them.
 
+On 2026-12-17 the responder began to send a Discovery after an Invalidate
+MUID for its own MUID (D24). So a Discovery from its own MUID is no longer
+always a collision, because the echo of its own Discovery is dropped, which
+changes an item on the To confirm list. The conformance suite gained a check
+of that Discovery, which warns when none comes, because MIDI-CI states the
+rule with "should", and the initiator's docs say what it does with a
+device's Discovery. The implementer chose both, and they are to confirm.
+The audit of the same day (D24) added the Open that the initiator sends no
+Reply to Discovery, which MIDI-CI's section 5.6 makes mandatory.
+
 Property Exchange was built on 2026-12-14 (D157). The `pe` feature needs an
 allocator but not `std`, `miniz_oxide` 0.9 is under licences that `deny.toml`
 allows, and the time reaches the responder and the initiator through
@@ -3752,6 +3793,12 @@ room beside the replies' room.
 Later on 2026-12-12 one owner confirmed each choice on the To confirm list,
 those that one owner chose for the tab included, and the other has not confirmed
 them.
+
+On 2026-12-17 the plugin began to send a Discovery after an Invalidate MUID
+for its MUID (D24), which reaches the tab after the suite's Invalidate MUID
+and after another initiator's. The tab logs it and leaves it alone, and the
+suite's new check of it passes the plugin through the tab. Leaving it alone
+was chosen in the implementation and is to confirm.
 
 ### D150. The registered controllers a plugin ties to its parameters
 

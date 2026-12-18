@@ -7,7 +7,9 @@
 //!   and in one of no frames.
 //! - A message to the broadcast MUID goes to every port: a report of a
 //!   change that the plugin made itself, at the tick or ahead of a reply to
-//!   one port, and the report that follows one initiator's Set Profile On.
+//!   one port, the report that follows one initiator's Set Profile On, and
+//!   the Discovery that follows an Invalidate MUID for the plugin's MUID,
+//!   whose replies get nothing.
 //! - The plugin's own MIDI comes after the replies, apart from them.
 //! - A MIDI Message Report, its channel messages included, goes to the port
 //!   that asked for it alone, ahead of the plugin's own MIDI.
@@ -374,6 +376,50 @@ fn a_report_of_the_plugins_own_change_goes_to_every_port() {
         matches!(report.body, Body::ProfileEnabled { profile: PIANO, .. }),
         "{report:?}"
     );
+}
+
+#[test]
+fn the_discovery_after_an_invalidate_muid_goes_to_every_port() {
+    let (app, mut audio) = app();
+    let asking = muid(0x0045_6789);
+    let piano = discover(&app, &mut audio, asking, Port(2));
+    let body = Body::InvalidateMuid { target: piano };
+    play_from(
+        &mut audio,
+        &packets(Address::FunctionBlock, asking, Muid::BROADCAST, body),
+        Port(2),
+    );
+    app.tick();
+    let sent = play(&mut audio, &[], &[], true);
+    let [(to, discovery)] = sent.replies.as_slice() else {
+        panic!("one message: {:?}", sent.replies);
+    };
+    assert_eq!(*to, ReplyTo::Every, "not only to the port that asked");
+    assert_eq!(discovery.destination, Muid::BROADCAST);
+    assert_ne!(discovery.source, piano);
+    assert!(
+        matches!(discovery.body, Body::Discovery(_)),
+        "{discovery:?}"
+    );
+    // A Reply to Discovery from an initiator on another port gets nothing.
+    let reply = Body::DiscoveryReply {
+        device: Discovery {
+            identity: Identity::default(),
+            categories: Categories::PROFILES,
+            max_sysex: 4096,
+            output_path: 0,
+        },
+        function_block: None,
+    };
+    let other = muid(0x0056_789A);
+    play_from(
+        &mut audio,
+        &packets(Address::FunctionBlock, other, discovery.source, reply),
+        Port(1),
+    );
+    app.tick();
+    assert!(play(&mut audio, &[], &[], true).replies.is_empty());
+    assert_eq!(app.faults(), 0);
 }
 
 #[test]

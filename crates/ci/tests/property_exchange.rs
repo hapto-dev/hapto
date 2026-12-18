@@ -746,7 +746,14 @@ fn the_responder_refuses_a_subscription_that_it_can_t_keep() {
 
 #[test]
 fn an_invalidate_muid_of_either_side_ends_subscriptions_and_sets_under_way() {
-    for whose in ["initiator", "responder"] {
+    // From the initiator, or from the broadcast MUID, which some initiators
+    // send it from.
+    let sources = [daw(), Muid::BROADCAST];
+    for (whose, source) in ["initiator", "responder"]
+        .into_iter()
+        .flat_map(|whose| sources.map(|source| (whose, source)))
+    {
+        let whose = &format!("{whose} from {:07X}", source.value());
         let mut link = Link::new(pe_rig(TestDevice::piano()), 4096);
         let device = link.device();
         link.run(|initiator, out| {
@@ -759,7 +766,7 @@ fn an_invalidate_muid_of_either_side_ends_subscriptions_and_sets_under_way() {
         let data = [b'1'; 20];
         let parts = set_chunks(7, &header, &data, 10);
         send(&mut link, Body::PropertySet(parts[0]));
-        let target = if whose == "initiator" {
+        let target = if whose.starts_with("initiator") {
             link.initiator.muid()
         } else {
             device
@@ -767,7 +774,7 @@ fn an_invalidate_muid_of_either_side_ends_subscriptions_and_sets_under_way() {
         let invalidate = Message::new(
             0,
             Address::FunctionBlock,
-            daw(),
+            source,
             Muid::BROADCAST,
             Body::InvalidateMuid { target },
         );
@@ -775,7 +782,7 @@ fn an_invalidate_muid_of_either_side_ends_subscriptions_and_sets_under_way() {
         link.rig.device.offers[0].on = false;
         assert!(chunks(&link.rig.tick()).is_empty(), "{whose}: no notify");
         // A responder with a new MUID ignores the old one's messages.
-        if whose == "initiator" {
+        if whose.starts_with("initiator") {
             let sent = send(&mut link, Body::PropertySet(parts[1]));
             assert_eq!(
                 the_nak(&sent).status,
