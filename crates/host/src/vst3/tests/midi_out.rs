@@ -1,15 +1,18 @@
 //! Tests of MIDI output through the VST3 exporter, for notes as note events
 //! under the host's ids, a note's expressions, controllers as MIDI 1.0,
-//! whole SysEx messages, and a count of what VST3 has no event for. The last
-//! tests read the plugin's events back into packets through an audio side,
-//! as the dev host does.
+//! whole SysEx messages, and a count of what VST3 has no event for. A plugin
+//! with a MIDI-CI identity sends no Discovery of its own and replies to
+//! none, because a VST3 host answers MIDI-CI for it. The last tests read the
+//! plugin's events back into packets through an audio side, as the dev host
+//! does.
 
 use ::vst3::Steinberg::int8;
 
 use super::super::BusEvent;
 use super::{Sender, note_on, play, playing};
+use crate::ci::{Address, Body, Categories, Discovery, Identity, Message as CiMessage, Muid};
 use crate::layout::Stereo;
-use crate::{Block, Event, Processor, Status};
+use crate::{Block, Event, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
 use hapto_midi::{Group, Message};
 
 /// A MIDI thru, which sends on every packet as it came.
@@ -81,6 +84,68 @@ impl Processor for Counting {
 
 fn near(value: f64, expected: f64) -> bool {
     (value - expected).abs() < 1e-4
+}
+
+/// A plugin around [`Thru`] that names a MIDI-CI identity.
+struct Identified;
+
+impl Plugin for Identified {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.identified",
+        vst3_class_id: [6; 16],
+        ..<Sender<Thru, true> as Plugin>::INFO
+    };
+    const MIDI_CI: Option<Identity> = Some(Identity {
+        manufacturer: [0x7D, 0, 0],
+        family: 1,
+        model: 1,
+        revision: [0, 1, 0, 0],
+    });
+    type Params = ();
+    type Processor = Thru;
+
+    fn new(_: (), _: Parts) -> Self {
+        Identified
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Thru {
+        Thru
+    }
+}
+
+#[test]
+fn a_plugin_with_an_identity_sends_no_discovery_and_replies_to_none() {
+    let mut host = playing::<Identified>();
+    for _ in 0..3 {
+        play(&mut host, &[], &[]);
+        assert_eq!(host.sent(), [], "no Discovery of its own");
+        host.tick();
+    }
+    // A Discovery from an initiator reaches the processor as any SysEx, and
+    // gets no reply, because the host answers MIDI-CI for the plugin.
+    let initiator = Muid::new(0x0A1B_2C3D).expect("28 bits");
+    let asking = Discovery {
+        identity: Identity::default(),
+        categories: Categories::PROFILES,
+        max_sysex: 4096,
+        output_path: 0,
+    };
+    let body = Body::Discovery(asking);
+    let message = CiMessage::new(0, Address::FunctionBlock, initiator, Muid::BROADCAST, body);
+    let mut bytes = vec![0xF0];
+    message.write(&mut bytes).expect("a Discovery");
+    bytes.push(0xF7);
+    let discovery = [BusEvent::SysEx {
+        offset: 0,
+        bytes: &bytes,
+    }];
+    play(&mut host, &discovery, &[]);
+    assert_eq!(host.sent(), discovery, "the processor's thru alone");
+    for _ in 0..3 {
+        host.tick();
+        play(&mut host, &[], &[]);
+        assert_eq!(host.sent(), [], "no reply");
+    }
 }
 
 #[test]

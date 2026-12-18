@@ -6,8 +6,9 @@
 //! - A MIDI-CI reply goes to the output that pairs with the input that the
 //!   inquiry came on, and to no other, behind other inputs' MIDI too.
 //! - A message to the broadcast MUID goes once to each output that pairs
-//!   with an input: a report of the plugin's own change, and the report of
-//!   one of two initiators' Set Profile On.
+//!   with an input: the Discovery that the plugin sends when it starts, a
+//!   report of the plugin's own change, and the report of one of two
+//!   initiators' Set Profile On.
 //! - A reply to an input that pairs with no output goes nowhere.
 //! - A MIDI Message Report, its channel messages included, goes to the
 //!   output that pairs with the inquiry's input, and not to the outputs of
@@ -178,11 +179,45 @@ struct Rig {
 }
 
 impl Rig {
+    /// Returns the rig as [`unstarted`](Self::unstarted) does, after
+    /// [`start`](Self::start).
+    fn new() -> Rig {
+        let mut rig = Rig::unstarted();
+        rig.start();
+        rig
+    }
+
+    /// Plays the blocks and the tick that send the Discovery that the plugin
+    /// sends when it starts, and takes what they sent from every output.
+    /// Checks that each paired output, 0 and 2, got that Discovery as its
+    /// only MIDI-CI, and that outputs 1 and 3 got nothing, and returns the
+    /// MUID that it came from.
+    fn start(&mut self) -> Muid {
+        self.exchange(0, &[]);
+        let mut sources = Vec::new();
+        for index in [0, 2] {
+            let sent = messages(&self.taken(index));
+            let [discovery] = sent.as_slice() else {
+                panic!("one message on output {index}: {sent:?}");
+            };
+            assert!(
+                matches!(discovery.body, Body::Discovery(_)),
+                "{discovery:?}"
+            );
+            assert_eq!(discovery.destination, Muid::BROADCAST);
+            sources.push(discovery.source);
+        }
+        assert_eq!(sources[0], sources[1], "the same Discovery");
+        assert_eq!(self.taken(1), Vec::<[u32; 4]>::new());
+        assert_eq!(self.taken(3), Vec::<[u32; 4]>::new());
+        sources[0]
+    }
+
     /// Returns the rig, with outputs 0 to 3 read as open devices read them,
     /// the plugin's own MIDI to output 0, input 0 paired with output 0 and
     /// input 1 with output 2, and input 2 with none. Nothing routes to
-    /// output 1.
-    fn new() -> Rig {
+    /// output 1. No block has played.
+    fn unstarted() -> Rig {
         let app = Standalone::<Piano>::new();
         assert_eq!(app.activate(48_000.0, 64, Width::STEREO_OUT), Ok(()));
         let routes = Arc::new(Routes::new(true));
@@ -366,6 +401,25 @@ fn a_reply_to_an_input_that_pairs_with_no_output_goes_nowhere() {
     for index in [1, 2, 3] {
         assert_eq!(rig.taken(index), Vec::<[u32; 4]>::new(), "output {index}");
     }
+}
+
+#[test]
+fn the_plugins_discovery_at_start_reaches_each_paired_output_once() {
+    let mut rig = Rig::unstarted();
+    // The start checks the Discovery on each output.
+    let announced = rig.start();
+    // The plugin replies from the MUID that it announced.
+    rig.exchange(1, &discovery(muid(0x00B0_C0DE)));
+    let replies = messages(&rig.taken(2));
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_eq!(replies[0].source, announced);
+    rig.taken(0);
+    // The next blocks send no other Discovery.
+    rig.exchange(0, &[]);
+    for index in 0..4 {
+        assert_eq!(messages(&rig.taken(index)), [], "output {index}");
+    }
+    assert_eq!(rig.app.faults(), 0);
 }
 
 #[test]

@@ -23,6 +23,22 @@ Nothing is released yet. Not built: the CLAP exporter.
   `requireResId`, `canPaginate`, `canGet` or `canSet` at the resource's default,
   or overrides one of them. Its subscription check takes JSONSchema and State as
   resources that need a `resId`, as their specifications set.
+- A plugin that replies to MIDI-CI sends a Discovery from its MUID to every
+  device when it starts, as MIDI-CI section 5.5 asks. It sends it at the
+  first tick at which the last block's host passed MIDI-CI, after the
+  replies to that block's MIDI-CI, and such a block returns
+  `Status::Continue` until the Discovery has gone out. The standalone app
+  sends it to every paired output that is open then, and the C interface and
+  the Audio Units exporter send it at frame 0 of the next block, as they send
+  a reply, so an Audio Units host may record it on the track. VST3 sends
+  none. So a plugin's test that reads the replies to its first exchange of
+  MIDI-CI finds the Discovery after them, and one that plays blocks with
+  `HAPTO_MIDI_CI` but never ticks sees no block sleep.
+- `hapto_ci::Responder` sends a Discovery from its new MUID after it resolves
+  a collision with an Invalidate MUID of its own. It acts on an Invalidate
+  MUID for its MUID from that same MUID, which JUCE 8.0.12's device sends.
+  The MUIDs that it takes later depend on what it announces too, so two
+  devices that announce differently never take them in step.
 - After an Invalidate MUID for its MUID, `hapto_ci::Responder` takes a new
   MUID and, as MIDI-CI section 5.9 asks, sends a Discovery from it to every
   device, on the group that the Invalidate MUID came on. It used to send
@@ -513,6 +529,8 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto_host::au::HiddenWindow` puts an Audio Units editor's view in a window
   that is never shown, as a host puts the view in its own window, and takes the
   view out of the window when it drops.
+- `hapto_ci::Responder::announce` sends a Discovery from the responder's MUID
+  to every device, on its first group. A device calls it when it starts.
 - `hapto_host::module_file` returns the file that holds the plugin's code,
   which in a host is the plugin's module and not the host's program, and
   `hapto_host::resources_folder` returns the folder for the files that ship

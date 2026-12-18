@@ -31,6 +31,11 @@
 //! - An Invalidate MUID for the plugin's MUID gets a Discovery from its new
 //!   MUID to every device, at frame 0 of the block after the tick, and the
 //!   Reply to Discovery that comes back gets nothing.
+//! - The plugin sends a Discovery from its MUID to every device once, at
+//!   frame 0 of the block after the first tick that follows a block whose
+//!   host sets `HAPTO_MIDI_CI`, after the replies to that block's MIDI-CI.
+//!   The block before that tick may not sleep. Blocks without the flag,
+//!   later ticks and an activation send none.
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
@@ -303,6 +308,25 @@ fn discovery() -> Message<'static> {
     discovery_from(daw())
 }
 
+/// Plays a block that carries MIDI-CI, the tick after it, and the block that
+/// sends the Discovery that the plugin sends when it starts. Checks that the
+/// block sends that alone, and returns the MUID that it came from.
+fn start<P: Plugin>(host: &TestHost<P>) -> Muid {
+    assert!(play(host, &[]).is_empty(), "nothing before the tick");
+    host.idle();
+    let sent = joined(&play(host, &[]));
+    let [announced] = sent.as_slice() else {
+        panic!("the plugin's Discovery alone: {sent:?}");
+    };
+    let announced = Message::read(0, announced).expect("a Discovery");
+    assert!(
+        matches!(announced.body, Body::Discovery(_)),
+        "{announced:?}"
+    );
+    assert_eq!(announced.destination, Muid::BROADCAST);
+    announced.source
+}
+
 /// Returns a Discovery from the initiator whose MUID is `from`.
 fn discovery_from(from: Muid) -> Message<'static> {
     let asking = Discovery {
@@ -325,6 +349,7 @@ fn the_processor_receives_each_change_before_process_and_the_replies_leave_a_plu
  {
     let host = TestHost::<Profiled>::new();
     assert_eq!(host.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    let started = start(&host);
     assert!(play(&host, &packets(&discovery())).is_empty());
     host.idle();
     let out = play(&host, &[]);
@@ -336,6 +361,7 @@ fn the_processor_receives_each_change_before_process_and_the_replies_leave_a_plu
     };
     assert_eq!(device.max_sysex, 4096);
     let piano = reply.source;
+    assert_eq!(piano, started);
     // An activation's processor reads the profile's state from the plugin.
     assert_eq!(RECEIVED.load(Ordering::Relaxed), 0);
 
@@ -422,7 +448,7 @@ fn a_plugin_with_an_identity_that_takes_no_midi_takes_no_part_in_midi_ci() {
 }
 
 /// One slot for each test of a [`Flexible`] plugin.
-const SLOTS: usize = 13;
+const SLOTS: usize = 15;
 
 /// What each [`Flexible`] processor received last of the Piano Profile and
 /// of MPE: 0 before anything, else 1, then the channels times 2, plus 1 when
@@ -557,14 +583,21 @@ impl<const N: usize> Processor for FlexibleRecords<N> {
     }
 }
 
-/// Returns a running host of `Flexible<N>` and the MUID of its responder.
+/// Returns a running host of `Flexible<N>` that has sent its Discovery and
+/// replied to the initiator's, and the MUID of its responder.
 fn flexible<const N: usize>() -> (TestHost<Flexible<N>>, Muid) {
     let host = TestHost::<Flexible<N>>::new();
     assert_eq!(host.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    let started = start(&host);
     play(&host, &packets(&discovery()));
     host.idle();
     let replies = joined(&play(&host, &[]));
     let reply = Message::read(0, &replies[0]).expect("a reply");
+    assert!(
+        matches!(reply.body, Body::DiscoveryReply { .. }),
+        "{reply:?}"
+    );
+    assert_eq!(reply.source, started);
     (host, reply.source)
 }
 
@@ -639,6 +672,99 @@ fn an_invalidate_muid_for_the_plugin_gets_a_discovery_from_its_new_muid() {
         Body::ProfileInquiry,
     );
     assert!(matches!(first(&replies), Body::ProfileReply { .. }));
+    assert_eq!(host.faults(), 0);
+}
+
+#[test]
+fn a_plugin_announces_itself_once_after_its_first_block_that_carries_midi_ci() {
+    let host = TestHost::<Flexible<13>>::new();
+    host.set_midi_ci(false);
+    assert_eq!(host.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    // Blocks whose host passes no MIDI-CI give the Discovery nowhere to go,
+    // and may sleep.
+    for _ in 0..2 {
+        let (status, out) = play_status(&host, &[]);
+        assert_eq!((status, out.len()), (STATUS_SLEEP, 0));
+        host.idle();
+    }
+    host.set_midi_ci(true);
+    // The first block that carries MIDI-CI may not sleep before the tick has
+    // made the Discovery.
+    let (status, out) = play_status(&host, &[]);
+    assert!(out.is_empty(), "not before the tick");
+    assert_eq!(status, STATUS_CONTINUE);
+    host.idle();
+    let (status, out) = play_status(&host, &[]);
+    assert!(out.iter().all(|packet| packet.frame == 0));
+    assert_eq!(status, STATUS_SLEEP, "it went out");
+    let sent = joined(&out);
+    let [announced] = sent.as_slice() else {
+        panic!("one message: {sent:?}");
+    };
+    let announced = Message::read(0, announced).expect("a Discovery");
+    let Body::Discovery(device) = announced.body else {
+        panic!("not a Discovery: {announced:?}");
+    };
+    assert_eq!(
+        (announced.address, announced.destination),
+        (Address::FunctionBlock, Muid::BROADCAST)
+    );
+    assert_eq!(
+        (Some(device.identity), device.max_sysex, device.output_path),
+        (IDENTITY, 4096, 0)
+    );
+    // The plugin replies to an initiator from the MUID that it announced.
+    play(&host, &packets(&discovery()));
+    host.idle();
+    let replies = joined(&play(&host, &[]));
+    let reply = Message::read(0, &replies[0]).expect("a reply");
+    assert!(
+        matches!(reply.body, Body::DiscoveryReply { .. }),
+        "{reply:?}"
+    );
+    assert_eq!(reply.source, announced.source);
+    // No later tick announces it again, after blocks without MIDI-CI or an
+    // activation either.
+    host.set_midi_ci(false);
+    play(&host, &[]);
+    host.idle();
+    host.set_midi_ci(true);
+    assert_eq!(host.activate(44_100.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    for _ in 0..2 {
+        assert!(play(&host, &[]).is_empty());
+        host.idle();
+    }
+    assert_eq!(host.faults(), 0);
+}
+
+#[test]
+fn the_replies_to_the_first_block_s_midi_ci_go_out_ahead_of_the_plugin_s_discovery() {
+    let host = TestHost::<Flexible<14>>::new();
+    assert_eq!(host.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    assert!(play(&host, &packets(&discovery())).is_empty(), "taken");
+    host.idle();
+    let out = play(&host, &[]);
+    assert!(out.iter().all(|packet| packet.frame == 0));
+    let sent = joined(&out);
+    let messages: Vec<Message<'_>> = sent
+        .iter()
+        .map(|bytes| Message::read(0, bytes).expect("a message"))
+        .collect();
+    // So an initiator that learns the MUID from the Discovery has its reply
+    // already, and doesn't take the reply for a second device's.
+    let [reply, announced] = messages.as_slice() else {
+        panic!("the reply, then the Discovery: {messages:?}");
+    };
+    assert!(
+        matches!(reply.body, Body::DiscoveryReply { .. }),
+        "{messages:?}"
+    );
+    assert_eq!(reply.destination, daw());
+    assert!(matches!(announced.body, Body::Discovery(_)), "{messages:?}");
+    assert_eq!(
+        (announced.source, announced.destination),
+        (reply.source, Muid::BROADCAST)
+    );
     assert_eq!(host.faults(), 0);
 }
 
@@ -834,6 +960,7 @@ fn a_block_continues_until_the_replies_to_its_midi_ci_go_out() {
 fn a_burst_of_replies_goes_out_whole_in_one_block_through_the_c_interface() {
     let host = TestHost::<Flexible<11>>::new();
     assert_eq!(host.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    start(&host);
     let initiators: Vec<Muid> = (1..=30)
         .map(|index| Muid::new(0x0A1B_2C00 + index).expect("28 bits"))
         .collect();
@@ -961,10 +1088,22 @@ fn what_the_processor_of_a_plugin_that_declares_no_midi_out_sends_is_dropped() {
     assert!(play(&host, &packets(&discovery())).is_empty());
     host.idle();
     let out = play(&host, &[]);
-    assert_eq!(joined(&out).len(), 1);
+    let sent = joined(&out);
+    let messages: Vec<Message<'_>> = sent
+        .iter()
+        .map(|bytes| Message::read(0, bytes).expect("a message"))
+        .collect();
+    let [reply, announced] = messages.as_slice() else {
+        panic!("the reply, then the plugin's Discovery: {messages:?}");
+    };
+    assert!(
+        matches!(reply.body, Body::DiscoveryReply { .. }),
+        "{messages:?}"
+    );
+    assert!(matches!(announced.body, Body::Discovery(_)), "{messages:?}");
     assert!(
         out.iter().all(|packet| packet.words[0] >> 28 == 0x3),
-        "the reply alone, in SysEx7 packets"
+        "the reply and the Discovery alone, in SysEx7 packets"
     );
 }
 
@@ -1016,6 +1155,10 @@ fn a_processor_sends_no_more_than_its_own_room_beside_the_replies() {
     };
     let out = play(&host, &[]);
     assert_eq!(notes(&out), hapto_host::MAX_EVENTS, "no replies wait");
+    host.idle();
+    let out = play(&host, &[]);
+    assert_eq!(joined(&out).len(), 1, "the plugin's Discovery");
+    assert_eq!(notes(&out), hapto_host::MAX_EVENTS, "beside its own room");
     play(&host, &packets(&discovery()));
     host.idle();
     let out = play(&host, &[]);
@@ -1077,6 +1220,13 @@ fn a_sysex_that_passes_the_processor_s_own_room_goes_out_whole_or_not_at_all() {
     let out = play(&host, &[]);
     assert_eq!(out.len(), hapto_host::MAX_EVENTS - 2, "the notes alone");
     assert_eq!(sysex(&out), 0, "none of the SysEx, as its end has no room");
+    // The plugin's Discovery, which goes out beside the notes, and no part
+    // of the processor's SysEx.
+    host.idle();
+    let out = play(&host, &[]);
+    let whole = joined(&out);
+    assert_eq!(whole.len(), 1, "the plugin's Discovery");
+    assert_eq!(sysex(&out), SysEx7::count(whole[0].len()));
     play(&host, &packets(&discovery()));
     host.idle();
     let out = play(&host, &[]);

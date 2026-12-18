@@ -27,6 +27,11 @@
 //!   The `protocol` module tries every order of blocks and ticks.
 //! - A block's status while MIDI-CI waits for the tick or its replies wait
 //!   for a block.
+//! - The first tick after a block whose host carries MIDI-CI sends the
+//!   plugin's Discovery to every port, after the replies to that block's
+//!   MIDI-CI, and no tick before or after it sends one. A block may not
+//!   sleep before that tick. A collision that the first block brings is
+//!   resolved with a new MUID and a reply from it, before the Discovery.
 //! - The replies that each block sends under a budget: a burst of them, each
 //!   whole in one block, and a reply longer than the budget over several
 //!   blocks, read back whole and with its destination in each. Without a
@@ -449,6 +454,9 @@ fn queues(in_band: bool) -> CiQueues {
         pushed: AtomicU32::new(0),
         sent: AtomicU32::new(0),
         muid: AtomicU32::new(NO_MUID),
+        // As after the Discovery that the plugin sends when it starts, so
+        // the queues' own tests see no wait for it.
+        announced: AtomicBool::new(true),
     }
 }
 
@@ -1291,6 +1299,126 @@ fn tick_inside_a_block(refuse: bool) -> (Vec<bool>, bool) {
 fn a_tick_inside_a_block_passes_a_granted_request_once_and_undoes_a_refused_one() {
     assert_eq!(tick_inside_a_block(false), (vec![true], true));
     assert_eq!(tick_inside_a_block(true), (vec![true, false], false));
+}
+
+#[test]
+fn the_first_tick_after_a_block_with_midi_ci_announces_the_plugin_to_every_port_once() {
+    let queues = CiQueues {
+        announced: AtomicBool::new(false),
+        ..queues(false)
+    };
+    let mut plugin = Refuses {
+        on: false,
+        refuse: false,
+    };
+    let mut main = CiMain::new(
+        &plugin,
+        &queues,
+        &hapto_params::ParamSetBuilder::new().build(),
+    );
+    let muid = queues.muid().expect("a responder");
+    // While no block's host carries MIDI-CI, the tick sends nothing.
+    main.tick(&mut plugin, &queues, &no_state());
+    assert!(send_all_to(&queues).is_empty());
+    // A block whose host carries MIDI-CI, as an exporter marks it, which
+    // may not sleep before the tick has made the Discovery.
+    queues.in_band.store(true, Ordering::Relaxed);
+    assert_eq!(queues.status(Status::Sleep), Status::Continue);
+    main.tick(&mut plugin, &queues, &no_state());
+    let blocks = send_all_to(&queues);
+    let [(events, to, status)] = blocks.as_slice() else {
+        panic!("one block: {blocks:?}");
+    };
+    assert!(to.iter().all(|&to| to == To::Every), "{to:?}");
+    assert_eq!(*status, Status::Sleep, "nothing else waits");
+    let sent = whole(events);
+    let [announced] = sent.as_slice() else {
+        panic!("one message: {sent:?}");
+    };
+    let announced = Message::read(0, announced).expect("a Discovery");
+    assert!(
+        matches!(announced.body, Body::Discovery(_)),
+        "{announced:?}"
+    );
+    assert_eq!(
+        (announced.source, announced.destination),
+        (muid, hapto_ci::Muid::BROADCAST)
+    );
+    for _ in 0..2 {
+        main.tick(&mut plugin, &queues, &no_state());
+        assert!(send_all_to(&queues).is_empty(), "once");
+    }
+}
+
+#[test]
+fn a_collision_in_the_first_block_gets_a_reply_from_a_new_muid_and_then_the_discovery() {
+    let queues = CiQueues {
+        announced: AtomicBool::new(false),
+        ..queues(true)
+    };
+    let mut plugin = Refuses {
+        on: false,
+        refuse: false,
+    };
+    let mut main = CiMain::new(
+        &plugin,
+        &queues,
+        &hapto_params::ParamSetBuilder::new().build(),
+    );
+    let muid = queues.muid().expect("a responder");
+    // The first block brings a Discovery from another device that took the
+    // plugin's MUID.
+    let mut bytes = Vec::new();
+    let discovery = Discovery {
+        identity: Identity::default(),
+        categories: Categories::PROFILES,
+        max_sysex: 4096,
+        output_path: 0,
+    };
+    Message::new(
+        0,
+        Address::FunctionBlock,
+        muid,
+        hapto_ci::Muid::BROADCAST,
+        Body::Discovery(discovery),
+    )
+    .write(&mut bytes)
+    .expect("a message");
+    let mut offers = Vec::new();
+    plugin.profiles(&mut offers);
+    let mut audio = Audio {
+        taking: Taking::default(),
+        told: Told::new(offers),
+        changes: Vec::with_capacity(CHANGES),
+        to: Vec::with_capacity(ROOM),
+    };
+    audio.take(&queues, &packets(0, &bytes));
+    main.tick(&mut plugin, &queues, &no_state());
+    let sent: Vec<Vec<u8>> = send_all_to(&queues)
+        .iter()
+        .flat_map(|(events, ..)| whole(events))
+        .collect();
+    let messages: Vec<Message<'_>> = sent
+        .iter()
+        .map(|bytes| Message::read(0, bytes).expect("a message"))
+        .collect();
+    // The MUID was still unused, so the plugin took a new one and replied
+    // from it, and then announced the new one.
+    let fresh = queues.muid().expect("a responder");
+    assert_ne!(fresh, muid);
+    let [reply, announced] = messages.as_slice() else {
+        panic!("a reply, then the Discovery: {messages:?}");
+    };
+    assert!(
+        matches!(reply.body, Body::DiscoveryReply { .. }),
+        "{messages:?}"
+    );
+    assert_eq!((reply.source, reply.destination), (fresh, muid));
+    assert!(matches!(announced.body, Body::Discovery(_)), "{messages:?}");
+    assert_eq!(
+        (announced.source, announced.destination),
+        (fresh, hapto_ci::Muid::BROADCAST)
+    );
 }
 
 #[test]

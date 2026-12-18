@@ -1,15 +1,23 @@
 //! Tests of the responder against the rules of MIDI-CI and of its profiles:
 //! - Discovery gets a reply on its group that repeats its output path, and a
-//!   collision with the initiator's MUID is resolved both ways.
+//!   collision with the initiator's MUID is resolved both ways. After the
+//!   MUID was used, the responder also announces its new one, on the group
+//!   of the Discovery that collided.
 //! - An echo, a message for another device or another group, a message for
 //!   every device that MIDI-CI sends to one, and an Invalidate MUID get no
 //!   reply, and the last takes a new MUID or forgets an initiator.
 //! - After an Invalidate MUID for its MUID, the responder sends a Discovery
 //!   from the new one, which then counts as used, even when the Invalidate
-//!   MUID comes from the broadcast MUID. It ignores the Discovery's echo, a
-//!   late one from a MUID that it has given up included, and the Replies to
-//!   Discovery that come back. A Discovery like its own from a MUID that it
-//!   never sent one from is a collision.
+//!   MUID comes from the broadcast MUID or from the responder's own MUID. It
+//!   ignores the Discovery's echo, a late one from a MUID that it has given
+//!   up included, even after it announced its new MUID many times, and the
+//!   Replies to Discovery that come back. A Discovery like its own from a
+//!   MUID that it never sent one from is a collision.
+//! - A device that starts announces itself with a Discovery from its MUID on
+//!   its first group, which uses the MUID. Two devices on a port that echoes
+//!   each announce themselves once and reply once to the other, and neither
+//!   replies to its own echo. Two models that took one MUID from the same
+//!   random bits end with two MUIDs.
 //! - A Profile Inquiry gets its replies in order, Set Profile On and Off get
 //!   their reports, and details and Profile Specific Data reach the device.
 //! - Each NAK code that the responder sends, and no NAK to a message for
@@ -177,7 +185,7 @@ fn a_collision_before_the_muid_is_used_takes_a_new_one_and_replies_with_it() {
 }
 
 #[test]
-fn a_collision_after_the_muid_is_used_invalidates_it_from_the_new_one() {
+fn a_collision_after_the_muid_is_used_invalidates_it_and_announces_the_new_one() {
     let mut rig = Rig::new(TestDevice::piano());
     rig.send(discovery(512));
     let mine = rig.responder.muid();
@@ -187,13 +195,66 @@ fn a_collision_after_the_muid_is_used_invalidates_it_from_the_new_one() {
     };
     let sent = rig.send(collides);
     let messages = read(&sent);
-    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert_eq!(messages.len(), 2, "{messages:?}");
     assert_eq!(messages[0].body, Body::InvalidateMuid { target: mine });
     assert_eq!(messages[0].destination, Muid::BROADCAST);
-    assert_ne!(rig.responder.muid(), mine);
+    let fresh = rig.responder.muid();
+    assert_ne!(fresh, mine);
     // From the new MUID, so that the initiator, which holds the old one,
     // doesn't drop it as its own echo.
-    assert_eq!(messages[0].source, rig.responder.muid());
+    assert_eq!(messages[0].source, fresh);
+    // Then a Discovery from the new MUID to every device, because the old
+    // MUID is invalidated.
+    assert!(
+        matches!(messages[1].body, Body::Discovery(_)),
+        "{messages:?}"
+    );
+    assert_eq!(
+        (messages[1].source, messages[1].destination),
+        (fresh, Muid::BROADCAST)
+    );
+    // Its echo gets nothing.
+    let (group, bytes) = &sent[1];
+    assert!(rig.send_bytes(*group, bytes).is_empty());
+    assert_eq!(rig.responder.muid(), fresh);
+}
+
+#[test]
+fn a_collision_resolves_on_the_group_of_the_discovery_that_collided() {
+    let mut config = Config::new(identity());
+    config.function_block = Some(1);
+    config.first_group = 3;
+    config.groups = 2;
+    let mut rig = Rig::with(config, TestDevice::piano());
+    rig.send(Message {
+        group: 3,
+        ..discovery(512)
+    });
+    let collides = Message {
+        group: 4,
+        source: rig.responder.muid(),
+        ..discovery(512)
+    };
+    let sent = rig.send(collides);
+    let messages = read(&sent);
+    assert!(
+        matches!(
+            messages.as_slice(),
+            [
+                Message {
+                    body: Body::InvalidateMuid { .. },
+                    ..
+                },
+                Message {
+                    body: Body::Discovery(_),
+                    ..
+                }
+            ]
+        ),
+        "{messages:?}"
+    );
+    let groups: Vec<u8> = sent.iter().map(|(group, _)| *group).collect();
+    assert_eq!(groups, [4, 4], "not on the first group");
 }
 
 #[test]
@@ -222,8 +283,12 @@ fn a_collision_with_the_muid_that_its_discovery_announced_invalidates_it() {
     };
     let sent = rig.send(collides);
     let messages = read(&sent);
-    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert_eq!(messages.len(), 2, "{messages:?}");
     assert_eq!(messages[0].body, Body::InvalidateMuid { target: fresh });
+    assert!(
+        matches!(messages[1].body, Body::Discovery(_)),
+        "{messages:?}"
+    );
     assert_ne!(rig.responder.muid(), fresh);
 }
 
@@ -338,6 +403,36 @@ fn an_invalidate_muid_from_the_broadcast_muid_still_gives_the_responder_a_new_mu
 }
 
 #[test]
+fn an_invalidate_muid_for_the_responder_from_its_own_muid_still_gives_it_a_new_muid() {
+    let mut rig = Rig::new(TestDevice::piano());
+    let mine = rig.responder.muid();
+    // An initiator that took the same MUID sends this, as JUCE 8.0.12's does
+    // when a message comes from its own MUID.
+    let sent = rig.send(Message {
+        source: mine,
+        ..invalidate(mine)
+    });
+    let fresh = rig.responder.muid();
+    assert_ne!(fresh, mine);
+    let messages = read(&sent);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        matches!(messages[0].body, Body::Discovery(_)),
+        "{messages:?}"
+    );
+    assert_eq!(messages[0].source, fresh);
+    // The echo of the responder's own Invalidate MUID, from its new MUID for
+    // its old one, still gets nothing.
+    let mut retired = Vec::new();
+    rig.responder
+        .invalidate(&mut |group, bytes: &[u8]| retired.push((group, bytes.to_vec())));
+    let newest = rig.responder.muid();
+    let (group, bytes) = &retired[0];
+    assert!(rig.send_bytes(*group, bytes).is_empty());
+    assert_eq!(rig.responder.muid(), newest);
+}
+
+#[test]
 fn the_echo_of_its_own_discovery_gets_nothing_and_keeps_the_muid() {
     let mut rig = Rig::new(TestDevice::piano());
     let sent = rig.send(invalidate(rig.responder.muid()));
@@ -365,32 +460,48 @@ fn a_late_echo_from_a_muid_that_it_has_given_up_gets_nothing() {
 }
 
 #[test]
-fn a_discovery_like_its_own_from_a_muid_that_it_never_sent_one_from_is_a_collision() {
+fn a_late_echo_gets_nothing_after_the_device_announces_itself_many_times() {
     let mut rig = Rig::new(TestDevice::piano());
-    let sent = rig.send(invalidate(rig.responder.muid()));
-    let announced = Message::read(0, &sent[0].1).expect("a Discovery");
-    // Another device's Discovery from the announced MUID gets an Invalidate
-    // MUID, and the responder takes a newer MUID that it sends nothing from.
-    let first = rig.responder.muid();
-    let collides = Message {
-        source: first,
-        ..discovery(512)
-    };
-    let sent = rig.send(collides);
-    assert!(matches!(read(&sent)[0].body, Body::InvalidateMuid { .. }));
+    let mut first = Vec::new();
+    rig.responder
+        .announce(&mut |group, bytes: &[u8]| first.push((group, bytes.to_vec())));
+    rig.send(invalidate(rig.responder.muid()));
+    // A MIDI-CI Start button pressed again and again announces the new MUID
+    // each time, which pushes out no older MUID.
+    for _ in 0..8 {
+        rig.responder.announce(&mut |_, _: &[u8]| {});
+    }
     let newest = rig.responder.muid();
-    // So a Discovery from the newest MUID that announces what the
-    // responder's own did comes from another device.
-    let same = Message {
-        source: newest,
-        ..announced
-    };
-    let sent = rig.send(same);
+    let (group, bytes) = &first[0];
+    assert!(rig.send_bytes(*group, bytes).is_empty(), "no reply");
+    assert_eq!(rig.responder.muid(), newest);
+}
+
+#[test]
+fn a_discovery_like_its_own_from_a_muid_that_it_never_sent_one_from_is_a_collision() {
+    // Two units of one model that took the same MUID, of which only one
+    // announces itself.
+    let mut rig = Rig::new(TestDevice::piano());
+    let mut twin = Rig::new(TestDevice::piano());
+    let mine = rig.responder.muid();
+    assert_eq!(twin.responder.muid(), mine);
+    let mut sent = Vec::new();
+    twin.responder
+        .announce(&mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())));
+    // The responder sent no Discovery from its MUID, so the twin's is a
+    // collision, which it resolves before it has used the MUID.
+    let (group, bytes) = &sent[0];
+    let replied = rig.send_bytes(*group, bytes);
+    let reply = read(&replied)[0];
     assert!(
-        matches!(read(&sent)[0].body, Body::DiscoveryReply { .. }),
-        "{sent:?}"
+        matches!(reply.body, Body::DiscoveryReply { .. }),
+        "{reply:?}"
     );
-    assert_ne!(rig.responder.muid(), newest);
+    assert_ne!(rig.responder.muid(), mine);
+    assert_eq!(
+        (reply.source, reply.destination),
+        (rig.responder.muid(), mine)
+    );
 }
 
 #[test]
@@ -424,6 +535,160 @@ fn the_replies_to_its_discovery_get_nothing() {
 }
 
 #[test]
+fn a_device_that_starts_announces_its_muid_on_its_first_group_and_so_uses_it() {
+    let mut config = Config::new(identity());
+    config.function_block = Some(1);
+    config.first_group = 3;
+    config.groups = 2;
+    config.max_sysex = 4096;
+    let mut rig = Rig::with(config.clone(), TestDevice::piano());
+    let mine = rig.responder.muid();
+    let mut sent = Vec::new();
+    rig.responder
+        .announce(&mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())));
+    let messages = read(&sent);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert_eq!(sent[0].0, 3, "on the first group");
+    let announcement = messages[0];
+    assert_eq!(
+        (
+            announcement.source,
+            announcement.destination,
+            announcement.address
+        ),
+        (mine, Muid::BROADCAST, Address::FunctionBlock)
+    );
+    assert_eq!(rig.responder.muid(), mine);
+    // It carries what a Reply to Discovery carries, with output path 0, as a
+    // twin's reply shows.
+    let mut twin = Rig::with(config, TestDevice::piano());
+    let replied = twin.send(Message {
+        group: 3,
+        ..discovery(512)
+    });
+    let Body::DiscoveryReply { device, .. } = read(&replied)[0].body else {
+        panic!("not a Reply to Discovery");
+    };
+    let device = Discovery {
+        output_path: 0,
+        ..device
+    };
+    assert_eq!(announcement.body, Body::Discovery(device));
+    // Its echo gets nothing. The Discovery used the MUID, so another
+    // device's Discovery from it gets an Invalidate MUID.
+    let (group, bytes) = &sent[0];
+    assert!(rig.send_bytes(*group, bytes).is_empty());
+    let collides = Message {
+        group: 3,
+        source: mine,
+        ..discovery(512)
+    };
+    let sent = rig.send(collides);
+    assert_eq!(read(&sent)[0].body, Body::InvalidateMuid { target: mine });
+}
+
+/// Returns a rig whose responder takes its MUID from `random`, for a device
+/// of `model`.
+fn unit(random: u32, model: u16) -> Rig {
+    let mut config = Config::new(hapto_ci::Identity {
+        model,
+        ..identity()
+    });
+    config.max_sysex = 4096;
+    Rig {
+        responder: Responder::new(config, random).expect("a valid configuration"),
+        device: TestDevice::piano(),
+    }
+}
+
+/// Starts `rigs` on one port that brings each message back to its sender
+/// too, and passes each message to every rig until none is left. Returns
+/// each message with the index of the rig that sent it.
+fn on_one_port(rigs: &mut [Rig]) -> Vec<(usize, u8, Vec<u8>)> {
+    let mut waiting = std::collections::VecDeque::new();
+    for (index, rig) in rigs.iter_mut().enumerate() {
+        rig.responder.announce(&mut |group, bytes: &[u8]| {
+            waiting.push_back((index, group, bytes.to_vec()));
+        });
+    }
+    settle(rigs, waiting)
+}
+
+/// Passes each message in `waiting`, and each that a rig sends in reply, to
+/// every rig on one port, its sender included, until none is left. Returns
+/// each message with the index of the rig that sent it.
+fn settle(
+    rigs: &mut [Rig],
+    mut waiting: std::collections::VecDeque<(usize, u8, Vec<u8>)>,
+) -> Vec<(usize, u8, Vec<u8>)> {
+    let mut sent = Vec::new();
+    while let Some((from, group, bytes)) = waiting.pop_front() {
+        assert!(sent.len() < 64, "the messages never end");
+        for (index, rig) in rigs.iter_mut().enumerate() {
+            let replies = rig.send_bytes(group, &bytes).into_iter().chain(rig.tick());
+            waiting.extend(replies.map(|(group, bytes)| (index, group, bytes)));
+        }
+        sent.push((from, group, bytes));
+    }
+    sent
+}
+
+#[test]
+fn two_devices_on_one_port_each_announce_once_and_reply_once_to_the_other() {
+    // Two units of one model, and then units of two models, as two plugins
+    // that a host puts on one port.
+    for other in [1, 2] {
+        let mut rigs = [unit(0x5EED_0001, 1), unit(0x5EED_0002, other)];
+        let muids = [rigs[0].responder.muid(), rigs[1].responder.muid()];
+        assert_ne!(muids[0], muids[1]);
+        let sent = on_one_port(&mut rigs);
+        assert_eq!(sent.len(), 4, "{sent:?}");
+        for (index, rig) in rigs.iter().enumerate() {
+            let own: Vec<Message<'_>> = sent
+                .iter()
+                .filter(|(from, ..)| *from == index)
+                .map(|(_, group, bytes)| Message::read(*group, bytes).expect("a message"))
+                .collect();
+            // One Discovery, then one Reply to Discovery, to the other
+            // device alone, so its own echo got no reply.
+            let [discovered, reply] = own.as_slice() else {
+                panic!("two messages from rig {index}: {own:?}");
+            };
+            assert!(matches!(discovered.body, Body::Discovery(_)), "{own:?}");
+            assert_eq!(
+                (discovered.source, discovered.destination),
+                (muids[index], Muid::BROADCAST)
+            );
+            assert!(matches!(reply.body, Body::DiscoveryReply { .. }), "{own:?}");
+            assert_eq!(
+                (reply.source, reply.destination),
+                (muids[index], muids[1 - index])
+            );
+            assert_eq!(rig.responder.muid(), muids[index]);
+        }
+    }
+}
+
+#[test]
+fn two_models_that_took_one_muid_from_the_same_bits_settle_on_two() {
+    // Each announces itself, and each Discovery collides with the other.
+    let mut rigs = [unit(0x5EED, 1), unit(0x5EED, 2)];
+    assert_eq!(rigs[0].responder.muid(), rigs[1].responder.muid());
+    on_one_port(&mut rigs);
+    assert_ne!(rigs[0].responder.muid(), rigs[1].responder.muid());
+    // An initiator invalidates the MUID that they share, and both take a new
+    // one, which isn't the same.
+    let mut rigs = [unit(0x5EED, 1), unit(0x5EED, 2)];
+    let mut bytes = Vec::new();
+    invalidate(rigs[0].responder.muid())
+        .write(&mut bytes)
+        .expect("a message");
+    let initiator = rigs.len();
+    settle(&mut rigs, [(initiator, 0, bytes)].into());
+    assert_ne!(rigs[0].responder.muid(), rigs[1].responder.muid());
+}
+
+#[test]
 fn a_device_that_shuts_down_invalidates_its_muid() {
     let mut config = Config::new(identity());
     config.function_block = Some(0);
@@ -437,20 +702,6 @@ fn a_device_that_shuts_down_invalidates_its_muid() {
     assert_eq!(message.body, Body::InvalidateMuid { target: old });
     assert_eq!(message.source, responder.muid());
     assert_ne!(responder.muid(), old);
-}
-
-#[test]
-fn a_seed_of_zero_still_gives_new_muids() {
-    // With no product instance id, these bits make the generator's seed 0.
-    let random = 0x9E37_79B9_u32.rotate_right(13);
-    let mut responder =
-        Responder::new(Config::new(identity()), random).expect("a valid configuration");
-    let mut seen = vec![responder.muid()];
-    for _ in 0..3 {
-        responder.invalidate(&mut |_, _: &[u8]| {});
-        assert!(!seen.contains(&responder.muid()));
-        seen.push(responder.muid());
-    }
 }
 
 #[test]

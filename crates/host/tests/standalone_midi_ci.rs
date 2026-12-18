@@ -9,7 +9,8 @@
 //!   change that the plugin made itself, at the tick or ahead of a reply to
 //!   one port, the report that follows one initiator's Set Profile On, and
 //!   the Discovery that follows an Invalidate MUID for the plugin's MUID,
-//!   whose replies get nothing.
+//!   whose replies get nothing, and the Discovery that the plugin sends
+//!   once, after its first block that the app marks for MIDI-CI.
 //! - The plugin's own MIDI comes after the replies, apart from them.
 //! - A MIDI Message Report, its channel messages included, goes to the port
 //!   that asked for it alone, ahead of the plugin's own MIDI.
@@ -257,11 +258,39 @@ fn discover(
     replied.replies[0].1.source
 }
 
-/// Returns the app, activated, and its audio side.
-fn app() -> (Standalone<Piano>, StandaloneAudio<Piano>) {
+/// Returns the app, activated, and its audio side, before any block.
+fn unstarted() -> (Standalone<Piano>, StandaloneAudio<Piano>) {
     let app = Standalone::<Piano>::new();
     assert_eq!(app.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
     let audio = app.audio();
+    (app, audio)
+}
+
+/// Plays a block marked for MIDI-CI, the tick after it, and the block that
+/// sends the Discovery that the plugin sends when it starts. Checks that the
+/// block sends that alone, to every port, and returns the MUID that it came
+/// from.
+fn start(app: &Standalone<Piano>, audio: &mut StandaloneAudio<Piano>) -> Muid {
+    assert!(play(audio, &[], &[], true).replies.is_empty());
+    app.tick();
+    let sent = play(audio, &[], &[], true);
+    let [(to, discovery)] = sent.replies.as_slice() else {
+        panic!("the plugin's Discovery alone: {:?}", sent.replies);
+    };
+    assert_eq!(*to, ReplyTo::Every, "to every port");
+    assert!(
+        matches!(discovery.body, Body::Discovery(_)),
+        "{discovery:?}"
+    );
+    assert_eq!(discovery.destination, Muid::BROADCAST);
+    discovery.source
+}
+
+/// Returns the app, activated, and its audio side, after the blocks and the
+/// tick that sent the Discovery that the plugin sends when it starts.
+fn app() -> (Standalone<Piano>, StandaloneAudio<Piano>) {
+    let (app, mut audio) = unstarted();
+    start(&app, &mut audio);
     (app, audio)
 }
 
@@ -417,6 +446,25 @@ fn the_discovery_after_an_invalidate_muid_goes_to_every_port() {
         &packets(Address::FunctionBlock, other, discovery.source, reply),
         Port(1),
     );
+    app.tick();
+    assert!(play(&mut audio, &[], &[], true).replies.is_empty());
+    assert_eq!(app.faults(), 0);
+}
+
+#[test]
+fn the_plugins_discovery_at_start_goes_to_every_port_after_its_first_block_marked_for_midi_ci() {
+    let (app, mut audio) = unstarted();
+    // Blocks that the app doesn't mark for MIDI-CI give it nowhere to go.
+    for _ in 0..2 {
+        assert!(play(&mut audio, &[], &[], false).replies.is_empty());
+        app.tick();
+    }
+    // The start checks that the Discovery goes to every port.
+    let announced = start(&app, &mut audio);
+    // The plugin replies from the MUID that it announced, and announces it
+    // no more.
+    let piano = discover(&app, &mut audio, muid(0x0034_5678), Port(1));
+    assert_eq!(piano, announced);
     app.tick();
     assert!(play(&mut audio, &[], &[], true).replies.is_empty());
     assert_eq!(app.faults(), 0);

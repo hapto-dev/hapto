@@ -255,6 +255,10 @@ pub(crate) struct CiQueues {
     /// The responder's MUID as the main thread last set it, for a block to
     /// read a Set Profile On or Off for it, or [`NO_MUID`].
     muid: AtomicU32,
+    /// Whether the main thread has pushed the Discovery that the plugin sends
+    /// when it starts, which a block whose host passes MIDI-CI waits for
+    /// before it may sleep. Only the main thread writes it.
+    announced: AtomicBool,
 }
 
 /// What [`CiQueues::muid`] holds before a responder has a MUID. No MUID has
@@ -296,6 +300,7 @@ impl CiQueues {
             pushed: AtomicU32::new(0),
             sent: AtomicU32::new(0),
             muid: AtomicU32::new(NO_MUID),
+            announced: AtomicBool::new(false),
         })
     }
 
@@ -442,15 +447,19 @@ impl CiQueues {
     }
 
     /// Returns `status`, or [`Status::Continue`] while MIDI-CI that a block
-    /// took waits for the tick, or its replies or reports wait for a block.
+    /// took waits for the tick, the Discovery that the plugin sends when it
+    /// starts waits for the tick, or the replies or reports wait for a
+    /// block. A shell asks only after a block whose host passes MIDI-CI.
     /// Thread: audio.
     pub(super) fn status(&self, status: Status) -> Status {
-        // `answered` first: the main thread stores it after the pushes that
-        // `pushed` counts, so a block that reads the new value also reads
-        // the pushes.
+        // `announced` and `answered` first: the main thread stores each after
+        // the pushes that `pushed` counts, so a block that reads the new
+        // value also reads the pushes.
+        let announced = self.announced.load(Ordering::Acquire);
         let answered = self.answered.load(Ordering::Acquire);
         let pushed = self.pushed.load(Ordering::Acquire);
-        let waiting = answered != self.taken.load(Ordering::Relaxed)
+        let waiting = !announced
+            || answered != self.taken.load(Ordering::Relaxed)
             || pushed != self.sent.load(Ordering::Relaxed)
             || self.reports.waiting();
         if waiting { Status::Continue } else { status }
@@ -605,6 +614,14 @@ impl CiMain {
     /// the plugin's profiles did, and passes each change to the processor's
     /// queue. `saved` says which preset is current, for the plugin's
     /// programs. Thread: main.
+    ///
+    /// The first tick at which the last block's host passed MIDI-CI and sends
+    /// the replies on also sends a Discovery from the plugin's MUID to every
+    /// device, after its replies, as a device does when it starts. It is the
+    /// first tick from which the Discovery can go anywhere, because each
+    /// block's host says whether it carries MIDI-CI. No later tick sends
+    /// another, even after an activation or a block without MIDI-CI, because
+    /// the plugin keeps its MUID.
     pub(super) fn tick<P: Plugin>(
         &mut self,
         plugin: &mut P,
@@ -676,6 +693,16 @@ impl CiMain {
             }
             let mut send =
                 |group: u8, bytes: &[u8]| outbox.send(queues, reply, group, bytes, To::Every);
+            // After the replies to the first block's MIDI-CI, because a JUCE
+            // 8.0.12 initiator that learns the MUID from this Discovery takes
+            // a Reply to Discovery from the MUID that comes after it as a
+            // second device with that MUID, and invalidates it. A collision
+            // in the first block is then resolved before the MUID is used.
+            if !queues.announced.load(Ordering::Relaxed) {
+                responder.announce(&mut send);
+                // After the push, as `CiQueues::status` reads it.
+                queues.announced.store(true, Ordering::Release);
+            }
             responder.tick(&device, &mut send);
             queues.set_muid(responder.muid());
         }
