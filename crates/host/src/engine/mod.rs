@@ -1353,6 +1353,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// panicked as a fault with its reason. `busy` is the reason for an open
     /// that the editor's call in progress refused, in the shell's terms.
     #[cfg(hapto_editor)]
+    #[cfg_attr(
+        not(any(feature = "vst3", feature = "standalone", test)),
+        expect(dead_code, reason = "the Audio Units view opens its slot itself")
+    )]
     pub(crate) fn open_editor(
         &self,
         slot: &EditorSlot,
@@ -1360,13 +1364,21 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         busy: &'static str,
     ) -> Opened {
         let opened = slot.open(parent);
-        match &opened {
+        self.opened_editor(&opened, busy);
+        opened
+    }
+
+    /// Counts an open that failed or panicked as a fault with its reason, as
+    /// [`open_editor`](Self::open_editor) does, for an exporter that opened
+    /// the slot itself.
+    #[cfg(hapto_editor)]
+    pub(crate) fn opened_editor(&self, opened: &Opened, busy: &'static str) {
+        match opened {
             Opened::Yes | Opened::Already => {}
             Opened::Busy => self.editor_failed(&busy),
             Opened::Failed(error) => self.editor_failed(error),
             Opened::Panicked => self.editor_panicked(),
         }
-        opened
     }
 
     /// Ticks each open editor, after the plugin's idle and what it told the
@@ -1401,11 +1413,12 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// Closes each editor that a view still holds open, and marks each slot
     /// as released, so a view that outlives the engine never reaches it.
     /// Each close is guarded on its own, so the editors after one that panics
-    /// still close.
+    /// still close. Returns whether it reached every slot, which it misses
+    /// only while the list is borrowed.
     #[cfg(hapto_editor)]
-    fn close_editors(&self, main: &Main<P, H>) {
+    fn close_editors(&self, main: &Main<P, H>) -> bool {
         let Some(on_thread) = &main.on_thread else {
-            return;
+            return true;
         };
         #[cfg(hapto_au)]
         if let Ok(mut spare) = on_thread.spare.try_borrow_mut() {
@@ -1415,11 +1428,20 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // Taken out, so a close that reaches the host finds the list free.
         let editors = match on_thread.editors.try_borrow_mut() {
             Ok(mut editors) => std::mem::take(&mut *editors),
-            Err(_) => return,
+            Err(_) => return false,
         };
         for slot in editors.iter().filter_map(Weak::upgrade) {
             self.guard((), || slot.release());
         }
+        true
+    }
+
+    /// Whether the engine left its instance, as a release that leaks it does.
+    /// A view of an Audio Units host checks it before it opens an editor,
+    /// because such a release marks no slot.
+    #[cfg(hapto_au)]
+    pub(crate) fn is_released(&self) -> bool {
+        self.released.load(Ordering::Acquire)
     }
 
     /// Records an editor that failed to open, with `reason`, the editor's
@@ -1677,8 +1699,15 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             if let Some(on_thread) = &main.on_thread {
                 self.stop_timer(&mut on_thread.timer.borrow_mut());
             }
+            // A slot that the release missed would let a view reach the
+            // engine after it is freed, so the engine leaks instead.
             #[cfg(hapto_editor)]
-            self.close_editors(&main);
+            if !self.close_editors(&main) {
+                self.leave();
+                main.host.borrow_mut().take();
+                self.deactivate(&main);
+                return Release::Leak;
+            }
             self.deactivate(&main);
             self.finish_edits(&main);
             self.report_faults();

@@ -1468,6 +1468,10 @@ fn a_release_closes_each_editor_that_a_view_still_holds_open<S: Editing>() {
         ["close"],
         "the one still open, as the instance went"
     );
+    assert!(
+        first.is_released() && second.is_released(),
+        "both slots marked"
+    );
     drop((first, second));
     assert_eq!(
         shown(),

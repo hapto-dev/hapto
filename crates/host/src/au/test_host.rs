@@ -979,8 +979,8 @@ impl<P: Plugin> TestHost<P> {
     /// the `CocoaUI` property, loads the view factory class from the bundle
     /// that the property names, makes an instance of it, and calls its
     /// `uiViewForAudioUnit:withSize:` with `size`, in points. The editor
-    /// opens once the view is in a window, which [`show`](Self::show) puts
-    /// it in, and closes when the view is freed.
+    /// opens once the view is in a window, which a [`HiddenWindow`] puts it
+    /// in, and closes when the view is freed.
     ///
     /// Returns `None` for a plugin that makes no editor, and on any thread
     /// but the main thread.
@@ -1006,33 +1006,42 @@ impl<P: Plugin> TestHost<P> {
             unsafe { msg_send![&*factory, uiViewForAudioUnit: self.unit, withSize: size] }
         })
     }
+}
 
-    /// Puts `view` in a window of its size that is never shown, as a host
-    /// puts the view that it gets in a window of its own, so the editor opens
-    /// in it. The window closes when the [`Shown`] drops.
-    ///
-    /// Returns `None` on any thread but the main thread.
+/// A window that is never shown, which holds an editor's view as a host's
+/// window holds it, so the editor opens in the view. Dropping it takes the
+/// view out of the window and closes the window.
+///
+/// # Examples
+///
+/// ```
+#[doc = include_str!("../../doc/editor.rs")]
+/// use hapto_host::au::{HiddenWindow, TestHost};
+/// use objc2_foundation::NSSize;
+///
+/// let host = TestHost::<Panel>::new();
+/// // A view needs the main thread, which a doc test doesn't run on, so this
+/// // part compiles and is skipped.
+/// if let Some(view) = host.view(NSSize::new(320.0, 200.0)) {
+///     // The editor waits for a window, as it does in a host.
+///     let window = HiddenWindow::new(&view).expect("on the main thread");
+///     // The editor is open in the view now, and stays open after the view
+///     // leaves the window, until the view is freed.
+///     drop(window);
+/// }
+/// ```
+#[derive(Debug)]
+pub struct HiddenWindow {
+    window: Retained<NSWindow>,
+}
+
+impl HiddenWindow {
+    /// Puts `view` in a window of the view's size that is never shown, as a
+    /// host puts the view that it gets in a window of its own. `None` off the
+    /// main thread.
     ///
     /// Thread: main, because AppKit makes windows only there.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    #[doc = include_str!("../../doc/editor.rs")]
-    /// use hapto_host::au::TestHost;
-    /// use objc2_foundation::NSSize;
-    ///
-    /// let host = TestHost::<Panel>::new();
-    /// // A view needs the main thread, which a doc test doesn't run on.
-    /// if let Some(view) = host.view(NSSize::new(320.0, 200.0)) {
-    ///     // The editor waits for a window, as it does in a host.
-    ///     let shown = host.show(&view).expect("on the main thread");
-    ///     // The editor is open in the view now, and closes when the window
-    ///     // and the view are both gone.
-    ///     drop(shown);
-    /// }
-    /// ```
-    pub fn show(&self, view: &NSView) -> Option<Shown> {
+    pub fn new(view: &NSView) -> Option<Self> {
         let main = MainThreadMarker::new()?;
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), view.frame().size);
         // SAFETY: by default a window releases itself when it closes, so the
@@ -1051,37 +1060,13 @@ impl<P: Plugin> TestHost<P> {
             window
         };
         window.setContentView(Some(view));
-        Some(Shown { window })
+        Some(HiddenWindow { window })
     }
 }
 
-/// A window that is never shown, which holds an editor's view as a host's
-/// window holds it. Dropping it closes the window, which then lets the view
-/// go. [`TestHost::show`] makes one.
-///
-/// # Examples
-///
-/// ```
-#[doc = include_str!("../../doc/editor.rs")]
-/// use hapto_host::au::TestHost;
-/// use objc2_foundation::NSSize;
-///
-/// let host = TestHost::<Panel>::new();
-/// if let Some(view) = host.view(NSSize::new(320.0, 200.0)) {
-///     let shown = host.show(&view).expect("on the main thread");
-///     // A view that moves to another window keeps its editor.
-///     let moved = host.show(&view).expect("on the main thread");
-///     drop(shown);
-///     drop(moved);
-/// }
-/// ```
-#[derive(Debug)]
-pub struct Shown {
-    window: Retained<NSWindow>,
-}
-
-impl Drop for Shown {
+impl Drop for HiddenWindow {
     fn drop(&mut self) {
+        self.window.setContentView(None);
         self.window.close();
     }
 }

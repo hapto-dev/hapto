@@ -224,16 +224,17 @@ What keeps that true:
   the table that the export answers for the plugin. On macOS, with the `au`
   feature, `hapto_host::au::TestHost` registers the plugin's component in the
   test's own process and drives it through AudioToolbox, its listeners, render
-  callback and Cocoa view included. A call that the plugin may refuse returns
-  `Result<(), Refused>`. The VST3 host's `Refused` carries the `tresult`, the C
-  interface's stands for its `false`, and the Audio Units host's carries the
-  status that the component or AudioToolbox returned, so a test pins what the
-  host was told. The three exist only with `hapto-host`'s `test-host` feature,
-  which a plugin crate turns on in its dev-dependencies, so a shipping plugin
-  carries none of them. When dropped, each checks that its instance had no fault
-  on any thread, less the faults the test declares with `expect_faults`. A test
-  that provokes one on purpose declares it and checks that the count moved by
-  exactly one.
+  callback and Cocoa view included. `hapto_host::au::HiddenWindow` puts its view
+  in a window that is never shown, where the editor opens, as a host puts the
+  view in one. A call that the plugin may refuse returns `Result<(), Refused>`.
+  The VST3 host's `Refused` carries the `tresult`, the C interface's stands for
+  its `false`, and the Audio Units host's carries the status that the component
+  or AudioToolbox returned, so a test pins what the host was told. The three
+  exist only with `hapto-host`'s `test-host` feature, which a plugin crate turns
+  on in its dev-dependencies, so a shipping plugin carries none of them. When
+  dropped, each checks that its instance had no fault on any thread, less the
+  faults the test declares with `expect_faults`. A test that provokes one on
+  purpose declares it and checks that the count moved by exactly one.
 
   `hapto_host::play::Play`, under the same feature, plays a plugin with no
   host, through the standalone exporter: MIDI 1.0's bytes, MIDI 2.0's

@@ -202,10 +202,23 @@ impl EditorSlot {
     /// Whether the engine that made the editor has released it.
     #[cfg_attr(
         not(any(hapto_au, test)),
-        expect(dead_code, reason = "only the Audio Units view asks")
+        expect(dead_code, reason = "only the Audio Units view calls it")
     )]
     pub(crate) fn is_released(&self) -> bool {
         self.released.get()
+    }
+
+    /// Tells an open editor in no call the size that the host gave, even if
+    /// it was told that size before, and one in a call once the call
+    /// returns. An editor may skip placing itself while its view is in no
+    /// window, so a view that moves into a window tells it again.
+    #[cfg_attr(
+        not(any(hapto_au, test)),
+        expect(dead_code, reason = "only the Audio Units view calls it")
+    )]
+    pub(crate) fn place_again(&self) {
+        self.told_size.set(None);
+        self.tell_now();
     }
 
     /// Takes the size the host gave, telling an open editor now or once the

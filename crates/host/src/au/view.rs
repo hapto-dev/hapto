@@ -17,14 +17,23 @@
 //! editor such as the page's WebView opens only in a view that is in a
 //! window, so the editor opens when the view first moves into one. macOS's
 //! hosting service, which runs a component out of process for a host such as
-//! Logic Pro, does the same. The view passes the editor the size that the
-//! host gives it, and closes the editor when it is freed.
+//! Logic Pro, does the same. A view that leaves its window keeps its editor
+//! until it is freed, and a view that moves into a window again tells the
+//! editor its size again. The view passes the editor the size that the host
+//! gives it, and closes the editor when it is freed.
+//!
+//! The editor opens in a child view that fills the view, not in the view
+//! itself, because the page's WebView keeps a strong reference to the view
+//! that it opens in. A reference to the view itself would keep the view alive
+//! after the host lets it go, so the view would never close its editor.
 //!
 //! AudioToolbox frees an instance at `Close` even while the host still holds
 //! its view. The engine's release closes each editor and marks its slot as
-//! released before the engine can be freed, so a view whose slot is released
-//! never reaches the engine again. An engine that a release leaks stays
-//! allocated.
+//! released before the engine can be freed. A release that leaks the engine
+//! marks no slot, but the engine stays allocated and records that it was
+//! released. So a view checks its slot and then the engine before it opens
+//! the editor. It holds no reference to the engine while the editor opens,
+//! because a host may close the instance from inside the open.
 
 use std::any::TypeId;
 use std::ffi::{CStr, c_void};
@@ -34,7 +43,7 @@ use std::rc::Rc;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, NSObject, ProtocolBuilder, Sel};
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
-use objc2_app_kit::NSView;
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 use objc2_audio_toolbox::{AudioComponentInstance, AudioUnitCocoaViewInfo, kAudioUnitScope_Global};
 use objc2_core_foundation::{CFBundle, CFRetained, CFString};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
@@ -43,7 +52,7 @@ use super::data::{AnyBitPattern, unit_property};
 use super::host::Host;
 use super::instance::Instance;
 use crate::boundary::{ParentWindow, class, guard, module_token};
-use crate::engine::{EditorSlot, Engine};
+use crate::engine::{EditorSlot, Engine, Opened};
 use crate::{Plugin, Size};
 
 /// The private property whose value names the instance, for the view
@@ -71,10 +80,10 @@ type Opener = unsafe fn(*const c_void, *mut AnyObject);
 /// The name of the protocol that a view factory conforms to.
 const PROTOCOL: &CStr = c"AUCocoaUIBase";
 
-/// The reason given for a view that the host asked for while the editor was
-/// still in a call.
-const BUSY: &str = "the host asked for a view while the editor was still in a call, so it \
-                    stays closed until the next view";
+/// The reason given for a view that the host put in a window while the editor
+/// was still in a call.
+const BUSY: &str = "the host put the view in a window while the editor was still in a call, \
+                    so it stays closed until the view moves into a window again";
 
 /// The prototype of `NSView`'s `dealloc`, which the view overrides.
 type DeallocImp = unsafe extern "C-unwind" fn(*mut AnyObject, Sel);
@@ -124,32 +133,58 @@ impl<P: Plugin> Instance<P> {
     }
 }
 
-/// Opens the editor in `view`, which the host has put in a window, unless the
-/// engine has released the view's slot. An editor that fails to open counts
-/// as a fault, and the view stays empty.
+/// Opens the editor in `view`, which the host has put in a window, or tells
+/// an open editor its size again, unless the engine has released the view's
+/// slot or itself. An editor that fails to open counts as a fault, and the
+/// view stays empty.
 ///
 /// # Safety
 ///
-/// `view` is a live view of the view class, on the main thread, and `engine`
-/// is the engine of the instance of `P` that made it.
+/// `view` is a live view of the view class, which the caller keeps alive
+/// through the call on the main thread, and `engine` is the engine of the
+/// instance of `P` that made it.
 unsafe fn open_in<P: Plugin>(engine: *const c_void, view: *mut AnyObject) {
     // SAFETY: the caller's.
-    let Some(slot) = slot_of(unsafe { &*view }) else {
+    let view = unsafe { &*view };
+    let Some(slot) = slot_of(view) else {
         return;
     };
+    let engine = engine.cast::<Engine<P, Host>>();
+    // SAFETY: a slot that isn't released means that the engine is still
+    // allocated, because a release that frees the engine marks the slot
+    // first. The borrow ends before the editor opens.
+    if slot.is_released() || unsafe { &*engine }.is_released() {
+        return;
+    }
+    let Some(parent) = page_parent(view) else {
+        return;
+    };
+    let opened = guard(Opened::Panicked, || slot.open(&parent));
+    if matches!(opened, Opened::Already) {
+        slot.place_again();
+        return;
+    }
+    // A host that closed the instance from inside the open released the slot,
+    // and may have freed the engine.
     if slot.is_released() {
         return;
     }
-    // SAFETY: the slot isn't released, so the engine that made it is still
-    // allocated, because its release marks the slot before the engine can be
-    // freed.
-    let engine = unsafe { &*engine.cast::<Engine<P, Host>>() };
-    engine.guard((), || {
-        let Some(parent) = ParentWindow::app_kit(view.cast()) else {
-            return;
-        };
-        let _ = engine.open_editor(slot, &parent, BUSY);
-    });
+    // SAFETY: as above, the slot still isn't released.
+    let engine = unsafe { &*engine };
+    engine.guard((), || engine.opened_editor(&opened, BUSY));
+}
+
+/// Returns the parent that the editor opens in: the child view that fills
+/// `view`, which [`new_view`] made.
+fn page_parent(view: &AnyObject) -> Option<ParentWindow> {
+    // SAFETY: `subviews` on a view, on the main thread, which returns its
+    // subviews as an array that the caller holds.
+    let subviews: Retained<AnyObject> = unsafe { msg_send![view, subviews] };
+    // SAFETY: `firstObject` on that array, which returns its first view or
+    // nil. The view holds its subviews, so the page lives through the open,
+    // and `ParentWindow` retains it besides.
+    let page: *mut AnyObject = unsafe { msg_send![&*subviews, firstObject] };
+    ParentWindow::app_kit(page.cast())
 }
 
 /// Returns the `CocoaUI` property's value: the main bundle's location and the
@@ -292,12 +327,14 @@ pub(super) unsafe fn instance_of<'a, P: Plugin>(
 }
 
 /// Makes a view of the editor's size that holds `slot`, and `engine` and
-/// `opener` to open the editor with once the view is in a window.
+/// `opener` to open the editor with once the view is in a window. Its one
+/// child view, which fills it, is where the editor opens.
 fn new_view(
     slot: Rc<EditorSlot>,
     engine: *const c_void,
     opener: Opener,
 ) -> Option<Retained<NSView>> {
+    let main = MainThreadMarker::new()?;
     let class = view_class()?;
     let ivar = class.instance_variable(SLOT)?;
     let engine_ivar = class.instance_variable(ENGINE)?;
@@ -310,6 +347,11 @@ fn new_view(
     // SAFETY: the class is a subclass of `NSView`.
     let allocated: Allocated<NSView> = unsafe { msg_send![class, alloc] };
     let view = NSView::initWithFrame(allocated, frame);
+    let page = NSView::initWithFrame(main.alloc(), frame);
+    page.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    view.addSubview(&page);
     // SAFETY: the class's own variable, of the type it was added with, which
     // nothing holds yet.
     unsafe { *ivar.load_ptr::<*const c_void>(&view) = Rc::into_raw(slot).cast() };
@@ -322,9 +364,10 @@ fn new_view(
     Some(view)
 }
 
-/// Opens the editor when the host puts the view in a window. A view that
-/// moves to another window keeps its editor, and one that leaves its window
-/// keeps it until the view is freed.
+/// Opens the editor when the host puts the view in a window, and tells an
+/// open editor its size again, because the editor may have skipped a size
+/// that came while the view was in no window. A view that leaves its window
+/// keeps its editor until the view is freed.
 ///
 /// # Safety
 ///
@@ -335,11 +378,18 @@ unsafe extern "C-unwind" fn did_move_to_window(this: *mut AnyObject, _cmd: Sel) 
     // SAFETY: `NSView`'s own method, on a view.
     let () = unsafe { msg_send![super(view, NSView::class()), viewDidMoveToWindow] };
     guard((), || {
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
         // SAFETY: `window` on a view.
         let window: *mut AnyObject = unsafe { msg_send![view, window] };
         if window.is_null() {
             return;
         }
+        // The slot that the view holds must outlive the open, even when the
+        // host lets the view go from inside it.
+        // SAFETY: a live view, which this holds until the call returns.
+        let _alive = unsafe { Retained::retain(this) };
         let class = view.class();
         let (Some(engine_ivar), Some(opener_ivar)) = (
             class.instance_variable(ENGINE),

@@ -13,8 +13,7 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 - `hapto_host::au::TestHost::view` loads the view factory class from the bundle
   that the `CocoaUI` property names, as a host does, and returns the view before
-  its editor opens. The editor opens once `TestHost::show` puts the view in a
-  window.
+  its editor opens. The editor opens once a `HiddenWindow` holds the view.
 - The JUCE adapter ignores a host's write of the value that it last told the
   host, while the plugin's value has moved since, because JUCE's VST3
   wrapper writes its copy of a told value back.
@@ -489,9 +488,9 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
-- `hapto_host::au::TestHost::show` puts an editor's view in a window that is
-  never shown, as a host puts the view in its own window, and returns the window
-  as a `Shown`, which closes it when it drops.
+- `hapto_host::au::HiddenWindow` puts an Audio Units editor's view in a window
+  that is never shown, as a host puts the view in its own window, and takes the
+  view out of the window when it drops.
 - `hapto_host::module_file` returns the file that holds the plugin's code,
   which in a host is the plugin's module and not the host's program, and
   `hapto_host::resources_folder` returns the folder for the files that ship
@@ -1545,8 +1544,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   Audio Units. The view opened the editor as the factory made it, before the
   host had put the view in a window, and the page's WebView refuses a view in no
   window, so a host got no view. Logic Pro, which runs the component out of
-  process, showed an empty window with a spinner. The editor now opens when the
-  view moves into a window.
+  process, showed an empty window with a spinner. `Editor::open` now gets a view
+  that is in a window, when the view first moves into one, and a view that a
+  host never puts in a window opens no editor. The view is freed when the host
+  lets it go, though the page's WebView holds the view that it opens in.
 - `hapto_ump::Upgrade` scales an RPN of index 0 to 31, such as the pitch bend
   range or the fine tuning, up to 32 bits by zero extension, as MIDI 2.0's bit
   scaling requires, where it used Min-Center-Max, which put noise in the low

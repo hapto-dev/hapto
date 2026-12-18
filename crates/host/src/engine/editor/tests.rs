@@ -1,9 +1,14 @@
 //! The editor's slot keeps what each exporter gives it, refuses a scale that
-//! no editor could be told and be done with, and keeps its engine's release.
+//! no editor could be told and be done with, records that its engine
+//! released it, and tells an open editor its size again on request.
 
+use std::cell::RefCell;
 use std::error::Error;
+use std::rc::Rc;
 
-use super::EditorSlot;
+use raw_window_handle::{RawWindowHandle, WebWindowHandle};
+
+use super::{EditorSlot, Opened};
 use crate::{Editor, ParentWindow, Size};
 
 /// An editor that does nothing, at 100 by 100.
@@ -44,9 +49,45 @@ fn a_scale_that_is_no_positive_number_is_refused_by_the_slot_itself() {
 }
 
 #[test]
-fn a_slot_is_marked_once_its_engine_releases_it() {
+fn release_marks_the_slot_as_released() {
     let slot = EditorSlot::new(Box::new(Still));
     assert!(!slot.is_released());
     slot.release();
     assert!(slot.is_released());
+}
+
+/// An editor at 100 by 100 that records each size that it is told.
+struct Told(Rc<RefCell<Vec<(u32, u32)>>>);
+
+impl Editor for Told {
+    fn size(&self) -> Size {
+        Still.size()
+    }
+
+    fn open(&mut self, _parent: &ParentWindow) -> Result<(), Box<dyn Error>> {
+        Ok(())
+    }
+
+    fn close(&mut self) {}
+
+    fn set_size(&mut self, size: Size) {
+        self.0.borrow_mut().push((size.width, size.height));
+    }
+
+    fn set_scale(&mut self, _scale: f64) {}
+
+    fn tick(&mut self) {}
+}
+
+#[test]
+fn placing_again_tells_an_open_editor_the_size_that_it_was_told_already() {
+    let told = Rc::default();
+    let slot = EditorSlot::new(Box::new(Told(Rc::clone(&told))));
+    let parent = ParentWindow::new(RawWindowHandle::Web(WebWindowHandle::new(1)));
+    assert!(matches!(slot.open(&parent), Opened::Yes));
+    assert_eq!(told.take(), [(100, 100)], "at the open");
+    slot.set_size(Still.size());
+    assert_eq!(told.take(), [], "the same size, not told twice");
+    slot.place_again();
+    assert_eq!(told.take(), [(100, 100)], "told again");
 }

@@ -2168,8 +2168,29 @@ when the view first moves into a window, and the tests' editor refuses a view in
 no window, as the WebView does. Naming the component's own bundle in `CocoaUI`
 was tried and failed, because `NSBundle`'s `classNamed:` finds a class made at
 run time only in the main bundle. A probe that asks for the view through
-`AUAudioUnit`, in process and out of process, got no view before the change and
-the page after it.
+`AUAudioUnit` got no view in process and an empty one out of process before the
+change, and the page in both after it.
+
+An audit by three reviewers the same day, one for memory safety with
+deliberately broken versions of the code, one against Apple's headers with
+probes on the Mac, and one for docs, tests and style, found these, and the fixes
+followed:
+
+- The WebView keeps a strong reference to the view that it opens in, so a view
+  whose editor had opened was never freed when the host let it go, and its page
+  ran on until the instance closed. The editor now opens in a child view that
+  fills the view, and the tests' editor holds its view as the WebView does.
+- A size that came while the view was in no window never reached the page,
+  because the WebView doesn't place itself then. A view that moves into a window
+  tells an open editor its size again.
+- A host that closed the instance from inside the editor's open freed the engine
+  while the view still used it to count the open's fault. A probe with Guard
+  Malloc crashed there. The view now opens the slot itself and counts a fault
+  only while the slot isn't released.
+- A `Close` on another thread leaks the engine without marking the slots, so a
+  view put in a window afterwards opened its editor on a dead engine. The view
+  now checks the engine's own record of its release too, and a release that
+  misses a slot leaks the engine.
 
 ### D123. The Audio Units bundle
 
