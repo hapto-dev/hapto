@@ -496,6 +496,14 @@ Nothing is released yet. Not built: the CLAP exporter.
   dev` beside the app that it runs, where `hapto_host::resources_folder`
   finds them. A listed path that is not there fails either command before it
   builds anything.
+- `[package.metadata.hapto]` takes `standalone = true`, which says that the
+  plugin's standalone app ships. `cargo hapto build` then builds the app too
+  and lays it out under `target/bundle/` with the plugin's resources: a
+  folder that holds the program on Windows and Linux, and a signed app bundle
+  on macOS.
+- `cargo hapto build --format` narrows a build to the outputs that it names,
+  `vst3`, `au` and `standalone`, and refuses `standalone` or `au` for a crate
+  that has none.
 - MIDI-CI's ProgramList in `hapto-ci`, with the `pe` feature. A `Device` adds
   its programs to a `Programs` with `Device::programs`, and marks the one
   that it plays with `Programs::set_current`. `Programs::push` takes a title

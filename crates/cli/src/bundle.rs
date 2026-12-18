@@ -1,21 +1,26 @@
-//! `cargo hapto build`: a plugin crate's VST3 bundle, and on macOS its Audio
-//! Units component, built and laid out in one command, in any shell.
+//! `cargo hapto build`: a plugin crate's VST3 bundle, on macOS its Audio
+//! Units component, and its standalone app when the manifest says that the
+//! app ships, built and laid out in one command, in any shell.
 //!
 //! It builds the crate's page when the crate has one, then the crate in
 //! release, or in debug with `--debug`, then lays the bundles out under
 //! `target/bundle/` and prints their paths; with `--install` or
 //! `--install-system` it copies them into the folders that hosts scan. Each
 //! bundle holds the files that the manifest lists as its resources
-//! (`resources.rs`).
+//! (`resources.rs`). The app is a second build, of the crate's standalone
+//! binary, laid out with the same resources (`app.rs`), and no install
+//! copies it. `--format` narrows one run to the outputs that it names.
 //! [`Layout::of`] returns the VST3 bundle's layout for the system's module
 //! format. On Linux the page's helper goes beside the module. On macOS the
 //! module is universal, each bundle is signed ad hoc (`mach_o.rs`), and a
 //! module that exports an Audio Unit records its component (`component.rs`).
 
+mod app;
 mod component;
 mod format;
 mod layout;
 mod mach_o;
+mod plan;
 mod plist;
 mod resources;
 #[cfg(test)]
@@ -38,6 +43,8 @@ pub(crate) use self::format::Format;
 pub(crate) use self::layout::Folder;
 use self::layout::Layout;
 pub(crate) use self::mach_o::{MINIMUM_MACOS, missing_targets};
+pub(crate) use self::plan::Output;
+use self::plan::{AppStep, Plan};
 pub(crate) use self::resources::Resources;
 use crate::helper;
 use crate::page::{self, PAGE_DEV_URL};
@@ -75,6 +82,10 @@ pub(crate) struct Line {
     /// commands that install the bundles.
     #[arg(long)]
     install_system: bool,
+    /// Lay out only this, of what the crate declares. Give it again, or
+    /// several with commas, for more than one.
+    #[arg(long, value_enum, value_name = "FORMAT", value_delimiter = ',')]
+    format: Vec<Output>,
 }
 
 impl From<Line> for Options {
@@ -92,6 +103,7 @@ impl From<Line> for Options {
                 (false, true) => Some(Folder::System),
                 (false, false) => None,
             },
+            only: line.format,
         }
     }
 }
@@ -107,6 +119,9 @@ pub(crate) struct Options {
     pub(crate) profile: Profile,
     /// The plugin folders to copy the bundles into, if any.
     pub(crate) install: Option<Folder>,
+    /// The outputs that `--format` narrows the run to; none lays out all
+    /// that the crate declares.
+    pub(crate) only: Vec<Output>,
 }
 
 /// The Cargo build a bundle's module comes from.
@@ -139,10 +154,11 @@ pub(crate) struct Bundle {
     layout: &'static Layout,
 }
 
-/// The bundles that [`build`] laid out.
-#[derive(Debug)]
+/// The plugin bundles that [`build`] laid out.
+#[derive(Debug, Default)]
 pub(crate) struct Bundles {
-    pub(crate) vst3: Bundle,
+    /// The VST3 bundle, unless the run was narrowed to other outputs.
+    pub(crate) vst3: Option<Bundle>,
     /// The Audio Units component's bundle, when the module exports one.
     pub(crate) component: Option<ComponentBundle>,
     /// On macOS, when the module exports no Audio Unit, the component's
@@ -262,7 +278,10 @@ impl Bundles {
     ///
     /// Returns each install that failed, as [`joined`] words them.
     fn install(&self, folder: Folder) -> Result<()> {
-        let mut installs = vec![self.vst3.install(folder)];
+        let mut installs = Vec::new();
+        if let Some(vst3) = &self.vst3 {
+            installs.push(vst3.install(folder));
+        }
         if let Some(component) = &self.component {
             installs.push(component.install(folder));
         }
@@ -499,11 +518,17 @@ pub(crate) fn file_name(name: &str) -> Result<String> {
 /// Returns the step that failed and why.
 pub(crate) fn run(options: &Options) -> Result<()> {
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
-    let bundles = build(&workspace, &plugin, options.page, options.profile)?;
+    let only = &options.only;
+    plan::refuse_undeclared(only, &plugin, Format::of_system(std::env::consts::OS))?;
+    plan::refuse_install_of_the_app_alone(only, options.install)?;
+    let bundles = build(&workspace, &plugin, options.page, options.profile, only)?;
+    plan::refuse_no_component(only, &bundles, &plugin)?;
     if let Some(folder) = options.install {
         bundles.install(folder)?;
     }
-    if options.profile == Profile::Debug && plugin.page().is_some() {
+    // The note is for a host, which loads a bundle.
+    let for_a_host = bundles.vst3.is_some() || bundles.component.is_some();
+    if options.profile == Profile::Debug && plugin.page().is_some() && for_a_host {
         println!(
             "a debug build: run cargo hapto serve, and start the host with \
              {PAGE_DEV_URL} set to the address it prints, and the page reloads live"
@@ -514,8 +539,15 @@ pub(crate) fn run(options: &Options) -> Result<()> {
 
 /// Builds `plugin`'s page, when `page` holds and it has one, and its module
 /// in `profile`, and lays out its bundles under `target/bundle/`, with the
-/// page's helper beside the module when the module needs one. Returns the
-/// bundles.
+/// page's helper beside the module when the module needs one. When the
+/// manifest says that the standalone app ships, builds that too and lays it
+/// out there. A run narrowed to `only` builds and lays out those outputs
+/// alone, of the ones that the plugin has, and `only` empty narrows nothing.
+/// Returns the plugin's bundles.
+///
+/// An output that the plugin no longer has, the app or on macOS the
+/// component, is removed from `target/bundle/` unless the run is narrowed
+/// to others, so that folder holds only what the crate declares.
 ///
 /// # Errors
 ///
@@ -525,18 +557,23 @@ pub(crate) fn build(
     plugin: &Plugin,
     page: bool,
     profile: Profile,
+    only: &[Output],
 ) -> Result<Bundles> {
     let format = Format::of_system(std::env::consts::OS);
+    let plan = Plan::of(only, plugin.ships_standalone);
     // These checks come before the builds, which take minutes, so the command
     // fails at once for a name that no file can take, for a resource that is
-    // not there, or for a macOS bundle whose plugin has no id or whose
-    // targets lack Rust's standard library.
+    // not there, for a macOS bundle whose plugin has no id or whose targets
+    // lack Rust's standard library, or for an app with no binary to build.
     let file = file_name(&plugin.name)?;
     let resources = Resources::of(plugin)?;
     let universal = match format {
         Format::MachO => Some(mach_o::Universal::new(workspace, plugin, &file)?),
         Format::Pe | Format::Elf => None,
     };
+    let app = (plan.app == AppStep::LayOut)
+        .then(|| app::bin(plugin, &file, format, &resources))
+        .transpose()?;
     match plugin.page() {
         None => println!("{} has no page", plugin.package),
         Some(dir) if page => page::prepare(workspace, plugin, &dir)?,
@@ -549,10 +586,22 @@ pub(crate) fn build(
         );
     }
     let site = Site::new(workspace, file, resources);
-    match &universal {
-        Some(universal) => universal.build(workspace, plugin, profile, &site),
-        None => build_native(workspace, plugin, profile, format, &site),
+    if plan.app == AppStep::Remove {
+        site.remove_app(format)?;
     }
+    let bundles = match &universal {
+        Some(universal) => universal.build(workspace, plugin, profile, &site, plan)?,
+        None if plan.vst3 => build_native(workspace, plugin, profile, format, &site)?,
+        None => Bundles::default(),
+    };
+    match (app, &universal) {
+        (None, _) => {}
+        (Some(bin), Some(universal)) => {
+            universal.build_app(workspace, plugin, profile, &site, bin)?;
+        }
+        (Some(bin), None) => app::build(workspace, plugin, profile, format, &site, bin)?,
+    }
+    Ok(bundles)
 }
 
 /// Builds `plugin`'s module in `profile` for this system's processor, whose
@@ -581,14 +630,14 @@ fn build_native(
         })
     })?;
     Ok(Bundles {
-        vst3,
+        vst3: Some(vst3),
         component: None,
         stale: None,
     })
 }
 
-/// Where [`build`] lays a plugin's bundles out, the name it gives them, and
-/// the resources it puts in each.
+/// Where [`build`] lays a plugin's bundles and its app out, the name it gives
+/// them, and the resources it puts in each.
 #[derive(Debug)]
 struct Site {
     /// `target/bundle`, which holds the bundles.
@@ -642,11 +691,87 @@ impl Site {
         self.resources.copy_into_bundle(&staged)?;
         finish(&staged, folder)?;
         let path = layout.bundle(&self.root, &self.file);
-        remove_dir(&path)?;
-        fs::create_dir_all(&self.root).with_context(|| self.root.display().to_string())?;
-        fs::rename(&staged, &path).with_context(|| path.display().to_string())?;
-        println!("bundled {}", path.display());
+        self.move_in(&staged, &path)?;
         Ok(Bundle { path, layout })
+    }
+
+    /// Moves `staged`, a bundle or an app put together under `staging`, to
+    /// `path` in `root`, in place of the one there, which goes aside first
+    /// ([`put_aside`](Site::put_aside)).
+    ///
+    /// # Errors
+    ///
+    /// Returns the path that couldn't be made or renamed. The one that was
+    /// there is back in its place then.
+    fn move_in(&self, staged: &Path, path: &Path) -> Result<()> {
+        fs::create_dir_all(&self.root).with_context(|| self.root.display().to_string())?;
+        let aside = self.put_aside(path)?;
+        if let Err(error) = fs::rename(staged, path) {
+            if let Some(aside) = aside {
+                let _ = fs::rename(aside, path);
+            }
+            return Err(error).with_context(|| path.display().to_string());
+        }
+        self.sweep();
+        println!("bundled {}", path.display());
+        Ok(())
+    }
+
+    /// Returns the folder that holds what [`put_aside`](Site::put_aside)
+    /// took out of `root`: `replaced`, beside the staging folder.
+    fn replaced(&self) -> PathBuf {
+        self.staging.with_file_name("replaced")
+    }
+
+    /// Moves the bundle or the app at `path` out of `root`, to a name of its
+    /// own in [`replaced`](Site::replaced), and returns where it went, or
+    /// `None` when nothing was there. [`sweep`](Site::sweep) removes it.
+    ///
+    /// A removal in place stops at a file that is in use, as an app's
+    /// program is on Windows while the app runs, and leaves half of what was
+    /// there. A rename moves the whole folder even then. Windows refuses the
+    /// rename too while a program has the folder as its working folder or
+    /// holds one of its files open, and then nothing has changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the path that couldn't be made or renamed, and on Windows
+    /// what to quit.
+    fn put_aside(&self, path: &Path) -> Result<Option<PathBuf>> {
+        if !path.exists() {
+            return Ok(None);
+        }
+        let folder = self.replaced();
+        fs::create_dir_all(&folder).with_context(|| folder.display().to_string())?;
+        let name = path.file_name().context("a bundle's path has no name")?;
+        let name = name.to_string_lossy();
+        // An earlier one may still be there, in use.
+        let aside = (0_u32..)
+            .map(|turn| folder.join(format!("{turn} {name}")))
+            .find(|aside| !aside.exists())
+            .context("no name is free")?;
+        fs::rename(path, &aside).with_context(|| {
+            let hint = if cfg!(windows) {
+                ". Quit a program that has it as its working folder or holds one of its files \
+                 open, or leave the folder in a shell, and build again"
+            } else {
+                ""
+            };
+            format!("{} couldn't be moved out of the way{hint}", path.display())
+        })?;
+        Ok(Some(aside))
+    }
+
+    /// Removes what [`put_aside`](Site::put_aside) took out of `root`, in
+    /// this run and in earlier ones, as far as it can. What is still in use
+    /// stays for a later sweep.
+    fn sweep(&self) {
+        let Ok(entries) = fs::read_dir(self.replaced()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
 
     /// Removes the bundle of `layout` that an earlier build laid out, if there

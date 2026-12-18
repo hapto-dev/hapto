@@ -1000,6 +1000,23 @@ same files beside the app that it runs, once as it starts, so the same call
 finds them there. A test finds none, and reads the file from the crate, as
 `concat!(env!("CARGO_MANIFEST_DIR"), "/room.wav")` names it.
 
+A plugin that ships its standalone app as well says so with `standalone = true`
+in `[package.metadata.hapto]`. `build` then builds the binary from section 11
+once more, in release and without the features that `dev` adds, and lays the
+app out beside the bundle. On Windows and Linux the app is the folder
+`target/bundle/Hapto Example Gain`, which holds the program with the listed
+resources beside it, and on Linux the page's helper too. On macOS it is
+`target/bundle/Hapto Example Gain.app`, signed as the bundle is, with the
+resources in its `Contents/Resources`. The same `resources_folder` call finds
+the files from the app. `--install` copies the bundles and leaves the app where
+it is.
+
+The app is a second build, so `--format` narrows a run to the outputs that it
+names: `--format vst3` while you work in a host, `--format standalone` for the
+app alone, and a list such as `--format vst3,standalone` for more than one. It
+refuses `standalone` for a crate whose manifest doesn't ship the app, and `au`
+where no component is built.
+
 What the command lays out: a VST3 bundle is a folder, and on Windows the
 library goes in as the module itself, under the architecture's folder, as CI
 lays out the EQ's bundle:

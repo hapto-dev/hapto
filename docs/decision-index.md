@@ -1410,7 +1410,7 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/workspace.rs`: `Workspace::find`, `Workspace::plugin`, `Package::plugin`, `Workspace::warn_of_another_version`, `locked_version`
 - `crates/cli/src/bundle.rs`: module, `Line`, `build`, `build_native`, `cargo_build`, `quoted`, `Bundle`, `file_name`, `module_of`, `Bundle::install`, `Bundle::installed`, `copy_error`, `mirror`, `copy_file`
 - `crates/cli/src/bundle/layout.rs`: module, `Folder`, `Layout`, `PE`, `ELF`, `MACH_O`, `Place`, `Layout::of`, `Layout::paths`, `Layout::install_folder`
-- `crates/cli/src/bundle/mach_o.rs`: module, `MINIMUM_MACOS`, `TARGETS`, `PACKAGE_TYPE`, `CREATOR`, `Universal`, `Universal::new`, `Universal::of`, `Universal::build`, `Universal::build_module`, `Universal::write_info_and_sign`, `Universal::plist`, `check_targets`
+- `crates/cli/src/bundle/mach_o.rs`: module, `MINIMUM_MACOS`, `TARGETS`, `Kind`, `CREATOR`, `Universal`, `Universal::new`, `Universal::of`, `Universal::build`, `Universal::build_module`, `Universal::write_info_and_sign`, `Universal::plist`, `check_targets`
 - test `crates/cli/src/bundle/mach_o/tests.rs`: `the_bundle_takes_the_plugin_s_id_and_a_version_of_numbers`, `a_plugin_with_no_id_has_no_macos_bundle`, `the_plist_names_the_bundle_and_escapes_its_text`, `plutil_accepts_the_plists`
 - `crates/cli/src/bundle/plist.rs`: module, `Value`, `Value::write`, `document`, `escape_xml`
 - `crates/cli/src/bundle/format.rs`: module, `Format`, `Arch`, `Format::of_system`, `Format::read_file`, `Format::read`
@@ -2637,6 +2637,29 @@ move its line here; when a decision gains code, add one.
 - test `crates/macros/src/manifest.rs`: `the_resources_are_an_array_of_paths`
 - test `crates/host/src/engine/module/tests.rs`: `an_address_in_a_mapping_has_the_whole_path_of_its_file`, `a_mapping_ends_before_its_end_address`, `a_file_replaced_since_it_was_mapped_keeps_the_path_it_was_loaded_from`, `memory_that_maps_no_file_has_no_path`
 - test `crates/host/src/bundle/tests.rs`: `a_module_two_folders_below_contents_has_its_bundle_s_resources`, `a_module_in_no_bundle_has_the_folder_that_it_is_in`, `a_path_in_no_folder_has_no_resources_folder`, `a_test_s_module_is_its_program_and_its_resources_are_beside_it`
+
+### D162. The app that ships
+
+[Record section](decisions.md#d162-the-app-that-ships)
+
+- `crates/cli/src/bundle/plan.rs`: module, `Output`, `AppStep`, `Plan`, `Plan::of`, `Plan::module`, `refuse_undeclared`, `refuse_install_of_the_app_alone`, `refuse_no_component`
+- `crates/cli/src/bundle.rs`: `Line`, `Options`, `Bundles`, `run`, `build`, `Site::move_in`, `Site::replaced`, `Site::put_aside`, `Site::sweep`
+- `crates/cli/src/bundle/app.rs`: module, `Places`, `Places::new`, `Site::lay_out_app`, `Site::remove_app`, `program_name`, `bin`, `cargo_build`, `build`
+- `crates/cli/src/bundle/mach_o.rs`: `Kind`, `Kind::package_type`, `Universal::build`, `Universal::build_app`, `Universal::lay_out_app`, `Universal::join`, `Universal::lay_out`, `Universal::plist`
+- `crates/cli/src/bundle/plist.rs`: `Value`
+- `crates/cli/src/bundle/resources.rs`: `Resources::named`
+- `crates/cli/src/workspace.rs`: `Package`, `Plugin`, `package`
+- `crates/cli/src/validate.rs`: `BUNDLES`, `run`
+- `crates/macros/src/manifest.rs`: `STANDALONE`, `Reader::standalone`
+- `.github/workflows/ci.yml`: `template`
+- test `crates/cli/src/bundle/plan/tests.rs`: `a_run_lays_out_every_output_unless_it_is_narrowed`, `an_app_that_the_manifest_doesn_t_ship_is_removed_unless_the_run_is_narrowed_to_others`, `a_format_that_the_crate_doesn_t_declare_is_refused_before_the_build`, `an_install_of_a_run_narrowed_to_the_app_alone_is_refused`, `a_run_narrowed_to_the_component_is_refused_when_the_module_exports_none`
+- test `crates/cli/src/bundle/tests.rs`: `the_formats_are_read_one_by_one_or_as_a_list`, `the_app_moves_into_place_only_once_it_is_whole_with_its_resources_beside_the_program`, `an_app_that_is_running_is_replaced_and_removed_whole`, `an_app_with_a_file_held_open_stays_and_the_build_says_what_to_quit`, `a_move_that_fails_puts_the_earlier_app_back`, `run_refuses_what_it_can_before_the_build_and_a_missing_component_before_the_install`, `build_checks_what_the_bundle_needs_before_it_starts_anything`
+- test `crates/cli/src/bundle/app/tests.rs`: `the_app_is_a_folder_on_windows_and_linux_and_a_bundle_on_macos`, `the_app_is_built_from_the_crate_s_standalone_binary`, `a_resource_named_as_a_file_of_the_app_s_own_is_refused_where_they_share_a_folder`, `the_app_s_build_is_the_standalone_binary_s_without_the_features_that_dev_adds`
+- test `crates/cli/src/bundle/mach_o/tests.rs`: `the_app_s_plist_says_that_it_is_an_application`, `plutil_accepts_the_plists`, `a_run_narrowed_to_one_bundle_leaves_the_other_as_it_was`, `the_app_holds_the_program_and_the_resources_is_signed_and_starts`
+- test `crates/cli/src/validate/tests.rs`: `the_build_lays_out_no_app`
+- test `crates/cli/src/workspace/tests.rs`: `whether_the_app_ships_is_read_from_the_metadata`
+- test `crates/macros/src/manifest.rs`: `whether_the_app_ships_is_true_or_false`
+- test `crates/cli/src/init/tests.rs`: `the_app_of_a_new_effect_is_laid_out_and_starts`
 
 ## Parameters
 

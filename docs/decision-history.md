@@ -4536,6 +4536,84 @@ gives no reason for it. The owner chose the file's own name again, because
 Hapto is a plugin framework first, with a table of places as the form to add
 when a plugin needs one. `resource` was removed before any push.
 
+### D162. The app that ships
+
+[The decision](decisions.md#d162-the-app-that-ships)
+
+Chosen on 2026-12-17, and to confirm. The queue's card asked for it after the
+decision on a plugin's own files left an app that ships with its program and
+its resources put together by hand (D161). The card proposed the layout on each
+system and left open whether every build makes the app.
+
+The first proposal was a flag that adds the app to a build, because the app is
+a second build. One owner asked for the shape of a C++ build, which makes every
+target or the one that it names, and then for the manifest to say what the
+crate ships. The crate's features already said so for the plugin's formats, so
+the manifest gained one key, for the app, and the command line one flag,
+`--format`. The owner chose that shape the same day, with a plain build making
+everything declared and an error for a format that the crate doesn't declare.
+The rest of the decision's list is the implementer's.
+
+Read the same day, for the app's layout: Tauri's bundler and cargo-packager
+write an app bundle on macOS with `NSHighResolutionCapable` and no microphone
+text, and neither lays out a plain folder on Windows or Linux. nih-plug's
+bundler makes an app bundle on macOS, signed ad hoc, for a package with a
+binary, and leaves a bare program elsewhere. JUCE's CMake gives its
+`Standalone` format the bundle id of the other formats.
+
+By hand on Windows on 2026-12-17, with the synth example's manifest changed to
+ship its app and to list a file and a folder: the command laid out the folder
+with the program and both resources beside it, the program started from there
+and wrote its bindings, a resource named as the program in another case was
+refused, `--format standalone` without the key and `--format au` were each
+refused before any build, a run narrowed to `vst3` left the app where it was,
+and a plain build with the key gone removed it.
+
+On Linux the same day, in Ubuntu 24.04, the same runs gave the same results,
+and the copy of a script among the resources kept its executable bit and ran. A
+resource named as the page's helper was refused. The Gain example's app, built
+in debug, got the page's helper beside its program, and the program started
+from there. On both systems the full run's test built a new effect's app and
+started it. Nothing has run on macOS.
+
+A review the same day found two defects, and both are fixed. The full run's
+lane that builds new crates had no Rust target for Intel Macs, so its new test
+would have failed on macOS before it built anything. On Windows a build removed
+the earlier app file by file and stopped at a program that was running, which
+left half an app. The earlier app now goes aside whole first. The review read
+`lipo`'s source, which gives the universal file the mode of its last input, so
+the app's program keeps its executable bit. The record had said that the app is
+built with its `standalone` feature alone, and that `--format` refuses any
+format that the crate doesn't declare. Both are corrected: the build keeps the
+crate's default features, and `--format vst3` is never refused.
+
+The review changed the code to see which tests fail. Tests since catch what
+none did in four places: each of the three refusals left out of the command,
+and a component with an application's package type. A plan that names the wrong
+outputs, and a list of `validate`'s outputs with the app in it, are caught too,
+though not a mistake where the build uses them. A plain build that never
+removes the app, or removes it every time, fails no test. The record lists
+those steps as open.
+
+The first fix for the running app gave what went aside one name, so the build
+after the one that replaced a running app failed, after it had built
+everything, and said to quit the program. A second pass of the review proposed
+a name of its own for each, so that a build waits on no program that only runs
+from the app. That is what the code does now, and a removed app goes aside the
+same way. The second pass also checked on Windows that a folder with a loaded
+module in it can be renamed, and that a program whose folder was renamed still
+gets its first path.
+
+A third pass ran three cases on Windows: a folder is renamed while a program
+runs from it, and not while a program has it as its working folder or holds one
+of its files open. The build says what to quit then. The same pass read `/proc`
+on Ubuntu 24.04 for a program whose folder was renamed, and found the new path
+there, so on Linux such a program looks for its resources where the build has
+removed them. The record lists both.
+
+The tests were repeated on Windows and on Linux after each round of fixes, and
+the runs by hand above after the last, with the same results.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

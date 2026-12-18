@@ -333,7 +333,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   too), and on macOS joins the module's builds into one universal file and
   signs the bundle (`bundle/mach_o.rs`), and lays out an Audio Units component
   beside it, with the same resources, from the record that the module holds
-  (`bundle/component.rs`); `validate` runs pluginval on the VST3 bundle, and
+  (`bundle/component.rs`), and when the manifest says that the standalone app
+  ships, builds that binary and lays the app out with the same resources
+  (`bundle/app.rs`), all of them or the ones that `--format` names
+  (`bundle/plan.rs`); `validate` runs pluginval on the VST3 bundle, and
   on macOS `auval` on the component. `dev` and `build` write the page's
   bindings through the plugin's standalone app, and `check` checks them for CI
   and writes nothing (`page_bindings.rs`, `check.rs`). `main.rs` declares the

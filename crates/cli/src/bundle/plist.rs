@@ -7,6 +7,7 @@ use std::fmt::{self, Write as _};
 pub(super) enum Value {
     String(String),
     Integer(u32),
+    Bool(bool),
     Array(Vec<Value>),
     /// Keys and their values, in the order they are written.
     Dict(Vec<(&'static str, Value)>),
@@ -24,6 +25,8 @@ impl Value {
         match self {
             Value::String(text) => writeln!(out, "{tabs}<string>{}</string>", escape_xml(text)),
             Value::Integer(number) => writeln!(out, "{tabs}<integer>{number}</integer>"),
+            Value::Bool(true) => writeln!(out, "{tabs}<true/>"),
+            Value::Bool(false) => writeln!(out, "{tabs}<false/>"),
             Value::Array(items) => {
                 writeln!(out, "{tabs}<array>")?;
                 for item in items {
