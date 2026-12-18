@@ -279,6 +279,49 @@ the responder check, the output path's part in that, the initiator's missing
 Reply to Discovery, the Discovery after power on, and the "shall" of section
 3.3.2.
 
+On 2026-12-18 one owner chose that the plugin send a Discovery from its MUID
+when it starts, as MIDI-CI's section 5.5 asks with "should", and the other
+has not confirmed it. Until then a plugin sent none, as an Open said, though
+the MIDI 2.0 Workbench's checklist item ci2.1, which the Workbench marks as
+required, asks for one. The Workbench has no test of its own for that item.
+A person ticks it after the device's Discovery shows in the Workbench, which
+needs the Workbench to listen on the port before the plugin starts. The
+implementer chose when a plugin starts, at the first tick at which the last
+block's host passed MIDI-CI, and the other choices on D24's list of choices
+made in the implementation. The same change closed one case of the Open
+about the Discoveries that the responder didn't send, because it now sends
+one after it resolves a collision with an Invalidate MUID of its own. JUCE
+8.0.12's device sends one then too. The case of `Responder::invalidate`
+stays Open, and a new Open names the devices that the app pairs after the
+plugin started.
+
+The same day three reviewers audited the change, one against MIDI-CI, the
+Workbench and JUCE 8.0.12's source, one for the Rust and its real-time
+paths, and one for the docs and the tests. A harness against JUCE 8.0.12's
+`juce_midi_ci` showed that a JUCE initiator whose Discovery the plugin's
+first block brought invalidated the plugin's MUID, because the plugin's
+Discovery reached it ahead of the Reply to Discovery. So the Discovery at
+start now goes out after the first block's replies, and a new Open names the
+race that no order avoids. The reviewers found four more faults, and each is
+fixed:
+
+- Two responders that announced differently but took the same random bits
+  sent each other Discoveries without end after a collision. The seed of
+  later MUIDs now mixes in what the responder announces.
+- The first block that carried MIDI-CI could sleep before the tick had made
+  the Discovery. Such a block now returns `Status::Continue` until then.
+- The responder dropped an Invalidate MUID for its MUID from that MUID,
+  which JUCE's device sends. It now acts on it.
+- Calling `Responder::announce` again and again pushed older MUIDs out of
+  the echo history. It now keeps each MUID once.
+
+The fixes were chosen in the audit and are to confirm. New tests cover the
+group of the Discovery after option B and the order of the first block's
+messages, which no test outside Audio Units had checked. The record gained
+the hosts that may record the Discovery, the units of one model that never
+notice a shared MUID, and output path 0 and section 5.9.2 for every
+Discovery that the plugin sends.
+
 ### D30. An NRPN data entry with only its high byte
 
 [The decision](decisions.md#d30-an-nrpn-data-entry-with-only-its-high-byte)
@@ -3590,6 +3633,16 @@ device's Discovery. The implementer chose both, and they are to confirm.
 The audit of the same day (D24) added the Open that the initiator sends no
 Reply to Discovery, which MIDI-CI's section 5.6 makes mandatory.
 
+On 2026-12-18 the responder gained `Responder::announce`, which sends a
+Discovery from its MUID, for a device that starts (D24), and began to send a
+Discovery after it resolves a collision with an Invalidate MUID of its own.
+The conformance suite gained no check of the Discovery at start, because the
+suite runs after the device has started. The implementer chose the
+collision's Discovery and the suite's lack of a check, and both are to
+confirm. The audit of the same day (D24) mixed what the responder announces
+into the seed of its later MUIDs, and made it act on an Invalidate MUID for
+its MUID from that MUID.
+
 Property Exchange was built on 2026-12-14 (D157). The `pe` feature needs an
 allocator but not `std`, `miniz_oxide` 0.9 is under licences that `deny.toml`
 allows, and the time reaches the responder and the initiator through
@@ -3799,6 +3852,11 @@ for its MUID (D24), which reaches the tab after the suite's Invalidate MUID
 and after another initiator's. The tab logs it and leaves it alone, and the
 suite's new check of it passes the plugin through the tab. Leaving it alone
 was chosen in the implementation and is to confirm.
+
+On 2026-12-18 the plugin began to send a Discovery when it starts (D24),
+which reaches the tab after the plugin's first block. The tab logs it and
+leaves it alone, as it does the Discovery after an Invalidate MUID. Leaving
+this one alone was chosen in the implementation and is to confirm.
 
 ### D150. The registered controllers a plugin ties to its parameters
 

@@ -5,6 +5,8 @@
 //! - Discover finds the plugin under its identity, lists its profiles and
 //!   reads each one's channels. A second request while one is under way is
 //!   ignored, and a request before Discover gets a note to discover first.
+//! - The tab logs the Discovery that the plugin sends when it starts, once,
+//!   and leaves it alone.
 //! - A profile turned on and off, and one that the plugin turns on itself,
 //!   show as the plugin reports them. Turn on asks a multi-channel profile
 //!   for the most channels that its details gave.
@@ -373,9 +375,10 @@ fn a_second_request_while_one_is_under_way_is_ignored() {
     rig.ci.request(CiRequest::Discover);
     rig.settle();
     let discoveries = rig
-        .texts()
+        .ci
+        .log
         .iter()
-        .filter(|text| text.starts_with("Discovery"))
+        .filter(|line| line.sent == Some(true) && line.text.starts_with("Discovery"))
         .count();
     assert_eq!(discoveries, 1, "{:?}", rig.texts());
     assert!(
@@ -384,6 +387,33 @@ fn a_second_request_while_one_is_under_way_is_ignored() {
             .any(|text| text.starts_with("Invalidate MUID"))
     );
     assert_eq!(rig.ci.initiator.discovered().len(), 1);
+}
+
+#[test]
+fn the_tab_logs_the_discovery_that_the_plugin_sends_when_it_starts() {
+    let mut rig = Rig::new::<Profiled<0>>();
+    for _ in 0..4 {
+        rig.step();
+    }
+    // The tab logs it as a message that it received, and leaves it alone,
+    // so it finds the plugin at the next Discover.
+    let lines: Vec<(Option<bool>, &str)> = rig
+        .ci
+        .log
+        .iter()
+        .map(|line| (line.sent, line.text.as_str()))
+        .collect();
+    let announced = "Discovery, at the function block, to every device";
+    assert_eq!(lines, [(Some(false), announced)]);
+    assert!(rig.ci.found().is_none());
+    assert!(rig.ci.initiator.discovered().is_empty());
+    for _ in 0..4 {
+        rig.step();
+    }
+    assert_eq!(rig.texts(), [announced], "once");
+    rig.discovered();
+    assert!(rig.ci.found().is_some(), "{:?}", rig.texts());
+    assert_eq!(rig.hosted.faults(), 0);
 }
 
 #[test]

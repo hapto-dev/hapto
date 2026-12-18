@@ -16,8 +16,8 @@
 //!   data asked for before it. A device that can't send a report makes the
 //!   responder send NAK 0x40.
 //! - A Discovery from the responder's own MUID after a report is a collision
-//!   after the MUID was used, so the responder takes a new MUID and sends an
-//!   Invalidate MUID for the old one.
+//!   after the MUID was used, so the responder takes a new MUID, sends an
+//!   Invalidate MUID for the old one, and announces the new one.
 //! - Process Inquiry's messages and a report's NAK are laid out as MIDI-CI's
 //!   tables give them.
 
@@ -280,9 +280,15 @@ fn a_discovery_from_the_responder_s_own_muid_after_a_report_invalidates_the_muid
     );
     let sent = rig.send(collision);
     let messages = read(&sent);
-    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert_eq!(messages.len(), 2, "{messages:?}");
     assert_eq!(messages[0].body, Body::InvalidateMuid { target: used });
-    assert_ne!(rig.responder.muid(), used);
+    assert!(
+        matches!(messages[1].body, Body::Discovery(_)),
+        "{messages:?}"
+    );
+    let fresh = rig.responder.muid();
+    assert_ne!(fresh, used);
+    assert_eq!((messages[0].source, messages[1].source), (fresh, fresh));
 }
 
 #[test]

@@ -37,9 +37,21 @@ fn play(host: &TestHost<MidiProbe>, midi_in: &[HaptoPacket]) -> (u32, f32, Vec<H
     (status, peak, out[..sent].to_vec())
 }
 
+/// Returns the probe, active, after a first block, the main thread's tick
+/// that follows it, and the block that sends the Discovery that the probe
+/// sends when it starts. Until that block, a block that passes MIDI-CI
+/// doesn't sleep.
 fn running() -> TestHost<MidiProbe> {
     let host = TestHost::<MidiProbe>::new();
     assert_eq!(host.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    play(&host, &[]);
+    host.idle();
+    let (_, _, out) = play(&host, &[]);
+    let sysex = |packet: &HaptoPacket| packet.words[0] >> 28 == 0x3;
+    assert!(
+        !out.is_empty() && out.iter().all(sysex),
+        "the probe's Discovery: {out:?}"
+    );
     host
 }
 

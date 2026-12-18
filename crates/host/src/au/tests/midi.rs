@@ -10,7 +10,9 @@
 //!   one. A burst of replies and a reply longer than the exporter's budget,
 //!   which go out a budget a render, each reply that fits whole in one. The
 //!   Discovery that follows an Invalidate MUID for the plugin's MUID, which
-//!   goes out through the callback as a reply does.
+//!   goes out through the callback as a reply does. The Discovery that the
+//!   plugin sends once, after its first render with a callback, and not
+//!   while there is none.
 //!
 //! The plugins, the hosts and the helpers here serve the MIDI out's tests in
 //! `midi/out.rs` too.
@@ -528,6 +530,7 @@ fn midi_ci_s_replies_go_out_through_a_callback_from_a_plugin_that_sends_no_midi_
         assert_eq!(unit.record_midi_out(callback), Ok(()));
         assert_eq!(unit.initialize(), Ok(()));
         let protocol_sent = protocol.unwrap_or(MidiProtocol::Midi1);
+        start(&unit, protocol_sent);
         assert_eq!(unit.midi_list(protocol_sent, &discovery()), Ok(()));
         assert!(unit.render(64, 2).is_ok());
         assert_eq!(
@@ -569,7 +572,19 @@ fn without_a_callback_midi_ci_reaches_the_processor_and_no_reply_goes_out() {
     assert!(unit.render(64, 2).is_ok());
     unit.tick();
     assert!(unit.render(64, 2).is_ok());
-    assert_one_discovery_reply(&replies(&unit.midi_out()));
+    // The first tick after a render with a callback also sends the
+    // Discovery that the plugin sends when it starts, after the reply.
+    let sent = replies(&unit.midi_out());
+    let Some((last, rest)) = sent.split_last() else {
+        panic!("the reply and the plugin's Discovery");
+    };
+    assert_one_discovery_reply(rest);
+    let announced = Message::read(0, last).expect("a Discovery");
+    assert!(
+        matches!(announced.body, Body::Discovery(_)),
+        "{announced:?}"
+    );
+    assert_eq!(announced.destination, Muid::BROADCAST);
 }
 
 #[test]
@@ -659,7 +674,7 @@ const REPLYING: [(Option<MidiProtocol>, MidiOutCallback, bool); 4] = [
 
 /// Opens an instance of `P` for a host of `protocol` that sets `callback`,
 /// through AudioToolbox or `in_component`, and initializes it.
-fn replying<P: Plugin>(
+fn opened<P: Plugin>(
     (protocol, callback, in_component): (Option<MidiProtocol>, MidiOutCallback, bool),
 ) -> TestHost<P> {
     let unit = TestHost::<P>::new();
@@ -672,6 +687,35 @@ fn replying<P: Plugin>(
         assert_eq!(unit.record_midi_out(callback), Ok(()));
     }
     assert_eq!(unit.initialize(), Ok(()));
+    unit
+}
+
+/// Renders, ticks and renders again, which sends the Discovery that the
+/// plugin sends when it starts. Checks that the render sent that alone, in
+/// `protocol`, and returns the MUID that it came from.
+fn start<P: Plugin>(unit: &TestHost<P>, protocol: MidiProtocol) -> Muid {
+    assert!(unit.render(64, 2).is_ok());
+    assert_eq!(unit.midi_out(), [], "nothing before the tick");
+    unit.tick();
+    assert!(unit.render(64, 2).is_ok());
+    let sent = sysex_out(&unit.midi_out(), protocol);
+    let [announced] = sent.as_slice() else {
+        panic!("the plugin's Discovery alone: {sent:?}");
+    };
+    let announced = Message::read(0, announced).expect("a Discovery");
+    assert!(
+        matches!(announced.body, Body::Discovery(_)),
+        "{announced:?}"
+    );
+    assert_eq!(announced.destination, Muid::BROADCAST);
+    announced.source
+}
+
+/// Opens an instance as [`opened`] does, and plays it until it has sent the
+/// Discovery that it sends when it starts.
+fn replying<P: Plugin>(case: (Option<MidiProtocol>, MidiOutCallback, bool)) -> TestHost<P> {
+    let unit = opened::<P>(case);
+    start(&unit, case.0.unwrap_or(MidiProtocol::Midi1));
     unit
 }
 
@@ -825,6 +869,27 @@ fn the_discovery_after_an_invalidate_muid_goes_out_through_the_callback() {
             matches!(discovery.body, Body::Discovery(_)),
             "{case:?}: {discovery:?}"
         );
+    }
+}
+
+#[test]
+fn the_plugin_announces_itself_through_the_callback_once_after_its_first_render() {
+    for case in REPLYING {
+        let unit = opened::<Identified>(case);
+        let protocol = case.0.unwrap_or(MidiProtocol::Midi1);
+        let announced = start(&unit, protocol);
+        // The plugin replies from the MUID that it announced.
+        assert_eq!(unit.midi_list(protocol, &discovery()), Ok(()));
+        assert!(unit.render(64, 2).is_ok());
+        unit.tick();
+        let sent = sysex_out(&renders(&unit, 2).concat(), protocol);
+        assert_one_discovery_reply(&sent);
+        let reply = Message::read(0, &sent[0]).expect("a reply");
+        assert_eq!(reply.source, announced, "{case:?}");
+        // No later tick announces it again.
+        unit.tick();
+        let later = sysex_out(&renders(&unit, 2).concat(), protocol);
+        assert!(later.is_empty(), "{case:?}: {later:?}");
     }
 }
 

@@ -274,8 +274,14 @@ mod where_the_app_runs {
             plugin.tick();
             callback.play(&mut buffer[..frames * 2]);
         };
-        // Once, so the responder's lists reach the room they keep.
+        // Once, so the responder's lists reach the room they keep. It also
+        // sends the Discovery that the plugin sends when it starts to every
+        // paired output. The loop below empties the outputs, so the check
+        // after the gate counts only the gated rounds.
         round(512);
+        for output in 0..hapto_midi_devices::MAX_OUTPUTS {
+            outputs.take(output);
+        }
         let what = "the app's callback, with MIDI-CI's replies routed to paired outputs";
         assert_no_allocations(what, || {
             for frames in BUFFERS {

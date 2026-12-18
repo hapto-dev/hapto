@@ -133,6 +133,9 @@ fn queues() -> CiQueues {
         pushed: AtomicU32::new(0),
         sent: AtomicU32::new(0),
         muid: AtomicU32::new(NO_MUID),
+        // As after the Discovery that the plugin sends when it starts, which
+        // the models leave out.
+        announced: AtomicBool::new(true),
     }
 }
 

@@ -402,7 +402,6 @@ fn ci_packets(message: &hapto_ci::Message<'_>, frame: u32) -> Vec<hapto_host::ca
 fn midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate() {
     use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
     use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
-    use hapto_ump::{Event, SysExJoin};
 
     let host = TestHost::<Profiled>::new();
     assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
@@ -446,15 +445,7 @@ fn midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate() {
     };
     // The reply names the responder's MUID, which the other messages go to.
     let sent = exchange(&discovery, &mut out);
-    let mut join = SysExJoin::with_room(4096);
-    let reply = out[..sent]
-        .iter()
-        .find_map(|packet| {
-            let whole = join.push(&Event::new(0, packet.words)).whole;
-            whole.map(|message| message.data().to_vec())
-        })
-        .expect("a Reply to Discovery");
-    let piano = Message::read(0, &reply).expect("a reply").source;
+    let piano = replier(&out[..sent]);
     let to_piano =
         |address, body, frame| ci_packets(&Message::new(0, address, daw, piano, body), frame);
     let piano_off = Body::SetProfileOff { profile: PIANO };
@@ -511,6 +502,20 @@ fn whole_messages(packets: &[hapto_host::cabi::HaptoPacket]) -> Vec<Vec<u8>> {
             Some(whole.data().to_vec())
         })
         .collect()
+}
+
+/// Returns the MUID that the Reply to Discovery among `packets` came from.
+/// The Discovery that the plugin sends when it starts may come with it.
+#[cfg(all(feature = "cabi", feature = "test-host"))]
+fn replier(packets: &[hapto_host::cabi::HaptoPacket]) -> hapto_ci::Muid {
+    whole_messages(packets)
+        .iter()
+        .find_map(|bytes| {
+            let message = hapto_ci::Message::read(0, bytes).ok()?;
+            let reply = matches!(message.body, hapto_ci::Body::DiscoveryReply { .. });
+            reply.then_some(message.source)
+        })
+        .expect("a Reply to Discovery")
 }
 
 /// Returns the UMP packets of `message`, at frame 0.
@@ -570,11 +575,7 @@ impl<P: Plugin> PeBlocks<P> {
         blocks.block(&discovery);
         blocks.host.idle();
         let sent = blocks.block(&[]);
-        let reply = whole_messages(&blocks.out[..sent])
-            .into_iter()
-            .next()
-            .expect("a Reply to Discovery");
-        blocks.plugin = Message::read(0, &reply).expect("a reply").source;
+        blocks.plugin = replier(&blocks.out[..sent]);
         blocks
     }
 
@@ -844,7 +845,6 @@ impl ReportRig {
     fn new() -> ReportRig {
         use hapto_ci::{Address, Body, Categories, Discovery, Identity, Message, Muid};
         use hapto_host::cabi::{HaptoPacket, TestHost};
-        use hapto_ump::{Event, SysExJoin};
 
         let host = TestHost::<Reporting>::new();
         assert_eq!(host.activate(48_000.0, 256, Width::STEREO), Ok(()));
@@ -870,15 +870,7 @@ impl ReportRig {
             }),
         ));
         let sent = rig.exchange(&discovery, 1);
-        let mut join = SysExJoin::with_room(4096);
-        let reply = rig.out[..sent]
-            .iter()
-            .find_map(|packet| {
-                let whole = join.push(&Event::new(0, packet.words)).whole;
-                whole.map(|message| message.data().to_vec())
-            })
-            .expect("a Reply to Discovery");
-        rig.piano = Message::read(0, &reply).expect("a reply").source;
+        rig.piano = replier(&rig.out[..sent]);
         rig
     }
 
@@ -2367,7 +2359,9 @@ mod audio_units {
             assert_eq!(host.render_into(&mut output, 512), Ok(()));
             host.tick();
             assert_eq!(host.render_into(&mut output, 512), Ok(()));
-            assert_eq!(notes_and_sysex(&host.midi_out()), (0, 1), "{case:?}");
+            // The reply, and the Discovery that the plugin sends when it
+            // starts, once for the instance.
+            assert_eq!(notes_and_sysex(&host.midi_out()), (0, 2), "{case:?}");
             assert_eq!(host.uninitialize(), Ok(()));
             assert_eq!(host.initialize(), Ok(()));
             assert_eq!(host.midi_list(protocol, &discovery), Ok(()));
@@ -2400,7 +2394,9 @@ mod audio_units {
             for _ in 0..2 {
                 assert_eq!(host.render_into(&mut output, 512), Ok(()));
             }
-            assert_eq!(notes_and_sysex(&host.midi_out()), (0, 30), "{case:?}");
+            // The replies, and the Discovery that the plugin sends when it
+            // starts.
+            assert_eq!(notes_and_sysex(&host.midi_out()), (0, 31), "{case:?}");
             assert_eq!(host.uninitialize(), Ok(()));
             assert_eq!(host.initialize(), Ok(()));
             assert_eq!(host.midi_list(protocol, &burst), Ok(()));

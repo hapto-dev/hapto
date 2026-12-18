@@ -339,7 +339,11 @@ fn a_report_goes_out_from_no_muid_that_the_tick_retired() {
     let asked = inquiry(piano, Address::FunctionBlock, report::FULL);
     let sent = messages(&exchange(&host, &[asked, collision], false));
     let bodies: Vec<u8> = sent.iter().map(|message| message.body.sub_id()).collect();
-    assert_eq!(bodies, [0x7E], "the Invalidate MUID alone");
+    assert_eq!(
+        bodies,
+        [0x7E, 0x70],
+        "the Invalidate MUID and the new MUID's Discovery alone"
+    );
     assert!(play(&host, &[]).is_empty(), "nothing waits");
 }
 

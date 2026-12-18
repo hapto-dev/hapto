@@ -353,7 +353,9 @@ pub(crate) fn daw() -> Muid {
     Muid::new(0x0A1B2C3).expect("28 bits")
 }
 
-/// Discovers the plugin, and returns its MUID and what it announces.
+/// Discovers the plugin, and returns its MUID and what it announces. The
+/// Discovery that the plugin sends when it starts may come after the reply,
+/// and nothing else may.
 pub(crate) fn discover<P: Plugin>(host: &TestHost<P>) -> (Muid, Categories) {
     let asking = Discovery {
         identity: Identity::default(),
@@ -370,17 +372,31 @@ pub(crate) fn discover<P: Plugin>(host: &TestHost<P>) -> (Muid, Categories) {
     );
     let out = exchange(host, &[discovery], false);
     let mut join = SysExJoin::with_room(4096);
-    let reply = out
+    let sent: Vec<Vec<u8>> = out
         .iter()
-        .find_map(|packet| {
-            let whole = join.push(&Event::new(0, packet.words)).whole;
-            whole.map(|message| message.data().to_vec())
+        .filter_map(|packet| {
+            let whole = join.push(&Event::new(0, packet.words)).whole?;
+            Some(whole.data().to_vec())
         })
-        .expect("a Reply to Discovery");
-    let reply = Message::read(0, &reply).expect("a reply");
-    let Body::DiscoveryReply { device, .. } = reply.body else {
-        panic!("not a Reply to Discovery: {reply:?}");
+        .collect();
+    let messages: Vec<Message<'_>> = sent
+        .iter()
+        .map(|bytes| Message::read(0, bytes).expect("MIDI-CI"))
+        .collect();
+    let Some((reply, after)) = messages.split_first() else {
+        panic!("a Reply to Discovery");
     };
+    let Body::DiscoveryReply { device, .. } = reply.body else {
+        panic!("not a Reply to Discovery: {messages:?}");
+    };
+    for announced in after {
+        assert!(matches!(announced.body, Body::Discovery(_)), "{messages:?}");
+        assert_eq!(
+            (announced.source, announced.destination),
+            (reply.source, Muid::BROADCAST)
+        );
+    }
+    assert!(after.len() <= 1, "{messages:?}");
     (reply.source, device.categories)
 }
 

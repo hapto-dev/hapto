@@ -256,6 +256,11 @@ c_consts! {
     /// up to `HAPTO_MIDI_CI_EVENTS` packets beside `HAPTO_MAX_EVENTS`. So a
     /// caller that sets it gives `midi_out` room for both.
     ///
+    /// The plugin also writes a Discovery from its MUID to every device that
+    /// nobody asked for, the same way. It writes one once when it starts, in
+    /// the block after the first tick at which the last block had this flag,
+    /// and one from each new MUID that an Invalidate MUID gives it.
+    ///
     /// For a plugin that reports its state, the replies include MIDI-CI's
     /// MIDI Message Report. Its beginning and end are SysEx, and between
     /// them go channel messages, such as notes and controllers, that

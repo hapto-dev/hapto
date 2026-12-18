@@ -82,21 +82,27 @@ struct Scratch {
 ///   device whose [`Config::report`] names the kinds that it reports. The
 ///   device sends a report of data itself ([`Device::report`]).
 ///
+/// A device calls [`Responder::announce`] when it starts, so that the
+/// responder sends a Discovery from its MUID to every device, as MIDI-CI
+/// section 5.5 asks.
+///
 /// When a Discovery comes from its own MUID, it resolves the collision as
 /// MIDI-CI section 5.9.1 says. If it hasn't sent anything with its MUID yet,
 /// it takes a new one and replies with it. If it has, it takes a new one and
 /// sends an Invalidate MUID for the old one from the new one, without a
 /// reply, so that the initiator takes a new MUID too and sends another
-/// Discovery.
+/// Discovery. It then sends a Discovery from the new MUID, as a device whose
+/// MUID was invalidated does.
 ///
 /// An Invalidate MUID for its own MUID makes it take a new MUID and, as
 /// MIDI-CI section 5.9 asks, send a Discovery from it to every device, on the
 /// group that the Invalidate MUID came on. So each initiator that knew the
 /// old MUID can find the device again. It ignores the Replies to Discovery
-/// that come back. An Invalidate MUID for an initiator's MUID ends every
-/// transaction with that initiator. It acts on an Invalidate MUID whatever
-/// its source, because some initiators send one from the broadcast MUID,
-/// which MIDI-CI defines for a destination, not a source.
+/// that come back to each Discovery that it sends. An Invalidate MUID for an
+/// initiator's MUID ends every transaction with that initiator. It acts on an
+/// Invalidate MUID whatever its source. Some initiators send one from the
+/// broadcast MUID, which MIDI-CI defines for a destination, not a source, and
+/// an initiator that holds the responder's MUID sends one from that MUID.
 ///
 /// It refuses what it doesn't support with a NAK, such as Property Exchange
 /// for a device without it, a profile that the device doesn't offer at that
@@ -105,11 +111,11 @@ struct Scratch {
 /// device, because every device would send one, except to a Discovery that it
 /// can't read, which every device replies to anyway. It ignores a message for
 /// every device that MIDI-CI sends only to one, replies, reports, every other
-/// message from the broadcast MUID, and messages from its own MUID, which a
-/// port that echoes what it sends brings back. It ignores a Discovery from a
-/// MUID that it sent its own Discovery from, the current one or one of the
-/// few before it, only when it announces what the responder's own Discovery
-/// did, because that is its echo.
+/// message from the broadcast MUID, and every other message from its own
+/// MUID, which a port that echoes what it sends brings back. It ignores a
+/// Discovery from a MUID that it sent its own Discovery from, the current one
+/// or one of the few before it, only when it announces what the responder's
+/// own Discovery did, because that is its echo.
 ///
 /// A reply that is larger than the initiator's largest SysEx, or that holds
 /// what the device wrote but can't be written, goes out as a NAK instead.
@@ -160,9 +166,9 @@ pub struct Responder {
     /// Whether the MUID has been sent in a reply, a report or a Discovery,
     /// which decides how a collision is resolved.
     used: bool,
-    /// The last few MUIDs that the responder sent a Discovery from, the
-    /// latest last. A port may echo a Discovery after the responder has taken
-    /// another MUID, so it keeps more than its current one.
+    /// The last few MUIDs that the responder sent a Discovery from, each
+    /// once, the latest last. A port may echo a Discovery after the responder
+    /// has taken another MUID, so it keeps more than its current one.
     announced: Vec<Muid>,
     /// Whether the responder has replied to a Profile Inquiry since it took
     /// its MUID. Profile Added and Removed Reports go out only after one.
@@ -185,7 +191,10 @@ impl Responder {
     /// The caller takes `random` from a source of randomness, as
     /// [`Muid::from_random`] says. The MUIDs that the responder takes later,
     /// after a collision or an Invalidate MUID, come from a generator that it
-    /// seeds with the same bits and the product instance id.
+    /// seeds with the same bits, the product instance id and what its
+    /// Discovery announces. So two devices that announce differently never
+    /// take new MUIDs in step, even from the same bits, which would make each
+    /// one's Discovery collide with the other's without end.
     ///
     /// # Examples
     ///
@@ -203,10 +212,9 @@ impl Responder {
     /// doesn't allow or that the wire can't carry.
     pub fn new(config: Config, random: u32) -> Result<Responder, ConfigError> {
         config.check()?;
-        let id = config.product_instance_id.as_deref().unwrap_or_default();
-        Ok(Responder {
+        let mut responder = Responder {
             muid: Muid::from_random(random),
-            renewal: Renewal::new(random ^ hash(id.as_bytes())),
+            renewal: Renewal::new(random),
             config,
             used: false,
             announced: Vec::new(),
@@ -217,7 +225,11 @@ impl Responder {
             scratch: Scratch::default(),
             #[cfg(feature = "pe")]
             property: property::State::default(),
-        })
+        };
+        let id = responder.config.product_instance_id.as_deref();
+        let seed = random ^ hash(id.unwrap_or_default().as_bytes());
+        responder.renewal = Renewal::new(seed ^ announced_hash(&responder.announcement(0)));
+        Ok(responder)
     }
 
     /// Returns the responder's MUID.
@@ -283,7 +295,11 @@ impl Responder {
             }
             return self.discovery(&message, theirs, out);
         }
-        if message.source == self.muid {
+        // The responder sends an Invalidate MUID only from a new MUID for an
+        // old one, so one for its MUID from its MUID is no echo. An initiator
+        // that holds the same MUID sends it, as JUCE 8.0.12's does.
+        let mine = matches!(message.body, Body::InvalidateMuid { target } if target == self.muid);
+        if message.source == self.muid && !mine {
             return;
         }
         self.reply(&message, device, out);
@@ -359,13 +375,62 @@ impl Responder {
         self.property_tick(device, out);
     }
 
+    /// Sends a Discovery from the responder's MUID to every device, on its
+    /// first group, so that each initiator that the message reaches can find
+    /// the device.
+    ///
+    /// A device calls it once when it starts, as soon as it can send, because
+    /// MIDI-CI section 5.5 says that a device should send a Discovery after it
+    /// powers on. It may call it again when a person presses a MIDI-CI Start
+    /// button or a similar control. The Discovery carries what the
+    /// responder's Reply to Discovery carries, with output path 0, and counts
+    /// as a use of the MUID, so a later collision with it is resolved with an
+    /// Invalidate MUID. The responder drops the Discovery's echo and ignores
+    /// the Replies to Discovery that come back.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_ci::{Body, Config, Device, Identity, Message, Muid, Offer, ProfileChange, Responder};
+    ///
+    /// struct Piano;
+    ///
+    /// impl Device for Piano {
+    ///     fn offers(&self, _: &mut Vec<Offer>) {}
+    ///     fn set_profile(&mut self, _: &ProfileChange) {}
+    /// }
+    ///
+    /// // The device starts, and announces itself.
+    /// let mut responder = Responder::new(Config::new(Identity::default()), 0x5EED)?;
+    /// let mut sent = Vec::new();
+    /// responder.announce(&mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())));
+    ///
+    /// let discovery = Message::read(sent[0].0, &sent[0].1)?;
+    /// assert_eq!((discovery.source, discovery.destination), (responder.muid(), Muid::BROADCAST));
+    /// assert!(matches!(discovery.body, Body::Discovery(_)));
+    ///
+    /// // A port that echoes brings it back, and the responder drops it.
+    /// let mut echoed = Vec::new();
+    /// responder.receive(sent[0].0, &sent[0].1, &mut Piano, &mut |_, bytes: &[u8]| {
+    ///     echoed.push(bytes.to_vec());
+    /// });
+    /// assert!(echoed.is_empty());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn announce(&mut self, out: &mut impl FnMut(u8, &[u8])) {
+        self.announce_on(self.config.first_group, out);
+    }
+
     /// Sends an Invalidate MUID for the responder's MUID to every device, and
     /// takes a new MUID.
     ///
     /// A device does this when it shuts down, and when its function block
     /// changes groups, as MIDI-CI section 3.3.2 asks. The message goes out on
     /// the first group, from the new MUID, so that an initiator that has
-    /// taken the old one doesn't drop it as an echo of its own.
+    /// taken the old one doesn't drop it as an echo of its own. It sends no
+    /// Discovery, because a device also calls it when it shuts down. After a
+    /// move, a responder configured for the new groups sends one with
+    /// [`Responder::announce`].
     pub fn invalidate(&mut self, out: &mut impl FnMut(u8, &[u8])) {
         self.retire(self.config.first_group, out);
     }
@@ -443,8 +508,10 @@ impl Responder {
         if message.source == self.muid {
             if self.used {
                 // Option B: no reply, so that the initiator, which takes a new
-                // MUID too, sends another Discovery.
-                return self.retire(message.group, out);
+                // MUID too, sends another Discovery. The responder announces
+                // its new MUID, as a device whose MUID was invalidated does.
+                self.retire(message.group, out);
+                return self.announce_on(message.group, out);
             }
             // Option A: nothing has used the MUID yet, so take another and
             // reply with it.
@@ -492,7 +559,7 @@ impl Responder {
     /// 0, which MIDI-CI section 5.5.4 gives a sender that doesn't tell its
     /// outputs apart. A host that copies it to several ports sends the same
     /// bytes to each.
-    fn announce(&mut self, group: u8, out: &mut impl FnMut(u8, &[u8])) {
+    fn announce_on(&mut self, group: u8, out: &mut impl FnMut(u8, &[u8])) {
         let discovery = Message::new(
             group,
             Address::FunctionBlock,
@@ -501,10 +568,14 @@ impl Responder {
             Body::Discovery(self.announcement(0)),
         );
         self.emit(&discovery, out);
+        // Each MUID once, latest last, so another Discovery from the current
+        // MUID pushes out no older one whose echo may still come.
+        let muid = self.muid;
+        self.announced.retain(|&announced| announced != muid);
         if self.announced.len() >= ANNOUNCED {
             self.announced.remove(0);
         }
-        self.announced.push(self.muid);
+        self.announced.push(muid);
     }
 
     /// Takes a new MUID, and sends an Invalidate MUID for the old one from it
@@ -554,7 +625,7 @@ impl Responder {
             // The Discovery starts a transaction, so the new MUID is used,
             // and a later collision with it is resolved with an Invalidate
             // MUID.
-            self.announce(group, out);
+            self.announce_on(group, out);
         } else {
             self.peers.retain(|peer| peer.muid != target);
             #[cfg(feature = "pe")]
@@ -785,4 +856,29 @@ fn hash(bytes: &[u8]) -> u32 {
     bytes.iter().fold(0x811C_9DC5, |hash: u32, &byte| {
         (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
     })
+}
+
+/// Returns the hash of every field of `discovery` that tells the echo of a
+/// responder's Discovery apart from another device's, which mixes what a
+/// responder announces into the seed of later MUIDs.
+fn announced_hash(discovery: &Discovery) -> u32 {
+    let Discovery {
+        identity,
+        categories,
+        max_sysex,
+        ..
+    } = discovery;
+    let mut bytes = [0; 16];
+    let fields = [
+        &identity.manufacturer[..],
+        &identity.family.to_le_bytes(),
+        &identity.model.to_le_bytes(),
+        &identity.revision,
+        &[categories.bits()],
+        &max_sysex.to_le_bytes(),
+    ];
+    for (byte, field) in bytes.iter_mut().zip(fields.into_iter().flatten()) {
+        *byte = *field;
+    }
+    hash(&bytes)
 }

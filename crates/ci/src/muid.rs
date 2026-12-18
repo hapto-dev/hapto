@@ -148,3 +148,18 @@ impl Renewal {
         }
     }
 }
+
+#[cfg(all(test, feature = "alloc"))]
+mod tests {
+    use super::Renewal;
+
+    #[test]
+    fn a_seed_of_zero_still_gives_new_muids() {
+        // These bits make the seed 0, at which xorshift32 would stay.
+        let mut renewal = Renewal::new(0x9E37_79B9_u32.rotate_right(13));
+        let muids: [_; 4] = core::array::from_fn(|_| renewal.next(|_| false));
+        for (index, muid) in muids.iter().enumerate() {
+            assert!(!muids[..index].contains(muid), "{muids:?}");
+        }
+    }
+}
