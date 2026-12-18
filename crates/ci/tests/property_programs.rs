@@ -1,6 +1,7 @@
 //! Tests of `ProgramList` and the entry of `ChannelList` that links to it:
 //! - A device with programs lists `ProgramList` in `ResourceList`, with
-//!   `canSubscribe`, `requireResId` and `canPaginate`, and serves each
+//!   `canSubscribe` and without the defaults that `ProgramList`'s
+//!   specification sets, `requireResId` and `canPaginate`, and serves each
 //!   program's title, `bankPC`, categories and tags, and `totalCount`. A
 //!   device without programs serves none of it, and refuses a subscription
 //!   to it.
@@ -95,8 +96,6 @@ fn program_list_lists_each_program_and_resource_list_lists_it() {
         json!({
             "resource": "ProgramList",
             "canSubscribe": true,
-            "requireResId": true,
-            "canPaginate": true,
             "encodings": encodings,
         })
     );

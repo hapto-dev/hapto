@@ -26,6 +26,7 @@ mod programs;
 mod schema;
 
 use ask::{Asked, Watch};
+use schema::Stated;
 
 /// A rule that the suite checks, and where the specifications state it.
 type Rule = (&'static str, &'static str);
@@ -159,16 +160,33 @@ impl<P: Port + ?Sized> Suite<'_, P> {
             checked,
             data.and_then(schema::miscased),
             data.and_then(schema::require_id),
+            data.and_then(schema::restated),
         ) {
             (Err(problem), ..) => Outcome::Failed(problem),
-            (Ok(()), Some(name), _) => Outcome::Warned(format!(
+            (Ok(()), Some(name), ..) => Outcome::Warned(format!(
                 "it names the encoding {name}, which the schema spells otherwise"
             )),
-            (Ok(()), None, Some(resource)) => Outcome::Warned(format!(
+            (Ok(()), None, Some(resource), _) => Outcome::Warned(format!(
                 "its entry for {resource} says requireId, which the common rules name \
                  requireResId"
             )),
-            (Ok(()), None, None) => Outcome::Passed,
+            (Ok(()), None, None, Some(Stated::Default(resource, property))) => {
+                Outcome::Warned(format!(
+                    "its entry for {resource} states {property} at the resource's default, \
+                     which the entry can leave out"
+                ))
+            }
+            (Ok(()), None, None, Some(Stated::Override(resource, property))) => {
+                Outcome::Warned(format!(
+                    "its entry for {resource} overrides the default of {property}, which the \
+                     common rules don't allow for a resource that the MIDI Association defines"
+                ))
+            }
+            (Ok(()), None, None, Some(Stated::Schema(resource))) => Outcome::Warned(format!(
+                "its entry for {resource} states a schema, which the resource's own \
+                 specification defines"
+            )),
+            (Ok(()), None, None, None) => Outcome::Passed,
         };
         self.record(RESOURCE_LIST.0, RESOURCE_LIST.1, outcome);
         // The later checks read the list even when it breaks a rule, so
@@ -371,18 +389,17 @@ fn named<'a>(list: &'a [Value], resource: &str) -> Option<&'a Value> {
 
 /// Returns whether a request of the resource of `ResourceList`'s `entry`
 /// needs a `resId`: as the entry says, in `requireResId` or the Controller
-/// Resources' `requireId`, or else by the resource's own default.
+/// Resources' `requireId`, or else by the resource's default. Among others,
 /// `ProgramList`, `ChCtrlList` and `CtrlMapList` need one by default (the
 /// `ProgramList` specification, section 2.4, and the Controller Resources,
 /// sections 3.2 and 4.2), and the common rules for Property Exchange
-/// default any other resource to none (section 14.3).
+/// default a resource to none (section 14.3).
 fn requires_res_id(entry: &Value) -> bool {
     let said = entry.get("requireResId").or_else(|| entry.get("requireId"));
-    match said.and_then(Value::as_bool) {
-        Some(needs) => needs,
-        None => matches!(
-            entry.get("resource").and_then(Value::as_str),
-            Some("ProgramList" | "ChCtrlList" | "CtrlMapList")
-        ),
-    }
+    said.and_then(Value::as_bool).unwrap_or_else(|| {
+        entry
+            .get("resource")
+            .and_then(Value::as_str)
+            .is_some_and(|resource| schema::defaults(resource).require_res_id)
+    })
 }

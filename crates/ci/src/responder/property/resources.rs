@@ -32,12 +32,11 @@ const PROGRAMS_TITLE: &str = "Programs";
 /// Exchange, section 14), `ProgramList` only while the device lists a
 /// program, and the controller lists only while it lists a controller.
 ///
-/// Each entry leaves out what the common rules give by default, as section
-/// 14.3 allows, so `DeviceInfo` and `ChannelList` list only the subscription
-/// to `ChannelList` and the encodings. `ProgramList`'s entry also states
-/// `requireResId` and `canPaginate`, which its own specification sets by
-/// default, because an initiator that reads only the common rules takes both
-/// as false.
+/// Each entry leaves out what the common rules or the resource's own
+/// specification give by default, as section 14.3 allows, so each lists only
+/// its subscription and the encodings. `ProgramList`'s specification sets
+/// `requireResId` and `canPaginate`, and the MIDI Association's MIDI 2.0
+/// Workbench reports an entry that states either.
 pub(super) fn resource_list(programs: bool, controllers: &Controllers) -> Vec<u8> {
     let mut list = vec![
         json!({ "resource": "DeviceInfo", "encodings": ENCODINGS }),
@@ -47,8 +46,6 @@ pub(super) fn resource_list(programs: bool, controllers: &Controllers) -> Vec<u8
         list.push(json!({
             "resource": "ProgramList",
             "canSubscribe": true,
-            "requireResId": true,
-            "canPaginate": true,
             "encodings": ENCODINGS,
         }));
     }

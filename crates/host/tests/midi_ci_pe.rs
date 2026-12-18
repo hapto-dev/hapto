@@ -713,8 +713,6 @@ fn a_plugin_whose_factory_presets_take_program_change_serves_them_as_program_lis
         json!({
             "resource": "ProgramList",
             "canSubscribe": true,
-            "requireResId": true,
-            "canPaginate": true,
             "encodings": ["ASCII", "Mcoded7", "zlib+Mcoded7"],
         })
     );

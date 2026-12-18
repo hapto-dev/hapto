@@ -1,9 +1,10 @@
 //! Tests of the controller lists, `ChCtrlList`, `AllCtrlList` and
 //! `CtrlMapList`, the link from `ChannelList`, and `Controllers`:
 //! - A device with controllers lists the three in `ResourceList`, the first
-//!   two as ones that can be subscribed to and the two that need one with
-//!   `requireResId`, and `CtrlMapList` only while a controller that the lists
-//!   serve has labels. A device without controllers serves none of them.
+//!   two as ones that can be subscribed to, none with `requireResId`, which
+//!   the Controller Resources set, and `CtrlMapList` only while a controller
+//!   that the lists serve has labels. A device without controllers serves
+//!   none of them.
 //! - `ChCtrlList` lists each controller by priority, the ones without one
 //!   last, with what it says under the names of the lists and nothing that
 //!   the lists take by default. A `typeHint` of `valueSelect` without labels
@@ -130,9 +131,8 @@ fn resource_list_lists_the_controller_lists_while_the_device_has_controllers() {
         list.as_array().expect("a list")[2..],
         [
             json!({"resource": "AllCtrlList", "canSubscribe": true, "encodings": encodings}),
-            json!({"resource": "ChCtrlList", "canSubscribe": true, "requireResId": true,
-                   "encodings": encodings}),
-            json!({"resource": "CtrlMapList", "requireResId": true, "encodings": encodings}),
+            json!({"resource": "ChCtrlList", "canSubscribe": true, "encodings": encodings}),
+            json!({"resource": "CtrlMapList", "encodings": encodings}),
         ]
     );
     // Without labels there is no map to list.

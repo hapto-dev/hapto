@@ -4179,6 +4179,22 @@ the profile claims, after four more tests and the removal of a comparison that
 the 14-bit pairs never needed. The survivor judges a `ctrlIndex` on a type that
 takes none, which M2-117 doesn't forbid, so the suite ignores it.
 
+On 2026-12-17 the MIDI Association's MIDI 2.0 Workbench, run against an
+instrument built on Hapto through a loopback pair of Windows MIDI Services,
+reported `requireResId` in its ResourceList's entries for ProgramList,
+ChCtrlList and CtrlMapList as errors, and `canPaginate` in ProgramList's as a
+warning, because each resource's own specification sets them. The Workbench's
+rule is that an entry for a resource that the MIDI Association defines doesn't
+restate what its definition fixes. The common rules for Property Exchange allow
+both forms. Section 14.3 (12.3 in version 1.1) says that a property at its
+default is not required in the entry, and shows an example that states every
+default. One owner chose to follow the Workbench, so the responder leaves those
+defaults out, and the suite warns when an entry states a schema or a default.
+The audit found that the suite's first version took an override for a restated
+default, so the suite now compares each property with the resource's default
+from a table of the defined resources, and says which of the two it found. The
+other owner has not confirmed these choices.
+
 ### D158. The app as a MIDI 2.0 endpoint
 
 [The decision](decisions.md#d158-the-app-as-a-midi-20-endpoint)

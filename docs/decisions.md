@@ -10498,21 +10498,22 @@ select one of its programs in every plugin, with an identity or without.
     runs to the end. An offset past the end gets an empty page, and so does
     a limit of 0, which M2-103 doesn't allow.
   - ResourceList lists DeviceInfo and ChannelList, each in ASCII, Mcoded7 and
-    zlib with Mcoded7, and ChannelList as one that can be subscribed to.
-    While the device lists a program it lists ProgramList too, in the same
-    encodings, as one that can be subscribed to, with `requireResId` and
-    `canPaginate` stated. M2-107 sets both by default, but M2-103 asks a
-    device to state both, in section 8.5 for a resource that needs a
-    `resId` and in section 8.6.2 for one that pages.
+    zlib with Mcoded7, and ChannelList as one that can be subscribed to. While
+    the device lists a program it lists ProgramList too, in the same encodings,
+    as one that can be subscribed to. Its entry leaves out `requireResId` and
+    `canPaginate`, because M2-107 sets both by default and the MIDI
+    Association's MIDI 2.0 Workbench reports an entry that states them,
+    `requireResId` as an error and `canPaginate` as a warning. M2-103 section
+    14.3 allows the shorter entry. Sections 8.5 and 8.6.2 ask a device to
+    declare both, and M2-107's defaults do that.
   - While the device lists a controller, ResourceList lists AllCtrlList and
-    ChCtrlList, each as one that can be subscribed to, ChCtrlList with
-    `requireResId`, and CtrlMapList with `requireResId` while a controller
-    has labels (M2-117). ChannelList's entry at channel 1 links to
-    ChCtrlList's one collection, whose `resId` is `controllers`, with the
-    title "Controllers", after a link to ProgramList, and again with the
-    `role` `cluster` when the entry has a cluster (M2-117 section 3.4.1), as
-    the Mode 1 entry does. A device with controllers and no program gets that
-    entry too.
+    ChCtrlList, each as one that can be subscribed to, and CtrlMapList while a
+    controller has labels (M2-117), none with `requireResId`, which M2-117 sets
+    for the two that need a `resId`. ChannelList's entry at channel 1 links to
+    ChCtrlList's one collection, whose `resId` is `controllers`, with the title
+    "Controllers", after a link to ProgramList, and again with the `role`
+    `cluster` when the entry has a cluster (M2-117 section 3.4.1), as the Mode 1
+    entry does. A device with controllers and no program gets that entry too.
   - ChCtrlList lists each controller that applies on channel 1 of the first
     group, in order of priority, from 1, and those without one last, as
     M2-117 section 2.1.1 asks, each with its title, `ctrlType` and
@@ -10712,6 +10713,15 @@ select one of its programs in every plugin, with an identity or without.
   - a ChCtrlList that no link reaches
   - ResourceList's entry with `requireId`, which M2-117's tables use and the
     common rules name `requireResId`
+  - ResourceList's entry for a resource that the MIDI Association defines
+    stating `schema`, or `requireResId`, `canPaginate`, `canGet` or `canSet` at
+    the resource's default, which M2-103 section 14.3 lets the entry leave out
+    and the MIDI 2.0 Workbench reports
+  - ResourceList's entry for a resource that the MIDI Association defines
+    overriding another of those defaults, which M2-103 section 14.3 forbids
+    unless the resource's own specification allows it, as LocalOn's does for
+    `canSet`. ProgramList's overrides of `requireResId` and `canPaginate` are
+    left to the check of its defaults.
 - **Formats.** The C interface and the standalone app serve the resources, and
   so would the JUCE adapter's Audio Units builds, through the C interface.
   VST3 serves none (D24), and the Audio Units exporter serves them once it
@@ -10730,12 +10740,12 @@ Units builds haven't been tried with Property Exchange. Not built yet: Set of
 a resource, flow control, and a controller's `description`, `numSigBits` and
 `defaultCCMap`, which no declaration says yet.
 
-Open: M2-117 declares `requireId`, which M2-103 doesn't define, beside
-M2-103's `requireResId`, and allows only `a` to `z`, `0` to `9` and `_` in its
-ids, while its examples use camelCase. The responder states `requireResId`
-alone, because the published schema of ResourceList refuses `requireId`, and
-its `ctrlMapId`s keep to M2-117's characters. The suite takes `requireId` as
-`requireResId`, with a warning.
+Open: M2-117 declares `requireId`, which M2-103 doesn't define, beside M2-103's
+`requireResId`, and allows only `a` to `z`, `0` to `9` and `_` in its ids, while
+its examples use camelCase. The responder states neither property, because
+M2-117 sets both. The published schema of ResourceList refuses `requireId`, and
+the responder's `ctrlMapId`s keep to M2-117's characters. The suite takes
+`requireId` as `requireResId`, with a warning.
 
 Open: the published schemas of AllCtrlList and ChCtrlList take a channel up
 to 16, where M2-117's Table 5 takes 1 to 256, and a `ctrlIndex` up to 127,
@@ -10883,10 +10893,6 @@ To confirm, each chosen in the implementation (D146's list holds `pe` without
   an offset alone running to the end, and a limit alone starting at 0. The
   alternative was status 400 for a limit of 0, or for an offset without a
   limit, which M2-103 doesn't allow either.
-- ProgramList's entry in ResourceList stating `canSubscribe`, `requireResId`
-  and `canPaginate`, though M2-107 sets the last two by default, because
-  M2-103 sections 8.5 and 8.6.2 ask a device to state them. The alternative
-  was leaving M2-107's defaults out, as section 14.3 allows.
 - one program collection, whose `resId` is `programs` and whose link is
   titled "Programs", with 400 for a request without a `resId` and 404 for
   another. The alternatives were a collection for each bank or each
@@ -11017,6 +11023,29 @@ To confirm, each chosen in the implementation of the controller lists:
   for every type and a `paramPath` of 1 to 256 characters)
 - the MIDI probe example listing the two control changes that its voices
   read
+
+To confirm, each chosen by one owner on 2026-12-17 for ResourceList's defaults:
+
+- ProgramList's entry in ResourceList stating `canSubscribe` alone, and leaving
+  M2-107's defaults for `requireResId` and `canPaginate` out. The alternative
+  was stating both, as sections 8.5 and 8.6.2 ask, for an initiator that reads
+  only the common rules, which the responder did before.
+- ChCtrlList's and CtrlMapList's entries without `requireResId`, which M2-117
+  sets. The alternative was stating it, as M2-103 section 8.5 asks.
+- the suite's warning for an entry of a resource that the MIDI Association
+  defines that states `schema`, or `requireResId`, `canPaginate`, `canGet` or
+  `canSet` at the resource's default. The alternative was no check, because
+  section 14.3 allows both forms.
+- the suite's warning, rather than a failure, for an entry that overrides one of
+  those defaults, which section 14.3 says "shall not" happen, as the check of
+  ProgramList's defaults warns (added by the audit, which found an override
+  reported as a restated default)
+- the suite's table of the defaults that each defined resource's specification
+  sets, taken from the MIDI 2.0 Workbench's table of resources and checked
+  against M2-107 and M2-117 for the resources that the responder serves (added
+  by the audit). The suite now also reads JSONSchema and State as resources that
+  need a `resId`. Before, it read only ProgramList and the controller lists that
+  way.
 
 **Alternatives.** A full or partial update would save the initiator a Get, but
 M2-103 asks that each fit one chunk and defines a full update of a list two

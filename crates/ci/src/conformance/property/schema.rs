@@ -331,6 +331,168 @@ pub(super) fn require_id(data: &Value) -> Option<String> {
         })
 }
 
+/// The defaults of a resource's entry in `ResourceList`.
+pub(super) struct Defaults {
+    /// Whether a request of the resource needs a `resId`.
+    pub(super) require_res_id: bool,
+    /// The kind of Set that the resource takes.
+    can_set: &'static str,
+    /// Whether a Get of the resource can ask for a page.
+    can_paginate: bool,
+    /// Whether the resource's specification lets an entry state another
+    /// `canSet`.
+    set_overridable: bool,
+}
+
+/// The defaults that the common rules for Property Exchange set (section
+/// 14.3), which hold for a resource that [`DEFINED`] doesn't list.
+const COMMON: Defaults = Defaults {
+    require_res_id: false,
+    can_set: "none",
+    can_paginate: false,
+    set_overridable: false,
+};
+
+/// The resources that the MIDI Association defines whose own specifications
+/// set other defaults than the common rules do. Every one of them can be
+/// got, as the common rules set.
+const DEFINED: &[(&str, Defaults)] = &[
+    (
+        "JSONSchema",
+        Defaults {
+            require_res_id: true,
+            ..COMMON
+        },
+    ),
+    (
+        "CurrentMode",
+        Defaults {
+            can_set: "full",
+            ..COMMON
+        },
+    ),
+    (
+        "ProgramList",
+        Defaults {
+            require_res_id: true,
+            can_paginate: true,
+            ..COMMON
+        },
+    ),
+    (
+        "ExternalSync",
+        Defaults {
+            can_set: "full",
+            ..COMMON
+        },
+    ),
+    (
+        "LocalOn",
+        Defaults {
+            can_set: "full",
+            set_overridable: true,
+            ..COMMON
+        },
+    ),
+    (
+        "BasicChannelRx",
+        Defaults {
+            can_set: "full",
+            ..COMMON
+        },
+    ),
+    (
+        "BasicChannelTx",
+        Defaults {
+            can_set: "full",
+            ..COMMON
+        },
+    ),
+    (
+        "State",
+        Defaults {
+            require_res_id: true,
+            can_set: "full",
+            ..COMMON
+        },
+    ),
+    (
+        "ChCtrlList",
+        Defaults {
+            require_res_id: true,
+            ..COMMON
+        },
+    ),
+    (
+        "CtrlMapList",
+        Defaults {
+            require_res_id: true,
+            ..COMMON
+        },
+    ),
+];
+
+/// Returns the defaults of `resource`'s entry in `ResourceList`.
+pub(super) fn defaults(resource: &str) -> &'static Defaults {
+    DEFINED
+        .iter()
+        .find(|(name, _)| *name == resource)
+        .map_or(&COMMON, |(_, defaults)| defaults)
+}
+
+/// A property that an entry of `ResourceList` states for a resource that the
+/// MIDI Association defines, whose own specification sets it.
+pub(super) enum Stated {
+    /// The entry states the property at the resource's default.
+    Default(String, &'static str),
+    /// The entry states another value than the default, which the common
+    /// rules for Property Exchange don't allow (section 14.3).
+    Override(String, &'static str),
+    /// The entry states a schema.
+    Schema(String),
+}
+
+/// Returns the first property that an entry of `ResourceList`'s data states
+/// for a resource that the MIDI Association defines, whose name doesn't
+/// start with `X-`: `schema`, `requireResId`, `canPaginate`, `canGet` or
+/// `canSet`. It leaves out a `canSet` that the resource lets an entry change,
+/// and the `requireResId` and `canPaginate` of `ProgramList` that differ from
+/// its defaults, which the checks of `ProgramList` report.
+pub(super) fn restated(data: &Value) -> Option<Stated> {
+    data.as_array()?.iter().find_map(|item| {
+        let resource = item.get("resource")?.as_str()?;
+        if resource.starts_with("X-") {
+            return None;
+        }
+        if item.get("schema").is_some() {
+            return Some(Stated::Schema(resource.into()));
+        }
+        let defaults = defaults(resource);
+        [
+            ("requireResId", Value::Bool(defaults.require_res_id)),
+            ("canPaginate", Value::Bool(defaults.can_paginate)),
+            ("canGet", Value::Bool(true)),
+            ("canSet", Value::from(defaults.can_set)),
+        ]
+        .into_iter()
+        .find_map(|(property, default)| {
+            let value = item.get(property)?;
+            let reported = match property {
+                "requireResId" | "canPaginate" => resource == "ProgramList",
+                "canSet" => defaults.set_overridable,
+                _ => false,
+            };
+            if *value == default {
+                Some(Stated::Default(resource.into(), property))
+            } else if reported {
+                None
+            } else {
+                Some(Stated::Override(resource.into(), property))
+            }
+        })
+    })
+}
+
 /// Returns the first encoding that `ResourceList`'s data names in another
 /// case than the schema does, such as `MCoded7`.
 pub(super) fn miscased(data: &Value) -> Option<String> {
