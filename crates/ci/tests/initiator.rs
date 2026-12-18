@@ -7,6 +7,9 @@
 //! - Two devices that reply with one MUID get an Invalidate MUID, whether
 //!   they announce one identity or two, and one for the initiator's own MUID
 //!   gives it a new one.
+//! - The Discovery that a device sends after an Invalidate MUID for its MUID
+//!   is returned, lists nothing and gets no reply, and the next Discovery
+//!   finds the device under its new MUID.
 //! - A Discovery that MIDI-CI doesn't allow an initiator is refused.
 
 #![cfg(feature = "alloc")]
@@ -228,6 +231,44 @@ fn an_invalidate_muid_gives_the_initiator_a_new_muid_or_forgets_a_device() {
     assert_ne!(initiator.muid(), old);
     let none: &[Discovered] = &[];
     assert_eq!(initiator.discovered(), none);
+}
+
+#[test]
+fn a_device_s_discovery_after_an_invalidate_muid_lists_nothing_and_gets_no_reply() {
+    let mut rig = Rig::new(TestDevice::piano());
+    let mut initiator = initiator();
+    let old = rig.responder.muid();
+    let mut sent: Sent = Vec::new();
+    initiator
+        .send(
+            0,
+            Address::FunctionBlock,
+            Muid::BROADCAST,
+            Body::InvalidateMuid { target: old },
+            &mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())),
+        )
+        .expect("an Invalidate MUID");
+    let announced = rig.send_bytes(sent[0].0, &sent[0].1);
+    let mut answered: Sent = Vec::new();
+    let message = initiator
+        .receive(0, &announced[0].1, &mut |group, bytes: &[u8]| {
+            answered.push((group, bytes.to_vec()))
+        })
+        .expect("a message for every device");
+    assert!(matches!(message.body, Body::Discovery(_)), "{message:?}");
+    let new = message.source;
+    assert_ne!(new, old);
+    assert!(answered.is_empty(), "no reply");
+    assert!(initiator.discovered().is_empty(), "a Discovery is no reply");
+    // The next Discovery finds the device under the MUID that its own came
+    // from.
+    sent.clear();
+    initiator.discovery(0, &mut |group, bytes: &[u8]| {
+        sent.push((group, bytes.to_vec()))
+    });
+    let replied = rig.send_bytes(sent[0].0, &sent[0].1);
+    initiator.receive(0, &replied[0].1, &mut |_, _: &[u8]| {});
+    assert_eq!(initiator.discovered()[0].muid, new);
 }
 
 #[test]

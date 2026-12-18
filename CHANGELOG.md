@@ -23,6 +23,19 @@ Nothing is released yet. Not built: the CLAP exporter.
   `requireResId`, `canPaginate`, `canGet` or `canSet` at the resource's default,
   or overrides one of them. Its subscription check takes JSONSchema and State as
   resources that need a `resId`, as their specifications set.
+- After an Invalidate MUID for its MUID, `hapto_ci::Responder` takes a new
+  MUID and, as MIDI-CI section 5.9 asks, sends a Discovery from it to every
+  device, on the group that the Invalidate MUID came on. It used to send
+  nothing, so an initiator that waits for that Discovery, such as the MIDI
+  2.0 Workbench, never found the device again. Every plugin that replies to
+  MIDI-CI does the same. The standalone app sends the Discovery to every
+  paired output, and the C interface and the Audio Units exporter send it as
+  they send a reply. The responder also acts on an Invalidate MUID from the
+  broadcast MUID, which the Workbench sends when it resets its MUID or
+  quits, so the subscriptions and requests of an initiator that has gone
+  end. `hapto-ci`'s conformance suite checks for that Discovery after its
+  Invalidate MUID and warns when none comes, so its results hold one check
+  more.
 - The JUCE adapter ignores a host's write of the value that it last told the
   host, while the plugin's value has moved since, because JUCE's VST3
   wrapper writes its copy of a told value back.

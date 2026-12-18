@@ -981,10 +981,10 @@ fn the_responder_passes_every_check_of_property_exchange() {
             .all(|check| !program_list(check) || check.outcome == Outcome::Passed),
         "{results}"
     );
-    // Fifteen checks of management and profiles, seventeen of Property
+    // Sixteen checks of management and profiles, seventeen of Property
     // Exchange, and two of Process Inquiry, which the device doesn't
     // announce.
-    assert_eq!(results.checks.len(), 34, "{results}");
+    assert_eq!(results.checks.len(), 35, "{results}");
     assert!(
         results
             .checks
@@ -1577,7 +1577,7 @@ fn a_device_without_property_exchange_gets_none_of_its_checks() {
         7,
     );
     // And two of Process Inquiry, which it doesn't announce either.
-    assert_eq!(results.checks.len(), 17, "{results}");
+    assert_eq!(results.checks.len(), 18, "{results}");
     assert!(results.passed());
 }
 

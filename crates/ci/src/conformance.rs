@@ -338,7 +338,8 @@ const NOBODY_S: ProfileId = ProfileId([0x7D, 0x00, 0x00, 0x7F, 0x7F]);
 ///    chunks of every reply.
 /// 5. Process Inquiry, when the device announces it: the capabilities, and
 ///    the reply and the end of a MIDI Message Report that asks for no data.
-/// 6. An Invalidate MUID for the device's MUID, and a Discovery after it.
+/// 6. An Invalidate MUID for the device's MUID, a Discovery after it, and the
+///    Discovery that the device should send from its new MUID.
 /// 7. Every message that the device sent, against [`Message::check_rules`].
 ///
 /// The suite ignores what it sent itself, which a port that echoes brings

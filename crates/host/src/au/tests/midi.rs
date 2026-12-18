@@ -8,7 +8,9 @@
 //!   and its refusals of the output callbacks.
 //! - MIDI-CI's replies through a callback, and MIDI-CI in the block without
 //!   one. A burst of replies and a reply longer than the exporter's budget,
-//!   which go out a budget a render, each reply that fits whole in one.
+//!   which go out a budget a render, each reply that fits whole in one. The
+//!   Discovery that follows an Invalidate MUID for the plugin's MUID, which
+//!   goes out through the callback as a reply does.
 //!
 //! The plugins, the hosts and the helpers here serve the MIDI out's tests in
 //! `midi/out.rs` too.
@@ -782,6 +784,47 @@ fn a_burst_of_replies_goes_out_96_packets_a_render_and_each_reply_whole_in_one()
             .collect();
         assert_eq!(destinations, initiators, "{case:?}");
         assert_eq!(unit.midi_out_lost(), 0, "{case:?}");
+    }
+}
+
+#[test]
+fn the_discovery_after_an_invalidate_muid_goes_out_through_the_callback() {
+    for case in REPLYING {
+        let unit = replying::<Identified>(case);
+        let protocol = case.0.unwrap_or(MidiProtocol::Midi1);
+        assert_eq!(unit.midi_list(protocol, &discovery()), Ok(()));
+        assert!(unit.render(64, 2).is_ok());
+        unit.tick();
+        assert!(unit.render(64, 2).is_ok());
+        let old = sysex_out(&unit.midi_out(), protocol)
+            .iter()
+            .find_map(|reply| {
+                let reply = Message::read(0, reply).ok()?;
+                matches!(reply.body, Body::DiscoveryReply { .. }).then_some(reply.source)
+            })
+            .expect("a Reply to Discovery");
+        let invalidate = Message::new(
+            0,
+            Address::FunctionBlock,
+            daw(),
+            Muid::BROADCAST,
+            Body::InvalidateMuid { target: old },
+        );
+        assert_eq!(
+            unit.midi_list(protocol, &message_packets(&invalidate)),
+            Ok(())
+        );
+        assert!(unit.render(64, 2).is_ok());
+        unit.tick();
+        let sent = sysex_out(&renders(&unit, 2).concat(), protocol);
+        assert_eq!(sent.len(), 1, "{case:?}");
+        let discovery = Message::read(0, &sent[0]).expect("a Discovery");
+        assert_eq!(discovery.destination, Muid::BROADCAST, "{case:?}");
+        assert_ne!(discovery.source, old, "{case:?}");
+        assert!(
+            matches!(discovery.body, Body::Discovery(_)),
+            "{case:?}: {discovery:?}"
+        );
     }
 }
 

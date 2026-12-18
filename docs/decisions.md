@@ -689,7 +689,8 @@ projects the plugin's declarations (D147) onto VST3's interfaces.
     several devices. That covers a
     report of a change that the plugin made itself, whether the responder
     sends it at the tick or ahead of a reply, the Profile Enabled and
-    Disabled Reports that follow a Set Profile, and an Invalidate MUID.
+    Disabled Reports that follow a Set Profile, an Invalidate MUID, and the
+    Discovery that follows an Invalidate MUID for the plugin's MUID.
   - Every message that the responder sends to one MUID goes to the port that
     the MUID's last message came in on, or to every port when none has come.
     For a reply that is the port of the message that it replies to. A
@@ -733,13 +734,39 @@ projects the plugin's declarations (D147) onto VST3's interfaces.
   expressions (D130) and `IMidiMapping2` (D150), and lists each profile's
   items there only where the profile is on (D154). Only the dev host can turn
   in-band answering on in VST3, for experiments (D148).
-- **MUIDs.** Each instance takes a random MUID, and a new one when an
-  Invalidate MUID names it. The helper's fixed MUIDs 64 and 65 are unused
-  constants, because two instances in one host would collide on them. An
-  instance drops a message that carries its own MUID as the source, which a
-  loopback port echoes back, except a Discovery. A responder sends no
-  Discovery, so one from its own MUID is a collision with an initiator, which
-  it resolves as MIDI-CI's section 5.9.1 says.
+- **MUIDs.** Each instance takes a random MUID, and a new one when an Invalidate
+  MUID names it. An Invalidate MUID for an initiator's MUID ends every
+  transaction and subscription with that initiator. The responder acts on an
+  Invalidate MUID whatever its source, because MIDI-CI's section 5.9 ends every
+  transaction with its target. The MIDI 2.0 Workbench sends one from the
+  broadcast MUID when it resets its MUID and when it quits, though MIDI-CI
+  defines the broadcast MUID for a destination, not a source. The responder
+  ignores every other message from the broadcast MUID. The helper's fixed MUIDs
+  64 and 65 are unused constants, because two instances in one host would
+  collide on them. An instance drops a message that carries its own MUID as the
+  source, which a loopback port echoes back, except a Discovery. It reads that
+  as a collision with an initiator and resolves it as MIDI-CI's section 5.9.1
+  says, unless it is the echo of the plugin's own Discovery, which the next item
+  covers.
+- **A new MUID's Discovery.** After an Invalidate MUID for its own MUID, the
+  responder sends a Discovery from the new MUID to every device, on the group
+  that the Invalidate MUID came on, because MIDI-CI's section 5.9 asks a
+  device to, with "should", so that each initiator that knew the old MUID
+  finds the plugin again.
+  - It announces what the plugin's Reply to Discovery does, with output path
+    0, and the engine sends it wherever a message to the broadcast MUID goes.
+    The app sends it to every paired output that the filter passes, and the
+    C interface and Audio Units send it in-band, as they send a reply. VST3
+    sends none, because its exporter replies to nothing in-band.
+  - The Discovery uses the new MUID, so a later collision with it is resolved
+    with an Invalidate MUID, MIDI-CI's option B.
+  - The responder ignores a Discovery from its own MUID, or from one of the
+    last four MUIDs that it sent a Discovery from, only when it announces
+    what the responder's own Discovery did, because that is its echo. A port
+    may bring an echo back after a second Invalidate MUID has given the
+    plugin a newer MUID.
+  - The responder ignores the Replies to Discovery that come back, with no
+    NAK and no fault.
 - **The report.** A MIDI Message Report goes out as a reply does, to the
   port that asked, in the next block, its channel messages included, and
   ahead of the plugin's own MIDI, except where the C interface's caller
@@ -825,9 +852,18 @@ gets a NAK, because the engine never sets the responder's product instance
 id. MIDI-CI asks a device to reply with it, and the id must go into the
 replies on the endpoint's route alone.
 
-Open: an Invalidate MUID that names the plugin gives it a new MUID, and the
-responder sends no message about it. An initiator on another port keeps the
-old MUID until it discovers the plugin again.
+Open: the responder sends a Discovery only after another device's
+Invalidate MUID names its MUID. It sends none after it resolves a collision
+with an Invalidate MUID of its own, where JUCE 8.0.12's device sends one, nor
+after `Responder::invalidate`, which a device calls when it shuts down or
+when its function block moves to other groups. For the second, MIDI-CI's
+section 3.3.2 says that "the Device shall generate a new MUID and establish
+a new MIDI-CI connection".
+
+Open: a plugin sends no Discovery when it starts, though MIDI-CI's section
+5.5 says that a device "should send a Discovery message after its power on".
+The MIDI 2.0 Workbench's checklist item ci2.1, which it marks as required,
+waits for one.
 
 To confirm, each chosen by one owner:
 
@@ -880,6 +916,8 @@ To confirm, each chosen by one owner:
   Reports off until an Audio Units host is shown to send a plugin's MIDI to
   the port that asked (D156), chosen on 2026-12-14
 - the responder on one group with no function block
+- a Discovery from the new MUID after an Invalidate MUID for the plugin's own,
+  sent wherever a message to the broadcast MUID goes, chosen on 2026-12-17
 - the replies kept and the changes dropped at an activation
 - a shell's budget of reply packets for each block, under which a reply that
   doesn't fit what is left waits whole for the next block and one longer than
@@ -901,6 +939,36 @@ To confirm, the choices made beyond the owner's:
   plugin's notes. The alternative was sending replies to every open output
   that pairs with an open input, so that the filter would decide only which
   outputs open for the replies
+
+To confirm, chosen in the implementation:
+
+- the Discovery after an Invalidate MUID sent on the group that the
+  Invalidate MUID came on. The alternative was the first group, where
+  `Responder::invalidate` and JUCE 8.0.12's device send theirs.
+- output path 0 in that Discovery, the same bytes on every port. The
+  alternative was a path for each output, as JUCE numbers its outputs, which
+  needs the engine to write the message again for each port. So a device
+  that the app reaches through two outputs replies twice with one MUID, and
+  the check of MIDI-CI's section 5.9.2 can't be made without a path for each
+  port.
+- the Discovery counting as a use of the new MUID, so a collision with it
+  afterwards is resolved with an Invalidate MUID rather than a reply from
+  another MUID
+- a Discovery that announces what the responder's own did, from one of the
+  last four MUIDs that it sent a Discovery from, dropped as its echo, rather
+  than read as a collision. Another device that took one of those MUIDs and
+  announced the same identity, categories and largest SysEx would get no
+  reply.
+- the Replies to Discovery that come back ignored, without keeping the
+  largest SysEx that each announces, as the responder keeps an initiator's
+  from its Discovery. MIDI-CI's section 5.9.2 says that an initiator that
+  gets several replies with one MUID "shall send an Invalidate MUID
+  message". The responder is the initiator of its own Discovery, but it
+  keeps nothing from the replies, so it doesn't check them.
+- an Invalidate MUID acted on whatever its source, the broadcast MUID
+  included. The alternative was ignoring it, as the responder ignores every
+  other message from the broadcast MUID, which keeps the subscriptions of an
+  initiator that has quit.
 
 **Alternatives.** Projection alone would leave the standalone app, the C
 interface and CLAP without MIDI-CI, because no host answers for the plugin
@@ -9124,10 +9192,11 @@ controller's firmware can use it as a plugin does.
   profiles' state, and the responder reads them again after each change that
   it passes on and at each tick, and reports what changed. It covers
   management, Profile Configuration, Property Exchange and Process Inquiry, on
-  the main thread. A reply larger than the initiator's largest SysEx goes out
-  as a NAK, because MIDI-CI splits only Property Exchange's replies. A
-  Property Exchange request that gets no reply within the specification's 3
-  seconds ends.
+  the main thread. After an Invalidate MUID for its own MUID it takes a new
+  one and sends a Discovery from it (D24). A reply larger than the
+  initiator's largest SysEx goes out as a NAK, because MIDI-CI splits only
+  Property Exchange's replies. A Property Exchange request that gets no reply
+  within the specification's 3 seconds ends.
 - **The initiator.** It sends discoveries, profile inquiries, Set Profile On
   and Off, details inquiries and Property Exchange requests, keeps the devices
   that reply to its Discovery, and invalidates a MUID that two of them share.
@@ -9180,9 +9249,10 @@ controller's firmware can use it as a plugin does.
   through a port, for what the crate supports. It fails a device that breaks a
   rule that MIDI-CI states with "shall", and warns on one that it states with
   "should". It ignores its own echo and other devices on the port, and leaves
-  the device's profiles as it found them. The dev host runs it against the
-  plugin, `cargo hapto` against a device on a MIDI port, and a plugin's tests
-  against its `Device` in the same process.
+  the device's profiles as it found them. After its Invalidate MUID it looks
+  for the device's Discovery from the new MUID, and warns when none comes.
+  The dev host runs it against the plugin, `cargo hapto` against a device on
+  a MIDI port, and a plugin's tests against its `Device` in the same process.
 
 Built so far: the messages, the rules, the profile modules, and the responder,
 the initiator and the conformance suite for management, Profile Configuration,
@@ -9202,6 +9272,13 @@ Inquiry's messages as it sends any other.
 Open: the conformance suite has run against this crate's responder and
 against JUCE 8.0.12's `juce_midi_ci` in the same process, but not yet over a
 MIDI port.
+
+Open: the initiator returns a device's Discovery and sends no Reply to
+Discovery, though MIDI-CI's section 5.6 says that a device that receives a
+Discovery "shall become a Responder and send this Reply to Discovery
+message", and that the reply "is mandatory for all MIDI-CI Devices". Plugins
+send a Discovery after an Invalidate MUID (D24), and the dev host's tab
+(D148) and `cargo hapto` stay silent when they get one.
 
 Open: a device with several function blocks needs a responder for each,
 because MIDI-CI gives each its own MUID, and nothing joins them yet.
@@ -9238,8 +9315,9 @@ To confirm, each chosen by one owner:
   `hapto-ci`'s own manifest without their default features, and chunks,
   Mcoded7 and the status codes in the message layer, without either (chosen
   in the implementation)
-- a Discovery from the responder's own MUID always read as a collision, and
-  the Invalidate MUID that resolves one sent from the new MUID
+- a Discovery from the responder's own MUID read as a collision, unless it
+  is the echo of the responder's own Discovery (D24), and the Invalidate MUID
+  that resolves one sent from the new MUID
 - 512 bytes asked of a responder that announces Profile Configuration
 - details target `0x00` counting 16 channels for each group
 - the initiator reading a second reply on one group to one Discovery as a
@@ -9327,6 +9405,14 @@ To confirm, each chosen by one owner:
 - a constant of `ReportKinds` for each kind, with const `union` and
   `intersection`, so a plugin declares its kinds in a constant, and
   `report::FEATURE` for the capabilities reply's bit
+- the suite's check of the device's Discovery after its Invalidate MUID,
+  which warns when none comes, and finds it among the replies to the
+  Invalidate MUID and to the suite's own Discovery after it, which a port
+  waits at least 3 seconds for. The alternative was a wait of its own, which
+  `Port` has no call for (chosen in the implementation).
+- the initiator returning a device's Discovery and listing nothing from it,
+  so a caller sends a Discovery of its own to list the device under its new
+  MUID (chosen in the implementation)
 
 **Alternatives.** `midi2`'s `ci` module holds a Discovery query only (D24), and
 a C++ library would bring a C++ build into every plugin. A JSON parser and
@@ -9558,6 +9644,10 @@ To confirm, chosen in the implementation:
 - the tab's Property Exchange: a Get of each resource, a subscription that gets
   the resource again at each notify and that a second Discover of the same
   MUID keeps, and an exchange that lasts for its chunks, counted in ticks
+- a plugin's Discovery after an Invalidate MUID logged and left alone, so the
+  tab finds the plugin under its new MUID at the next Discover, as it does
+  after the suite. The alternative was a Discover of the tab's own whenever
+  the plugin announces a new MUID.
 - the `resId` of a resource taken from the first link to it in the latest
   data that linked to it, and kept with the subscriptions across a second
   Discover of the same MUID (D157, the second changed by the audit, which

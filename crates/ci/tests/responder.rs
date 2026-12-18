@@ -4,6 +4,12 @@
 //! - An echo, a message for another device or another group, a message for
 //!   every device that MIDI-CI sends to one, and an Invalidate MUID get no
 //!   reply, and the last takes a new MUID or forgets an initiator.
+//! - After an Invalidate MUID for its MUID, the responder sends a Discovery
+//!   from the new one, which then counts as used, even when the Invalidate
+//!   MUID comes from the broadcast MUID. It ignores the Discovery's echo, a
+//!   late one from a MUID that it has given up included, and the Replies to
+//!   Discovery that come back. A Discovery like its own from a MUID that it
+//!   never sent one from is a collision.
 //! - A Profile Inquiry gets its replies in order, Set Profile On and Off get
 //!   their reports, and details and Profile Specific Data reach the device.
 //! - Each NAK code that the responder sends, and no NAK to a message for
@@ -191,10 +197,10 @@ fn a_collision_after_the_muid_is_used_invalidates_it_from_the_new_one() {
 }
 
 #[test]
-fn a_new_muid_is_unused_until_it_is_sent() {
+fn a_muid_that_only_an_invalidate_muid_carried_is_still_unused() {
     let mut rig = Rig::new(TestDevice::piano());
     rig.send(discovery(512));
-    rig.send(invalidate(rig.responder.muid()));
+    rig.responder.invalidate(&mut |_, _: &[u8]| {});
     let fresh = rig.responder.muid();
     let collides = Message {
         source: fresh,
@@ -202,6 +208,23 @@ fn a_new_muid_is_unused_until_it_is_sent() {
     };
     let sent = rig.send(collides);
     assert!(matches!(read(&sent)[0].body, Body::DiscoveryReply { .. }));
+}
+
+#[test]
+fn a_collision_with_the_muid_that_its_discovery_announced_invalidates_it() {
+    let mut rig = Rig::new(TestDevice::piano());
+    rig.send(invalidate(rig.responder.muid()));
+    let fresh = rig.responder.muid();
+    // Another device with the new MUID, which announces another model.
+    let collides = Message {
+        source: fresh,
+        ..discovery(512)
+    };
+    let sent = rig.send(collides);
+    let messages = read(&sent);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert_eq!(messages[0].body, Body::InvalidateMuid { target: fresh });
+    assert_ne!(rig.responder.muid(), fresh);
 }
 
 #[test]
@@ -242,14 +265,162 @@ fn a_set_profile_on_for_every_device_changes_nothing() {
 }
 
 #[test]
-fn an_invalidate_muid_for_the_responder_takes_a_new_one_without_a_reply() {
-    let mut rig = Rig::new(TestDevice::piano());
+fn an_invalidate_muid_for_the_responder_takes_a_new_one_and_sends_a_discovery_from_it() {
+    let mut config = Config::new(identity());
+    config.function_block = Some(0);
+    config.groups = 2;
+    config.max_sysex = 4096;
+    let mut rig = Rig::with(config, TestDevice::piano());
     let mine = rig.responder.muid();
-    assert!(rig.send(invalidate(mine)).is_empty());
-    assert_ne!(rig.responder.muid(), mine);
+    let sent = rig.send(Message {
+        group: 1,
+        ..invalidate(mine)
+    });
+    let fresh = rig.responder.muid();
+    assert_ne!(fresh, mine);
+    // No reply to the initiator, but a Discovery to every device, on the
+    // Invalidate MUID's group.
+    let messages = read(&sent);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    let discovery_sent = messages[0];
+    assert_eq!(sent[0].0, 1);
+    assert_eq!(
+        (
+            discovery_sent.source,
+            discovery_sent.destination,
+            discovery_sent.address
+        ),
+        (fresh, Muid::BROADCAST, Address::FunctionBlock)
+    );
+    // It announces what a Reply to Discovery does, with output path 0.
+    let replied = rig.send(discovery(512));
+    let Body::DiscoveryReply { device, .. } = read(&replied)[0].body else {
+        panic!("not a Reply to Discovery");
+    };
+    let announced = Discovery {
+        output_path: 0,
+        ..device
+    };
+    assert_eq!(discovery_sent.body, Body::Discovery(announced));
+    assert_eq!(
+        (announced.identity, announced.max_sysex),
+        (identity(), 4096)
+    );
     // The old MUID is no longer the responder's.
     let late = Message::new(0, Address::Channel(0), daw(), mine, Body::ProfileInquiry);
     assert!(rig.send(late).is_empty());
+}
+
+#[test]
+fn an_invalidate_muid_from_the_broadcast_muid_still_gives_the_responder_a_new_muid() {
+    let mut rig = Rig::new(TestDevice::piano());
+    let mine = rig.responder.muid();
+    // Some initiators send it from the broadcast MUID when they reset.
+    let sent = rig.send(Message {
+        source: Muid::BROADCAST,
+        ..invalidate(mine)
+    });
+    let fresh = rig.responder.muid();
+    assert_ne!(fresh, mine);
+    let messages = read(&sent);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        matches!(messages[0].body, Body::Discovery(_)),
+        "{messages:?}"
+    );
+    assert_eq!(messages[0].source, fresh);
+    // Any other message from the broadcast MUID still gets nothing.
+    let from_all = Message {
+        source: Muid::BROADCAST,
+        ..rig.to_responder(Address::Channel(0), Body::ProfileInquiry)
+    };
+    assert!(rig.send(from_all).is_empty());
+}
+
+#[test]
+fn the_echo_of_its_own_discovery_gets_nothing_and_keeps_the_muid() {
+    let mut rig = Rig::new(TestDevice::piano());
+    let sent = rig.send(invalidate(rig.responder.muid()));
+    let fresh = rig.responder.muid();
+    // A port that echoes brings the Discovery back, from the new MUID.
+    let (group, bytes) = &sent[0];
+    assert!(rig.send_bytes(*group, bytes).is_empty());
+    assert!(rig.tick().is_empty());
+    assert_eq!(rig.responder.muid(), fresh);
+}
+
+#[test]
+fn a_late_echo_from_a_muid_that_it_has_given_up_gets_nothing() {
+    let mut rig = Rig::new(TestDevice::piano());
+    let first = rig.send(invalidate(rig.responder.muid()));
+    let second = rig.send(invalidate(rig.responder.muid()));
+    let newest = rig.responder.muid();
+    // The port brings both Discoveries back only now, the first from a MUID
+    // that the responder no longer has.
+    for (group, bytes) in first.iter().chain(&second) {
+        assert!(rig.send_bytes(*group, bytes).is_empty());
+    }
+    assert!(rig.tick().is_empty());
+    assert_eq!(rig.responder.muid(), newest);
+}
+
+#[test]
+fn a_discovery_like_its_own_from_a_muid_that_it_never_sent_one_from_is_a_collision() {
+    let mut rig = Rig::new(TestDevice::piano());
+    let sent = rig.send(invalidate(rig.responder.muid()));
+    let announced = Message::read(0, &sent[0].1).expect("a Discovery");
+    // Another device's Discovery from the announced MUID gets an Invalidate
+    // MUID, and the responder takes a newer MUID that it sends nothing from.
+    let first = rig.responder.muid();
+    let collides = Message {
+        source: first,
+        ..discovery(512)
+    };
+    let sent = rig.send(collides);
+    assert!(matches!(read(&sent)[0].body, Body::InvalidateMuid { .. }));
+    let newest = rig.responder.muid();
+    // So a Discovery from the newest MUID that announces what the
+    // responder's own did comes from another device.
+    let same = Message {
+        source: newest,
+        ..announced
+    };
+    let sent = rig.send(same);
+    assert!(
+        matches!(read(&sent)[0].body, Body::DiscoveryReply { .. }),
+        "{sent:?}"
+    );
+    assert_ne!(rig.responder.muid(), newest);
+}
+
+#[test]
+fn the_replies_to_its_discovery_get_nothing() {
+    let rigs = [
+        Rig::new(TestDevice::piano()),
+        #[cfg(feature = "pe")]
+        common::pe::pe_rig(TestDevice::piano()),
+    ];
+    for mut rig in rigs {
+        rig.send(invalidate(rig.responder.muid()));
+        rig.tick();
+        let fresh = rig.responder.muid();
+        let another = Muid::new(0x0123_4567).expect("28 bits");
+        for (initiator, output_path) in [(daw(), 0), (another, 3)] {
+            let reply = Message::new(
+                0,
+                Address::FunctionBlock,
+                initiator,
+                fresh,
+                Body::DiscoveryReply {
+                    device: announced(4096, output_path),
+                    function_block: Some(1),
+                },
+            );
+            assert!(rig.send(reply).is_empty(), "no NAK");
+        }
+        assert!(rig.tick().is_empty());
+        assert_eq!(rig.responder.muid(), fresh);
+    }
 }
 
 #[test]

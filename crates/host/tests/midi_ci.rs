@@ -28,6 +28,9 @@
 //! - A plugin with an identity that takes no MIDI takes no part in MIDI-CI.
 //! - A SysEx that passes the processor's own room, beside the replies' room,
 //!   goes out whole or not at all.
+//! - An Invalidate MUID for the plugin's MUID gets a Discovery from its new
+//!   MUID to every device, at frame 0 of the block after the tick, and the
+//!   Reply to Discovery that comes back gets nothing.
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
@@ -419,7 +422,7 @@ fn a_plugin_with_an_identity_that_takes_no_midi_takes_no_part_in_midi_ci() {
 }
 
 /// One slot for each test of a [`Flexible`] plugin.
-const SLOTS: usize = 12;
+const SLOTS: usize = 13;
 
 /// What each [`Flexible`] processor received last of the Piano Profile and
 /// of MPE: 0 before anything, else 1, then the channels times 2, plus 1 when
@@ -581,6 +584,62 @@ fn request<P: Plugin>(
 /// Returns the body of the first message in `replies`.
 fn first(replies: &[Vec<u8>]) -> Body<'_> {
     Message::read(0, &replies[0]).expect("a message").body
+}
+
+#[test]
+fn an_invalidate_muid_for_the_plugin_gets_a_discovery_from_its_new_muid() {
+    let (host, piano) = flexible::<12>();
+    let invalidate = Message::new(
+        0,
+        Address::FunctionBlock,
+        daw(),
+        Muid::BROADCAST,
+        Body::InvalidateMuid { target: piano },
+    );
+    assert!(play(&host, &packets(&invalidate)).is_empty(), "taken");
+    host.idle();
+    let out = play(&host, &[]);
+    assert!(out.iter().all(|packet| packet.frame == 0));
+    let sent = joined(&out);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let discovery = Message::read(0, &sent[0]).expect("a Discovery");
+    let Body::Discovery(device) = discovery.body else {
+        panic!("not a Discovery: {discovery:?}");
+    };
+    assert_eq!(discovery.destination, Muid::BROADCAST);
+    assert_ne!(discovery.source, piano);
+    assert_eq!(
+        (Some(device.identity), device.max_sysex, device.output_path),
+        (IDENTITY, 4096, 0)
+    );
+    // The initiator's Reply to Discovery gets nothing, and the new MUID
+    // replies to the next inquiry.
+    let back = Message::new(
+        0,
+        Address::FunctionBlock,
+        daw(),
+        discovery.source,
+        Body::DiscoveryReply {
+            device: Discovery {
+                identity: Identity::default(),
+                categories: Categories::PROFILES,
+                max_sysex: 4096,
+                output_path: 0,
+            },
+            function_block: None,
+        },
+    );
+    assert!(play(&host, &packets(&back)).is_empty(), "taken");
+    host.idle();
+    assert!(play(&host, &[]).is_empty(), "no NAK");
+    let replies = request(
+        &host,
+        discovery.source,
+        Address::Channel(0),
+        Body::ProfileInquiry,
+    );
+    assert!(matches!(first(&replies), Body::ProfileReply { .. }));
+    assert_eq!(host.faults(), 0);
 }
 
 #[test]

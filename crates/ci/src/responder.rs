@@ -36,6 +36,10 @@ pub use property::{
 /// How many initiators' largest SysEx sizes a responder keeps.
 const PEERS: usize = 32;
 
+/// How many of the MUIDs that it sent a Discovery from a responder keeps, so
+/// that it can tell the echo of each Discovery.
+const ANNOUNCED: usize = 4;
+
 /// The largest SysEx that the responder assumes of an initiator that it has
 /// no Discovery from. MIDI-CI asks an initiator of Profile Configuration to
 /// take at least this, and the responder replies to nothing else that is as
@@ -83,7 +87,16 @@ struct Scratch {
 /// it takes a new one and replies with it. If it has, it takes a new one and
 /// sends an Invalidate MUID for the old one from the new one, without a
 /// reply, so that the initiator takes a new MUID too and sends another
-/// Discovery. An Invalidate MUID for its own MUID gives it a new one.
+/// Discovery.
+///
+/// An Invalidate MUID for its own MUID makes it take a new MUID and, as
+/// MIDI-CI section 5.9 asks, send a Discovery from it to every device, on the
+/// group that the Invalidate MUID came on. So each initiator that knew the
+/// old MUID can find the device again. It ignores the Replies to Discovery
+/// that come back. An Invalidate MUID for an initiator's MUID ends every
+/// transaction with that initiator. It acts on an Invalidate MUID whatever
+/// its source, because some initiators send one from the broadcast MUID,
+/// which MIDI-CI defines for a destination, not a source.
 ///
 /// It refuses what it doesn't support with a NAK, such as Property Exchange
 /// for a device without it, a profile that the device doesn't offer at that
@@ -91,9 +104,12 @@ struct Scratch {
 /// version or a malformed message. It sends no NAK to a message for every
 /// device, because every device would send one, except to a Discovery that it
 /// can't read, which every device replies to anyway. It ignores a message for
-/// every device that MIDI-CI sends only to one, replies, reports, and
-/// messages from its own MUID, which a port that echoes what it sends brings
-/// back.
+/// every device that MIDI-CI sends only to one, replies, reports, every other
+/// message from the broadcast MUID, and messages from its own MUID, which a
+/// port that echoes what it sends brings back. It ignores a Discovery from a
+/// MUID that it sent its own Discovery from, the current one or one of the
+/// few before it, only when it announces what the responder's own Discovery
+/// did, because that is its echo.
 ///
 /// A reply that is larger than the initiator's largest SysEx, or that holds
 /// what the device wrote but can't be written, goes out as a NAK instead.
@@ -141,9 +157,13 @@ pub struct Responder {
     config: Config,
     muid: Muid,
     renewal: Renewal,
-    /// Whether the MUID has been sent in a reply or a report, which decides
-    /// how a collision is resolved.
+    /// Whether the MUID has been sent in a reply, a report or a Discovery,
+    /// which decides how a collision is resolved.
     used: bool,
+    /// The last few MUIDs that the responder sent a Discovery from, the
+    /// latest last. A port may echo a Discovery after the responder has taken
+    /// another MUID, so it keeps more than its current one.
+    announced: Vec<Muid>,
     /// Whether the responder has replied to a Profile Inquiry since it took
     /// its MUID. Profile Added and Removed Reports go out only after one.
     inquired: bool,
@@ -189,6 +209,7 @@ impl Responder {
             renewal: Renewal::new(random ^ hash(id.as_bytes())),
             config,
             used: false,
+            announced: Vec::new(),
             inquired: false,
             peers: Vec::new(),
             offers: Vec::new(),
@@ -243,13 +264,23 @@ impl Responder {
         };
         let to_all = message.destination.is_broadcast();
         let for_me = message.destination == self.muid || to_all;
+        // An Invalidate MUID ends every transaction with its target, so it
+        // counts from any source. A reply to anything else from the broadcast
+        // MUID would go to every device.
+        let invalidates = matches!(message.body, Body::InvalidateMuid { .. });
+        let from_all = message.source.is_broadcast() && !invalidates;
         // A message for every device that MIDI-CI sends only to one, such as
         // Set Profile On, would change every device on the port.
-        if !for_me || message.source.is_broadcast() || (to_all && !broadcast_allowed(&message.body))
-        {
+        if !for_me || from_all || (to_all && !broadcast_allowed(&message.body)) {
             return;
         }
         if let Body::Discovery(theirs) = message.body {
+            // Another device would have to take one of those MUIDs and
+            // announce the same identity, categories and largest SysEx to
+            // pass for the echo.
+            if self.announced.contains(&message.source) && theirs == self.announcement(0) {
+                return;
+            }
             return self.discovery(&message, theirs, out);
         }
         if message.source == self.muid {
@@ -352,7 +383,7 @@ impl Responder {
         }
         match message.body {
             Body::EndpointInquiry { status } => self.endpoint(message, status, out),
-            Body::InvalidateMuid { target } => self.invalidated(target),
+            Body::InvalidateMuid { target } => self.invalidated(message.group, target, out),
             Body::ProfileInquiry => self.profile_inquiry(message, &*device, out),
             Body::SetProfileOn { profile, channels } => {
                 self.set_profile(message, profile, true, channels, device, out);
@@ -420,6 +451,22 @@ impl Responder {
             self.renew();
         }
         self.remember(message.source, theirs.max_sysex);
+        let reply = Message::new(
+            message.group,
+            Address::FunctionBlock,
+            self.muid,
+            message.source,
+            Body::DiscoveryReply {
+                device: self.announcement(theirs.output_path),
+                function_block: self.config.function_block,
+            },
+        );
+        self.emit(&reply, out);
+    }
+
+    /// Returns what the responder announces in a Discovery or a Reply to
+    /// Discovery, with `output_path`.
+    fn announcement(&self, output_path: u8) -> Discovery {
         let mut categories = if self.config.profiles {
             Categories::PROFILES
         } else {
@@ -432,23 +479,32 @@ impl Responder {
         if !self.reported().is_empty() {
             categories = categories | Categories::PROCESS_INQUIRY;
         }
-        let ours = Discovery {
+        Discovery {
             identity: self.config.identity,
             categories,
             max_sysex: self.config.max_sysex,
-            output_path: theirs.output_path,
-        };
-        let reply = Message::new(
-            message.group,
+            output_path,
+        }
+    }
+
+    /// Sends a Discovery from the responder's MUID to every device on
+    /// `group`, announcing what its Reply to Discovery does, with output path
+    /// 0, which MIDI-CI section 5.5.4 gives a sender that doesn't tell its
+    /// outputs apart. A host that copies it to several ports sends the same
+    /// bytes to each.
+    fn announce(&mut self, group: u8, out: &mut impl FnMut(u8, &[u8])) {
+        let discovery = Message::new(
+            group,
             Address::FunctionBlock,
             self.muid,
-            message.source,
-            Body::DiscoveryReply {
-                device: ours,
-                function_block: self.config.function_block,
-            },
+            Muid::BROADCAST,
+            Body::Discovery(self.announcement(0)),
         );
-        self.emit(&reply, out);
+        self.emit(&discovery, out);
+        if self.announced.len() >= ANNOUNCED {
+            self.announced.remove(0);
+        }
+        self.announced.push(self.muid);
     }
 
     /// Takes a new MUID, and sends an Invalidate MUID for the old one from it
@@ -489,11 +545,16 @@ impl Responder {
         self.config.product_instance_id = id;
     }
 
-    /// Takes a new MUID if `target` is this responder's, and forgets an
-    /// initiator's otherwise.
-    fn invalidated(&mut self, target: Muid) {
+    /// Takes a new MUID if `target` is this responder's, and sends a
+    /// Discovery from it on `group`, the Invalidate MUID's. Forgets an
+    /// initiator's MUID otherwise.
+    fn invalidated(&mut self, group: u8, target: Muid, out: &mut impl FnMut(u8, &[u8])) {
         if target == self.muid {
             self.renew();
+            // The Discovery starts a transaction, so the new MUID is used,
+            // and a later collision with it is resolved with an Invalidate
+            // MUID.
+            self.announce(group, out);
         } else {
             self.peers.retain(|peer| peer.muid != target);
             #[cfg(feature = "pe")]
@@ -664,15 +725,15 @@ impl Responder {
         self.peers.push(Peer { muid, max_sysex });
     }
 
-    /// Takes a new MUID, different from the old one and from every known
-    /// initiator's, and starts again as a device that no initiator has sent
-    /// a message to.
+    /// Takes a new MUID, different from the old one, from every known
+    /// initiator's and from those that the responder sent a Discovery from,
+    /// and starts again as a device that no initiator has sent a message to.
     fn renew(&mut self) {
         let old = self.muid;
-        let peers = &self.peers;
-        self.muid = self
-            .renewal
-            .next(|muid| muid == old || peers.iter().any(|peer| peer.muid == muid));
+        let (peers, announced) = (&self.peers, &self.announced);
+        self.muid = self.renewal.next(|muid| {
+            muid == old || peers.iter().any(|peer| peer.muid == muid) || announced.contains(&muid)
+        });
         self.used = false;
         self.inquired = false;
         #[cfg(feature = "pe")]
