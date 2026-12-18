@@ -1088,10 +1088,22 @@ fn what_the_processor_of_a_plugin_that_declares_no_midi_out_sends_is_dropped() {
     assert!(play(&host, &packets(&discovery())).is_empty());
     host.idle();
     let out = play(&host, &[]);
-    assert_eq!(joined(&out).len(), 1);
+    let sent = joined(&out);
+    let messages: Vec<Message<'_>> = sent
+        .iter()
+        .map(|bytes| Message::read(0, bytes).expect("a message"))
+        .collect();
+    let [reply, announced] = messages.as_slice() else {
+        panic!("the reply, then the plugin's Discovery: {messages:?}");
+    };
+    assert!(
+        matches!(reply.body, Body::DiscoveryReply { .. }),
+        "{messages:?}"
+    );
+    assert!(matches!(announced.body, Body::Discovery(_)), "{messages:?}");
     assert!(
         out.iter().all(|packet| packet.words[0] >> 28 == 0x3),
-        "the reply alone, in SysEx7 packets"
+        "the reply and the Discovery alone, in SysEx7 packets"
     );
 }
 
