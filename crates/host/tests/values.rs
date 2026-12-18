@@ -424,6 +424,45 @@ fn a_type_that_is_copy_reaches_the_page_as_a_list() {
     assert_eq!(keys, serde_json::json!([3, 64, 127]));
 }
 
+/// A view of every key, 32 KiB, which is more than a live value's `new` and
+/// `get` compile for. The page gets how many keys sound.
+#[derive(Clone, Copy, PartialEq, ts_rs::TS)]
+#[ts(as = "u32")]
+struct KeyView([[f32; 64]; 128]);
+
+impl Default for KeyView {
+    fn default() -> Self {
+        KeyView([[0.0; 64]; 128])
+    }
+}
+
+impl Serialize for KeyView {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let sounding = self.0.iter().filter(|key| key[0] > 0.0).count();
+        serializer.serialize_u32(sounding as u32)
+    }
+}
+
+/// What an instrument's processor shows its page of every key.
+#[derive(ValueFields)]
+struct Viewing {
+    view: LiveValue<KeyView>,
+}
+
+#[test]
+fn the_derive_makes_a_live_value_that_is_too_large_to_pass_by_value() {
+    let (_, parts) = Parts::for_plugin::<Player>().expect("declared");
+    let values = Viewing::new(parts.set());
+    let mut writer = values.view.writer();
+    writer.write_with(|view| {
+        assert!(*view == KeyView::default(), "it rests at its default");
+        view.0[60][0] = 0.5;
+    });
+    Driver::of(&parts).tick();
+    let sounding = values.view.with(|view| serde_json::to_value(view));
+    assert_eq!(sounding.expect("JSON"), serde_json::json!(1));
+}
+
 /// What a synth's processor shows its page with Hapto's own key set.
 #[derive(ValueFields)]
 struct Keyboard {

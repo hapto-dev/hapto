@@ -11,6 +11,20 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** `LiveValue::new` and `get`, and `LiveWriter::write`, `merge`
+  and `write_max`, no longer compile for a value of more than 16 KiB. Such a
+  value is made with `LiveValue::from_ref`, read with `LiveValue::with` and
+  written with `LiveWriter::write_with`, which the build error names. No call
+  merges such a value yet. `cargo check` doesn't report the error. A live value
+  is now kept on the heap, and Hapto copies it from one allocation to another
+  in place of moving it by value. Making a live value of 42,520 bytes took
+  about 900 KB of stack in a debug build and 340 KB in a release build, making
+  its writer about 640 KB and 260 KB, and a tick more than 1 MiB in a debug
+  build, which overflows the main thread of a Windows program. Making one from
+  a reference, making its writer, a tick and the page's read now each take a
+  few kilobytes whatever the value's size. `ValueFields::new` makes a live
+  value of more than 16 KiB from its type's default, which is on the stack
+  about twice in a debug build.
 - `hapto_host::au::TestHost::view` loads the view factory class from the bundle
   that the `CocoaUI` property names, as a host does, and returns the view before
   its editor opens. The editor opens once a `HiddenWindow` holds the view.
@@ -531,8 +545,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   that sets only some fields writes the others as they were. `write` takes its
   value by value, which may put a large value, such as a spectrum or a view of
   every key, on the audio thread's stack, and `write_with` puts none of it
-  there. A writer keeps its copies of the value in a box, so a processor that
-  holds one stays small however large the value is.
+  there.
+- `hapto_params::LiveValue::from_ref` makes a live value from a reference to
+  its resting value, and `LiveValue::with` calls a closure with the value that
+  the last tick took, where it is kept. With `LiveWriter::write_with` they
+  make, read and write a live value with none of it on a thread's stack,
+  whatever its size.
 - `hapto_host::au::HiddenWindow` puts an Audio Units editor's view in a window
   that is never shown, as a host puts the view in its own window, and takes the
   view out of the window when it drops.

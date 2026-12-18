@@ -3259,6 +3259,14 @@ through a temporary on the stack in a debug build, so the copy is a slice copy.
 copies of the value into a box, because the instrument had boxed its writer to
 keep its processor small. All of these are to confirm.
 
+Later that day the value moved to the heap (D164). `LiveValue::from_ref` and
+`with` came. The writer's box went, because the writer now holds pointers to
+its two copies. The tick reads the value where it is kept, and no longer stores
+it through `Value::set_if_changed`. `new`, `get`, `write`, `merge` and
+`write_max` stopped compiling for a value of more than 16 KiB. `write_max` for
+several channels was rewritten in place, because a test of the calls by value
+at 16 KiB found that it copied its array 17 times in a debug build.
+
 ### D141. Values that the plugin hands its processor
 
 [The decision](decisions.md#d141-values-that-the-plugin-hands-its-processor)
@@ -4878,6 +4886,110 @@ marks are no longer needed with today's code, and a hand-back without its mark
 passes the test. They stay, so the copies keep frames of their own however the
 code changes, and without both the guard and the mark the test overflows in an
 optimised build.
+
+### D164. Where a page's value is kept
+
+[The decision](decisions.md#d164-where-a-pages-value-is-kept)
+
+Chosen on 2026-12-18. Both owners approved it that day as a working solution,
+ahead of a clean-up before the first tag. They approved the rule with live
+values first, the `unsafe` copy, the build error above 16 KiB for the live
+calls that take or return a value by value, and the names `from_ref` and
+`with`. The rest is the implementer's choice, to confirm.
+
+That day the instrument that led to D163 overflowed its main thread's stack a
+second time, in its debug build, at the first tick. Its page shows a view of
+every key, a `Copy` value of 42,520 bytes that its processor writes about 30
+times a second. Boxing the processor (D163) had fixed the first crash,
+`write_with` (D140) had taken the write off the audio thread's stack, and a fix
+for the tick alone had been written. The owners then asked for the cause to be
+removed, in place of one more path fixed.
+
+A study the same day measured how deep each path went into the stack for that
+value, on Windows with Rust 1.99.1. It painted the stack below the caller and
+found the lowest byte that the path changed. Before the change, with
+`write_with` and the tick's fix, in bytes:
+
+| Path | Debug | Release |
+| --- | --- | --- |
+| `LiveValue::new` | 895,711 | 342,551 |
+| `LiveValue::writer` | 640,639 | 257,559 |
+| `LiveWriter::merge` | 256,111 | 42,679 |
+| `LiveValue::get` | 43,327 | 42,679 |
+| dropping a writer | 43,679 | 1,287 |
+
+So making a live value copied it 21 times in a debug build and 8 times in a
+release build, and making its writer 15 and 6 times. Without the tick's fix,
+the tick took about 1.75 MiB in the instrument's debug build. A debug profile
+at `opt-level = 1` still copied the value 11 times to make it. A plain value's
+write took 1,744,447 bytes in a debug build, closing a gesture 854,399, and
+undo's read of its changes 597,071. So the rule covers plain values too, though
+they aren't changed yet.
+
+After the change, for the same value:
+
+| Path | Debug | Release |
+| --- | --- | --- |
+| `LiveValue::from_ref`, from a constant | 4,815 | 2,671 |
+| `LiveValue::from_ref(&T::default())`, as the derive calls it | 85,311 | 45,167 |
+| `LiveValue::writer` | 4,815 | 2,543 |
+| `LiveWriter::write_with` | 943 | 287 |
+| the tick | 1,967 | 511 |
+| `LiveValue::with` | 751 | 224 |
+| dropping a writer | 1,871 | 1,535 |
+
+Two ways to copy the value to the heap were measured. The safe one held the
+value as a boxed array of one, made with `Box::<[T]>::from` on a slice of one.
+It took no stack for a type whose `Clone` is derived. For a type with a
+hand-written `Clone` it took 216,815 bytes in a debug build, five copies, as
+the value was made and again as its writer was made. The standard library
+copies the bytes directly only for a type that its private `TrivialClone`
+marks. The prototype's `unsafe` copy took 4,783 bytes for both, and that form
+is the one built.
+
+A value of 16 KiB passed by value took about 17,000 bytes in each of `write`
+and `get` in a debug build, and 21,215 in `new`. `merge` took 82,879 with a
+closure that returns one of its two values, and 230,191 with one that takes
+the larger of each of 4,096 levels through `zip` over the second array by
+value. `write_max` for an array called `merge` with such a closure. It took
+279,567, which is 17 copies, and overflowed the test's stack of 256 KiB. It is
+now written in place and takes 17,711.
+
+The instrument's debug app, built against the change, has 9 functions with a
+frame of 16 KiB or more, where it had 30 with `write_with` and the tick's fix.
+The 9 are five in `miniz_oxide`, one in `rustfft`, `Engine::build`, the
+derive's `make` for the view and the view's own `default`. The app ran for 40
+seconds on Windows, and the instrument's own 86 tests pass in a debug build.
+The instrument now writes its view with `write_with` and reads it with `with`,
+because `write` and `get` no longer compile for it.
+
+The same day two reviewers audited the change, one for correctness, the
+`unsafe` and real time, with Miri, cdb and broken versions of the code, and one
+for the API, the docs, the tests and the record. Neither found a bug in the
+code. What changed:
+
+- The change is marked as breaking, because a plugin that passed a value of
+  more than 16 KiB by value no longer builds.
+- `merge` and `write_max` got a message of their own, because the first one
+  pointed them at `write_with`, which can't merge. That no call merges such a
+  value became an Open item.
+- `with`'s docs name every call that its closure must not make. A probe that
+  made a live value inside a closure while another thread ticked hung both
+  threads.
+- `from_ref`'s docs said that any constant expression is static memory. A
+  call isn't, a `const fn`'s included, and a probe with one overflowed.
+- A broken tick that moved the change count before it stored the value passed
+  every test, so a test with three readers now catches it, in 25 runs of 25 in
+  each build.
+- Miri ran no write and tick at once through the heap buffers, because the one
+  concurrent test is too long for it. A test with 100 writes on three threads
+  now runs there.
+- An optimised build passed the stack tests with a copy in `with`, in the
+  tick's comparison or on the page's side, because the tests read a byte or
+  two. They now read through `black_box`, and catch all three.
+- The docs said that no path's stack grows with the value, which holds for the
+  calls by reference alone, and the derive's default was left out of the
+  changelog.
 
 ## Rules
 
