@@ -100,9 +100,10 @@ mod debug_checks {
         writer.write(0.5);
         writer.write_max(0.75);
         writer.merge(0.25, f32::max);
+        writer.write_with(|level| *level += 0.25);
         drop(audio);
         set.tick_live(true);
-        assert_eq!(level.get(), 0.75);
+        assert_eq!(level.get(), 1.0);
     }
 
     #[test]

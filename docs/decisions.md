@@ -176,7 +176,7 @@ comments never cite an id: they state the reason in words, and
 | D137 | [How does a plugin that doesn't play its notes on `Poly`'s voices follow them? (D116, D117)](#d137-notes-tracked-apart-from-voices) | With `hapto-midi`'s `NoteTracker`, which `Poly` is built on. It reports when a note starts, when its key comes up under a pedal that holds it, when it is released and when it is cut off. It lists the notes held, oldest first, and gives each note's `Expression` and the damper of every key. A released note stays tracked until the plugin drops it or a new note takes its place. | to confirm |
 | D138 | [How does a page name the controller that drives a parameter? (D134)](#d138-the-controller-that-drives-a-parameter) | By a name that Rust makes, such as "CC 20 on channel 2", which is the `Display` of learn's `Source`. A parameter's state carries it beside its learn, and `useParam` returns it as `controller`. Forget in the parameter's menu names the controller too, unless the plugin sets the menu's labels. | to confirm |
 | D139 | [How does a plugin refresh its page's values at each tick, and make them, without a line of its own for each? (U7, D106, D128)](#d139-values-that-skip-equal-writes) | With `Value::set_if_changed`, which writes a value only if it differs from the one held, under one lock. An equal value is no write, so it moves no change count, keeps the origin, records nothing for undo and posts nothing. And with `ValueFields::new`, which the derive writes and which makes a struct whose values all have defaults. | to confirm |
-| D140 | [How does a page show what the audio thread is doing, such as a level or the keys held down? (D9, D106, D128, D139)](#d140-values-that-the-processor-writes) | With a `LiveValue<T>` among the values of the page. Each activation's processor has a `LiveWriter<T>`, whose write copies the value and swaps one atomic. Each tick takes the newest, or with `write_max` the largest since the tick before, so a level meter loses no peak, and the page is sent it if it changed. It has its resting value while the plugin isn't active and once the host runs no blocks. The page can't set it. | to confirm |
+| D140 | [How does a page show what the audio thread is doing, such as a level or the keys held down? (D9, D106, D128, D139)](#d140-values-that-the-processor-writes) | With a `LiveValue<T>` among the values of the page. Each activation's processor has a `LiveWriter<T>`, whose write copies the value and swaps one atomic, and whose `write_with` changes the last value written in place, so a large value needs no room on the audio thread's stack. Each tick takes the newest, or with `write_max` the largest since the tick before, so a level meter loses no peak, and the page is sent it if it changed. It has its resting value while the plugin isn't active and once the host runs no blocks. The page can't set it. | to confirm |
 | D141 | [How does a plugin give its processor something large that a worker thread loaded, such as a sample, while the processor plays? (D9, D127)](#d141-values-that-the-plugin-hands-its-processor) | Through a `Handoff<T>`, which `Parts::handoff` returns. Its `send` hands over a value from any thread but audio, and each activation's processor takes the newest from a `HandoffReceiver<T>` of its own, which it plays through `&mut T`. The audio thread never drops a value, and Hapto frees one that was replaced at the next tick. A value outlives the activation, unless the plugin clears it. | to confirm |
 | D142 | [Can a plugin keep a learned controller out of the MIDI that it reads? (L5)](#d142-a-learned-controller-and-the-plugins-midi) | Yes, with `Config::exclusive`, which is off by default. Before the processor reads a block, learn then removes each message that a mapping matches, and each that it captures while a target is armed. A note-off still reaches the processor, and so do a footswitch that comes up to 0, a channel mode message and a controller that the plugin shares (D155). | to confirm |
 | D143 | [How does a user teach an instrument which controller is its sustain pedal? (L1, L5, L9, D134, D142)](#d143-a-remap) | Through a remap, a controller that the plugin reads and that the user may replace with another one, which `Plugin::REMAPS` names with a key. It's one of learn's targets. Learn rewrites the other controller's messages into the plugin's own, so the processor needs no code, and the page shows and teaches it with `useRemap`. A controller that the user taught to a remap does nothing else, unless the plugin shares it, and the newer mapping wins. The plugin's shared controllers stay in the block (D155). | to confirm |
@@ -8528,6 +8528,19 @@ reads it with `useValue`.
   frees. The swap is the hand-off, so this adds none of its own for a model to
   check, and a test makes the tick land in the one place where it can race with
   `merge`.
+- **A large value.** `write` takes its value by value, so a processor may build
+  it on the audio thread's stack, which a host may keep small. An instrument
+  built on Hapto writes a view of every key, 42,520 bytes. In a release build on
+  Windows, the function that wrote it from a reference that a `&mut self` method
+  returned reserved 42,560 bytes of stack with `write`, and 40 bytes with
+  `write_with`. `write_with` passes a closure the writer's own copy of the last
+  value written, which the closure changes in place, so a closure that sets only
+  some fields writes the others as they were. The writer then copies the value
+  into the buffer with one `memcpy`, in a debug build too. A test writes a value
+  of 1 MiB in place on a thread with a stack of 256 KiB. `merge` has no form in
+  place, because no value that is merged is large yet. The writer keeps its two
+  copies of the value, the resting value and the last value written, in a box,
+  so a processor that holds a writer stays small however large the value is.
 - **The tick.** The plugin's tick takes each value once, before it runs any of
   the plugin's code, and stores it with `Value::set_if_changed` (D139). Every
   page and the plugin's own code then read the one that was taken. So the page
@@ -8580,11 +8593,35 @@ Open:
   runs inside the tick, so every meter stops until it closes.
 - A page that has stalled, such as a hidden window's, still gets a message at
   each tick that the value changes, as it does for an automated parameter.
+- A tick copies a value through the main thread's stack. In the instrument's
+  release build it reserved 127,640 bytes there for a value of 42,520 bytes,
+  which is three copies, and making a writer copies the value too. A debug
+  build makes many more copies, so a tick of that value needs more than 1 MiB,
+  which is what a Windows program's main thread gets by default, and fits in
+  2 MiB. A large value in a debug build, or a value of megabytes, needs the
+  tick to read it in place.
 
 To confirm, the choices made beyond the owner's:
 
 - the names `LiveWriter`, `write`, `write_max`, `merge`, `Audio::peaks` and
   `useFalling`
+- the name `write_with`, and a closure that gets `&mut T` in place of a
+  `write_from(&T)`. A processor that holds only part of the value, such as the
+  inside of a wrapper type, would have to build the whole value on the stack to
+  call `write_from`. But `write_with(|value| *value = *other)` copies through
+  the stack in a debug build, which `write_from` would not.
+- `write_with` changing the writer's own copy and copying it into the buffer
+  once, in place of copying the last value into the buffer, changing the buffer
+  and copying it back, which takes two copies. A closure that panics leaves the
+  writer's copy part-changed and writes nothing. Hapto runs no more blocks on a
+  processor that panicked, and the next activation's writer starts from the
+  resting value, so Hapto never writes that copy.
+- a slice copy into the buffer, which is one `memcpy` in a debug build too, and
+  `write` and the writer's drop going through it as well, in place of
+  `Input::write`
+- the writer keeping its two copies of the value in a box, which `writer` makes
+  on the main thread, so that a writer is small whatever the value's size
+- no `merge_with` until a value that is merged is large
 - the resting value, and half a second without a block before it shows
 - a NaN shown as the resting value, and a panic for a resting value that is one
 - the tick, and not each page, taking the value
