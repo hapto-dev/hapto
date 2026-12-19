@@ -375,6 +375,18 @@ fn a_forgotten_or_dropped_value_replays_as_nothing() {
     dropped.set(Counted::new(&count, 1));
     rig.history.tick();
     assert_eq!(rig.history.len(), 3);
+    // The value, its baseline and the step share one copy of each value, so
+    // the test makes two values that one place alone holds. A derived write
+    // moves the baseline to a value that only the baseline holds, and a write
+    // that no tick has taken stays in the value alone.
+    dropped.set_from(Counted::new(&count, 2), Origin::Program);
+    rig.history.tick();
+    dropped.set(Counted::new(&count, 3));
+    assert_eq!(
+        Arc::strong_count(&count),
+        5,
+        "four values, one copy of each"
+    );
 
     rig.history.forget_param(p);
     assert!(rig.history.forget(&kept));
@@ -384,7 +396,7 @@ fn a_forgotten_or_dropped_value_replays_as_nothing() {
     assert_eq!(
         Arc::strong_count(&count),
         held - 1,
-        "the value's own copy freed with its last handle"
+        "the value and the write that it held freed with its last handle"
     );
     rig.history.tick();
     assert_eq!(

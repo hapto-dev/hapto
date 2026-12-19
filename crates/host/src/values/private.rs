@@ -1,6 +1,8 @@
 //! What the code that [`ValueFields`](crate::ValueFields) writes calls, and
 //! the trait that an editor binds a plugin's values through. Not for plugins.
 
+use std::sync::Arc;
+
 use hapto_params::{LiveValue, ParamSet, Value};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -134,7 +136,7 @@ pub trait MakeField<Set> {
 #[diagnostic::do_not_recommend]
 impl<T: Clone + Default> MakeField<ParamSet> for Value<T> {
     fn make(set: &ParamSet) -> Self {
-        Value::new(T::default(), set)
+        Value::from_arc(Arc::new(T::default()), set)
     }
 }
 

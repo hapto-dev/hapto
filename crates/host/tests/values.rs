@@ -2,6 +2,8 @@
 //! bindings that hold their types beside the commands', and the check that
 //! an editor binds the struct that `Plugin::VALUES` names.
 
+use std::sync::Arc;
+
 use hapto_host::__private::BindValue;
 use hapto_host::ipc::Channel;
 use hapto_host::layout::Stereo;
@@ -461,6 +463,49 @@ fn the_derive_makes_a_live_value_that_is_too_large_to_pass_by_value() {
     Driver::of(&parts).tick();
     let sounding = values.view.with(|view| serde_json::to_value(view));
     assert_eq!(sounding.expect("JSON"), serde_json::json!(1));
+}
+
+/// A table of 32 KiB, which is more than a plain value's `new` and `get`
+/// compile for. The page gets its first entry.
+#[derive(Clone, PartialEq, ts_rs::TS)]
+#[ts(as = "u32")]
+struct Table([u32; 8192]);
+
+impl Default for Table {
+    fn default() -> Self {
+        Table([1; 8192])
+    }
+}
+
+impl Serialize for Table {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(self.0[0])
+    }
+}
+
+impl<'de> Deserialize<'de> for Table {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        u32::deserialize(deserializer).map(|entry| Table([entry; 8192]))
+    }
+}
+
+/// A plugin's table, which its page shows.
+#[derive(ValueFields)]
+struct Tabled {
+    table: Value<Table>,
+}
+
+#[test]
+fn the_derive_makes_a_plain_value_that_is_too_large_to_pass_by_value() {
+    let (_, parts) = Parts::for_plugin::<Player>().expect("declared");
+    let values = Tabled::new(parts.set());
+    assert!(
+        values.table.with(|table| *table == Table::default()),
+        "it holds its default"
+    );
+    values.table.set_arc(Arc::new(Table([2; 8192])));
+    let first = values.table.with(|table| serde_json::to_value(table));
+    assert_eq!(first.expect("JSON"), serde_json::json!(2));
 }
 
 /// What a synth's processor shows its page with Hapto's own key set.

@@ -534,6 +534,11 @@ impl Parts {
     /// returns. A section that cannot be read as a `T` fails its apply: the
     /// value keeps what it held, and the section stays saved.
     ///
+    /// The default is taken by value, so a default of megabytes goes through
+    /// the stack in a debug build. A load of a project without `key` shares
+    /// the default with the value and copies nothing. A load with it decodes
+    /// the value on the stack, as [`Value`]'s docs say.
+    ///
     /// Thread: main.
     ///
     /// # Errors
@@ -576,7 +581,8 @@ impl Parts {
     where
         T: Clone + Serialize + DeserializeOwned + 'static,
     {
-        let value = Value::new(default.clone(), &self.set);
+        let default = Arc::new(default);
+        let value = Value::from_arc(Arc::clone(&default), &self.set);
         let saved = SavedValue::register(&self.ticked.session, key, &value, default)?;
         self.ticked.values.borrow_mut().push(Box::new(saved));
         Ok(value)

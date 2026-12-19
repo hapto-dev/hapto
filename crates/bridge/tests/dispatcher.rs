@@ -629,6 +629,55 @@ fn a_value_refreshed_at_each_tick_is_posted_only_as_it_changes() {
     assert_eq!(plugin.page_got(), posted);
 }
 
+/// A count whose serialisation first runs the hook in [`HOOK`], once.
+#[derive(Clone, PartialEq)]
+struct Hooked(u32);
+
+thread_local! {
+    /// What the next serialisation of a [`Hooked`] runs.
+    static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+impl serde::Serialize for Hooked {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(hook) = HOOK.with_borrow_mut(Option::take) {
+            hook();
+        }
+        serializer.serialize_u32(self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Hooked {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        u32::deserialize(deserializer).map(Hooked)
+    }
+}
+
+#[test]
+fn a_write_that_lands_while_the_tick_reads_a_value_is_sent_at_the_next_tick() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let ui = set.take_ui().expect("the first UI handle");
+    let count = hapto_params::Value::new(Hooked(0), &set);
+    let values = BoundValues::new().value("count", &count);
+    let mut native = Dispatcher::new(ui, values, Vec::new());
+    native.receive(&ready(PROTOCOL_VERSION).to_string());
+    native.outbox_mut().clear();
+    count.set(Hooked(1));
+    // A write that lands while the tick serialises the value that it read,
+    // as another thread's write can. The page is sent the value read with
+    // the count read, so the next tick finds the count moved and sends the
+    // new value.
+    let writer = count.clone();
+    HOOK.set(Some(Box::new(move || writer.set(Hooked(2)))));
+    native.tick();
+    native.tick();
+    let sent: Vec<NativeMessage> = std::mem::take(native.outbox_mut())
+        .iter()
+        .map(|text| serde_json::from_str(text).expect("a native message of this protocol"))
+        .collect();
+    assert_eq!(sent, [value("count", json!(1)), value("count", json!(2))]);
+}
+
 #[test]
 fn a_set_value_is_the_users_write_one_undo_step_and_is_answered() {
     let mut plugin = Plugin::listening();

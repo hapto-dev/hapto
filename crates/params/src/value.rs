@@ -1,13 +1,21 @@
 //! Plain values: plugin state that is not a parameter, with gestures and
 //! origins like a parameter's but no host.
+//!
+//! The value is kept in an `Arc`, and so is each value that a gesture or a
+//! commit holds. A write's value goes into an `Arc` once, which the value, an
+//! open gesture and the commit queue then share, so nothing here holds the
+//! value inline in a struct that it moves.
+
+mod refusals;
 
 use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+use crate::by_value::ByValue;
 use crate::origin::Author;
-use crate::{Origin, ParamSet, Reading, RestoreReader, Stamped, audio_thread};
+use crate::{Origin, ParamSet, Reading, RestoreReader, RestoreStamp, Stamped, audio_thread};
 
 /// A change a [`Tracker`] hands on, in the order it happened.
 #[doc(hidden)]
@@ -37,16 +45,16 @@ pub enum Commit<T> {
 
 #[derive(Debug)]
 struct State<T> {
-    value: T,
+    value: Arc<T>,
     origin: Origin,
     /// Open gesture tokens.
     gestures: u32,
     /// The open gesture's [`Commit::Gesture`] values so far.
-    before: Option<T>,
-    after: Option<T>,
+    before: Option<Arc<T>>,
+    after: Option<Arc<T>>,
     /// Whether a tracker takes commits; none queue otherwise.
     tracked: bool,
-    commits: VecDeque<Stamped<Commit<T>>>,
+    commits: VecDeque<Stamped<Commit<Arc<T>>>>,
 }
 
 #[derive(Debug)]
@@ -79,10 +87,38 @@ impl<T> Shared<T> {
 /// A plain value has its own gestures, from [`begin`](Self::begin), with no
 /// host to tell.
 ///
-/// `T`'s `Clone`, and its `PartialEq` in
-/// [`set_if_changed`](Self::set_if_changed), run under the value's lock, which
-/// is not reentrant, so one that calls the same value deadlocks. Its `Drop`
-/// runs after the unlock and may call it.
+/// Hapto keeps the value in an [`Arc`], which a write shares with an open
+/// gesture and with undo. So once the value is in the `Arc`, nothing copies it
+/// but [`get`](Self::get) and [`read`](Self::read), which return a copy, and
+/// undoing a write moves a pointer. [`with`](Self::with) lends the value where
+/// it is kept.
+///
+/// [`new`](Self::new), [`get`](Self::get), [`read`](Self::read),
+/// [`set`](Self::set), [`set_if_changed`](Self::set_if_changed),
+/// [`set_from`](Self::set_from) and [`ValueGesture::set`] take or return the
+/// value itself. They don't compile for a value of more than 16 KiB, because a
+/// build without optimisation copies it onto the stack, and a host may give
+/// its threads little. To keep a larger value, keep its data in a `Box` or a
+/// `Vec` inside the value, which every call takes. Or make it with
+/// [`from_arc`](Self::from_arc), write it with [`set_arc`](Self::set_arc) and
+/// read it with [`with`](Self::with), which saves the allocation of a `Box`
+/// but has no form of `set_if_changed` or `set_from`.
+///
+/// serde builds a value on the stack as it decodes it, so a value that the
+/// page writes or a project loads must fit there several times over. In a
+/// debug build Hapto's decode holds three copies and a type's own
+/// `Deserialize` adds its own, so a simple type takes about five, and a main
+/// thread of 1 MiB overflows for a value of about 200 KB. An optimised build
+/// holds up to about two copies, so plan for about 500 KB there, though the
+/// optimiser often builds a simple type straight into the heap.
+///
+/// A `Value<T>` crosses threads only when `T` is `Send` and `Sync`, because
+/// [`with`](Self::with) lends the value to several threads at once.
+///
+/// `T`'s `Clone` in [`get`](Self::get) and [`read`](Self::read), and its
+/// `PartialEq` in [`set_if_changed`](Self::set_if_changed), run under the
+/// value's lock, which is not reentrant, so one that calls the same value
+/// deadlocks. Its `Drop` runs after the unlock and may call it.
 ///
 /// # Examples
 ///
@@ -121,7 +157,43 @@ impl<T> Clone for Value<T> {
 impl<T: Clone> Value<T> {
     /// Creates a value holding `initial`, tied to `set` so restores and undo
     /// see it. [`Value`] shows one made and written.
+    ///
+    /// It doesn't compile for a value of more than 16 KiB, as [`Value`] says.
+    /// [`from_arc`](Self::from_arc) makes one of any size.
     pub fn new(initial: T, set: &ParamSet) -> Self {
+        let () = ByValue::<T>::PLAIN;
+        Self::from_arc(Arc::new(initial), set)
+    }
+
+    /// Creates a value as [`new`](Self::new) does, but keeps the `Arc` that it
+    /// is given, so the call puts none of the value on the stack, whatever its
+    /// size.
+    ///
+    /// # Examples
+    ///
+    /// A table of 8,192 gains, 32 KiB, built on the heap, written as a new
+    /// `Arc` and read where the value keeps it:
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use hapto_params::{ParamSet, Value};
+    ///
+    /// /// Returns 8,192 gains of `gain`, which are never on the stack.
+    /// fn gains(gain: f32) -> Option<Arc<[f32; 8192]>> {
+    ///     let gains: Arc<[f32]> = vec![gain; 8192].into();
+    ///     gains.try_into().ok()
+    /// }
+    ///
+    /// let set = ParamSet::from_decls([])?;
+    /// let table = Value::from_arc(gains(1.0).ok_or("8,192 gains")?, &set);
+    ///
+    /// table.set_arc(gains(0.5).ok_or("8,192 gains")?);
+    /// let total: f32 = table.with(|gains| gains.iter().sum());
+    /// assert_eq!(total, 4096.0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn from_arc(initial: Arc<T>, set: &ParamSet) -> Self {
         let clock = set.clock().reader();
         Value {
             shared: Arc::new(Shared {
@@ -141,13 +213,40 @@ impl<T: Clone> Value<T> {
         }
     }
 
-    /// Returns the value now.
+    /// Returns a copy of the value now.
+    ///
+    /// It doesn't compile for a value of more than 16 KiB, as [`Value`] says.
+    /// [`with`](Self::with) reads one of any size.
     pub fn get(&self) -> T {
-        self.shared.lock().value.clone()
+        let () = ByValue::<T>::PLAIN;
+        T::clone(&self.shared.lock().value)
     }
 
-    /// Returns the change count, the value, and the origin of the write that
-    /// stored it, from one lock, as a [`Reading`].
+    /// Calls `read` with the value now, where it is kept, and returns what
+    /// `read` returns. [`from_arc`](Self::from_arc) shows one.
+    ///
+    /// The value's lock isn't held while `read` runs, so `read` may call any
+    /// of this value's methods, a write included. A write while `read` runs
+    /// stores a new value, and `read` goes on reading the one that it was
+    /// lent. To pair the value with its change count, read
+    /// [`changes`](Self::changes) first, so that the value is at least as new
+    /// as the count.
+    ///
+    /// The value that `read` gets is the one that an open gesture and undo's
+    /// steps share, so a type with interior mutability, such as one that
+    /// holds a `Mutex` or an atomic, must not be changed through it. Such a
+    /// change would reach undo's steps and move no change count. The `Arc`
+    /// that `with` holds while `read` runs may become the value's last, so
+    /// `T`'s `Drop` may run on this thread when `with` returns.
+    pub fn with<R>(&self, read: impl FnOnce(&T) -> R) -> R {
+        let value = Arc::clone(&self.shared.lock().value);
+        read(&value)
+    }
+
+    /// Returns the change count, a copy of the value, and the origin of the
+    /// write that stored it, from one lock, as a [`Reading`].
+    ///
+    /// It doesn't compile for a value of more than 16 KiB, as [`Value`] says.
     ///
     /// # Examples
     ///
@@ -167,12 +266,25 @@ impl<T: Clone> Value<T> {
     /// # Ok::<(), hapto_params::DeclError>(())
     /// ```
     pub fn read(&self) -> Reading<T> {
+        let () = ByValue::<T>::PLAIN;
         let state = self.shared.lock();
         // Every write moves the count after it unlocks, so under the lock the
         // value is at least as new as the count.
         Reading {
             changes: self.shared.changes.load(Ordering::Acquire),
-            value: state.value.clone(),
+            value: T::clone(&state.value),
+            origin: state.origin,
+        }
+    }
+
+    /// Returns what [`read`](Self::read) returns, with the value shared and
+    /// not copied.
+    #[doc(hidden)]
+    pub fn read_shared(&self) -> Reading<Arc<T>> {
+        let state = self.shared.lock();
+        Reading {
+            changes: self.shared.changes.load(Ordering::Acquire),
+            value: Arc::clone(&state.value),
             origin: state.origin,
         }
     }
@@ -185,7 +297,18 @@ impl<T: Clone> Value<T> {
     /// Writes `value` as the user or the plugin's own code: undo records it,
     /// unless a restore is applying, so a session participant's apply needs no
     /// other setter. [`Value`] shows it.
+    ///
+    /// It doesn't compile for a value of more than 16 KiB, as [`Value`] says.
+    /// [`set_arc`](Self::set_arc) writes one of any size.
     pub fn set(&self, value: T) {
+        let () = ByValue::<T>::PLAIN;
+        self.write(Arc::new(value), Author::Own);
+    }
+
+    /// Writes the value that `value` holds, as [`set`](Self::set) does, and
+    /// keeps that `Arc`, so the call puts none of the value on the stack,
+    /// whatever its size. [`from_arc`](Self::from_arc) shows one.
+    pub fn set_arc(&self, value: Arc<T>) {
         self.write(value, Author::Own);
     }
 
@@ -200,7 +323,12 @@ impl<T: Clone> Value<T> {
     ///
     /// The comparison and the write happen under one lock, so a write from
     /// another thread never lands between them. A value that isn't equal to
-    /// itself, such as a NaN, is written at every call.
+    /// itself, such as a NaN, is written at every call. Only a value that
+    /// differs is moved into a new `Arc`, so an equal value allocates nothing.
+    ///
+    /// It doesn't compile for a value of more than 16 KiB, which keeps its data
+    /// in a `Box` or a `Vec` to use it, because no call compares a value by
+    /// reference yet.
     ///
     /// # Examples
     ///
@@ -219,7 +347,16 @@ impl<T: Clone> Value<T> {
     where
         T: PartialEq,
     {
-        self.write_if(value, Author::Own, |held, value| held != value)
+        let () = ByValue::<T>::PLAIN_WITHOUT_ARC;
+        let (origin, recorded) = Author::Own.resolve(self.shared.clock.applying());
+        let stamp = self.shared.clock.stamp();
+        let state = self.shared.lock();
+        let differs = *state.value != value;
+        if !differs {
+            return false;
+        }
+        self.store(state, Arc::new(value), origin, recorded, stamp);
+        true
     }
 
     /// Writes `value` derived from a change with `origin`, which it passes on
@@ -230,6 +367,10 @@ impl<T: Clone> Value<T> {
     /// values follow it. A change that must undo with its source as one step, a
     /// selection clamped after a remove say, is a [`set`](Self::set) inside the
     /// source's transaction instead.
+    ///
+    /// It doesn't compile for a value of more than 16 KiB, which keeps its data
+    /// in a `Box` or a `Vec` to use it, because no call writes a derived value
+    /// by reference yet.
     ///
     /// # Examples
     ///
@@ -246,7 +387,8 @@ impl<T: Clone> Value<T> {
     /// # Ok::<(), hapto_params::DeclError>(())
     /// ```
     pub fn set_from(&self, value: T, origin: Origin) {
-        self.write(value, Author::Derived(origin));
+        let () = ByValue::<T>::PLAIN_WITHOUT_ARC;
+        self.write(Arc::new(value), Author::Derived(origin));
     }
 
     /// Opens a gesture, or joins the one open. Writes until the last token
@@ -258,7 +400,7 @@ impl<T: Clone> Value<T> {
             // The last close took both, so these assignments drop nothing
             // under the lock.
             debug_assert!(state.before.is_none() && state.after.is_none());
-            state.before = Some(state.value.clone());
+            state.before = Some(Arc::clone(&state.value));
             state.after = None;
         }
         state.gestures = state.gestures.saturating_add(1);
@@ -302,35 +444,29 @@ impl<T: Clone> Value<T> {
         &self.shared.clock
     }
 
-    fn write(&self, value: T, author: Author) {
-        self.write_if(value, author, |_, _| true);
-    }
-
-    /// Writes `value` if `differs`, given the value held and `value`, returns
-    /// true, and returns whether it wrote it.
-    fn write_if(&self, value: T, author: Author, differs: impl FnOnce(&T, &T) -> bool) -> bool {
+    fn write(&self, value: Arc<T>, author: Author) {
         let (origin, recorded) = author.resolve(self.shared.clock.applying());
         let stamp = self.shared.clock.stamp();
-        // What the write makes and replaces is declared before the guard, so
-        // it drops after the unlock on every path, since a `T`'s `Drop` may
-        // call this value.
-        let stored;
-        let mut rebase;
-        let old;
-        let stale;
+        let state = self.shared.lock();
+        self.store(state, value, origin, recorded, stamp);
+    }
+
+    /// Stores `value` under the lock that `state` holds, and unlocks.
+    fn store(
+        &self,
+        mut state: MutexGuard<'_, State<T>>,
+        value: Arc<T>,
+        origin: Origin,
+        recorded: bool,
+        stamp: RestoreStamp,
+    ) {
+        // What the write replaces drops after the unlock, since a `T`'s
+        // `Drop` may call this value.
         let mut gesture = (None, None);
         let mut coalesced = None;
-        let mut state = self.shared.lock();
-        if !differs(&state.value, &value) {
-            return false;
-        }
-        // Both clones come before the first change, so a panicking `Clone`
-        // changes nothing.
-        stored = value.clone();
-        rebase = matches!(origin, Origin::Restore | Origin::Replay).then(|| value.clone());
-        old = std::mem::replace(&mut state.value, stored);
+        let old = std::mem::replace(&mut state.value, Arc::clone(&value));
         state.origin = origin;
-        stale = if origin == Origin::Replay {
+        let stale = if origin == Origin::Replay {
             // A replay writes over whatever another thread wrote since the
             // tick began; those commits would record on top of it and drop
             // the redo, so they go.
@@ -346,15 +482,13 @@ impl<T: Clone> Value<T> {
             // drag back keeps the drag.
             gesture.1 = state.after.replace(value);
         } else {
-            if state.gestures > 0
-                && let Some(rebase) = rebase.take()
-            {
+            if state.gestures > 0 && matches!(origin, Origin::Restore | Origin::Replay) {
                 // A restore or a replay during a gesture: the gesture
                 // records from the value it wrote, and the commit
                 // below moves the baseline even if the gesture writes
                 // nothing more. Host and learned writes leave the gesture's
                 // before and after alone.
-                gesture = (state.before.replace(rebase), state.after.take());
+                gesture = (state.before.replace(Arc::clone(&value)), state.after.take());
             }
             if state.tracked {
                 let sequence = self.shared.clock.sequence();
@@ -382,7 +516,6 @@ impl<T: Clone> Value<T> {
         drop(state);
         self.shared.changes.fetch_add(1, Ordering::Release);
         drop((old, stale, gesture, coalesced));
-        true
     }
 
     fn close(&self) {
@@ -443,8 +576,13 @@ pub struct ValueGesture<T: Clone> {
 impl<T: Clone> ValueGesture<T> {
     /// Writes `value` inside the gesture, as [`Value::set`] does, so the
     /// writes until the gesture closes are one undo step at most.
+    ///
+    /// It doesn't compile for a value of more than 16 KiB, as [`Value`] says.
+    /// [`Value::set_arc`] writes one of any size inside the gesture while it
+    /// is open.
     pub fn set(&self, value: T) {
-        self.value.set(value);
+        let () = ByValue::<T>::PLAIN;
+        self.value.write(Arc::new(value), Author::Own);
     }
 }
 
@@ -486,15 +624,16 @@ impl<T: Clone> Tracker<T> {
     }
 
     /// Takes every commit since the last take, oldest first. Nothing once the
-    /// value is gone.
-    pub fn take(&self) -> Vec<Stamped<Commit<T>>> {
+    /// value is gone. Each holds its value in an `Arc` that it shares with
+    /// the value and the gesture that stored it, so taking it copies nothing.
+    pub fn take(&self) -> Vec<Stamped<Commit<Arc<T>>>> {
         self.take_before(u64::MAX)
     }
 
     /// Takes the commits numbered before `cut`, oldest first; later ones wait
     /// for a later take. The queue is in number order, coalescing
     /// included, so this takes a prefix of it.
-    pub fn take_before(&self, cut: u64) -> Vec<Stamped<Commit<T>>> {
+    pub fn take_before(&self, cut: u64) -> Vec<Stamped<Commit<Arc<T>>>> {
         let Some(shared) = self.shared.upgrade() else {
             return Vec::new();
         };
@@ -541,10 +680,10 @@ pub struct TrackedRef<T> {
 }
 
 impl<T: Clone> TrackedRef<T> {
-    /// Writes `value` as a replay: it moves the value and records
-    /// nothing. Does nothing once the value is dropped or no longer
+    /// Writes the value in `value` as a replay: it moves the value and
+    /// records nothing. Does nothing once the value is dropped or no longer
     /// tracked by the tracker this came from. Returns whether it wrote.
-    pub fn replay(&self, value: T) -> bool {
+    pub fn replay(&self, value: Arc<T>) -> bool {
         let Some(shared) = self.shared.upgrade() else {
             return false;
         };

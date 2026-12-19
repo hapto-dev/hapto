@@ -44,7 +44,7 @@ comments never cite an id: they state the reason in words, and
 | D5 | [Must Rust read blocks saved by the C++ Seam? (H1)](#d5-reading-blocks-saved-by-the-c-seam) | No. The C++ Seam shipped in no product, and Rust reads only its own blocks. | decided |
 | D6 | [A participant that registers after a restore that had no section for it. (S10)](#d6-a-participant-that-registers-after-a-restore) | Reset it to its defaults, once per key per restore, so a restore is a complete assignment for every key it lacked. A second participant that registers the same key keeps its state. A change from C++. | decided |
 | D7 | [Restore neutrality for undo: a time window, or an origin on each write? (S12, U16)](#d7-restore-neutrality-for-undo) | Parameters restore with `Origin::Restore`, and undo reads the `RestoreClock`'s counts on every operation and clears when either has moved. Every history is neutral to restores; there is no opt-in. | decided |
-| D8 | [History bound default. (U19)](#d8-the-history-bound) | Same unit, defined: the bytes a step's stored values keep alive plus a fixed overhead of 32 units, booked once, when it is recorded. 30,000 units and a floor of 30 entries. | decided |
+| D8 | [History bound default. (U19)](#d8-the-history-bound) | Same unit, defined: the bytes a step's stored values keep alive plus a fixed overhead of 32 units, booked once, when it is recorded. A plain value's step doesn't book its value before when the step ahead of it books that value as its value after, because the two share it, but books it again after an undo, a redo, or a host or learned write during a gesture. 30,000 units and a floor of 30 entries. | decided |
 | D9 | [How the learn dispatch table gets sequential consistency. (L4)](#d9-sequential-consistency-of-the-learn-dispatch-table) | A `triple_buffer` holds the published table: the audio thread takes the newest without waiting, locking or freeing, so Hapto writes no `unsafe` there. | decided |
 | D10 | [Learn over MIDI 2.0. (L2, L6)](#d10-learn-over-midi-20) | The UMP group and channel join the source. MIDI 1.0 values normalise centre-anchored and MIDI 2.0 values linear; native MIDI 2.0 assignable controllers are learnable, and MIDI 1.0 arrives upgraded, read at the width it was sent at (D114). | decided |
 | D11 | [At a gesture's close, does the drag's value overwrite a restore or host write that landed during the drag? (U1, U11, U15, U16, H3)](#d11-a-drags-close-and-a-restore-that-landed-during-it) | The restored or host value stands. The close records its step and writes nothing, so enrollment never changes how a value behaves. | decided |
@@ -196,7 +196,7 @@ comments never cite an id: they state the reason in words, and
 | D161 | [How does a plugin find the files that ship with it? (D105, D109, D123)](#d161-a-plugins-own-files) | Through two functions of `hapto-host`. `module_file` returns the file that holds the plugin's code, which in a host is the plugin's module and not the host's program. `resources_folder` returns the bundle's `Contents/Resources` when the module is two folders below a `Contents` folder, as in a VST3 bundle, an Audio Units component and a macOS app, and the module's own folder otherwise. Neither checks that a file is there. `cargo hapto build` copies into the bundle the files and folders that the manifest lists under `resources`. | to confirm |
 | D162 | [What does one `cargo hapto build` make, and how does a plugin's standalone app ship? (D109, D123, D161)](#d162-the-app-that-ships) | The manifest declares what the crate ships, and the command line narrows one run. The crate's default features declare its plugin formats, as before, and `standalone = true` in `[package.metadata.hapto]` declares that its app ships. A plain build lays out all of it under `target/bundle/`: the app as a folder that holds the program with the plugin's resources beside it on Windows and Linux, and as a signed app bundle on macOS. `--format` narrows a run to `vst3`, `au` or `standalone`, and refuses `standalone` or `au` for a crate that has none. | to confirm |
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
-| D164 | [Where does Hapto keep a value that a page shows, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-pages-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds the value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. Live values follow it first. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. A plain value isn't changed yet. | to confirm |
+| D164 | [Where does Hapto keep a value that a page shows, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-pages-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds the value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`. A plain value is kept in an `Arc` that a write, a gesture, a commit and undo share. A large one keeps its data in a `Box` or a `Vec`, or is made, written and read by reference with `from_arc`, `set_arc` and `with`. The calls that take or return either kind by value don't compile for more than 16 KiB. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -324,7 +324,12 @@ list until an undo moves it into the step; a remove or a clear books the
 elements it holds. 30,000 units and a floor of 30 entries, documented as what
 they are. A parameter step books 40 units, so about 750 fit, close to what C++
 held for float steps; pruning drops whole entries, and the floor keeps 30
-however large they are, so 30 steps of a 64 KiB value keep about 4 MiB.
+however large they are, so 30 steps of a 64 KiB value keep about 2 MiB. A
+plain value's step shares its value before with the step ahead of it, which
+moved the value there, and doesn't book it again then. Once a value's oldest
+step is pruned, its oldest step kept holds one value that it doesn't book,
+and a step made after an undo, a redo, or a host or learned write during a
+gesture books its value before again (D164).
 
 **Alternatives.** The alternatives were a size function passed at enrollment,
 with a byte cap that overrides the floor, or sizing folded into `UndoEq`.
@@ -8462,6 +8467,11 @@ write from another thread never lands between the two.
 - **A value that isn't equal to itself.** It is written at every call, because
   `PartialEq` says that it differs. A NaN is one. Undo compares by its own rule
   (U7), in which a NaN equals itself.
+- **A large value.** The value held is in an `Arc` (D164), and only a value
+  that differs is moved into a new one, so an equal value allocates nothing.
+  `set_if_changed` doesn't compile for a value of more than 16 KiB, and has no
+  form that takes an `Arc`, so a plugin that refreshes a large value at each
+  tick keeps its data in a `Box` or a `Vec` inside the value.
 
 `ValueFields::new` makes a struct whose values all have defaults, such as
 `PanelValues::new(parts.set())`. The derive writes it for every struct, with a
@@ -8523,7 +8533,10 @@ reads it with `useValue`.
   that combines them is one that the same value twice doesn't change.
 - **A reading to keep.** A clip light that stays lit until it is clicked is a
   plain value. The plugin reads the live value at its idle and sets the plain
-  one, and the page sets it back.
+  one, and the page sets it back. A reading of more than 16 KiB is copied into
+  an `Arc` and stored with `Value::set_arc`, and the copy goes through the
+  stack (D164). `set_arc` stores an equal value too, so the plugin compares the
+  two with `Value::with` first, or the page is sent the reading at every idle.
 - **The write.** It copies the value into a `triple_buffer` and swaps one
   atomic, with a page open or with none. It never waits, locks, allocates or
   frees. The swap is the hand-off, so this adds none of its own for a model to
@@ -12740,35 +12753,71 @@ by reference, so a JUCE author expects a large value to work.
   unless the optimiser removes it, and a build without optimisation removes
   none. So a value held inline is copied once for each struct that wraps it and
   each call that passes it on, and the stack that a path needs is the value's
-  size times a number that Hapto's own code sets.
-- **Live values.** They follow the rule first (D140). A live value with a
-  writer keeps seven copies of its value, each of the value's full size, in an
-  allocation of its own that the main thread makes. They are the value that the
-  page reads, the resting value, the three buffers of the `triple_buffer`, and
-  the writer's resting value and last value written. It keeps five before its
-  first writer, and five more for each writer that an activation replaced and
-  that hasn't dropped yet. The `triple_buffer` carries three pointers, and its
-  swap moves none of them. The value that the page reads has a lock and a
-  change count of its own, in place of a `Value<T>`, which keeps room for a
-  gesture's two values and whose write keeps many locals of the value's size.
+  size times a number that Hapto's own code sets. `Value::set_if_changed`
+  compares first, and moves the value to the heap only if it differs. Open
+  lists the places in Hapto that still build or take a value on the stack
+  with no limit.
+- **Live values.** A live value with a writer keeps seven copies of its value
+  (D140), each of the value's full size, in an allocation of its own that the
+  main thread makes. They are the value that the page reads, the resting value,
+  the three buffers of the `triple_buffer`, and the writer's resting value and
+  last value written. It keeps five before its first writer, and five more for
+  each writer that an activation replaced and that hasn't dropped yet. The
+  `triple_buffer` carries three pointers, and its swap moves none of them. The
+  value that the page reads has a lock and a change count of its own, in place
+  of a `Value<T>`, whose gestures, origins and commits a live value doesn't
+  need.
+- **Plain values.** A plain value keeps its value in an `Arc` (D139), and so do
+  an open gesture's value before and after and each commit that undo takes.
+  Every write puts its value in one new `Arc`, or keeps the one that
+  `set_arc` is given, and shares it with the gesture and the commit queue.
+  `set_if_changed` compares the value held with the one it is given before it
+  makes the `Arc`. So a write never clones the value. A write by value moves
+  it into the new `Arc` through two copies on the stack in a debug build, and
+  before this change it also cloned it once or twice under the lock. Undo's
+  baseline and each of its steps hold the `Arc`s that the commits held, so
+  recording, undoing and redoing move pointers. Each write makes one
+  allocation, which took a `Value<u32>`'s `set` from 12 ns to 45 ns in a
+  release build. What a write replaces still drops after the unlock, so a
+  type's `Drop` may call the value. `with` lends the value to several threads
+  at once, so a `Value<T>` crosses threads only when `T` is `Sync` as well as
+  `Send`, where `Send` was enough before.
 - **By reference.** `LiveValue::from_ref` copies the resting value from a
   reference to the heap. A resting value is usually a constant, and a reference
   to a constant is a reference to static memory, so the value is never built on
   the stack. A call builds its result on the stack first, a `const fn`'s
   too. `LiveValue::with` calls a closure with the value that the last tick
   took, where it is kept, under that value's lock. `LiveWriter::write_with`
-  changes the last value written in place (D140). The page's side reads a bound
-  live value with `with`.
+  changes the last value written in place (D140). A plain value of more than
+  16 KiB keeps its data in a `Box` or a `Vec` inside the value, which every
+  call takes. Or `Value::from_arc` and `Value::set_arc` make and write it from
+  an `Arc` that the plugin made, which saves the `Box`'s allocation, and
+  `Value::with` calls a closure with the value now. `with` holds no lock while
+  the closure runs, so the closure may call any of the value's methods. The
+  page's side reads a bound live value with `with`, and a bound plain value's
+  count and value together under one lock, without a copy. A saved value
+  captures its value with `with`.
 - **By value.** `LiveValue::new` and `get`, and `LiveWriter::write`, `merge`
   and `write_max`, still take or return the value itself, which is the short
-  form for a level or a few keys. Each compiles only for a value of 16 KiB or
-  less. For a larger one the build fails with Hapto's own message, and the
-  compiler's note names the plugin's line. The message names the three calls
-  by reference, except for `merge` and `write_max`, whose message says that no
-  call merges such a value yet. In a debug build the caller of each holds one
-  copy of the value on the stack. `merge`'s own frame holds four more before
-  its closure runs, and each of the others adds a few hundred bytes. So the
-  caller and Hapto's own code put at most about 80 KiB of a value on the stack.
+  form for a level or a few keys. So do `Value::new`, `get`, `read`, `set`,
+  `set_if_changed` and `set_from`, and `ValueGesture::set`, for a name or a
+  setting. Each compiles only for a value of 16 KiB or less. For a larger one
+  the build fails with Hapto's own message, and the compiler's note names the
+  plugin's line. A live value's message names its three calls by reference,
+  except for `merge` and `write_max`, whose message says that no call merges
+  such a value yet. A plain value's message names a `Box` or a `Vec` inside
+  the value first, and then its three calls by reference, except for
+  `set_if_changed` and `set_from`. Their message says that no call does
+  either by reference yet, and names only the `Box` or the `Vec`, because
+  `set_arc` writes as the user and never compares. In a debug build the
+  caller of each holds one copy of the value on the stack. `merge`'s own frame
+  holds four more before its closure runs, a plain value's write two more,
+  `read` and an equal value's `set_if_changed` one more, and each of the
+  others a few hundred bytes. So the caller and Hapto's own code put at most
+  about 80 KiB of a value on the stack. `Value::get` and `read` clone the
+  value under its lock, as they did. That took 7.2 ns for a `u32`, where a
+  clone through the `Arc` after the unlock took 14.2 ns, and either way `get`
+  holds one copy and `read` two in a debug build.
 - **The copy to the heap.** One private function, `Heap::from_ref`, allocates a
   box for the value and copies the value's bytes into it, with `unsafe`. It is
   sound because the type is `Copy`, so its bytes are a valid value, and because
@@ -12780,17 +12829,50 @@ by reference, so a JUCE author expects a large value to work.
   copies on the stack in a debug build. Every later copy is a slice copy into
   an allocation that already holds a value, which is safe code and one `memcpy`
   for any `Copy` type. `hapto-params` allows `unsafe` on that one function, and
-  Miri runs its tests.
+  Miri runs its tests. A plain value needs no such copy, because a write moves
+  the value that it is given into a new `Arc`, and `from_arc` and `set_arc`
+  take one that the plugin made.
 - **The tick.** It reads the newest value where the buffer keeps it, or the
   resting value where the reader keeps it, compares it with the value that the
   page reads, and copies it over that one if it differs. It holds the reader's
   lock while it takes the other value's lock, so the type's `PartialEq` runs
   under both. Nothing in Hapto takes them in the other order.
 - **The derive.** `ValueFields::new` makes a live value with
-  `from_ref(&T::default())`, so it also makes one that is too large for `new`.
-  The default is on the stack there about twice in a debug build, once in the
-  derive's frame and once inside the type's own `default`. A plugin with a
-  value of megabytes makes that field itself, from a constant.
+  `from_ref(&T::default())`, and a plain value with
+  `from_arc(Arc::new(T::default()))`, so it also makes one that is too large
+  for `new`. The default is on the stack there about twice in a debug build,
+  once in the derive's frame and once inside the type's own `default`. A
+  plugin with a value of megabytes makes that field itself, a live value from
+  a constant and a plain value from an `Arc` built on the heap.
+- **Undo's bound.** A plain value's step shares its value before with the
+  step ahead of it, which moved the value there, and its value after with the
+  next step or, for the newest, with the value. So a step books its value
+  after, and its value before only when the step recorded just before it
+  doesn't hold that value as its value after, such as after a derived write.
+  Each value that the steps hold is then booked once, when the first step that
+  holds it is recorded. A clear, a restore that clears the history and a walk
+  that ends in one reset each value's flag, so the next step books its value
+  before. Two exceptions remain:
+  - Pruning frees the oldest step's booking while the next step still holds
+    its value after. So the history may keep one value more than it books for
+    each value whose steps are kept, after the oldest step is pruned.
+  - An undo, a redo, or a host or learned write during a gesture moves the
+    baseline with no step, so the next step books its value before again, even
+    when a step that the history keeps books it already. So a history that is
+    often undone may keep about half the steps that the bound allows, and
+    never more memory than it books.
+
+  A step of a `u64` books 40 units, as a parameter's does (D8).
+- **The decode.** serde builds a value on the stack as it decodes it, so the
+  page's write of a bound plain value and a saved value's load decode in a
+  function of their own, and the write and the load hold none of the value. A
+  load of a project without the value's key never decodes, and shares the
+  default. In a debug build the decode holds three copies of the value and a
+  type's own `Deserialize` a few more, five for a simple one, so on a main
+  thread of 1 MiB the page's write of a value of about 200 KB overflows. An
+  optimised build holds up to about two copies, so plan for about 500 KB
+  there, though the optimiser often builds a simple type straight into the
+  heap.
 - **The audio thread.** A write follows one more pointer. Nothing on the audio
   thread allocates or frees, and the hand-off is the same swap of one atomic.
 
@@ -12804,11 +12886,31 @@ catch a copy in a read, in the tick's comparison and on the page's side, and
 only the debug run guards the copy to the heap, the writer's copy into its
 buffer and its drop.
 
-A test on the same stack runs each call by value with a value of 16 KiB. It
-fails once a call puts the value on the stack about 15 times, as `write_max`
-did through `merge` with 17. So it doesn't pin `merge`'s five copies, which
-could grow to 12 unseen. Doc tests show that each of those calls fails to
-build for one element more than the limit and builds at 16 KiB.
+Tests on the same stack run a plain value of 1 MiB by reference too. One
+makes it, writes it, opens a gesture with a restore inside it, takes the
+commits that undo takes and replays one, and reads it. One runs undo's
+enrolment, its ticks, an undo and a redo, and one the page's side, for its
+snapshot and its tick. They read the value through `black_box` too. Two more
+run the decodes on a stack with room for the copies that each holds and one
+more, but not for the copies that it held before. One is the page's write of
+a value of 64 KiB that doesn't decode, and one a load of a project without a
+saved value's key, for a value of 1 MiB.
+
+Tests of undo's bound edit a value that grows and one that shrinks, under a
+cap that a step that booked the larger, the smaller, the before or the after
+of its values alone would each fill with a different number of steps. Others
+edit with a derived write or a write of an equal value between edits, and
+keep half as many steps. One puts a host write in every other gesture, where
+each step books two values and each pair of steps holds three. One edits four
+values after a clear, whose steps each book both of their values.
+
+A test on the same stack runs each call by value with a value of 16 KiB, of
+each kind. It fails once a call puts the value on the stack about 15 times, as
+`write_max` did through `merge` with 17. So it doesn't pin `merge`'s five
+copies, which could grow to 12 unseen. Doc tests show that each of those calls
+fails to build for one element more than the limit and builds at 16 KiB. Tests
+of the host make a plain value of 32 KiB through the derive, and save and load
+one, whose default a load shares and doesn't copy.
 
 Two tests run a writer, a tick and readers on threads of their own. One checks
 that no read is torn or older than the read before it, and Miri runs it with
@@ -12821,12 +12923,25 @@ because a stack overflow ends the process.
 
 Decided by both owners:
 
-- the rule, with live values first
+- the rule, with live values first and plain values second
 - the `unsafe` copy in one private function, with a Miri test, as a working
   solution that is looked at again before the first tag
 - a build error above 16 KiB for the live calls that take or return a value by
   value
 - the names `from_ref` and `with`
+- plain values in an `Arc`, for the value, a gesture's before and after and
+  each commit, and a write that shares one `Arc`, with `set_if_changed`
+  comparing the held value with the new one in place, with `PartialEq`,
+  before it makes the `Arc`, as a working solution ahead of the clean-up
+  before the first tag
+- undo's baseline and steps holding the same `Arc`s, and a step counting its
+  shared memory once
+- `Value::with`, which holds no lock while its closure runs
+- the same build error above 16 KiB for a plain value's calls that take or
+  return the value by value
+- `Value::get` and `read` still returning a copy, through whichever of two
+  ways was faster
+- the page's side and saved values reading a plain value by reference
 
 To confirm, each chosen in the implementation:
 
@@ -12835,8 +12950,8 @@ To confirm, each chosen in the implementation:
 - the value that the page reads kept by the live value itself, with a lock and
   a change count of its own
 - the tick holding the reader's lock while it takes that value's lock
-- `with` running its closure under that lock, so a tick waits for it, in place
-  of a second copy that a closure could read with no lock held
+- `LiveValue::with` running its closure under that lock, so a tick waits for
+  it, in place of a second copy that a closure could read with no lock held
 - the limit checked through an associated constant that each call names, so
   that the compiler's note names the plugin's call, with a message of its own
   for `merge` and `write_max`
@@ -12844,14 +12959,59 @@ To confirm, each chosen in the implementation:
 - the heap type and the limit's doc tests in modules of their own,
   `live/heap.rs` and `live/refusals.rs`
 - the tests' sizes
+- no `set_arc` on `ValueGesture`, because a write while a gesture is open
+  joins it
+- `Value::read_shared`, hidden from the docs, which undo reads its baseline
+  with and a saved value its count and origin
+- `get` and `read` cloning under the lock, the faster way
+- how a step books its shared memory once: its value after, and its value
+  before only when the step recorded just before it doesn't hold it, tracked
+  with a flag in undo's enrolment that every clear of the history resets. The
+  bound's test of a small value now uses a `u64`, so that a step books 40
+  units as before
+- a step made after an undo, a redo, or a host or learned write during a
+  gesture booking its value before again, which keeps fewer steps than the
+  bound allows and never more memory. A `Weak<T>` to the last step's value
+  after, in place of the flag, would avoid it after a host write and a redo
+  of the newest step, but not after an undo
+- one allocation for each write, with no write in place into an `Arc` that
+  nothing else holds
+- the page's side reading a plain value's count and value under one lock,
+  through `read_shared`
+- a `Value<T>` that crosses threads only when `T` is `Sync`
+- a message of its own for `set_if_changed` and `set_from`, which names a
+  `Box` or a `Vec` alone
+- `T: Clone` still bound on every call
+- `Value::from_arc` and `Value::set_arc` staying public, and their names,
+  which the docs and the limit's message name after a `Box` or a `Vec`, in
+  place of calls that only Hapto's crates use. And whether a public call that
+  returns the `Arc` is wanted, since none does
+- the decode in a function of its own, with no limit and no binding that the
+  page reads alone
+- the derive making a plain value of any size, as it makes a live one
+- `Parts::saved_value` putting its default in an `Arc` that the value shares,
+  so a load of a block without the value's key shares it and copies nothing
+- the limit in a module of its own, `by_value.rs`, which both kinds share, and
+  the plain value's doc tests in `value/refusals.rs`
 
 Open:
 
-- A plain value still holds its `T` inline (D139), so its write, a gesture's
-  close and undo's read of its changes each copy a large value through the
-  stack many times in a debug build. A plain value's type can hold a `Box` or a
-  `Vec`, which a live value's can't, so an author has a way round it until the
-  rule reaches `Value<T>`.
+- serde builds a value on the stack as it decodes it, so a value that the
+  page writes or a project loads must fit there about five times in a debug
+  build, about 200 KB on a main thread of 1 MiB. An optimised build holds up
+  to about two copies, so plan for about 500 KB there, though the optimiser
+  often builds a simple type straight into the heap. Neither path is limited,
+  because serde has no call that decodes in place.
+- No binding lets the page read a large plain value that it can't write, so
+  any write that the page sends to one enters the decode, even one that
+  doesn't decode.
+- No call writes a plain value of more than 16 KiB only if it changed, or as
+  a derived write, because `set_if_changed` and `set_from` take it by value.
+  Such a value keeps its data in a `Box` or a `Vec` to use them.
+- Every call still requires `T: Clone`, though only `get` and `read` clone.
+- No call copies a live value into a plain one without the stack. A plugin
+  that keeps a large reading (D140) writes `set_arc(Arc::new(*reading))`,
+  which builds the copy on the stack first.
 - `cargo check` doesn't report a value over the limit, because the compiler
   finds it only as it builds the call for the value's type. `cargo build` and
   `cargo test` do.
@@ -12871,8 +13031,9 @@ Open:
   place would end that too.
 - The compiler names the plugin's line for the first call over the limit with
   a given type only. Each later build names the next.
-- The plugin's struct and a handoff's value still cross Hapto's API by value
-  (`Plugin::new`, `Handoff::send`), and nothing measures them yet.
+- The plugin's struct, a handoff's value and a saved value's default still
+  cross Hapto's API by value (`Plugin::new`, `Handoff::send`,
+  `Parts::saved_value`), and nothing measures them yet.
 
 **Alternatives.** Each path could have been fixed on its own, as `write_with`
 fixed the write. But each wrapper and each new call can add a copy, and nothing
@@ -12892,7 +13053,14 @@ depends on how the author wrote `Clone`, and on a marker that isn't public.
 `Option<u8>` isn't. `from_ref` could have taken a `Box<T>`, which leaves the
 author to fill the box. `with` could have returned a guard, as a `Mutex` does,
 but a guard that is still held at the next tick would deadlock it. The limit
-could have been a sentence in the docs, which nothing checks.
+could have been a sentence in the docs, which nothing checks. A plain value
+could have stayed inline under a limit of about 2 KiB, which keeps its write's
+41 copies for every value under the limit. Its `get` could have cloned through
+the `Arc` with no lock held, which took twice as long for a small value. Undo
+could have gone on booking both of a step's values, which is safe but keeps
+half as many steps of a large value as the bound allows. It could have booked
+the larger of the two, as the first build did, but a derived write between
+edits then let the history keep twice what it booked.
 
 [History](decision-history.md#d164-where-a-pages-value-is-kept)
 
@@ -13762,9 +13930,12 @@ raises 0 to 1 (`seam_UndoRecorder.h:1154-1158`, `juce_UndoManager.cpp:102`).
 
 **Rust.** D8: 30,000 units, a step booked at the bytes its stored values keep
 alive (`UndoSize`, so a vector's heap counts) plus 32, and a floor of 30
-entries, documented as what they are. Pruning drops whole entries, never single
-steps out of one. A test records real edits and checks the entries kept against
-the documented numbers, so a booking that drifts fails it.
+entries, documented as what they are. A plain value's step books its value
+before only when the step ahead of it doesn't, because the two share it, with
+the exceptions that D164 gives.
+Pruning drops whole entries, never single steps out of one. A test records real
+edits and checks the entries kept against the documented numbers, so a booking
+that drifts fails it.
 
 [History](decision-history.md#u19-a-bounded-history)
 

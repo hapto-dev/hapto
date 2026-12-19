@@ -192,12 +192,14 @@ What keeps that true:
   Windows MIDI Services runs for the rest of the process and is never joined,
   because it starts the service, which can take seconds, and then holds the
   backend's watchers. A panic there sets the service's state, which a test
-  that waits for the service reads. Three tests leave a thread behind.
+  that waits for the service reads. Four tests leave a thread behind.
   `crates/params/tests/drops.rs` and
   `a_value_s_drop_may_call_its_handoff_whatever_frees_it`
   (`crates/host/src/handoff/tests.rs`) run each drop on a worker they give up
   on after a bound, and only when they fail, since the regression they pin is a
-  deadlock. And
+  deadlock. So does
+  `a_read_by_reference_holds_no_lock_so_it_may_write_the_same_value`
+  (`crates/params/tests/value.rs`), for a read that writes its own value. And
   `a_thread_that_never_ends_is_left_running_once_the_wait_is_over`
   (`crates/midi-devices/src/thread.rs`) leaves the thread under test running
   on purpose, and doesn't join the helper thread that runs the join, so a
@@ -735,10 +737,12 @@ didn't finish in 3 minutes and is skipped, so Miri checks the hand-off under
 load only as far as those 100 writes. The tests also run `hapto-params`' one
 `unsafe` block, which copies a live value into a new allocation
 (`live/heap.rs`), with a value of 1 MiB, and that file's unit tests run with
-the core crates'. Among the core crates' unit tests, the parameters' check that
-no two of 65,536 small groups share an identity is ignored under miri: it takes
-minutes in the interpreter. The other integration tests are left out:
-`hapto-undo`'s do not finish in an hour under the interpreter.
+the core crates'. The same run takes a plain value of 1 MiB through the
+`Arc`s that it shares with a gesture, the commits and a replay. Among the core
+crates' unit tests, the parameters' check that no two of 65,536 small groups
+share an identity is ignored under miri: it takes minutes in the interpreter.
+The other integration tests are left out: `hapto-undo`'s do not finish in an
+hour under the interpreter.
 
 No allocation gate runs under miri, so the counting allocator itself is not
 checked for undefined behaviour. Open: whether the gates pass under miri on

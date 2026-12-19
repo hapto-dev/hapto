@@ -93,11 +93,11 @@ fn the_applying_mark_belongs_to_the_thread_that_took_it() {
             panic!("one commit expected: {commits:?}");
         };
         assert!(matches!(
-            commit.commit,
+            &commit.commit,
             Commit::Set {
-                value: 7,
+                value,
                 recorded: true
-            }
+            } if **value == 7
         ));
 
         // The thread that holds the mark is still part of the apply.

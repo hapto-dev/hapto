@@ -26,11 +26,13 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   [store](docs/glossary.md#store), write [origins](docs/glossary.md#origin),
   [gestures](docs/glossary.md#gesture), change counters, and the declarer that
   makes [parameters at run time](docs/glossary.md#parameter-made-at-run-time),
-  in no set. Plain values and lists are here too (`value.rs`, `list.rs`), and
-  the [live values](docs/glossary.md#live-value) that the audio thread writes
-  for a page (`live.rs`), each kept on the heap (`live/heap.rs`). `meta.rs`
-  writes a parameter's text and reads typed text, through the declaration's
-  format and parse where it has them, and `text.rs` has common pairs.
+  in no set. Plain values, each kept in an `Arc`, and lists are here too
+  (`value.rs`, `list.rs`), and the [live values](docs/glossary.md#live-value)
+  that the audio thread writes for a page (`live.rs`), each kept on the heap
+  (`live/heap.rs`). `by_value.rs` holds the limit on the size of a page value
+  that a call takes or returns by value. `meta.rs` writes a parameter's text
+  and reads typed text, through the declaration's format and parse where it
+  has them, and `text.rs` has common pairs.
 - `crates/macros`: `#[derive(Params)]` and `#[derive(Choices)]`, which
   `params` re-exports under its `derive` feature, `#[commands]`, which `host`
   re-exports and which makes an impl block's methods a plugin's commands

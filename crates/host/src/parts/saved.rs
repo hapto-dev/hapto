@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use hapto_params::{Origin, Value};
 use hapto_session::{ApplyError, Participant, Registration, Section, SessionError, SessionUi};
@@ -20,7 +21,9 @@ pub(super) trait Synced: fmt::Debug {
 /// default when the restored project has no section.
 struct ValueSection<T> {
     value: Value<T>,
-    default: T,
+    /// Shared with the value's first `Arc`, so a load of a block without
+    /// this key copies nothing.
+    default: Arc<T>,
     /// The change count after the last apply, which the apply pass already
     /// captured. It's `None` before any apply, or if another thread wrote the
     /// value since.
@@ -32,7 +35,7 @@ where
     T: Clone + Serialize + DeserializeOwned,
 {
     fn capture(&self) -> Section {
-        let section = serde_json::to_value(self.value.get());
+        let section = self.value.with(|value| serde_json::to_value(value));
         debug_assert!(
             section.is_ok(),
             "serde cannot write a saved value as JSON: {section:?}"
@@ -42,16 +45,26 @@ where
 
     fn apply(&mut self, section: Option<&Section>) -> Result<(), ApplyError> {
         let value = match section {
-            Some(section) => {
-                T::deserialize(section).map_err(|error| ApplyError::new(error.to_string()))?
-            }
-            None => self.default.clone(),
+            Some(section) => decoded(section)?,
+            None => Arc::clone(&self.default),
         };
         // Written while the restore applies, so undo records none of it.
-        self.value.set(value);
-        let reading = self.value.read();
+        self.value.set_arc(value);
+        let reading = self.value.read_shared();
         self.applied = (reading.origin == Origin::Restore).then_some(reading.changes);
         Ok(())
+    }
+}
+
+/// Returns `section` decoded as a `T` in a new `Arc`, or serde's reason when
+/// it doesn't decode. serde builds the value on the stack, so the copies that
+/// this needs are in this function's frame, and an apply of a block without
+/// the value's key never enters it.
+#[inline(never)]
+fn decoded<T: DeserializeOwned>(section: &Section) -> Result<Arc<T>, ApplyError> {
+    match T::deserialize(section) {
+        Ok(value) => Ok(Arc::new(value)),
+        Err(error) => Err(ApplyError::new(error.to_string())),
     }
 }
 
@@ -75,7 +88,7 @@ where
         session: &SessionUi,
         key: &str,
         value: &Value<T>,
-        default: T,
+        default: Arc<T>,
     ) -> Result<SavedValue<T>, SessionError> {
         let section = Rc::new(RefCell::new(ValueSection {
             value: value.clone(),

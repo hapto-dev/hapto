@@ -124,6 +124,7 @@ compile_error!(
 );
 
 pub mod audio_thread;
+mod by_value;
 mod changes;
 mod clock;
 pub mod decl;

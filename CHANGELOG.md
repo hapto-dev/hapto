@@ -11,6 +11,37 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** `Value::new`, `get`, `read`, `set`, `set_if_changed` and
+  `set_from`, and `ValueGesture::set`, no longer compile for a value of more
+  than 16 KiB. Such a value keeps its data in a `Box` or a `Vec` inside the
+  value, which every call takes. Or it is made with `Value::from_arc`, read
+  with `Value::with` and written with `Value::set_arc`, which have no form of
+  `set_if_changed` or `set_from`. The build error names the way out for each
+  call. `cargo check` doesn't report the error. A plain value now keeps its
+  value in an `Arc`, which a write shares with an open gesture and with undo
+  in place of cloning the value. A write of a value of 42,520 bytes took about
+  1.7 MB of stack in a debug build, closing a gesture 850 KB and undo's tick
+  1.4 MB, which overflows the main thread of a Windows program. Making,
+  writing and reading one by reference, a gesture, undo, the page's read and
+  a saved value's capture now each take a few kilobytes whatever the value's
+  size. A write makes one allocation, so a `Value<u32>`'s `set` takes about
+  45 ns where it took 12 ns. A plain value's undo step shares its value before
+  with the step ahead of it, and books it only when that step doesn't, where
+  it booked both of its values. A step made after an undo, a redo, or a host
+  or learned write during a gesture books its value before again. The page's
+  write of a plain value and a saved value's load decode it in a function of
+  their own, so a write or a load holds none of the value outside the decode,
+  and a load of a project without the value's key never decodes. A decode
+  still builds the value on the stack, about five times in a debug build. An
+  optimised build holds up to about two copies, though the optimiser often
+  builds a simple type straight into the heap.
+  `ValueFields::new` makes a plain value of more than 16 KiB from its type's
+  default, which is on the stack about twice in a debug build, and
+  `Parts::saved_value` makes one from the default that it takes by value.
+- **Breaking.** A `Value<T>` now crosses threads only when `T` is `Sync` as
+  well as `Send`, because `Value::with` lends the value to several threads at
+  once. A struct that holds a `Value<Cell<u32>>` or a `Value<RefCell<String>>`
+  is no longer `Send`.
 - **Breaking.** `LiveValue::new` and `get`, and `LiveWriter::write`, `merge`
   and `write_max`, no longer compile for a value of more than 16 KiB. Such a
   value is made with `LiveValue::from_ref`, read with `LiveValue::with` and
@@ -551,6 +582,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   the last tick took, where it is kept. With `LiveWriter::write_with` they
   make, read and write a live value with none of it on a thread's stack,
   whatever its size.
+- `hapto_params::Value::from_arc` and `Value::set_arc` make and write a plain
+  value from an `Arc` that the plugin made, and `Value::with` calls a closure
+  with the value where it is kept, with no lock held. They make, write and read
+  a plain value with none of it on a thread's stack, whatever its size.
 - `hapto_host::au::HiddenWindow` puts an Audio Units editor's view in a window
   that is never shown, as a host puts the view in its own window, and takes the
   view out of the window when it drops.

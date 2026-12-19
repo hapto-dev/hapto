@@ -373,6 +373,7 @@ impl History {
         // does not record them as a step after it.
         self.tick();
         self.shared.state.borrow_mut().clear_all();
+        self.cleared_all();
         Ok(())
     }
 
@@ -520,7 +521,23 @@ impl History {
     pub(crate) fn observe_clock(&self) {
         if !self.replaying() {
             let stamp = self.shared.clock.stamp();
-            self.shared.state.borrow_mut().observe(stamp);
+            let cleared = self.shared.state.borrow_mut().observe(stamp);
+            if cleared {
+                self.cleared_all();
+            }
+        }
+    }
+
+    /// Tells each enrolled value and list that the history dropped every
+    /// entry, so that a plain value's next step books the value that it
+    /// starts from. A destructor that a tick runs may reach here while the
+    /// enrolled items are borrowed, and then each plain value's next step
+    /// books one value short.
+    fn cleared_all(&self) {
+        if let Ok(mut values) = self.shared.values.try_borrow_mut() {
+            for enrolled in values.iter_mut() {
+                enrolled.cleared();
+            }
         }
     }
 
@@ -752,6 +769,7 @@ impl<'a> Walk<'a> {
             // The steps drop once the history is no longer borrowed.
             drop(state);
             drop(steps);
+            history.cleared_all();
             return false;
         }
         state.settle(direction, steps);
@@ -761,9 +779,15 @@ impl<'a> Walk<'a> {
 
 impl Drop for Walk<'_> {
     fn drop(&mut self) {
-        if let Ok(mut state) = self.history.shared.state.try_borrow_mut() {
+        let cleared = if let Ok(mut state) = self.history.shared.state.try_borrow_mut() {
             state.phase = Phase::Idle;
             state.clear_all();
+            true
+        } else {
+            false
+        };
+        if cleared {
+            self.history.cleared_all();
         }
     }
 }
