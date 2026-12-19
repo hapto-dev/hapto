@@ -27,6 +27,10 @@ Its page, a Vite and React app in `page/`, shows in the host's window.
   builds it through JUCE: as AUv3 or AAX, or as a JUCE VST3 or AU.
 - `cargo test` drives it through the VST3 exporter, as a host does, and makes
   an instance of it through the C interface, as the JUCE adapter does.
+- `cargo clippy` warns of a function whose frame is larger than 64 KiB and of
+  an array of more than 16 KiB on the stack, at the limits in `clippy.toml`.
+  A host may give its threads little stack, and a debug build keeps each copy
+  of a value in the frame that makes it.
 
 Its identity is in `Cargo.toml`, under `[package.metadata.hapto]`: a host
 knows the plugin by its ids for good, so they never change once it ships.

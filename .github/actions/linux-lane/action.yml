@@ -25,5 +25,5 @@ runs:
         sudo chmod a+rw /dev/kvm
         {
           echo "PACKAGES=--workspace"
-          echo "FEATURES=--features hapto-host/cabi,hapto-host/test-host,hapto-example-eq/cabi,hapto-bridge/typescript,xtask/generate,hapto-webview/helper,hapto-example-gain/standalone,hapto-example-midi-probe/standalone,hapto-standalone/dev-host,hapto-standalone/pipewire"
+          echo "FEATURES=--features hapto-host/cabi,hapto-host/test-host,hapto-example-eq/cabi,hapto-bridge/typescript,xtask/generate,hapto-webview/helper,hapto-example-gain/standalone,hapto-example-midi-probe/standalone,hapto-example-scope/standalone,hapto-standalone/dev-host,hapto-standalone/pipewire"
         } >> "$GITHUB_ENV"

@@ -196,7 +196,7 @@ comments never cite an id: they state the reason in words, and
 | D161 | [How does a plugin find the files that ship with it? (D105, D109, D123)](#d161-a-plugins-own-files) | Through two functions of `hapto-host`. `module_file` returns the file that holds the plugin's code, which in a host is the plugin's module and not the host's program. `resources_folder` returns the bundle's `Contents/Resources` when the module is two folders below a `Contents` folder, as in a VST3 bundle, an Audio Units component and a macOS app, and the module's own folder otherwise. Neither checks that a file is there. `cargo hapto build` copies into the bundle the files and folders that the manifest lists under `resources`. | to confirm |
 | D162 | [What does one `cargo hapto build` make, and how does a plugin's standalone app ship? (D109, D123, D161)](#d162-the-app-that-ships) | The manifest declares what the crate ships, and the command line narrows one run. The crate's default features declare its plugin formats, as before, and `standalone = true` in `[package.metadata.hapto]` declares that its app ships. A plain build lays out all of it under `target/bundle/`: the app as a folder that holds the program with the plugin's resources beside it on Windows and Linux, and as a signed app bundle on macOS. `--format` narrows a run to `vst3`, `au` or `standalone`, and refuses `standalone` or `au` for a crate that has none. | to confirm |
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
-| D164 | [Where does Hapto keep a value that a page shows, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-pages-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds the value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`. A plain value is kept in an `Arc` that a write, a gesture, a commit and undo share. A large one keeps its data in a `Box` or a `Vec`, or is made, written and read by reference with `from_arc`, `set_arc` and `with`. The calls that take or return either kind by value don't compile for more than 16 KiB. | to confirm |
+| D164 | [Where does Hapto keep a value that a page shows, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-pages-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds the value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`. A plain value is kept in an `Arc` that a write, a gesture, a commit and undo share. A large one keeps its data in a `Box` or a `Vec`, or is made, written and read by reference with `from_arc`, `set_arc` and `with`. The calls that take or return either kind by value don't compile for more than 16 KiB. Guard tests run each path with a value of 1 MiB on a small stack, and CI checks the stack frames of Hapto's functions for those values. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -12875,6 +12875,27 @@ by reference, so a JUCE author expects a large value to work.
   heap.
 - **The audio thread.** A write follows one more pointer. Nothing on the audio
   thread allocates or frees, and the hand-off is the same swap of one atomic.
+- **Guardrails.** The style guide states the rule for code. Each crate whose
+  code takes a page's value has a guard test, a binary of its own that runs each
+  path with a value of 1 MiB on a stack of 256 KiB, and a new public method of
+  these types isn't done until the guard test calls it. `cargo xtask frames`
+  builds those tests without optimisation and reads the size of each function's
+  stack frame. A function whose name holds a Hapto crate's path and one of the
+  tests' values may have room for the copies that it holds by design, times the
+  value's size, and 4 KiB for its own locals. A function that takes the value by
+  reference holds none, a plain value's call by value one, `merge` four, the
+  page's decode and a saved value's load three, and the derive and
+  `Parts::saved_value` one. The compiler writes the frames only with the nightly
+  flag `-Z emit-stack-sizes` and only into ELF objects, so the check builds each
+  test for x86_64 Linux on any system and reads the object before it is linked.
+  The `stack frames` lane runs it on pull requests, on Linux, with the pinned
+  nightly. The example scope keeps a live value of 32 KiB, made with `from_ref`
+  and written with `write_with`, so CI builds a large value into a plugin on
+  each system and tests it through the VST3 exporter and the C interface, and
+  the dev host shows one. `cargo hapto init` turns on Clippy's
+  `large_stack_frames` and `large_stack_arrays` in a new crate, at 64 KiB and
+  16 KiB, for the plugin's own concrete code, and the template lane runs Clippy
+  on each new crate.
 
 Tests run each call by reference with a value of 1 MiB on a thread whose stack
 is 256 KiB, in a debug build and an optimised one. They make the value and its
@@ -12906,8 +12927,9 @@ values after a clear, whose steps each book both of their values.
 
 A test on the same stack runs each call by value with a value of 16 KiB, of
 each kind. It fails once a call puts the value on the stack about 15 times, as
-`write_max` did through `merge` with 17. So it doesn't pin `merge`'s five
-copies, which could grow to 12 unseen. Doc tests show that each of those calls
+`write_max` did through `merge` with 17. The frame check pins the frames of
+those calls instead. `merge`'s may hold four copies, a plain value's call one
+and a live value's call none. Doc tests show that each of those calls
 fails to build for one element more than the limit and builds at 16 KiB. Tests
 of the host make a plain value of 32 KiB through the derive, and save and load
 one, whose default a load shares and doesn't copy.
@@ -12920,6 +12942,17 @@ stores the value.
 
 The stack tests are in binaries of their own, away from the other tests,
 because a stack overflow ends the process.
+
+The frame check's own tests read an object built by hand, whose entries name
+their functions through their sections and through their own symbols, and
+check that it refuses an object that isn't ELF, one that was linked, one
+without stack sizes and one cut short. Others check the budgets, the
+exceptions, which functions count as Hapto's, a value that no function is
+instantiated for, and that each guard test in the table exists. The scope's
+tests read its trace after blocks of each length and play its audio through
+the VST3 exporter and the C interface, and its allocation gate writes the
+trace through VST3. A test of the template checks that a new crate's manifest
+turns on the two lints and that its `clippy.toml` sets their limits.
 
 Decided by both owners:
 
@@ -12942,6 +12975,10 @@ Decided by both owners:
 - `Value::get` and `read` still returning a copy, through whichever of two
   ways was faster
 - the page's side and saved values reading a plain value by reference
+- the guardrails, as part of the same design and as a working solution ahead
+  of the clean-up before the first tag: the rule in the style guide, a guard
+  test that each new method calls, a check of the stack frames in CI, an
+  example with a large live value, and Clippy's stack lints in the template
 
 To confirm, each chosen in the implementation:
 
@@ -12993,6 +13030,22 @@ To confirm, each chosen in the implementation:
   so a load of a block without the value's key shares it and copies nothing
 - the limit in a module of its own, `by_value.rs`, which both kinds share, and
   the plain value's doc tests in `value/refusals.rs`
+- the frame check as `cargo xtask frames`, reading the ELF objects of the guard
+  tests built for x86_64 Linux with the pinned nightly and not linked, in
+  place of the study's reading of `__chkstk` in a Windows program
+- the check in a lane of its own, `stack frames`, which runs on pull requests
+- the check counting a function only when its name holds a Hapto crate's path,
+  so that a test's own helpers may build a value on the stack
+- the budgets, the 4 KiB for a frame's own locals and the exceptions' copies,
+  in a table in `xtask/src/frames.rs`
+- `rustc-demangle` as a dependency of xtask, which names the functions
+- full debug info for the check's builds, so that a frame is the same in CI,
+  whose debug builds keep line tables, and on a developer's machine
+- the example as a scope with no parameters, a trace of 8,192 samples and a
+  page that gets 512 points, in place of a spectrum analyser, which needs an
+  FFT
+- the template's limits, 64 KiB for a frame and 16 KiB for an array, in a
+  `clippy.toml` of its own, and Clippy in the template lane
 
 Open:
 
@@ -13017,7 +13070,9 @@ Open:
   `cargo test` do.
 - A plugin's own code may still pass a large value by value. In a debug build a
   function keeps a slot for every large temporary that it names, all at once.
-  Only the plugin can avoid that, with the calls by reference.
+  Only the plugin can avoid that, with the calls by reference. A crate that
+  `cargo hapto init` writes warns of it in concrete code, but Clippy's lints
+  don't see generic code before it is instantiated.
 - No call merges a value of more than 16 KiB yet. `merge`, and `write_max`
   for more than 4,096 channels, take their values by value, and `write_with`
   can't tell whether a tick has taken the last value, so it can't stand in for
@@ -13033,7 +13088,12 @@ Open:
   a given type only. Each later build names the next.
 - The plugin's struct, a handoff's value and a saved value's default still
   cross Hapto's API by value (`Plugin::new`, `Handoff::send`,
-  `Parts::saved_value`), and nothing measures them yet.
+  `Parts::saved_value`). The frame check allows `Parts::saved_value` one copy,
+  and nothing measures the other two yet.
+- The frame check reads only a debug build for x86_64 Linux, so the guard
+  tests' optimised run, on every system, stands in for the rest. It checks
+  each frame alone, so a chain of calls whose frames each hold an allowed
+  copy passes it, and only the guard tests' stack bounds the chain.
 
 **Alternatives.** Each path could have been fixed on its own, as `write_with`
 fixed the write. But each wrapper and each new call can add a copy, and nothing
@@ -13060,7 +13120,14 @@ the `Arc` with no lock held, which took twice as long for a small value. Undo
 could have gone on booking both of a step's values, which is safe but keeps
 half as many steps of a large value as the bound allows. It could have booked
 the larger of the two, as the first build did, but a derived write between
-edits then let the history keep twice what it booked.
+edits then let the history keep twice what it booked. The frame check could
+have read the calls to `__chkstk` in a Windows program, as the study did, but
+no pull request runs on Windows, and naming each function needs the debugger.
+It could have linked the tests on Linux alone, but an object read before the
+link lets a developer run the check on any system. It could have checked
+every function instantiated for a value, but a test's own helpers build a
+value on the stack on purpose. The example could have been a spectrum
+analyser, which needs an FFT, where the scope needs none.
 
 [History](decision-history.md#d164-where-a-pages-value-is-kept)
 

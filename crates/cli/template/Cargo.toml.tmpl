@@ -63,6 +63,14 @@ hapto-testkit = { path = "{{hapto}}/crates/testkit" }
 [lints.rust]
 unsafe_code = "deny"
 
+# A host may give its threads little stack, and a build without optimisation
+# keeps each copy of a value in the frame that makes it. So Clippy warns of a
+# function whose frame is large, and of a large array on the stack, at the
+# limits in `clippy.toml`.
+[lints.clippy]
+large_stack_frames = "warn"
+large_stack_arrays = "warn"
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

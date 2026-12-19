@@ -2696,6 +2696,16 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/parts.rs`: `Parts::saved_value`
 - `Cargo.toml`: `unsafe_code`
 - `.github/workflows/nightly.yml`: `--test large_values`
+- `xtask/src/frames.rs`: module, `TARGET`, `LOCALS`, `Guard`, `Watched`, `Exception`, `Checked`, `GUARDS`, `EXCEPTIONS`, `frames`, `check`, `run`, `build`, `holds`, `holds_crate`, `matches`
+- `xtask/src/frames/elf.rs`: module, `stack_sizes`, `sections`, `symbols`
+- `xtask/src/main.rs`: `frames`
+- `.github/workflows/ci.yml`: `frames:`, `stack frames`, `The scope's page installs`, `cargo hapto check -p hapto-example-scope`
+- `docs/style.md`: `Page values`
+- `examples/scope/src/lib.rs`: module, `LENGTH`, `STEP`, `Trace`, `Trace::SILENT`, `Trace::push`, `Scope`, `ScopeValues`, `Scope::with_trace`, `Scope::new`, `ScopeProcessor`
+- `examples/scope/page/src/Scope.tsx`: `Scope`, `points`
+- `crates/cli/template/Cargo.toml.tmpl`: `large_stack_frames`, `large_stack_arrays`
+- `crates/cli/template/clippy.toml.tmpl`: `stack-size-threshold`, `array-size-threshold`
+- `crates/cli/src/init.rs`: `COMMON`
 - test `crates/params/src/live/heap.rs`: `a_copy_from_a_reference_holds_the_same_value_at_its_own_address`, `a_clone_is_a_second_allocation_that_changes_alone`, `a_copy_over_the_value_held_replaces_all_of_it`, `no_copy_calls_the_type_s_clone`, `a_value_of_no_size_is_copied_too`
 - test `crates/params/tests/large_values.rs`: module, `every_call_by_reference_runs_a_megabyte_on_a_stack_of_256_kib`, `a_live_value_at_the_limit_is_passed_by_value_on_a_stack_of_256_kib`, `every_plain_call_by_reference_runs_a_megabyte_on_a_stack_of_256_kib`, `a_plain_value_at_the_limit_is_passed_by_value_on_a_stack_of_256_kib`
 - test `crates/undo/tests/large_value.rs`: module, `undo_records_and_replays_a_megabyte_on_a_stack_of_256_kib`
@@ -2712,6 +2722,11 @@ move its line here; when a decision gains code, add one.
 - test `crates/bridge/tests/large_value.rs`: module, `a_snapshot_and_a_tick_read_a_live_value_of_a_megabyte_on_a_stack_of_256_kib`, `a_snapshot_and_a_tick_read_a_plain_value_of_a_megabyte_on_a_stack_of_256_kib`, `Panel`, `PANEL_STACK`, `a_refused_write_of_a_large_plain_value_holds_it_only_while_it_decodes`
 - test `crates/host/tests/values.rs`: `KeyView`, `the_derive_makes_a_live_value_that_is_too_large_to_pass_by_value`, `Table`, `the_derive_makes_a_plain_value_that_is_too_large_to_pass_by_value`
 - test `crates/host/tests/saved_values.rs`: `Table`, `a_saved_value_over_the_by_value_limit_saves_loads_and_shares_its_default`
+- test `xtask/tests/frames.rs`: module, `object`, `each_entry_names_its_function_through_its_section_or_its_own_symbol`, `an_object_that_it_cant_read_is_refused`, `a_frame_of_hapto_s_with_room_for_more_copies_than_it_may_hold_is_over_its_budget`, `only_functions_whose_names_hold_a_hapto_crate_and_the_whole_type_are_checked`, `an_exception_allows_its_copies_and_is_marked_used`, `a_value_that_no_function_of_hapto_s_is_instantiated_for_fails_the_check`, `a_pattern_matches_a_whole_name_where_each_star_stands_for_any_text`, `each_guard_test_and_exception_in_the_table_exists`
+- test `examples/scope/tests/scope.rs`: module, `the_trace_holds_the_mean_of_the_last_samples_that_played`, `the_page_gets_the_sample_furthest_from_0_among_each_sixteen`, `audio_plays_through_the_vst3_exporter_unchanged`, `audio_plays_through_the_c_interface_unchanged`
+- test `examples/scope/tests/alloc_gate.rs`: module, `a_block_through_the_vst3_exporter_allocates_nothing`
+- test `examples/scope/page/src/Scope.test.tsx`: `draws the trace that the plugin sends, from the oldest point to the newest`, `draws no line for a plugin that hasn't sent its trace`
+- test `crates/cli/src/init/tests.rs`: `a_new_crate_warns_of_a_large_frame_or_array_on_the_stack`, `Written::passes`
 
 ## Parameters
 

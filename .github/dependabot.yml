@@ -17,6 +17,7 @@ updates:
     directories:
       - /page
       - /examples/gain/page
+      - /examples/scope/page
     schedule:
       interval: monthly
     open-pull-requests-limit: 0

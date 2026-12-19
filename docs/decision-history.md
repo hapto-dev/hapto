@@ -5158,6 +5158,64 @@ debug build and an optimised one:
   value, and an equal value's `set_if_changed` that made its `Arc` first
   failed the allocation gate.
 
+Later that day both owners chose the guardrails that keep the class from
+coming back, as part of the same design and as a working solution ahead of
+the clean-up before the first tag. They chose the rule in the style guide, a
+guard test that each new public method calls, a check of the stack frames in
+CI that fails before a plugin meets a new copy, an example with a large live
+value in Hapto's own tree, and Clippy's stack lints in the template that
+`cargo hapto init` writes. The rest is the implementer's, to confirm.
+
+The study had listed the large frames of the instrument's Windows program
+from its calls to `__chkstk`, and named each function through the debugger.
+No pull request runs on Windows, so the check reads the `.stack_sizes`
+sections that the pinned nightly writes with `-Z emit-stack-sizes`, which
+exist only in ELF objects. It builds each guard test for x86_64 Linux and
+reads the object before the link, so it runs on Windows and macOS too. It
+read the same 799 frames as LLVM's `llvm-readobj --stack-sizes` from the
+parameters' guard test, and the same for the page's and the host's. CI's
+debug builds keep line tables alone, which gave frames up to 1,264 bytes
+smaller, so the check builds with full debug info.
+
+On the change, in a debug build for x86_64 Linux, the largest frame of
+Hapto's functions for each value of the guard tests, in bytes:
+
+| Test | Value | Functions | Largest frame |
+| --- | --- | ---: | ---: |
+| `large_values` | a live value of 1 MiB | 101 | 1,144, `triple_buffer`'s shared state |
+| `large_values` | a plain value of 1 MiB | 115 | 1,896, the commits' `VecDeque` |
+| `large_values` | a live value of 16 KiB by value | 94 | 65,592, `merge` |
+| `large_values` | a plain value of 16 KiB by value | 76 | 16,616, `set_if_changed` |
+| undo's `large_value` | a plain value of 1 MiB | 151 | 1,896, the commits' `VecDeque` |
+| the page's `large_value` | a view of 1 MiB | 161 | 3,145,832, the decode |
+| the page's `large_value` | a panel of 64 KiB | 64 | 196,712, the decode |
+| the host's `values` | a key view and a table of 32 KiB | 90 and 54 | 32,792, the derive |
+| `large_saved_value` | a table of 1 MiB | 97 | 3,145,832, the load's decode |
+
+Each broken version was made in the code and restored:
+
+| Broken version | Frame check | Guard tests |
+| --- | --- | --- |
+| A live value's tick copies the value out | fails, in four tests | overflow |
+| `LiveValue::with` copies the value out | fails | overflow |
+| `Value::set_arc` clones the value into a new `Arc` | fails, in six frames | overflow |
+| `LiveValue::new` passes the value through a function by value | fails, 32,792 where 4,096 may | pass |
+| `LiveWriter::write` passes it through one | fails, 32,792 where 4,096 may | pass |
+| `merge` passes the last value through one | fails, 81,976 where 69,632 may | pass |
+| `Value::set` keeps a clone while it writes | fails, 49,192 where 20,480 may | pass |
+| `Value::set` clones the value into its `Arc` | passes | pass |
+
+The last puts no more of the value on the stack, because the frame holds the
+clone in place of the copy that the move made, and the test of a `Clone` that
+panics catches it.
+
+The template's lints warned of a function that built two views of 42 KiB,
+whose locals Clippy counted as 129,416 bytes, and of the array, and not of a
+function with an array of 15 KiB. Clippy found nothing in a new effect
+without a page and a new instrument with one. The example is a scope, because
+a spectrum analyser needs an FFT, and its page gets 512 points of its 8,192
+samples, so a tick sends a few kilobytes of JSON.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
