@@ -27,8 +27,8 @@ use serde_json::Value as Json;
 use serde_json::value::RawValue;
 
 use crate::{
-    CallResult, LearnState, MenuItem, NativeMessage, Outbox, PROTOCOL_VERSION, PageMessage,
-    ParamState, Position, RemapState, ValueState,
+    CallResult, EncodeError, LearnState, MenuItem, NativeMessage, Outbox, PROTOCOL_VERSION,
+    PageMessage, ParamState, Position, RemapState, ValueState,
 };
 
 mod presets;
@@ -52,6 +52,7 @@ pub use presets::{PresetAccess, PresetFailure};
 ///
 /// # use hapto_params::{Kind, ParamDecl, ParamSet};
 /// use hapto_bridge::{BoundValues, Call, Dispatcher};
+/// use serde_json::value::RawValue;
 ///
 /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
 /// # let ui = set.take_ui().expect("the first UI handle");
@@ -64,7 +65,7 @@ pub use presets::{PresetAccess, PresetFailure};
 ///
 /// let call = kept.borrow_mut().remove(0);
 /// assert_eq!((call.command.as_str(), &call.args["name"]), ("rename", &serde_json::json!("Lead")));
-/// call.answer.send(Ok(serde_json::Value::Null));
+/// call.answer.send(Ok(RawValue::NULL.to_owned()));
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
 #[derive(Debug)]
@@ -143,13 +144,21 @@ pub struct Answer {
 }
 
 impl Answer {
-    /// Answers the call with `result`: the command's value as JSON, or the
-    /// text of what went wrong, which the page's call rejects with.
-    pub fn send(mut self, result: Result<Json, String>) {
+    /// Answers the call with `result`, which is the JSON text of the
+    /// command's value or the text of what went wrong, which the page's call
+    /// rejects with.
+    ///
+    /// The reply carries the JSON text to the page as it is, so the plugin's
+    /// side writes it once, with `serde_json::value::to_raw_value`, from the
+    /// value's own type. Text built by hand is passed on as it is too, so a
+    /// number outside an `f64`'s range, such as `1e400`, reaches the page as
+    /// `Infinity`. `to_raw_value` never writes one, because it writes a
+    /// non-finite float as `null`.
+    pub fn send(mut self, result: Result<Box<RawValue>, String>) {
         self.put(result);
     }
 
-    fn put(&mut self, result: Result<Json, String>) {
+    fn put(&mut self, result: Result<Box<RawValue>, String>) {
         let Some(outgoing) = self.outgoing.take() else {
             return;
         };
@@ -185,14 +194,15 @@ impl Answer {
 /// ```
 /// # use hapto_params::{Kind, ParamDecl, ParamSet};
 /// use hapto_bridge::{BoundValues, Call, Dispatcher, NativeMessage};
-/// use serde_json::json;
+/// use serde_json::value::to_raw_value;
 ///
 /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
 /// # let ui = set.take_ui().expect("the first UI handle");
+/// let (progress, loaded) = (to_raw_value(&50)?, to_raw_value("loaded")?);
 /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new()).with_calls(
-///     |call: Call| {
-///         call.channels.message(7, json!(50));
-///         call.answer.send(Ok(json!("loaded")));
+///     move |call: Call| {
+///         call.channels.message(7, progress.clone());
+///         call.answer.send(Ok(loaded.clone()));
 ///         call.channels.end(7);
 ///     },
 /// );
@@ -222,10 +232,14 @@ pub struct Channels {
 }
 
 impl Channels {
-    /// Sends `message` through the page's channel `channel`, and returns
-    /// whether the page that made the call still listens. Once it doesn't,
-    /// the message is dropped.
-    pub fn message(&self, channel: u32, message: Json) -> bool {
+    /// Sends `message`, the JSON text of a value, through the page's channel
+    /// `channel`, and returns whether the page that made the call still
+    /// listens.
+    ///
+    /// Once that page doesn't listen, the message is dropped. The page gets
+    /// the text as it is, as it gets a call's result, so a number outside an
+    /// `f64`'s range reaches it as `Infinity`, as [`Answer::send`] says.
+    pub fn message(&self, channel: u32, message: Box<RawValue>) -> bool {
         self.post(NativeMessage::Channel { channel, message })
     }
 
@@ -1091,11 +1105,13 @@ impl<O: Outbox> Dispatcher<O> {
     /// ```
     /// # use hapto_params::{Kind, ParamDecl, ParamSet};
     /// use hapto_bridge::{BoundValues, Call, Dispatcher};
+    /// use serde_json::value::to_raw_value;
     ///
     /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
     /// # let ui = set.take_ui().expect("the first UI handle");
+    /// let version = to_raw_value("1.0.0")?;
     /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new())
-    ///     .with_calls(|call: Call| call.answer.send(Ok(serde_json::json!("1.0.0"))));
+    ///     .with_calls(move |call: Call| call.answer.send(Ok(version.clone())));
     /// native.receive(r#"{"type":"ready","protocol":9}"#);
     /// native.receive(r#"{"type":"invoke","call":1,"command":"version"}"#);
     /// native.tick();
@@ -1103,7 +1119,7 @@ impl<O: Outbox> Dispatcher<O> {
     ///     native.outbox_mut().last().map(String::as_str),
     ///     Some(r#"{"type":"reply","call":1,"result":{"status":"ok","value":"1.0.0"}}"#),
     /// );
-    /// # Ok::<(), hapto_params::DeclError>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn with_calls(mut self, calls: impl FnMut(Call) + 'static) -> Self {
         self.calls = Box::new(calls);
@@ -1307,11 +1323,28 @@ impl<O: Outbox> Dispatcher<O> {
         }
     }
 
-    /// Posts an event to the page: something that happened and has no
-    /// current value to hold. Nothing is posted while no page session is
-    /// live, since no page is listening.
+    /// Posts an event to the page, which is something that happened and has
+    /// no current value to hold.
+    ///
+    /// The payload crosses as the JSON text that serde writes for its type,
+    /// written once, as a bound value does. So an `f32` reaches the page as
+    /// its own shortest text, a non-finite float as `null`, and a struct's
+    /// fields in the order that it declares them. A map's keys come in the
+    /// order that it iterates them, so a `HashMap`'s order can change from
+    /// one event to the next, as [`BoundValues`] says.
+    ///
+    /// Nothing is posted while no page session is live, since no page is
+    /// listening. The payload is written all the same, so one that serde
+    /// can't write fails whether or not a page listens.
     ///
     /// Thread: UI.
+    ///
+    /// # Errors
+    ///
+    /// [`EncodeError`] when serde can't write `payload` as JSON, with serde's
+    /// reason, and nothing is posted. Whether it can write a value can depend
+    /// on the data, because a map keyed by pairs of numbers writes when it is
+    /// empty and fails once it holds an entry.
     ///
     /// # Examples
     ///
@@ -1322,24 +1355,33 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
-    /// native.event("learned", serde_json::json!({ "controller": 74 }));
+    /// native.event("learned", serde_json::json!({ "controller": 74 }))?;
     /// assert!(native.outbox_mut().is_empty(), "no page yet");
     ///
     /// native.receive(r#"{"type":"ready","protocol":9}"#);
-    /// native.event("learned", serde_json::json!({ "controller": 74 }));
+    /// native.event("learned", serde_json::json!({ "controller": 74 }))?;
     /// assert_eq!(
     ///     native.outbox_mut().last().map(String::as_str),
     ///     Some(r#"{"type":"event","name":"learned","payload":{"controller":74}}"#),
     /// );
-    /// # Ok::<(), hapto_params::DeclError>(())
+    ///
+    /// // An `f32` keeps its own shortest text.
+    /// native.event("level", -23.4_f32)?;
+    /// assert_eq!(
+    ///     native.outbox_mut().last().map(String::as_str),
+    ///     Some(r#"{"type":"event","name":"level","payload":-23.4}"#),
+    /// );
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn event(&mut self, name: &str, payload: Json) {
+    pub fn event(&mut self, name: &str, payload: impl Serialize) -> Result<(), EncodeError> {
+        let payload = serde_json::value::to_raw_value(&payload).map_err(EncodeError)?;
         if self.live() {
             self.post(&NativeMessage::Event {
                 name: name.to_owned(),
                 payload,
             });
         }
+        Ok(())
     }
 
     /// Ends the page session: the gestures the page left open close, once,
@@ -1460,7 +1502,9 @@ impl<O: Outbox> Dispatcher<O> {
     /// tick, after the presets' new state, as a command's answer is posted.
     fn reply(&mut self, call: u32, result: Result<(), PresetFailure>) {
         let result = match result {
-            Ok(()) => CallResult::Ok { value: Json::Null },
+            Ok(()) => CallResult::Ok {
+                value: RawValue::NULL.to_owned(),
+            },
             Err(PresetFailure { reason, message }) => CallResult::Err {
                 message,
                 reason: Some(reason),

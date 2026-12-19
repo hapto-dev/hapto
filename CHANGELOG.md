@@ -11,6 +11,34 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** A command's result, a channel's message and an event reach
+  the page as the JSON text that serde writes for their types, written once,
+  as a bound value does, where each went through a `serde_json::Value`. So an
+  `f32` reaches the page as the same text whichever path it takes, `-23.4`
+  where a command's result was `-23.399999618530273`, and a struct's fields
+  and a map's keys come in the order that a bound value's do. The protocol
+  keeps its version, because no message changed shape.
+  `hapto_bridge::CallResult::Ok`'s `value`, `NativeMessage::Channel`'s
+  `message` and `NativeMessage::Event`'s `payload` are
+  `Box<serde_json::value::RawValue>`, and `Answer::send` and
+  `Channels::message` take that text, which code builds with
+  `serde_json::value::to_raw_value`. `Dispatcher::event` takes any
+  `Serialize`, so a call that passes `json!` still compiles, and it returns a
+  `Result`, whose error, the new `EncodeError`, says why serde can't write
+  the payload. An editor's `hapto_host::ipc::Reply` takes the text in
+  `result` and `message`, and so does a closure that is a `Reply`.
+  `hapto_host::Driver::call` and `Driver::messages` still return a
+  `serde_json::Value`, which `serde_json` reads back from the text that the
+  page receives, so a test that compared an `f32` result with
+  `json!(-23.4_f32)` now compares it with `json!(-23.4)`. They now panic for
+  a result or a message that `serde_json` can't read back, such as one 128
+  levels deep or more. A command's result or a channel's message that is a
+  `u128` or an `i128` past 64 bits now succeeds, and so does a map keyed by
+  `Option` when no key is `None`, where the tree refused both. A `Serialize`
+  impl that writes invalid JSON now fails the call or the send, where the
+  tree repaired it. Two `NativeMessage`s are equal when they are the same
+  JSON, with each text that they carry compared on its own, and two
+  `CallResult`s when their values are the same JSON.
 - **Breaking.** A bound value reaches the page as the JSON text that serde
   writes for its type, written once, where it went through a
   `serde_json::Value` first. So an `f32` reaches the page as its own shortest

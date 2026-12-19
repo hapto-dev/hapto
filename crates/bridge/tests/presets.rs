@@ -163,7 +163,7 @@ fn a_request_reaches_the_plugin_and_is_answered_after_the_new_state() {
     assert_eq!(
         *result,
         CallResult::Ok {
-            value: serde_json::Value::Null
+            value: serde_json::value::RawValue::NULL.to_owned()
         }
     );
 

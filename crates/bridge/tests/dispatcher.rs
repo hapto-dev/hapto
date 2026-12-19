@@ -4,7 +4,6 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,9 +15,10 @@ use hapto_params::{
     HostEvent, HostEventDrain, Kind, LiveValue, LiveWriter, Origin, ParamDecl, ParamId, ParamSet,
     UiParams, host_id, text,
 };
+use hapto_testkit::contract::expect_contract_panic;
 use hapto_undo::{Bound, History};
 use serde::{Deserialize, Serialize};
-use serde_json::value::to_raw_value;
+use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Value, json};
 
 const MODES: [&str; 3] = ["Clean", "Warm", "Hot"];
@@ -162,9 +162,15 @@ fn value(key: &str, value: Value) -> NativeMessage {
     NativeMessage::Value {
         state: ValueState {
             key: key.to_owned(),
-            value: to_raw_value(&value).expect("JSON"),
+            value: raw(&value),
         },
     }
+}
+
+/// The JSON text that serde writes for `value`, as a call's result or a
+/// channel's message carries it.
+fn raw(value: &impl Serialize) -> Box<RawValue> {
+    to_raw_value(value).expect("JSON")
 }
 
 /// The state of `param` the page was sent, as `normalized` and `text`.
@@ -846,29 +852,33 @@ fn snapshot_of(set: &Arc<ParamSet>, values: BoundValues) -> String {
     native.outbox_mut().remove(0)
 }
 
+/// Returns the values of a plugin that binds a map that JSON can't hold,
+/// because it has no key that is a pair of numbers.
+fn keyed_by_pairs(set: &Arc<ParamSet>) -> BoundValues {
+    let pairs = hapto_params::Value::new(BTreeMap::from([((1_u8, 2_u8), 3_u8)]), set);
+    BoundValues::new().value("pairs", &pairs)
+}
+
 #[test]
-fn a_value_that_serde_cannot_write_panics_in_debug_and_is_null_in_release() {
+#[cfg(debug_assertions)]
+fn a_value_that_serde_cannot_write_panics_in_a_debug_build() {
     let set = ParamSet::from_decls([]).expect("no declarations");
-    // JSON has no key that is a pair of numbers.
-    let pairs = hapto_params::Value::new(BTreeMap::from([((1_u8, 2_u8), 3_u8)]), &set);
-    let values = BoundValues::new().value("pairs", &pairs);
-    // Nothing that the closure uses is read again after a panic.
-    let snapshot = std::panic::catch_unwind(AssertUnwindSafe(|| snapshot_of(&set, values)));
-    if cfg!(debug_assertions) {
-        let panic = snapshot.expect_err("a debug build panics");
-        let message = panic.downcast_ref::<String>().expect("a formatted message");
-        assert!(
-            message.contains("serde cannot write a bound value as JSON")
-                && message.contains("key must be a string"),
-            "{message}"
-        );
-    } else {
-        let snapshot = snapshot.expect("a release build sends null");
-        assert!(
-            snapshot.ends_with(r#""values":[{"key":"pairs","value":null}]}"#),
-            "{snapshot}"
-        );
-    }
+    let values = keyed_by_pairs(&set);
+    let message = expect_contract_panic("serde cannot write a bound value as JSON", || {
+        snapshot_of(&set, values);
+    });
+    assert!(message.contains("key must be a string"), "{message}");
+}
+
+#[test]
+#[cfg(not(debug_assertions))]
+fn a_value_that_serde_cannot_write_is_null_in_a_release_build() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let snapshot = snapshot_of(&set, keyed_by_pairs(&set));
+    assert!(
+        snapshot.ends_with(r#""values":[{"key":"pairs","value":null}]}"#),
+        "{snapshot}"
+    );
 }
 
 #[test]
@@ -916,6 +926,88 @@ fn a_structs_fields_come_in_declaration_order_and_a_btree_maps_keys_sorted() {
         ),
         "{snapshot}"
     );
+}
+
+/// A dispatcher whose page listens, with `level` bound as a plain value. Each
+/// call sends the `f32` `-23.4` through the page's channel 5 and returns it.
+fn listening_to(set: &Arc<ParamSet>, level: &hapto_params::Value<f32>) -> Dispatcher<Vec<String>> {
+    let ui = set.take_ui().expect("the first UI handle");
+    let values = BoundValues::new().value("level", level);
+    let mut native = Dispatcher::new(ui, values, Vec::new()).with_calls(|call: Call| {
+        // As `hapto-host` writes a command's result and a channel's message.
+        let level = to_raw_value(&-23.4_f32).expect("JSON");
+        assert!(call.channels.message(5, level.clone()));
+        call.answer.send(Ok(level));
+    });
+    native.receive(&ready(PROTOCOL_VERSION).to_string());
+    native
+}
+
+#[test]
+fn an_f32_reaches_the_page_as_the_same_text_on_every_path() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let level = hapto_params::Value::new(-23.4_f32, &set);
+    let mut native = listening_to(&set, &level);
+    let args = json!({ "levels": "__CHANNEL__:5" });
+    native.receive(&invoke(1, "level", args).to_string());
+    native.tick();
+    native.event("level", -23.4_f32).expect("an f32 writes");
+    let posted = std::mem::take(native.outbox_mut());
+    assert!(
+        posted[0].ends_with(r#""values":[{"key":"level","value":-23.4}]}"#),
+        "{posted:?}"
+    );
+    assert_eq!(
+        posted[1..],
+        [
+            r#"{"type":"channel","channel":5,"message":-23.4}"#,
+            r#"{"type":"reply","call":1,"result":{"status":"ok","value":-23.4}}"#,
+            r#"{"type":"event","name":"level","payload":-23.4}"#,
+        ]
+    );
+}
+
+#[test]
+fn an_events_non_finite_float_reaches_the_page_as_null() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let level = hapto_params::Value::new(0.0_f32, &set);
+    let mut native = listening_to(&set, &level);
+    native.outbox_mut().clear();
+    let single = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+    let double = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+    native.event("single", single).expect("null");
+    native.event("double", double).expect("null");
+    assert_eq!(
+        std::mem::take(native.outbox_mut()),
+        [
+            r#"{"type":"event","name":"single","payload":[null,null,null]}"#,
+            r#"{"type":"event","name":"double","payload":[null,null,null]}"#,
+        ]
+    );
+}
+
+#[test]
+fn an_event_that_serde_cannot_write_fails_and_posts_nothing() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let ui = set.take_ui().expect("the first UI handle");
+    let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::new());
+    // JSON has no key that is a pair of numbers, so whether serde can write
+    // the map depends on whether it holds an entry.
+    let mut pairs = BTreeMap::new();
+    native.event("pairs", &pairs).expect("an empty map writes");
+    pairs.insert((1_u8, 2_u8), 3_u8);
+    // No page listens yet, but the payload is written all the same.
+    let error = native
+        .event("pairs", &pairs)
+        .expect_err("no key is a string");
+    assert_eq!(
+        error.to_string(),
+        "an event's payload doesn't encode as JSON: key must be a string"
+    );
+    native.receive(&ready(PROTOCOL_VERSION).to_string());
+    native.outbox_mut().clear();
+    assert!(native.event("pairs", &pairs).is_err());
+    assert!(native.outbox_mut().is_empty(), "{:?}", native.outbox_mut());
 }
 
 #[test]
@@ -1071,8 +1163,8 @@ fn an_ended_session_closes_its_gestures_and_posts_nothing_until_a_ready() {
 fn calls() -> Option<Box<dyn FnMut(Call)>> {
     Some(Box::new(|call: Call| {
         let result = match call.command.as_str() {
-            "rename" => Ok(json!({ "renamed": call.args["to"] == "Lead" })),
-            "undo" => Ok(Value::Null),
+            "rename" => Ok(raw(&json!({ "renamed": call.args["to"] == "Lead" }))),
+            "undo" => Ok(raw(&Value::Null)),
             other => Err(format!("no command {other}")),
         };
         call.answer.send(result);
@@ -1125,7 +1217,7 @@ fn a_call_goes_to_the_plugins_side_and_its_answer_is_posted_at_the_next_tick() {
         (command.as_str(), args),
         ("rename", json!({ "to": "Lead" }))
     );
-    answer.send(Ok(json!({ "renamed": true })));
+    answer.send(Ok(raw(&json!({ "renamed": true }))));
     let (command, args, answer) = first(&kept);
     assert_eq!(
         (command.as_str(), args),
@@ -1141,7 +1233,7 @@ fn a_call_goes_to_the_plugins_side_and_its_answer_is_posted_at_the_next_tick() {
             (
                 7,
                 CallResult::Ok {
-                    value: json!({ "renamed": true })
+                    value: raw(&json!({ "renamed": true }))
                 }
             ),
             (
@@ -1165,7 +1257,7 @@ fn an_answer_comes_after_the_changes_that_its_tick_posts() {
     let (_, _, answer) = first(&kept);
     // The command renames the plugin, then answers, as a tick runs it.
     plugin.label.set(String::from("Lead"));
-    answer.send(Ok(Value::Null));
+    answer.send(Ok(raw(&Value::Null)));
     plugin.native.tick();
     let got = plugin.page_got();
     assert!(
@@ -1192,15 +1284,15 @@ fn an_answer_for_a_page_session_that_ended_is_dropped() {
     plugin.page_got();
     let (_, _, earlier) = first(&kept);
     let (_, _, later) = first(&kept);
-    earlier.send(Ok(json!("the earlier page's")));
-    later.send(Ok(json!("this page's")));
+    earlier.send(Ok(raw(&json!("the earlier page's"))));
+    later.send(Ok(raw(&json!("this page's"))));
     plugin.native.tick();
     assert_eq!(
         replies(&plugin.page_got()),
         [(
             1,
             CallResult::Ok {
-                value: json!("this page's")
+                value: raw(&json!("this page's"))
             }
         )]
     );
@@ -1208,7 +1300,7 @@ fn an_answer_for_a_page_session_that_ended_is_dropped() {
     plugin.page_sends(invoke(2, "undo", Value::Null));
     let (_, _, answer) = first(&kept);
     plugin.native.end_session();
-    answer.send(Ok(Value::Null));
+    answer.send(Ok(raw(&Value::Null)));
     plugin.native.tick();
     plugin.page_sends(ready(PROTOCOL_VERSION));
     plugin.page_got();
@@ -1225,11 +1317,14 @@ fn a_calls_channel_messages_go_in_order_with_its_reply_and_after_it() {
     let Call {
         answer, channels, ..
     } = kept.borrow_mut().remove(0);
-    assert!(channels.message(4, json!("decoding")), "the page listens");
-    answer.send(Ok(json!("loaded")));
+    assert!(
+        channels.message(4, raw(&json!("decoding"))),
+        "the page listens"
+    );
+    answer.send(Ok(raw(&json!("loaded"))));
     assert!(plugin.page_got().is_empty(), "nothing before the tick");
     plugin.native.tick();
-    assert!(channels.message(4, json!("still watching")));
+    assert!(channels.message(4, raw(&json!("still watching"))));
     channels.end(4);
     plugin.native.tick();
     assert_eq!(
@@ -1237,17 +1332,17 @@ fn a_calls_channel_messages_go_in_order_with_its_reply_and_after_it() {
         [
             NativeMessage::Channel {
                 channel: 4,
-                message: json!("decoding")
+                message: raw(&json!("decoding"))
             },
             NativeMessage::Reply {
                 call: 1,
                 result: CallResult::Ok {
-                    value: json!("loaded")
+                    value: raw(&json!("loaded"))
                 }
             },
             NativeMessage::Channel {
                 channel: 4,
-                message: json!("still watching")
+                message: raw(&json!("still watching"))
             },
             NativeMessage::ChannelEnd { channel: 4 },
         ]
@@ -1262,11 +1357,11 @@ fn a_channel_message_for_a_page_session_that_ended_is_dropped_and_says_so() {
     let Call {
         answer, channels, ..
     } = kept.borrow_mut().remove(0);
-    answer.send(Ok(Value::Null));
+    answer.send(Ok(raw(&Value::Null)));
     // The page reloads, and the next page opens a channel of the same id.
     plugin.page_sends(ready(PROTOCOL_VERSION));
     plugin.page_got();
-    assert!(!channels.message(1, json!("the earlier page's")));
+    assert!(!channels.message(1, raw(&json!("the earlier page's"))));
     channels.end(1);
     plugin.native.tick();
     assert!(plugin.page_got().is_empty());
@@ -1281,11 +1376,11 @@ fn a_channel_of_a_page_session_that_was_ended_takes_nothing() {
     let Call {
         answer, channels, ..
     } = kept.borrow_mut().remove(0);
-    answer.send(Ok(Value::Null));
+    answer.send(Ok(raw(&Value::Null)));
     // The host closes the editor, which ends the page session and keeps the
     // dispatcher for the next open.
     plugin.native.end_session();
-    assert!(!channels.message(2, json!(0.5)), "the page is gone");
+    assert!(!channels.message(2, raw(&json!(0.5))), "the page is gone");
     plugin.native.tick();
     assert!(plugin.page_got().is_empty());
 }
@@ -1300,8 +1395,11 @@ fn a_channel_of_a_dispatcher_that_was_dropped_takes_nothing() {
     } = kept.borrow_mut().remove(0);
     // The host releases the editor's view, which drops its dispatcher.
     drop(plugin);
-    assert!(!channels.message(2, json!(0.5)), "nothing queues for it");
-    answer.send(Ok(Value::Null));
+    assert!(
+        !channels.message(2, raw(&json!(0.5))),
+        "nothing queues for it"
+    );
+    answer.send(Ok(raw(&Value::Null)));
 }
 
 #[test]

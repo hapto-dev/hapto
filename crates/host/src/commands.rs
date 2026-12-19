@@ -29,7 +29,7 @@ pub use channel::{Channel, SendError};
 
 use crate::Plugin;
 use crate::typescript::{TypeScript, interface};
-use private::{Begun, Context, Task};
+use private::{Begun, Context, Encoded, Task};
 
 /// The commands of a plugin's page: the functions of the impl block that
 /// [`commands`](crate::commands) marks.
@@ -240,8 +240,8 @@ impl<P: 'static> Command<P> {
 #[doc(hidden)]
 pub enum Run<P: 'static> {
     /// A plain command: it decodes its arguments, runs with the plugin, and
-    /// encodes its result, or says why it failed.
-    Now(fn(&mut P, Json, &mut Context<P>) -> Result<Json, String>),
+    /// encodes its result as JSON text, or says why it failed.
+    Now(fn(&mut P, Json, &mut Context<P>) -> Encoded),
     /// An async command: it decodes its arguments at once, or says why they
     /// don't fit, and returns the future that runs it on the runtime.
     Later(fn(Json, &mut Context<P>) -> Result<Task, String>),

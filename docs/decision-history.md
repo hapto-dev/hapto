@@ -1472,6 +1472,54 @@ them too:
 
 To confirm.
 
+Later on 2026-12-18 the owners asked that every number reach the page the
+same way, whichever path it takes, which closed the record's Open about a
+command's result, a channel's message and an event. Until then the same `f32`
+reached the page as `-23.4` from a bound value and as `-23.399999618530273`
+from a command, so `===` between the two was false in the page. Built the same
+day, on the change above. `hapto-host` writes a command's result and a
+channel's message once, as text, where their types are known, and the text
+reaches the message as a `Box<RawValue>`. `Dispatcher::event` writes its
+payload itself. No message changed shape, so the protocol keeps version 9.
+
+These choices of the implementer's wait for the owners, and the record lists
+them too:
+
+- The text travels as a `Box<RawValue>` through `Reply`, `Answer::send` and
+  `Channels::message`, whose types change, rather than as a value that the
+  bridge writes.
+- `Dispatcher::event` takes any `Serialize`, so a caller that passes `json!`
+  still compiles.
+- A command's result or a channel's message that serde can't write fails
+  with an error, as before, where an event's payload follows a bound value.
+- `Driver::call` and `Driver::messages` return a `serde_json::Value` read
+  back from the text.
+- Two `NativeMessage`s are equal when they encode to the same JSON, and two
+  `CallResult`s when their values are the same JSON.
+
+To confirm.
+
+The same day two reviewers audited the change, one for the Rust and one for
+the protocol, the tests and the docs. Whether serde can write a value can
+depend on the data, so `Dispatcher::event` now returns an `EncodeError`, as
+`Channel::send` returns `SendError::Encode`, where it had panicked in a debug
+build and sent `null` in a release build, as a bound value does. A bound
+value keeps those, because the tick that writes it has no caller. A reply
+and its `CallResult` disagreed at 126 and 127 levels of nesting, because the
+reply's own levels took the whole message past the depth that `serde_json`
+reads, so a message now compares each text that it carries on its own. Two
+different whole numbers past 64 bits compare as equal, and the record now
+says so. Broken versions showed that no test caught a re-parse of the text
+between the host and the page, a channel that checked for a gone page
+before it wrote its message, or a `Driver` that returned `null` where it
+should panic, and new tests catch each. The docs now give the depth limit
+as 128 levels or more, a number outside an `f64`'s range as the other cause
+of `Driver`'s panic, the raw text that the page reads as `Infinity`, the
+order of a struct's fields and a `HashMap`'s keys on every path,
+`serde_json`'s two features that change the decode and the equality, and
+four changes of behaviour that the change had not listed. The audit's own
+choices are on the record's list to confirm.
+
 ### D107. The keyboard goes back to the host
 
 [The decision](decisions.md#d107-the-keyboard-goes-back-to-the-host)

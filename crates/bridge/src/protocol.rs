@@ -257,6 +257,30 @@ pub enum PageMessage {
 
 /// A message to the page.
 ///
+/// A bound value, a command's result, a channel's message and an event each
+/// carry the JSON text that serde wrote for the plugin's value, which
+/// [`encode`](Self::encode) copies as it is. So an `f32` reaches the page as
+/// its own shortest text, such as `-23.4`, whichever of them carries it.
+///
+/// Two messages are equal when they are the same JSON, as two
+/// `serde_json::Value`s compare, whatever the spacing of the text or the
+/// order of an object's keys in it. Each value that a message carries as
+/// text is compared on its own, so two replies are equal when their calls
+/// and their [`CallResult`]s are. A whole number past 64 bits compares as
+/// the nearest `f64`, as the page reads it, so two different ones can be
+/// equal. Text that `serde_json` can't read back, such as a value 128 levels
+/// deep or more, equals only the same text.
+///
+/// Decoding a message parses each such value and writes its text again, so
+/// an object's keys come back in the order that a `serde_json::Value` keeps
+/// them, which is sorted.
+///
+/// These rules hold while no crate in the build turns on `serde_json`'s
+/// `preserve_order` or `arbitrary_precision` feature, which Cargo would turn
+/// on for Hapto too. With `preserve_order`, a decoded object keeps its keys
+/// in the order of the text, and with `arbitrary_precision`, two numbers are
+/// equal only when their texts are, so `-234e-1` no longer equals `-23.4`.
+///
 /// # Examples
 ///
 /// ```
@@ -279,7 +303,7 @@ pub enum PageMessage {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum NativeMessage {
@@ -353,8 +377,9 @@ pub enum NativeMessage {
         /// it.
         channel: u32,
         /// The message.
+        #[serde(deserialize_with = "json_text")]
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
-        message: serde_json::Value,
+        message: Box<RawValue>,
     },
     /// The end of one of the page's channels, which the native side no longer
     /// holds, so the page frees it.
@@ -368,8 +393,9 @@ pub enum NativeMessage {
         /// The event's name.
         name: String,
         /// The event's data.
+        #[serde(deserialize_with = "json_text")]
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
-        payload: serde_json::Value,
+        payload: Box<RawValue>,
     },
     /// The page's own item that the user chose in a parameter's menu,
     /// which the page then runs.
@@ -395,6 +421,69 @@ pub enum NativeMessage {
         /// Its new state.
         state: PresetsState,
     },
+}
+
+impl PartialEq for NativeMessage {
+    fn eq(&self, other: &Self) -> bool {
+        // Each text is compared on its own, because the levels that a message
+        // adds around a value can take it past the depth that `serde_json`
+        // reads.
+        match (self, other) {
+            (
+                NativeMessage::Snapshot {
+                    protocol,
+                    params,
+                    values,
+                    remaps,
+                    presets,
+                },
+                NativeMessage::Snapshot {
+                    protocol: other_protocol,
+                    params: other_params,
+                    values: other_values,
+                    remaps: other_remaps,
+                    presets: other_presets,
+                },
+            ) => {
+                (protocol, params, values, remaps, presets)
+                    == (
+                        other_protocol,
+                        other_params,
+                        other_values,
+                        other_remaps,
+                        other_presets,
+                    )
+            }
+            (NativeMessage::Value { state }, NativeMessage::Value { state: other }) => {
+                state == other
+            }
+            (
+                NativeMessage::Reply { call, result },
+                NativeMessage::Reply {
+                    call: other_call,
+                    result: other_result,
+                },
+            ) => (call, result) == (other_call, other_result),
+            (
+                NativeMessage::Channel { channel, message },
+                NativeMessage::Channel {
+                    channel: other_channel,
+                    message: other_message,
+                },
+            ) => channel == other_channel && same_json(message.get(), other_message.get()),
+            (
+                NativeMessage::Event { name, payload },
+                NativeMessage::Event {
+                    name: other_name,
+                    payload: other_payload,
+                },
+            ) => name == other_name && same_json(payload.get(), other_payload.get()),
+            // The other variants carry no text, and two different variants
+            // never encode to the same JSON, so a variant added later is
+            // compared correctly too.
+            _ => same_json(&self.encode(), &other.encode()),
+        }
+    }
 }
 
 /// A parameter as the page shows it.
@@ -585,10 +674,11 @@ fn enabled() -> bool {
 ///
 /// Two states are equal when their keys are equal and their values are the
 /// same JSON, as two `serde_json::Value`s compare, whatever the spacing of
-/// the text or the order of an object's keys. Decoding a message parses the
-/// value and writes its text again. Serde buffers a message that is tagged by
-/// `type` before it reads the fields, and that buffer doesn't keep the
-/// value's own text.
+/// the text or the order of an object's keys. [`NativeMessage`] says how a
+/// number past 64 bits and text that `serde_json` can't read compare.
+/// Decoding a message parses the value and writes its text again. Serde
+/// buffers a message that is tagged by `type` before it reads the fields, and
+/// that buffer doesn't keep the value's own text.
 ///
 /// # Examples
 ///
@@ -621,16 +711,17 @@ pub struct ValueState {
 
 impl PartialEq for ValueState {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key && same_json(&self.value, &other.value)
+        self.key == other.key && same_json(self.value.get(), other.value.get())
     }
 }
 
-/// Whether `a` and `b` hold the same JSON value. Text that doesn't parse,
-/// such as an array nested deeper than `serde_json` reads, equals only the
-/// same text.
-fn same_json(a: &RawValue, b: &RawValue) -> bool {
-    let parse = |raw: &RawValue| serde_json::from_str::<serde_json::Value>(raw.get()).ok();
-    a.get() == b.get() || parse(a).is_some_and(|a| parse(b) == Some(a))
+/// Whether the texts `a` and `b` hold the same JSON value, as two
+/// `serde_json::Value`s compare, so a whole number past 64 bits compares as
+/// the nearest `f64`. Text that doesn't parse, such as an array nested 128
+/// levels deep or more, equals only the same text.
+fn same_json(a: &str, b: &str) -> bool {
+    let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).ok();
+    a == b || parse(a).is_some_and(|a| parse(b) == Some(a))
 }
 
 /// Reads a value's JSON from any serde data, and writes it as text.
@@ -641,22 +732,39 @@ fn json_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Box<RawValue>
 
 /// What a command or a request about a preset returned.
 ///
+/// A command's value is the JSON text that serde wrote for the command's
+/// result, which the reply carries to the page as it is. Two results are
+/// equal when they are the same JSON, as two `serde_json::Value`s compare,
+/// whatever the spacing of the text or the order of an object's keys.
+/// [`NativeMessage`] says how a number past 64 bits and text that
+/// `serde_json` can't read compare.
+///
 /// # Examples
 ///
 /// ```
 /// use hapto_bridge::{CallResult, NativeMessage};
+/// use serde_json::value::{RawValue, to_raw_value};
 ///
 /// // The answer to the page's call 7, a command that returns nothing.
 /// let reply = NativeMessage::Reply {
 ///     call: 7,
-///     result: CallResult::Ok { value: serde_json::Value::Null },
+///     result: CallResult::Ok { value: RawValue::NULL.to_owned() },
 /// };
 /// assert_eq!(
 ///     reply.encode(),
 ///     r#"{"type":"reply","call":7,"result":{"status":"ok","value":null}}"#,
 /// );
+///
+/// // A command that returns an `f32`, whose own shortest text the page gets.
+/// let level = CallResult::Ok { value: to_raw_value(&-23.4_f32)? };
+/// let reply = NativeMessage::Reply { call: 8, result: level };
+/// assert_eq!(
+///     reply.encode(),
+///     r#"{"type":"reply","call":8,"result":{"status":"ok","value":-23.4}}"#,
+/// );
+/// # Ok::<(), serde_json::Error>(())
 /// ```
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[serde(tag = "status", rename_all = "camelCase", deny_unknown_fields)]
 pub enum CallResult {
@@ -664,8 +772,9 @@ pub enum CallResult {
     Ok {
         /// What it returned; `null` for a command that returns nothing, since
         /// the field is always written.
+        #[serde(deserialize_with = "json_text")]
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
-        value: serde_json::Value,
+        value: Box<RawValue>,
     },
     /// The command was unknown, its arguments were wrong, or it failed.
     Err {
@@ -677,6 +786,25 @@ pub enum CallResult {
         #[cfg_attr(feature = "typescript", ts(optional))]
         reason: Option<PresetReason>,
     },
+}
+
+impl PartialEq for CallResult {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (CallResult::Ok { value }, CallResult::Ok { value: other }) => {
+                same_json(value.get(), other.get())
+            }
+            (
+                CallResult::Err { message, reason },
+                CallResult::Err {
+                    message: other,
+                    reason: other_reason,
+                },
+            ) => (message, reason) == (other, other_reason),
+            (CallResult::Ok { .. }, CallResult::Err { .. })
+            | (CallResult::Err { .. }, CallResult::Ok { .. }) => false,
+        }
+    }
 }
 
 /// A message that could not be decoded. Its text says why, so it reports no
@@ -700,6 +828,46 @@ impl std::fmt::Display for DecodeError {
 }
 
 impl std::error::Error for DecodeError {}
+
+/// A payload that serde can't write as JSON, which
+/// [`Dispatcher::event`](crate::Dispatcher::event) returns instead of posting
+/// it. Its text says why, so it reports no separate
+/// [`source`](std::error::Error::source).
+///
+/// # Examples
+///
+/// ```
+/// use std::collections::BTreeMap;
+///
+/// use hapto_bridge::{BoundValues, Dispatcher};
+/// use hapto_params::ParamSet;
+///
+/// let set = ParamSet::from_decls([])?;
+/// let ui = set.take_ui().expect("the first UI handle");
+/// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
+/// native.receive(r#"{"type":"ready","protocol":9}"#);
+/// native.outbox_mut().clear();
+///
+/// // JSON has no key that is a pair of numbers.
+/// let pairs = BTreeMap::from([((1, 2), 3)]);
+/// let error = native.event("pairs", &pairs).err();
+/// assert_eq!(
+///     error.map(|error| error.to_string()),
+///     Some("an event's payload doesn't encode as JSON: key must be a string".to_owned()),
+/// );
+/// assert!(native.outbox_mut().is_empty(), "nothing is posted");
+/// # Ok::<(), hapto_params::DeclError>(())
+/// ```
+#[derive(Debug)]
+pub struct EncodeError(pub(crate) serde_json::Error);
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an event's payload doesn't encode as JSON: {}", self.0)
+    }
+}
+
+impl std::error::Error for EncodeError {}
 
 /// A parameter's position from 0 to 1, as a page sets it and the native side
 /// reports it.
@@ -825,8 +993,7 @@ impl NativeMessage {
     #[expect(
         clippy::missing_panics_doc,
         reason = "serde_json cannot fail on these types, which are struct variants of strings, \
-                  integers, positions from 0 to 1, lists, JSON values whose maps have string \
-                  keys and whose numbers are finite, and JSON text, which it copies as it is"
+                  integers, positions from 0 to 1, lists, and JSON text, which it copies as it is"
     )]
     pub fn encode(&self) -> String {
         serde_json::to_string(self).expect("bridge messages always encode")
@@ -1042,5 +1209,146 @@ mod tests {
             panic!("a value message");
         };
         assert_eq!(state.value.get(), r#"{"a":[1e-7,null,"b"],"z":-23.4}"#);
+    }
+
+    fn text(text: &str) -> Box<RawValue> {
+        RawValue::from_string(text.to_owned()).expect("JSON")
+    }
+
+    fn ok(value: &str) -> CallResult {
+        CallResult::Ok { value: text(value) }
+    }
+
+    fn reply(call: u32, value: &str) -> NativeMessage {
+        let result = ok(value);
+        NativeMessage::Reply { call, result }
+    }
+
+    fn channel(channel: u32, message: &str) -> NativeMessage {
+        let message = text(message);
+        NativeMessage::Channel { channel, message }
+    }
+
+    fn event(name: &str, payload: &str) -> NativeMessage {
+        let (name, payload) = (name.to_owned(), text(payload));
+        NativeMessage::Event { name, payload }
+    }
+
+    #[test]
+    fn a_reply_a_channels_message_and_an_event_are_encoded_with_their_text_as_it_is() {
+        let view = r#"{"z":-23.4,"a":[1e-7]}"#;
+        assert_eq!(
+            reply(7, view).encode(),
+            r#"{"type":"reply","call":7,"result":{"status":"ok","value":{"z":-23.4,"a":[1e-7]}}}"#
+        );
+        assert_eq!(
+            channel(4, view).encode(),
+            r#"{"type":"channel","channel":4,"message":{"z":-23.4,"a":[1e-7]}}"#
+        );
+        assert_eq!(
+            event("level", view).encode(),
+            r#"{"type":"event","name":"level","payload":{"z":-23.4,"a":[1e-7]}}"#
+        );
+    }
+
+    #[test]
+    fn messages_are_equal_when_they_are_the_same_json() {
+        let view = r#"{"z":-23.4,"a":[1,2]}"#;
+        let same = r#"{ "a": [1, 2], "z": -234e-1 }"#;
+        let widened = r#"{"a":[1,2],"z":-23.399999618530273}"#;
+        for make in [reply, channel] {
+            assert_eq!(make(7, view), make(7, same));
+            assert_ne!(make(7, view), make(7, widened));
+            assert_ne!(make(7, view), make(8, view));
+            assert_ne!(make(7, "1"), make(7, "1.0"));
+        }
+        assert_eq!(event("level", view), event("level", same));
+        assert_ne!(event("level", view), event("level", widened));
+        assert_ne!(event("level", view), event("peak", view));
+        assert_ne!(reply(7, view), channel(7, view));
+        assert_eq!(ok(view), ok(same));
+        assert_ne!(ok(view), ok(widened));
+        let error = |message: &str| CallResult::Err {
+            message: message.to_owned(),
+            reason: None,
+        };
+        assert_eq!(error("refused"), error("refused"));
+        assert_ne!(error("refused"), error("failed"));
+        assert_ne!(error("null"), ok("null"));
+        assert_ne!(ok("null"), error("null"));
+        let preset = CallResult::Err {
+            message: "refused".to_owned(),
+            reason: Some(PresetReason::NotFound),
+        };
+        assert_ne!(error("refused"), preset);
+        // A whole number past 64 bits compares as the nearest `f64`, as the
+        // page reads it.
+        assert_eq!(ok("18446744073709551616"), ok("18446744073709551617"));
+    }
+
+    #[test]
+    fn a_message_too_deep_to_parse_equals_only_its_own_text() {
+        let deep = |inner: &str| format!("{}{inner}{}", "[".repeat(200), "]".repeat(200));
+        assert_eq!(channel(1, &deep("1")), channel(1, &deep("1")));
+        assert_ne!(channel(1, &deep("1")), channel(1, &deep("2")));
+        assert_ne!(channel(1, &deep("1")), channel(1, "1"));
+        assert_ne!(channel(1, "1"), channel(1, &deep("1")));
+        assert_eq!(ok(&deep("1")), ok(&deep("1")));
+        assert_ne!(ok(&deep("1")), ok(&deep("2")));
+        assert_ne!(ok(&deep("1")), ok("1"));
+        assert_ne!(ok("1"), ok(&deep("1")));
+    }
+
+    #[test]
+    fn a_message_compares_each_text_that_it_carries_as_the_text_alone_compares() {
+        // At 126 and 127 levels a value still parses, though the levels that
+        // a message adds around it take the whole message past the depth
+        // that `serde_json` reads.
+        for levels in 125..=128 {
+            let nested = |object: &str| {
+                let arrays = levels - 1;
+                format!("{}{object}{}", "[".repeat(arrays), "]".repeat(arrays))
+            };
+            let (view, same) = (nested(r#"{"a":1,"b":2}"#), nested(r#"{"b":2,"a":1}"#));
+            let parses = levels < 128;
+            let value = |text: &str| NativeMessage::Value {
+                state: state("view", text),
+            };
+            let snapshot = |text: &str| NativeMessage::Snapshot {
+                protocol: PROTOCOL_VERSION,
+                params: Vec::new(),
+                values: vec![state("view", text)],
+                remaps: Vec::new(),
+                presets: None,
+            };
+            assert_eq!(ok(&view) == ok(&same), parses, "{levels} levels");
+            assert_eq!(reply(7, &view) == reply(7, &same), parses);
+            assert_eq!(channel(4, &view) == channel(4, &same), parses);
+            assert_eq!(event("level", &view) == event("level", &same), parses);
+            assert_eq!(value(&view) == value(&same), parses);
+            assert_eq!(snapshot(&view) == snapshot(&same), parses);
+        }
+    }
+
+    #[test]
+    fn a_decoded_reply_channels_message_and_event_equal_the_ones_encoded() {
+        let view = r#"{"z":-23.4,"a":[1e-7,null,"b"]}"#;
+        let sorted = r#"{"a":[1e-7,null,"b"],"z":-23.4}"#;
+        for message in [reply(7, view), channel(4, view), event("level", view)] {
+            let decoded: NativeMessage = serde_json::from_str(&message.encode()).unwrap();
+            assert_eq!(decoded, message);
+            // The text was parsed and written again, so an object's keys are
+            // in the order that a `serde_json::Value` keeps them.
+            let text = match decoded {
+                NativeMessage::Reply {
+                    result: CallResult::Ok { value },
+                    ..
+                } => value,
+                NativeMessage::Channel { message, .. } => message,
+                NativeMessage::Event { payload, .. } => payload,
+                other => panic!("a reply, a channel's message or an event, got {other:?}"),
+            };
+            assert_eq!(text.get(), sorted);
+        }
     }
 }

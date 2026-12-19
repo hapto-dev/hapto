@@ -49,7 +49,9 @@
 //!   a choice's as its label, rounding as Rust snaps, and repeats no other
 //!   arithmetic.
 //! - A value the plugin binds for its page ([`BoundValues`]), state that is
-//!   not a parameter, crosses whole, as the JSON serde writes for its type.
+//!   not a parameter, crosses whole, as the JSON serde writes for its type. A
+//!   command's result, a channel's message and an event cross as the JSON
+//!   that serde writes for theirs, each written once ([`NativeMessage`]).
 //! - Decoding never truncates, wraps or clamps a number to fit: it refuses
 //!   ([`PageMessage::decode`] lists what), so the page limits a control's
 //!   position to 0 to 1 before it sends it.
@@ -113,8 +115,9 @@ pub use dispatcher::{
 };
 pub use param_map::param_map;
 pub use protocol::{
-    CallResult, DecodeError, LearnState, MenuItem, PROTOCOL_VERSION, ParamState, Position,
-    PresetEntry, PresetKind, PresetReason, PresetRef, PresetsState, RemapState, ValueState,
+    CallResult, DecodeError, EncodeError, LearnState, MenuItem, PROTOCOL_VERSION, ParamState,
+    Position, PresetEntry, PresetKind, PresetReason, PresetRef, PresetsState, RemapState,
+    ValueState,
 };
 #[doc(inline)]
 pub use protocol::{NativeMessage, PageMessage};
