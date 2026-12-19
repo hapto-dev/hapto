@@ -24,6 +24,7 @@ use hapto_params::{Gesture, LiveValue, ParamDecl, ParamId, UiParams, Value, Watc
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
+use serde_json::value::RawValue;
 
 use crate::{
     CallResult, LearnState, MenuItem, NativeMessage, Outbox, PROTOCOL_VERSION, PageMessage,
@@ -617,28 +618,30 @@ enum Unwritten {
     Mistyped,
 }
 
-/// A bound value as the registry keeps it, whatever its type: read and
-/// written as JSON.
+/// A bound value as the registry keeps it, whatever its type. The dispatcher
+/// reads it as JSON text and writes it from a `serde_json::Value`.
 trait Bound {
     /// Its change count: one atomic load, no lock.
     fn changes(&self) -> u64;
 
-    /// Its change count and its value as JSON, which is at least as new as
-    /// the count.
-    fn read(&self) -> (u64, Json);
+    /// Its change count and its value's JSON text, which is at least as new
+    /// as the count.
+    fn read(&self) -> (u64, Box<RawValue>);
 
     /// Stores `value` as the user's write, or returns why it stored nothing.
     fn write(&self, value: Json) -> Result<(), Unwritten>;
 }
 
-/// Returns `value` as the JSON that the page shows.
-fn json<T: Serialize>(value: &T) -> Json {
-    let json = serde_json::to_value(value);
+/// Returns the JSON text that serde writes for `value`, which the message
+/// carries to the page as it is.
+fn json<T: Serialize>(value: &T) -> Box<RawValue> {
+    // `to_raw_value` refuses invalid JSON that a broken `Serialize` impl wrote.
+    let json = serde_json::value::to_raw_value(value);
     debug_assert!(
         json.is_ok(),
         "serde cannot write a bound value as JSON: {json:?}"
     );
-    json.unwrap_or(Json::Null)
+    json.unwrap_or_else(|_| RawValue::NULL.to_owned())
 }
 
 impl<T> Bound for Value<T>
@@ -649,7 +652,7 @@ where
         Value::changes(self)
     }
 
-    fn read(&self) -> (u64, Json) {
+    fn read(&self) -> (u64, Box<RawValue>) {
         let reading = Value::read(self);
         (reading.changes, json(&reading.value))
     }
@@ -669,7 +672,7 @@ where
         LiveValue::changes(self)
     }
 
-    fn read(&self) -> (u64, Json) {
+    fn read(&self) -> (u64, Box<RawValue>) {
         let changes = LiveValue::changes(self);
         (changes, self.with(json))
     }
@@ -686,10 +689,18 @@ where
 /// whatever changed it: a load, undo, the plugin's own write. A write from
 /// the page is the user's, through [`Value::set`], so undo records it where
 /// the plugin enrolled the value, as it does any plain value's: the writes
-/// between two ticks are one step, the latest winning. A value crosses as
-/// the JSON serde writes for its type, and a write from the page is stored
-/// when it decodes to that type, and only then. The page binds one with
-/// `useValue(key)`.
+/// between two ticks are one step, the latest winning. A write from the page
+/// is stored when it decodes to the value's type, and only then. The page
+/// binds one with `useValue(key)`.
+///
+/// A value crosses as the JSON text that serde writes for its type, written
+/// once. So an `f32` reaches the page as its own shortest text, such as
+/// `-23.4`, a struct's fields come in the order that it declares them, and a
+/// map's keys come in the order that it iterates them. A `HashMap`'s order
+/// can change whenever the map is rebuilt, even between two ticks, so a page
+/// that shows a map's entries in order needs a `BTreeMap`, an `IndexMap` or a
+/// sort of its own. Keys that are whole numbers, such as `"10"`, are
+/// unaffected, because JavaScript lists them first, in numeric order.
 ///
 /// The type must be one serde can write as JSON: a map keyed by tuples is
 /// not, and a debug build panics with the reason when it reads the value, so

@@ -36,6 +36,7 @@ cd page && npm ci && npm run typecheck && npm test                   # pull requ
 cd examples/gain/page && npm ci && npm run typecheck && npm test && npm run build   # pull request: the gain's page
 cargo test -p hapto-webview --features helper --test hidden_window -- --ignored   # by hand on Windows, in the macOS leg of `rust`, and in the linux and coverage lanes under xvfb-run: the page in a real WebView2, in WKWebView on the main thread, or in WebKitGTK through the page's helper, in windows never shown, except that on Linux two tests map theirs to read the page's pixels and send it keys through XTest
 cargo test -p hapto-example-gain --test page -- --ignored              # by hand, Windows, with the gain's page built: the same, for its page
+cargo test -p hapto-bridge --release --test frame_text -- --ignored --nocapture   # by hand: the size of a large bound value's frame and the time that a tick takes to send it, beside the same value written through a `serde_json::Value` and written once with `serde_json::to_string`
 cargo test -p hapto-host --all-features --lib system_menu -- --ignored   # full run, in the Windows leg of `rust`, and by hand on Windows after a change to the system's menu: the menu pops up over a hidden window, and keys that each test posts choose an item in a submenu, the item after the submenu, or nothing. Leave the desktop alone while they run. If a menu stays up, click outside it to close it, and run the tests again
 cargo build -p hapto-webview --features helper --bin hapto-webview-helper && xvfb-run -a cargo test -p hapto-standalone --features dev-host --test app   # by hand on Linux, and in the linux lane: the app and its dev host in Xvfb, with the helper that the build puts in the target folder
 cargo test -p hapto-standalone --features dev-host --test app   # by hand on macOS, and in the macOS leg of `rust`: the app and its dev host play a block to the default output, and each keeps its saved block when its stdin closes and when the app menu's Quit ends it
@@ -59,7 +60,8 @@ cargo hapto validate -p hapto-example-midi-probe   # full run (the validator lan
 
 A default `cargo test` ignores the tests that need something a machine may
 lack, such as a web engine, a MIDI device, PipeWire or a person at the
-keyboard, and the tests that run for minutes. On Windows it also ignores the
+keyboard, the tests that run for minutes, and the timings that print numbers
+for a person to read. On Windows it also ignores the
 three tests that pop up the system's menu
 (`crates/host/src/boundary/system_menu.rs`), because the menu takes the focus
 from the app in front. Each kind has its own line above, which runs it with
@@ -1081,3 +1083,7 @@ run alone. On a pull request they cover:
 Instruction counts say nothing about time or cache behaviour. A benchmark that
 allocates counts the C library's allocator too, whose work depends on what was
 freed before. The runner's version must equal the `iai-callgrind` dependency's.
+
+Open: no benchmark covers `hapto-bridge`, so nothing in CI guards the time of
+a tick that sends a large bound value. The ignored test in
+`crates/bridge/tests/frame_text.rs` prints it for a person to compare.

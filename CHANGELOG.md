@@ -33,6 +33,25 @@ Nothing is released yet. Not built: the CLAP exporter.
   few kilobytes whatever the value's size. `ValueFields::new` makes a live
   value of more than 16 KiB from its type's default, which is on the stack
   about twice in a debug build.
+- **Breaking.** A bound value reaches the page as the JSON text that serde
+  writes for its type, written once, where it went through a
+  `serde_json::Value` first. So an `f32` reaches the page as its own shortest
+  text, `-23.4` where it was `-23.399999618530273`, and a struct's fields come
+  in the order that it declares them, where they came sorted by name. A map's
+  keys come in the order that it iterates them, so a `HashMap`'s order can
+  change whenever the map is rebuilt, even between two ticks, where the keys
+  came sorted. A page that shows a map's entries in order needs a `BTreeMap`,
+  an `IndexMap` or a sort of its own. Keys that are whole numbers are
+  unaffected, because JavaScript lists them first, in numeric order. In a
+  release build, a tick that sends a frame of about 61 KB of meters and
+  spectrum bands takes about 167 µs in place of 250 µs, and sends 61,033
+  bytes in place of 150,415. The protocol keeps its version, because no
+  message changed shape. `hapto_bridge::ValueState`'s `value` is a
+  `Box<serde_json::value::RawValue>`. So Rust code that makes a `ValueState`
+  builds its value with `serde_json::value::to_raw_value`, and code that reads
+  one, such as a test that compares a value with `json!`, reads the text with
+  `RawValue::get` or parses it. Two states are equal when their keys are equal
+  and their values are the same JSON, as before.
 - `hapto_host::au::TestHost::view` loads the view factory class from the bundle
   that the `CocoaUI` property names, as a host does, and returns the view before
   its editor opens. The editor opens once a `HiddenWindow` holds the view.

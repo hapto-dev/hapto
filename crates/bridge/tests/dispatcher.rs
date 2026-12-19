@@ -3,6 +3,8 @@
 //! event drain and an undo history showing what the plugin's other sides see.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -15,6 +17,8 @@ use hapto_params::{
     UiParams, host_id, text,
 };
 use hapto_undo::{Bound, History};
+use serde::{Deserialize, Serialize};
+use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
 const MODES: [&str; 3] = ["Clean", "Warm", "Hot"];
@@ -158,7 +162,7 @@ fn value(key: &str, value: Value) -> NativeMessage {
     NativeMessage::Value {
         state: ValueState {
             key: key.to_owned(),
-            value,
+            value: to_raw_value(&value).expect("JSON"),
         },
     }
 }
@@ -733,7 +737,7 @@ fn a_live_value_reaches_the_page_at_the_tick_and_once_however_often_it_is_writte
         panic!("one message");
     };
     assert_eq!(state.key, "level");
-    assert_eq!(state.value, json!(0.99_f32));
+    assert_eq!(state.value.get(), "0.99");
 }
 
 #[test]
@@ -766,7 +770,152 @@ fn a_snapshot_holds_a_live_value_as_the_last_tick_took_it() {
     let [NativeMessage::Snapshot { values, .. }] = &got[..] else {
         panic!("a snapshot, got {got:?}");
     };
-    assert_eq!(values[0].value, json!(0.5));
+    assert_eq!(values[0].value.get(), "0.5");
+}
+
+#[test]
+fn an_f32_reaches_the_page_as_its_own_shortest_text() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let level = hapto_params::Value::new(-23.4_f32, &set);
+    let peaks = LiveValue::new([0.0_f32; 2], &set);
+    let values = BoundValues::new()
+        .value("level", &level)
+        .live_value("peaks", &peaks);
+    let ui = set.take_ui().expect("the first UI handle");
+    let mut native = Dispatcher::new(ui, values, Vec::new());
+    native.receive(&ready(PROTOCOL_VERSION).to_string());
+    let snapshot = std::mem::take(native.outbox_mut());
+    assert!(
+        snapshot[0].ends_with(
+            r#""values":[{"key":"level","value":-23.4},{"key":"peaks","value":[0.0,0.0]}]}"#
+        ),
+        "{snapshot:?}"
+    );
+
+    // Through a `serde_json::Value`, these would reach the page as
+    // 0.10000000149011612, -6.019999980926514 and 0.33000001311302185.
+    let mut writer = peaks.writer();
+    level.set(0.1);
+    writer.write([-6.02, 0.33]);
+    set.tick_live(true);
+    native.tick();
+    assert_eq!(
+        std::mem::take(native.outbox_mut()),
+        [
+            r#"{"type":"value","state":{"key":"level","value":0.1}}"#,
+            r#"{"type":"value","state":{"key":"peaks","value":[-6.02,0.33]}}"#,
+        ]
+    );
+}
+
+#[test]
+fn an_f64_reaches_the_page_with_its_full_precision() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let zoom = hapto_params::Value::new(0.1_f64 + 0.2, &set);
+    let values = BoundValues::new().value("zoom", &zoom);
+    let ui = set.take_ui().expect("the first UI handle");
+    let mut native = Dispatcher::new(ui, values, Vec::new());
+    native.receive(&ready(PROTOCOL_VERSION).to_string());
+    let snapshot = std::mem::take(native.outbox_mut());
+    assert!(
+        snapshot[0].ends_with(r#""values":[{"key":"zoom","value":0.30000000000000004}]}"#),
+        "{snapshot:?}"
+    );
+    for (value, text) in [
+        (f64::from(-23.4_f32), "-23.399999618530273"),
+        (std::f64::consts::PI, "3.141592653589793"),
+        (1.0 / 3.0, "0.3333333333333333"),
+    ] {
+        zoom.set(value);
+        native.tick();
+        assert_eq!(
+            std::mem::take(native.outbox_mut()),
+            [format!(
+                r#"{{"type":"value","state":{{"key":"zoom","value":{text}}}}}"#
+            )]
+        );
+    }
+}
+
+/// The text of the snapshot that a page gets of `values`, which are bound
+/// over `set`.
+fn snapshot_of(set: &Arc<ParamSet>, values: BoundValues) -> String {
+    let ui = set.take_ui().expect("the first UI handle");
+    let mut native = Dispatcher::new(ui, values, Vec::new());
+    native.receive(&ready(PROTOCOL_VERSION).to_string());
+    native.outbox_mut().remove(0)
+}
+
+#[test]
+fn a_value_that_serde_cannot_write_panics_in_debug_and_is_null_in_release() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    // JSON has no key that is a pair of numbers.
+    let pairs = hapto_params::Value::new(BTreeMap::from([((1_u8, 2_u8), 3_u8)]), &set);
+    let values = BoundValues::new().value("pairs", &pairs);
+    // Nothing that the closure uses is read again after a panic.
+    let snapshot = std::panic::catch_unwind(AssertUnwindSafe(|| snapshot_of(&set, values)));
+    if cfg!(debug_assertions) {
+        let panic = snapshot.expect_err("a debug build panics");
+        let message = panic.downcast_ref::<String>().expect("a formatted message");
+        assert!(
+            message.contains("serde cannot write a bound value as JSON")
+                && message.contains("key must be a string"),
+            "{message}"
+        );
+    } else {
+        let snapshot = snapshot.expect("a release build sends null");
+        assert!(
+            snapshot.ends_with(r#""values":[{"key":"pairs","value":null}]}"#),
+            "{snapshot}"
+        );
+    }
+}
+
+#[test]
+fn a_non_finite_float_reaches_the_page_as_null() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let single = hapto_params::Value::new([f32::NAN, f32::INFINITY, f32::NEG_INFINITY], &set);
+    let double = hapto_params::Value::new([f64::NAN, f64::INFINITY, f64::NEG_INFINITY], &set);
+    let values = BoundValues::new()
+        .value("single", &single)
+        .value("double", &double);
+    let snapshot = snapshot_of(&set, values);
+    assert!(
+        snapshot.ends_with(
+            r#""values":[{"key":"single","value":[null,null,null]},{"key":"double","value":[null,null,null]}]}"#
+        ),
+        "{snapshot}"
+    );
+}
+
+/// A struct whose fields are not in alphabetical order.
+#[derive(Clone, Serialize, Deserialize)]
+struct Mix {
+    wet: f32,
+    dry: f32,
+    balance: f32,
+}
+
+#[test]
+fn a_structs_fields_come_in_declaration_order_and_a_btree_maps_keys_sorted() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let mix = Mix {
+        wet: 0.5,
+        dry: 1.0,
+        balance: -0.25,
+    };
+    let mix = hapto_params::Value::new(mix, &set);
+    let sends = [("reverb", 2_u8), ("delay", 1), ("chorus", 3)];
+    let sends =
+        hapto_params::Value::new(BTreeMap::from(sends.map(|(k, v)| (k.to_owned(), v))), &set);
+    let values = BoundValues::new().value("mix", &mix).value("sends", &sends);
+    let snapshot = snapshot_of(&set, values);
+    assert!(
+        snapshot.ends_with(
+            r#""values":[{"key":"mix","value":{"wet":0.5,"dry":1.0,"balance":-0.25}},{"key":"sends","value":{"chorus":3,"delay":1,"reverb":2}}]}"#
+        ),
+        "{snapshot}"
+    );
 }
 
 #[test]
@@ -827,7 +976,7 @@ fn a_second_ready_answers_with_the_values_as_they_are_then() {
     let [NativeMessage::Snapshot { values, .. }] = &got[..] else {
         panic!("a snapshot, got {got:?}");
     };
-    assert_eq!(values[1].value, json!("Lead"));
+    assert_eq!(values[1].value.get(), r#""Lead""#);
     plugin.native.tick();
     assert!(plugin.page_got().is_empty(), "the snapshot showed it");
     // A session ended and started again shows the values as they are then.
@@ -840,7 +989,7 @@ fn a_second_ready_answers_with_the_values_as_they_are_then() {
     let [NativeMessage::Snapshot { values, .. }] = &got[..] else {
         panic!("a snapshot, got {got:?}");
     };
-    assert_eq!(values[1].value, json!("Pad"));
+    assert_eq!(values[1].value.get(), r#""Pad""#);
 }
 
 #[test]
