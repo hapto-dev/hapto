@@ -117,14 +117,19 @@ impl<T: Serialize> Channel<T> {
     /// Sends `message` to the page, which hands it to the channel's
     /// `onmessage`. Once the page is gone, the message is dropped.
     ///
+    /// The message crosses as the JSON text that serde writes for `T`,
+    /// written once here, so an `f32` reaches the page as its own shortest
+    /// text, as it does from a bound value or a command's result, and a
+    /// non-finite float as `null`.
+    ///
     /// # Errors
     ///
     /// [`SendError::Ended`] once the plugin's instance has ended, and
     /// [`SendError::Encode`] when `message` doesn't encode as JSON, as a map
     /// whose keys aren't strings doesn't.
     pub fn send(&self, message: T) -> Result<(), SendError> {
-        let message =
-            serde_json::to_value(message).map_err(|error| SendError::Encode(error.to_string()))?;
+        let message = serde_json::value::to_raw_value(&message)
+            .map_err(|error| SendError::Encode(error.to_string()))?;
         if self.opened.closed.load(Ordering::Acquire) && !self.opened.mailbox.is_closed() {
             return Ok(());
         }
@@ -264,7 +269,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{Channel, SendError};
-    use crate::mailbox::Mailbox;
+    use crate::mailbox::{Mailbox, Returned};
 
     #[test]
     fn a_message_that_does_not_encode_fails_and_the_end_of_the_instance_fails_the_rest() {
@@ -280,5 +285,27 @@ mod tests {
         drop(mailbox.close());
         assert_eq!(channel.send(HashMap::new()), Err(SendError::Ended));
         assert!(channel.is_closed());
+    }
+
+    #[test]
+    fn a_message_crosses_as_the_json_text_that_serde_writes_for_it() {
+        let mailbox = Arc::new(Mailbox::new::<()>());
+        let channel = Channel::<[f32; 3]>::open(&mailbox);
+        assert_eq!(channel.send([-23.4, 0.1, f32::NAN]), Ok(()));
+        assert_eq!(
+            channel.send([f32::INFINITY, f32::NEG_INFINITY, -6.02]),
+            Ok(())
+        );
+        let texts: Vec<String> = mailbox
+            .take_returned()
+            .into_iter()
+            .filter_map(|returned| match returned {
+                Returned::Message { message, .. } => Some(message.get().to_owned()),
+                _ => None,
+            })
+            .collect();
+        // Through a `serde_json::Value`, -23.399999618530273,
+        // 0.10000000149011612 and -6.019999980926514.
+        assert_eq!(texts, ["[-23.4,0.1,null]", "[null,null,-6.02]"]);
     }
 }

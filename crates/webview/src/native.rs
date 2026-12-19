@@ -15,7 +15,7 @@ use hapto_host::ipc::Reply;
 use hapto_host::{EditorParts, PresetError, PresetLibrary, PresetRef};
 use hapto_learn::{Control, Learn, Remap, Takes, TargetId};
 use hapto_params::ParamId;
-use serde_json::Value as Json;
+use serde_json::value::RawValue;
 
 use crate::LearnTexts;
 use crate::menus::{ParamMenus, SharedPopups};
@@ -35,7 +35,8 @@ pub(crate) fn script(message: &str) -> String {
 
 /// A page's call of one of the plugin's commands, answered through the
 /// dispatcher: its result, and the messages of the channels that its
-/// arguments name.
+/// arguments name. Each reaches the page as the JSON text that the plugin's
+/// side wrote, which it passes on as it is.
 struct PageReply {
     /// The call's answer, until the result is sent.
     answer: Option<Answer>,
@@ -43,13 +44,13 @@ struct PageReply {
 }
 
 impl Reply for PageReply {
-    fn result(&mut self, result: Result<Json, String>) {
+    fn result(&mut self, result: Result<Box<RawValue>, String>) {
         if let Some(answer) = self.answer.take() {
             answer.send(result);
         }
     }
 
-    fn message(&mut self, channel: u32, message: Json) -> bool {
+    fn message(&mut self, channel: u32, message: Box<RawValue>) -> bool {
         self.channels.message(channel, message)
     }
 
@@ -471,9 +472,12 @@ mod tests {
     use hapto_bridge::BoundValues;
     use hapto_host::{Chosen, ContextMenu, Driver, HostMenus, Menu, MenuItem, Menus, Parts};
     use hapto_learn::{Control, Mapping, Source};
+    use serde_json::Value as Json;
 
     use super::*;
-    use crate::fixtures::{READY, SOFT, SUSTAIN, engine_panel, listener, meter, panel, piano};
+    use crate::fixtures::{
+        LEVEL, READY, SOFT, SUSTAIN, engine_panel, listener, meter, panel, piano,
+    };
     use crate::menus::{NoPopups, Popups};
 
     #[test]
@@ -1353,6 +1357,37 @@ mod tests {
         app.tick();
         assert!(levels.is_closed(), "the tick found the page gone");
         assert_eq!(levels.send(0.75), Ok(()), "dropped, as Tauri drops it");
+    }
+
+    #[test]
+    fn an_f32_reaches_the_page_as_the_same_text_from_a_value_a_result_a_channel_and_an_event() {
+        let (app, parts) = engine_panel();
+        let level = hapto_params::Value::new(LEVEL, parts.ui().set());
+        let values = BoundValues::new().value("level", &level);
+        let posted = Posted::default();
+        let native = Native::new(parts, values, posted.clone(), Rc::new(NoPopups), None);
+        native.deliver(READY);
+        native.deliver(
+            r#"{"type":"invoke","call":3,"command":"level","args":{"levels":"__CHANNEL__:2"}}"#,
+        );
+        app.tick();
+        native.tick();
+        native.dispatcher.borrow_mut().event("level", LEVEL);
+        let posted = posted.0.borrow();
+        assert!(
+            posted[0].ends_with(r#""values":[{"key":"level","value":-23.4}]}"#),
+            "{posted:?}"
+        );
+        // Through a `serde_json::Value`, each would be -23.399999618530273.
+        assert_eq!(
+            posted[1..],
+            [
+                r#"{"type":"channel","channel":2,"message":-23.4}"#,
+                r#"{"type":"channelEnd","channel":2}"#,
+                r#"{"type":"reply","call":3,"result":{"status":"ok","value":-23.4}}"#,
+                r#"{"type":"event","name":"level","payload":-23.4}"#,
+            ]
+        );
     }
 
     #[test]

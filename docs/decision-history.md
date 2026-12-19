@@ -1484,6 +1484,33 @@ them too:
 
 To confirm.
 
+Later on 2026-12-18 the owners asked that every number reach the page the
+same way, whichever path it takes, which closed the record's Open about a
+command's result, a channel's message and an event. Until then the same `f32`
+reached the page as `-23.4` from a bound value and as `-23.399999618530273`
+from a command, so `===` between the two was false in the page. Built the same
+day, on the change above. `hapto-host` writes a command's result and a
+channel's message once, as text, where their types are known, and the text
+reaches the message as a `Box<RawValue>`. `Dispatcher::event` writes its
+payload itself. No message changed shape, so the protocol keeps version 9.
+
+These choices of the implementer's wait for the owners, and the record lists
+them too:
+
+- The text travels as a `Box<RawValue>` through `Reply`, `Answer::send` and
+  `Channels::message`, whose types change, rather than as a value that the
+  bridge writes.
+- `Dispatcher::event` takes any `Serialize`, so a caller that passes `json!`
+  still compiles.
+- A command's result or a channel's message that serde can't write fails
+  with an error, as before, where an event's payload follows a bound value.
+- `Driver::call` and `Driver::messages` return a `serde_json::Value` read
+  back from the text.
+- Two `NativeMessage`s are equal when they encode to the same JSON, and two
+  `CallResult`s when their values are the same JSON.
+
+To confirm.
+
 ### D107. The keyboard goes back to the host
 
 [The decision](decisions.md#d107-the-keyboard-goes-back-to-the-host)

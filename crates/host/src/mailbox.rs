@@ -13,10 +13,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
 
 use hapto_params::audio_thread;
-use serde_json::Value as Json;
+use serde_json::value::RawValue;
 use tokio::task::AbortHandle;
 
 use crate::Ended;
+use crate::commands::private::Encoded;
 use crate::handoff::Handoffs;
 
 /// The payload of a panic, as `catch_unwind` returns it.
@@ -40,10 +41,13 @@ pub(crate) enum Returned {
     Finished {
         /// The call's number, which [`Mailbox::number`] gave it.
         call: u64,
-        result: Option<Result<Json, String>>,
+        result: Option<Encoded>,
     },
-    /// A message through a channel.
-    Message { channel: u64, message: Json },
+    /// A message through a channel, as JSON text.
+    Message {
+        channel: u64,
+        message: Box<RawValue>,
+    },
     /// The last clone of a channel was dropped.
     End { channel: u64 },
 }

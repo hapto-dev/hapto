@@ -23,7 +23,9 @@ hapto-learn.workspace = true
 hapto-params.workspace = true
 percent-encoding.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `raw_value` passes a command's result and a channel's message on to the page
+# as the JSON text that the plugin's side wrote.
+serde_json = { workspace = true, features = ["raw_value"] }
 
 [features]
 # The page's helper on Linux, `hapto-webview-helper`, which runs WebKitGTK in a

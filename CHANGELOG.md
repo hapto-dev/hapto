@@ -33,6 +33,26 @@ Nothing is released yet. Not built: the CLAP exporter.
   few kilobytes whatever the value's size. `ValueFields::new` makes a live
   value of more than 16 KiB from its type's default, which is on the stack
   about twice in a debug build.
+- **Breaking.** A command's result, a channel's message and an event reach
+  the page as the JSON text that serde writes for their types, written once,
+  as a bound value does, where each went through a `serde_json::Value`. So an
+  `f32` reaches the page as the same text whichever path it takes, `-23.4`
+  where a command's result was `-23.399999618530273`, and a struct's fields
+  and a map's keys come in the order that a bound value's do. The protocol
+  keeps its version, because no message changed shape.
+  `hapto_bridge::CallResult::Ok`'s `value`, `NativeMessage::Channel`'s
+  `message` and `NativeMessage::Event`'s `payload` are
+  `Box<serde_json::value::RawValue>`, and `Answer::send` and
+  `Channels::message` take that text, which code builds with
+  `serde_json::value::to_raw_value`. `Dispatcher::event` takes any
+  `Serialize`, so a call that passes `json!` still compiles. An editor's
+  `hapto_host::ipc::Reply` takes the text in `result` and `message`, and so
+  does a closure that is a `Reply`. `hapto_host::Driver::call` and
+  `Driver::messages` still return a `serde_json::Value`, read back from the
+  text as the page reads it, so a test that compared an `f32` result with
+  `json!(-23.4_f32)` now compares it with `json!(-23.4)`. Two
+  `NativeMessage`s are equal when they encode to the same JSON, and two
+  `CallResult`s when their values are the same JSON.
 - **Breaking.** A bound value reaches the page as the JSON text that serde
   writes for its type, written once, where it went through a
   `serde_json::Value` first. So an `f32` reaches the page as its own shortest
