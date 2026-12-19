@@ -366,6 +366,33 @@ fn every_placeholder_of_every_file_is_filled() {
     assert!(manifest.contains("crates/webview"), "the page's");
 }
 
+/// A plugin's own code may build a large value on the stack, which Hapto's
+/// guard tests never see, so each new crate turns on Clippy's stack lints at
+/// limits of its own.
+#[test]
+fn a_new_crate_warns_of_a_large_frame_or_array_on_the_stack() {
+    for template in templates() {
+        let files = template.files();
+        let text = |name: &str| {
+            let (_, text) = files.iter().find(|(path, _)| *path == name).expect(name);
+            new_crate("my-plugin", template).render(text)
+        };
+        let manifest = text("Cargo.toml");
+        let lints =
+            "[lints.clippy]\nlarge_stack_frames = \"warn\"\nlarge_stack_arrays = \"warn\"\n";
+        assert!(manifest.contains(lints), "{template:?}: {manifest}");
+        let limits = text("clippy.toml");
+        assert!(
+            limits.contains("\nstack-size-threshold = 65536\n"),
+            "{limits}"
+        );
+        assert!(
+            limits.contains("\narray-size-threshold = 16384\n"),
+            "{limits}"
+        );
+    }
+}
+
 #[test]
 fn a_page_s_sections_are_written_with_the_page_alone() {
     let text = "a\n{{#page}}\nwith\n{{/page}}\n{{^page}}\nwithout\n{{/page}}\nb\n";
@@ -406,6 +433,7 @@ fn each_kind_is_written_with_its_own_files_and_the_page_s_when_asked() {
         let files: Vec<&str> = template.files().iter().map(|(path, _)| *path).collect();
         for path in [
             "Cargo.toml",
+            "clippy.toml",
             "src/lib.rs",
             "src/bin/standalone.rs",
             "tests/plugin.rs",
@@ -663,7 +691,8 @@ impl Written {
     }
 
     /// Returns why the crate fails: when its code isn't as rustfmt writes it,
-    /// or it doesn't build with no warning and pass its tests.
+    /// Clippy warns of it with the lints that its manifest turns on, or it
+    /// doesn't build with no warning and pass its tests.
     fn passes(&self) -> Result<(), String> {
         let name = &self.name;
         let succeeds = |args: &[&str], what: &str| match self.cargo(args).status() {
@@ -672,6 +701,10 @@ impl Written {
             Err(error) => Err(format!("{name}: cargo: {error}")),
         };
         succeeds(&["fmt", "--check"], "its code isn't as rustfmt writes it")?;
+        succeeds(
+            &["clippy", "--all-targets", "--quiet"],
+            "Clippy warns of its code",
+        )?;
         succeeds(&["test", "--quiet"], "its tests")
     }
 
