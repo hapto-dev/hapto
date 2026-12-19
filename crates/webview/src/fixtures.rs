@@ -1,8 +1,8 @@
 //! The crate's unit tests share a plugin, its editor's parts and a page of
 //! one file. The plugin has one parameter, two values, a `dialog` command, a
-//! `meter` command that keeps a channel and a `level` command that sends and
-//! returns an `f32`. Other plugins have its parameter and no values, one of
-//! them with learn on and one with remaps.
+//! `meter` command that keeps a channel, and a plain and an async command
+//! that each send and return a [`Reading`]. Other plugins have its parameter
+//! and no values, one of them with learn on and one with remaps.
 
 use std::cell::RefCell;
 
@@ -15,6 +15,7 @@ use hapto_host::{
 };
 use hapto_learn::Remap;
 use hapto_params::{Declarer, Kind, LiveValue, ParamDecl, ParamId, Params, Value};
+use serde::Serialize;
 
 use crate::Asset;
 
@@ -109,9 +110,26 @@ pub(crate) fn meter() -> Option<Channel<f32>> {
     METER.with(|meter| meter.borrow().clone())
 }
 
-/// The level that the `level` command sends and returns, whose `f32` a
-/// `serde_json::Value` would widen to `-23.399999618530273`.
-pub(crate) const LEVEL: f32 = -23.4;
+/// What the `level` and `level_later` commands send and return. A
+/// `serde_json::Value` would widen its `f32`, round its count to the nearest
+/// `f64` and sort its fields, which aren't in alphabetical order.
+#[derive(Clone, Copy, Serialize, ts_rs::TS)]
+pub(crate) struct Reading {
+    /// A level whose `f32` a `serde_json::Value` would widen to
+    /// `-23.399999618530273`.
+    pub(crate) level: f32,
+    /// A count past 64 bits.
+    pub(crate) count: u128,
+}
+
+/// The reading that the `level` commands send and return.
+pub(crate) const READING: Reading = Reading {
+    level: -23.4,
+    count: 18_446_744_073_709_551_616,
+};
+
+/// [`READING`] as the JSON text that serde writes for it.
+pub(crate) const READING_TEXT: &str = r#"{"level":-23.4,"count":18446744073709551616}"#;
 
 #[hapto_host::commands]
 impl Panel {
@@ -133,10 +151,16 @@ impl Panel {
         Ok(())
     }
 
-    /// Sends [`LEVEL`] through `levels`, and returns it.
-    fn level(&mut self, levels: Channel<f32>) -> Result<f32, String> {
-        levels.send(LEVEL)?;
-        Ok(LEVEL)
+    /// Sends [`READING`] through `levels`, and returns it.
+    fn level(&mut self, levels: Channel<Reading>) -> Result<Reading, String> {
+        levels.send(READING)?;
+        Ok(READING)
+    }
+
+    /// Sends [`READING`] through `levels`, and returns it, from the runtime.
+    async fn level_later(levels: Channel<Reading>) -> Result<Reading, String> {
+        levels.send(READING)?;
+        Ok(READING)
     }
 }
 

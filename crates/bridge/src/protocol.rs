@@ -262,12 +262,24 @@ pub enum PageMessage {
 /// [`encode`](Self::encode) copies as it is. So an `f32` reaches the page as
 /// its own shortest text, such as `-23.4`, whichever of them carries it.
 ///
-/// Two messages are equal when they encode to the same JSON, as two
-/// `serde_json::Value`s compare, whatever the spacing of that text or the
-/// order of an object's keys in it. A message whose text `serde_json` can't
-/// read back, such as one nested deeper than it reads, equals only a message
-/// of the same text. Decoding a message parses each such value and writes its
-/// text again, so an object's keys come back sorted.
+/// Two messages are equal when they are the same JSON, as two
+/// `serde_json::Value`s compare, whatever the spacing of the text or the
+/// order of an object's keys in it. Each value that a message carries as
+/// text is compared on its own, so two replies are equal when their calls
+/// and their [`CallResult`]s are. A whole number past 64 bits compares as
+/// the nearest `f64`, as the page reads it, so two different ones can be
+/// equal. Text that `serde_json` can't read back, such as a value 128 levels
+/// deep or more, equals only the same text.
+///
+/// Decoding a message parses each such value and writes its text again, so
+/// an object's keys come back in the order that a `serde_json::Value` keeps
+/// them, which is sorted.
+///
+/// These rules hold while no crate in the build turns on `serde_json`'s
+/// `preserve_order` or `arbitrary_precision` feature, which Cargo would turn
+/// on for Hapto too. With `preserve_order`, a decoded object keeps its keys
+/// in the order of the text, and with `arbitrary_precision`, two numbers are
+/// equal only when their texts are, so `-234e-1` no longer equals `-23.4`.
 ///
 /// # Examples
 ///
@@ -413,7 +425,64 @@ pub enum NativeMessage {
 
 impl PartialEq for NativeMessage {
     fn eq(&self, other: &Self) -> bool {
-        same_json(&self.encode(), &other.encode())
+        // Each text is compared on its own, because the levels that a message
+        // adds around a value can take it past the depth that `serde_json`
+        // reads.
+        match (self, other) {
+            (
+                NativeMessage::Snapshot {
+                    protocol,
+                    params,
+                    values,
+                    remaps,
+                    presets,
+                },
+                NativeMessage::Snapshot {
+                    protocol: other_protocol,
+                    params: other_params,
+                    values: other_values,
+                    remaps: other_remaps,
+                    presets: other_presets,
+                },
+            ) => {
+                (protocol, params, values, remaps, presets)
+                    == (
+                        other_protocol,
+                        other_params,
+                        other_values,
+                        other_remaps,
+                        other_presets,
+                    )
+            }
+            (NativeMessage::Value { state }, NativeMessage::Value { state: other }) => {
+                state == other
+            }
+            (
+                NativeMessage::Reply { call, result },
+                NativeMessage::Reply {
+                    call: other_call,
+                    result: other_result,
+                },
+            ) => (call, result) == (other_call, other_result),
+            (
+                NativeMessage::Channel { channel, message },
+                NativeMessage::Channel {
+                    channel: other_channel,
+                    message: other_message,
+                },
+            ) => channel == other_channel && same_json(message.get(), other_message.get()),
+            (
+                NativeMessage::Event { name, payload },
+                NativeMessage::Event {
+                    name: other_name,
+                    payload: other_payload,
+                },
+            ) => name == other_name && same_json(payload.get(), other_payload.get()),
+            // The other variants carry no text, and two different variants
+            // never encode to the same JSON, so a variant added later is
+            // compared correctly too.
+            _ => same_json(&self.encode(), &other.encode()),
+        }
     }
 }
 
@@ -605,10 +674,11 @@ fn enabled() -> bool {
 ///
 /// Two states are equal when their keys are equal and their values are the
 /// same JSON, as two `serde_json::Value`s compare, whatever the spacing of
-/// the text or the order of an object's keys. Decoding a message parses the
-/// value and writes its text again. Serde buffers a message that is tagged by
-/// `type` before it reads the fields, and that buffer doesn't keep the
-/// value's own text.
+/// the text or the order of an object's keys. [`NativeMessage`] says how a
+/// number past 64 bits and text that `serde_json` can't read compare.
+/// Decoding a message parses the value and writes its text again. Serde
+/// buffers a message that is tagged by `type` before it reads the fields, and
+/// that buffer doesn't keep the value's own text.
 ///
 /// # Examples
 ///
@@ -645,9 +715,10 @@ impl PartialEq for ValueState {
     }
 }
 
-/// Whether the texts `a` and `b` hold the same JSON value. Text that doesn't
-/// parse, such as an array nested deeper than `serde_json` reads, equals only
-/// the same text.
+/// Whether the texts `a` and `b` hold the same JSON value, as two
+/// `serde_json::Value`s compare, so a whole number past 64 bits compares as
+/// the nearest `f64`. Text that doesn't parse, such as an array nested 128
+/// levels deep or more, equals only the same text.
 fn same_json(a: &str, b: &str) -> bool {
     let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).ok();
     a == b || parse(a).is_some_and(|a| parse(b) == Some(a))
@@ -665,6 +736,8 @@ fn json_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Box<RawValue>
 /// result, which the reply carries to the page as it is. Two results are
 /// equal when they are the same JSON, as two `serde_json::Value`s compare,
 /// whatever the spacing of the text or the order of an object's keys.
+/// [`NativeMessage`] says how a number past 64 bits and text that
+/// `serde_json` can't read compare.
 ///
 /// # Examples
 ///
@@ -755,6 +828,46 @@ impl std::fmt::Display for DecodeError {
 }
 
 impl std::error::Error for DecodeError {}
+
+/// A payload that serde can't write as JSON, which
+/// [`Dispatcher::event`](crate::Dispatcher::event) returns instead of posting
+/// it. Its text says why, so it reports no separate
+/// [`source`](std::error::Error::source).
+///
+/// # Examples
+///
+/// ```
+/// use std::collections::BTreeMap;
+///
+/// use hapto_bridge::{BoundValues, Dispatcher};
+/// use hapto_params::ParamSet;
+///
+/// let set = ParamSet::from_decls([])?;
+/// let ui = set.take_ui().expect("the first UI handle");
+/// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
+/// native.receive(r#"{"type":"ready","protocol":9}"#);
+/// native.outbox_mut().clear();
+///
+/// // JSON has no key that is a pair of numbers.
+/// let pairs = BTreeMap::from([((1, 2), 3)]);
+/// let error = native.event("pairs", &pairs).err();
+/// assert_eq!(
+///     error.map(|error| error.to_string()),
+///     Some("an event's payload doesn't encode as JSON: key must be a string".to_owned()),
+/// );
+/// assert!(native.outbox_mut().is_empty(), "nothing is posted");
+/// # Ok::<(), hapto_params::DeclError>(())
+/// ```
+#[derive(Debug)]
+pub struct EncodeError(pub(crate) serde_json::Error);
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an event's payload doesn't encode as JSON: {}", self.0)
+    }
+}
+
+impl std::error::Error for EncodeError {}
 
 /// A parameter's position from 0 to 1, as a page sets it and the native side
 /// reports it.
@@ -1168,6 +1281,9 @@ mod tests {
             reason: Some(PresetReason::NotFound),
         };
         assert_ne!(error("refused"), preset);
+        // A whole number past 64 bits compares as the nearest `f64`, as the
+        // page reads it.
+        assert_eq!(ok("18446744073709551616"), ok("18446744073709551617"));
     }
 
     #[test]
@@ -1181,6 +1297,37 @@ mod tests {
         assert_ne!(ok(&deep("1")), ok(&deep("2")));
         assert_ne!(ok(&deep("1")), ok("1"));
         assert_ne!(ok("1"), ok(&deep("1")));
+    }
+
+    #[test]
+    fn a_message_compares_each_text_that_it_carries_as_the_text_alone_compares() {
+        // At 126 and 127 levels a value still parses, though the levels that
+        // a message adds around it take the whole message past the depth
+        // that `serde_json` reads.
+        for levels in 125..=128 {
+            let nested = |object: &str| {
+                let arrays = levels - 1;
+                format!("{}{object}{}", "[".repeat(arrays), "]".repeat(arrays))
+            };
+            let (view, same) = (nested(r#"{"a":1,"b":2}"#), nested(r#"{"b":2,"a":1}"#));
+            let parses = levels < 128;
+            let value = |text: &str| NativeMessage::Value {
+                state: state("view", text),
+            };
+            let snapshot = |text: &str| NativeMessage::Snapshot {
+                protocol: PROTOCOL_VERSION,
+                params: Vec::new(),
+                values: vec![state("view", text)],
+                remaps: Vec::new(),
+                presets: None,
+            };
+            assert_eq!(ok(&view) == ok(&same), parses, "{levels} levels");
+            assert_eq!(reply(7, &view) == reply(7, &same), parses);
+            assert_eq!(channel(4, &view) == channel(4, &same), parses);
+            assert_eq!(event("level", &view) == event("level", &same), parses);
+            assert_eq!(value(&view) == value(&same), parses);
+            assert_eq!(snapshot(&view) == snapshot(&same), parses);
+        }
     }
 
     #[test]

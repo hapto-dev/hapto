@@ -472,11 +472,12 @@ mod tests {
     use hapto_bridge::BoundValues;
     use hapto_host::{Chosen, ContextMenu, Driver, HostMenus, Menu, MenuItem, Menus, Parts};
     use hapto_learn::{Control, Mapping, Source};
+    use hapto_testkit::sync::wait_until;
     use serde_json::Value as Json;
 
     use super::*;
     use crate::fixtures::{
-        LEVEL, READY, SOFT, SUSTAIN, engine_panel, listener, meter, panel, piano,
+        READING, READING_TEXT, READY, SOFT, SUSTAIN, engine_panel, listener, meter, panel, piano,
     };
     use crate::menus::{NoPopups, Popups};
 
@@ -1360,9 +1361,9 @@ mod tests {
     }
 
     #[test]
-    fn an_f32_reaches_the_page_as_the_same_text_from_a_value_a_result_a_channel_and_an_event() {
+    fn each_path_reaches_the_page_as_the_text_that_serde_writes() {
         let (app, parts) = engine_panel();
-        let level = hapto_params::Value::new(LEVEL, parts.ui().set());
+        let level = hapto_params::Value::new(READING.level, parts.ui().set());
         let values = BoundValues::new().value("level", &level);
         let posted = Posted::default();
         let native = Native::new(parts, values, posted.clone(), Rc::new(NoPopups), None);
@@ -1372,20 +1373,44 @@ mod tests {
         );
         app.tick();
         native.tick();
-        native.dispatcher.borrow_mut().event("level", LEVEL);
+        // The async command runs on the runtime, and a later tick passes on
+        // what it sent and returned.
+        native.deliver(
+            r#"{"type":"invoke","call":4,"command":"level_later","args":{"levels":"__CHANNEL__:5"}}"#,
+        );
+        wait_until("the async command's reply", || {
+            app.tick();
+            native.tick();
+            let posted = posted.0.borrow();
+            posted
+                .last()
+                .is_some_and(|last| last.contains(r#""call":4"#))
+        });
+        let event = native.dispatcher.borrow_mut().event("level", READING);
+        event.expect("a reading writes");
         let posted = posted.0.borrow();
         assert!(
             posted[0].ends_with(r#""values":[{"key":"level","value":-23.4}]}"#),
             "{posted:?}"
         );
-        // Through a `serde_json::Value`, each would be -23.399999618530273.
+        // Through a `serde_json::Value`, the level would be
+        // -23.399999618530273, the count 1.8446744073709552e19, and the
+        // fields in alphabetical order.
+        let reading = READING_TEXT;
         assert_eq!(
             posted[1..],
             [
-                r#"{"type":"channel","channel":2,"message":-23.4}"#,
-                r#"{"type":"channelEnd","channel":2}"#,
-                r#"{"type":"reply","call":3,"result":{"status":"ok","value":-23.4}}"#,
-                r#"{"type":"event","name":"level","payload":-23.4}"#,
+                format!(r#"{{"type":"channel","channel":2,"message":{reading}}}"#),
+                r#"{"type":"channelEnd","channel":2}"#.to_owned(),
+                format!(
+                    r#"{{"type":"reply","call":3,"result":{{"status":"ok","value":{reading}}}}}"#
+                ),
+                format!(r#"{{"type":"channel","channel":5,"message":{reading}}}"#),
+                r#"{"type":"channelEnd","channel":5}"#.to_owned(),
+                format!(
+                    r#"{{"type":"reply","call":4,"result":{{"status":"ok","value":{reading}}}}}"#
+                ),
+                format!(r#"{{"type":"event","name":"level","payload":{reading}}}"#),
             ]
         );
     }

@@ -120,7 +120,9 @@ impl<T: Serialize> Channel<T> {
     /// The message crosses as the JSON text that serde writes for `T`,
     /// written once here, so an `f32` reaches the page as its own shortest
     /// text, as it does from a bound value or a command's result, and a
-    /// non-finite float as `null`.
+    /// non-finite float as `null`. A struct's fields come in the order that
+    /// it declares them, and a map's keys in the order that it iterates them,
+    /// so a `HashMap`'s order can change from one message to the next.
     ///
     /// # Errors
     ///
@@ -285,6 +287,22 @@ mod tests {
         drop(mailbox.close());
         assert_eq!(channel.send(HashMap::new()), Err(SendError::Ended));
         assert!(channel.is_closed());
+    }
+
+    // Only an editor closes a channel whose page is gone.
+    #[cfg(hapto_editor)]
+    #[test]
+    fn a_message_that_does_not_encode_fails_after_the_page_is_gone() {
+        let mailbox = Arc::new(Mailbox::new::<()>());
+        let channel = Channel::<HashMap<(u8, u8), u8>>::open(&mailbox);
+        channel.opened().close();
+        assert!(channel.is_closed());
+        assert_eq!(channel.send(HashMap::new()), Ok(()), "dropped");
+        let keyed_by_pairs = HashMap::from([((1, 2), 3)]);
+        assert!(matches!(
+            channel.send(keyed_by_pairs),
+            Err(SendError::Encode(_))
+        ));
     }
 
     #[test]

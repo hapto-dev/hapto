@@ -115,8 +115,9 @@ pub use dispatcher::{
 };
 pub use param_map::param_map;
 pub use protocol::{
-    CallResult, DecodeError, LearnState, MenuItem, PROTOCOL_VERSION, ParamState, Position,
-    PresetEntry, PresetKind, PresetReason, PresetRef, PresetsState, RemapState, ValueState,
+    CallResult, DecodeError, EncodeError, LearnState, MenuItem, PROTOCOL_VERSION, ParamState,
+    Position, PresetEntry, PresetKind, PresetReason, PresetRef, PresetsState, RemapState,
+    ValueState,
 };
 #[doc(inline)]
 pub use protocol::{NativeMessage, PageMessage};

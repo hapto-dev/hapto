@@ -70,6 +70,8 @@ hapto-build.workspace = true
 hapto-host = { workspace = true, features = ["vst3", "test-host"] }
 hapto-testkit.workspace = true
 libtest-mimic.workspace = true
+# The TypeScript of the struct that the unit tests' commands return.
+ts-rs.workspace = true
 
 # A connection of the page test's own to the X server, which maps a window,
 # reads the page's pixels back and sends input through XTest.

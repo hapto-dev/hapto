@@ -4,7 +4,6 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,6 +15,7 @@ use hapto_params::{
     HostEvent, HostEventDrain, Kind, LiveValue, LiveWriter, Origin, ParamDecl, ParamId, ParamSet,
     UiParams, host_id, text,
 };
+use hapto_testkit::contract::expect_contract_panic;
 use hapto_undo::{Bound, History};
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
@@ -852,29 +852,33 @@ fn snapshot_of(set: &Arc<ParamSet>, values: BoundValues) -> String {
     native.outbox_mut().remove(0)
 }
 
+/// Returns the values of a plugin that binds a map that JSON can't hold,
+/// because it has no key that is a pair of numbers.
+fn keyed_by_pairs(set: &Arc<ParamSet>) -> BoundValues {
+    let pairs = hapto_params::Value::new(BTreeMap::from([((1_u8, 2_u8), 3_u8)]), set);
+    BoundValues::new().value("pairs", &pairs)
+}
+
 #[test]
-fn a_value_that_serde_cannot_write_panics_in_debug_and_is_null_in_release() {
+#[cfg(debug_assertions)]
+fn a_value_that_serde_cannot_write_panics_in_a_debug_build() {
     let set = ParamSet::from_decls([]).expect("no declarations");
-    // JSON has no key that is a pair of numbers.
-    let pairs = hapto_params::Value::new(BTreeMap::from([((1_u8, 2_u8), 3_u8)]), &set);
-    let values = BoundValues::new().value("pairs", &pairs);
-    // Nothing that the closure uses is read again after a panic.
-    let snapshot = std::panic::catch_unwind(AssertUnwindSafe(|| snapshot_of(&set, values)));
-    if cfg!(debug_assertions) {
-        let panic = snapshot.expect_err("a debug build panics");
-        let message = panic.downcast_ref::<String>().expect("a formatted message");
-        assert!(
-            message.contains("serde cannot write a bound value as JSON")
-                && message.contains("key must be a string"),
-            "{message}"
-        );
-    } else {
-        let snapshot = snapshot.expect("a release build sends null");
-        assert!(
-            snapshot.ends_with(r#""values":[{"key":"pairs","value":null}]}"#),
-            "{snapshot}"
-        );
-    }
+    let values = keyed_by_pairs(&set);
+    let message = expect_contract_panic("serde cannot write a bound value as JSON", || {
+        snapshot_of(&set, values);
+    });
+    assert!(message.contains("key must be a string"), "{message}");
+}
+
+#[test]
+#[cfg(not(debug_assertions))]
+fn a_value_that_serde_cannot_write_is_null_in_a_release_build() {
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let snapshot = snapshot_of(&set, keyed_by_pairs(&set));
+    assert!(
+        snapshot.ends_with(r#""values":[{"key":"pairs","value":null}]}"#),
+        "{snapshot}"
+    );
 }
 
 #[test]
@@ -940,14 +944,14 @@ fn listening_to(set: &Arc<ParamSet>, level: &hapto_params::Value<f32>) -> Dispat
 }
 
 #[test]
-fn an_f32_reaches_the_page_as_the_same_text_from_a_value_a_reply_a_channel_and_an_event() {
+fn an_f32_reaches_the_page_as_the_same_text_on_every_path() {
     let set = ParamSet::from_decls([]).expect("no declarations");
     let level = hapto_params::Value::new(-23.4_f32, &set);
     let mut native = listening_to(&set, &level);
     let args = json!({ "levels": "__CHANNEL__:5" });
     native.receive(&invoke(1, "level", args).to_string());
     native.tick();
-    native.event("level", -23.4_f32);
+    native.event("level", -23.4_f32).expect("an f32 writes");
     let posted = std::mem::take(native.outbox_mut());
     assert!(
         posted[0].ends_with(r#""values":[{"key":"level","value":-23.4}]}"#),
@@ -969,8 +973,10 @@ fn an_events_non_finite_float_reaches_the_page_as_null() {
     let level = hapto_params::Value::new(0.0_f32, &set);
     let mut native = listening_to(&set, &level);
     native.outbox_mut().clear();
-    native.event("single", [f32::NAN, f32::INFINITY, f32::NEG_INFINITY]);
-    native.event("double", [f64::NAN, f64::INFINITY, f64::NEG_INFINITY]);
+    let single = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+    let double = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+    native.event("single", single).expect("null");
+    native.event("double", double).expect("null");
     assert_eq!(
         std::mem::take(native.outbox_mut()),
         [
@@ -981,30 +987,27 @@ fn an_events_non_finite_float_reaches_the_page_as_null() {
 }
 
 #[test]
-fn an_event_that_serde_cannot_write_panics_in_debug_and_is_null_in_release() {
+fn an_event_that_serde_cannot_write_fails_and_posts_nothing() {
     let set = ParamSet::from_decls([]).expect("no declarations");
-    let level = hapto_params::Value::new(0.0_f32, &set);
-    let mut native = listening_to(&set, &level);
+    let ui = set.take_ui().expect("the first UI handle");
+    let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::new());
+    // JSON has no key that is a pair of numbers, so whether serde can write
+    // the map depends on whether it holds an entry.
+    let mut pairs = BTreeMap::new();
+    native.event("pairs", &pairs).expect("an empty map writes");
+    pairs.insert((1_u8, 2_u8), 3_u8);
+    // No page listens yet, but the payload is written all the same.
+    let error = native
+        .event("pairs", &pairs)
+        .expect_err("no key is a string");
+    assert_eq!(
+        error.to_string(),
+        "an event's payload doesn't encode as JSON: key must be a string"
+    );
+    native.receive(&ready(PROTOCOL_VERSION).to_string());
     native.outbox_mut().clear();
-    // JSON has no key that is a pair of numbers.
-    let pairs = BTreeMap::from([((1_u8, 2_u8), 3_u8)]);
-    // Nothing that the closure uses is read again after a panic.
-    let sent = std::panic::catch_unwind(AssertUnwindSafe(|| native.event("pairs", &pairs)));
-    if cfg!(debug_assertions) {
-        let panic = sent.expect_err("a debug build panics");
-        let message = panic.downcast_ref::<String>().expect("a formatted message");
-        assert!(
-            message.contains("serde cannot write an event's payload as JSON")
-                && message.contains("key must be a string"),
-            "{message}"
-        );
-    } else {
-        sent.expect("a release build sends null");
-        assert_eq!(
-            std::mem::take(native.outbox_mut()),
-            [r#"{"type":"event","name":"pairs","payload":null}"#]
-        );
-    }
+    assert!(native.event("pairs", &pairs).is_err());
+    assert!(native.outbox_mut().is_empty(), "{:?}", native.outbox_mut());
 }
 
 #[test]

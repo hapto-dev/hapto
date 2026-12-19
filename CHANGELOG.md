@@ -23,13 +23,21 @@ Nothing is released yet. Not built: the CLAP exporter.
   `Box<serde_json::value::RawValue>`, and `Answer::send` and
   `Channels::message` take that text, which code builds with
   `serde_json::value::to_raw_value`. `Dispatcher::event` takes any
-  `Serialize`, so a call that passes `json!` still compiles. An editor's
-  `hapto_host::ipc::Reply` takes the text in `result` and `message`, and so
-  does a closure that is a `Reply`. `hapto_host::Driver::call` and
-  `Driver::messages` still return a `serde_json::Value`, read back from the
-  text as the page reads it, so a test that compared an `f32` result with
-  `json!(-23.4_f32)` now compares it with `json!(-23.4)`. Two
-  `NativeMessage`s are equal when they encode to the same JSON, and two
+  `Serialize`, so a call that passes `json!` still compiles, and it returns a
+  `Result`, whose error, the new `EncodeError`, says why serde can't write
+  the payload. An editor's `hapto_host::ipc::Reply` takes the text in
+  `result` and `message`, and so does a closure that is a `Reply`.
+  `hapto_host::Driver::call` and `Driver::messages` still return a
+  `serde_json::Value`, which `serde_json` reads back from the text that the
+  page receives, so a test that compared an `f32` result with
+  `json!(-23.4_f32)` now compares it with `json!(-23.4)`. They now panic for
+  a result or a message that `serde_json` can't read back, such as one 128
+  levels deep or more. A command's result or a channel's message that is a
+  `u128` or an `i128` past 64 bits now succeeds, and so does a map keyed by
+  `Option` when no key is `None`, where the tree refused both. A `Serialize`
+  impl that writes invalid JSON now fails the call or the send, where the
+  tree repaired it. Two `NativeMessage`s are equal when they are the same
+  JSON, with each text that they carry compared on its own, and two
   `CallResult`s when their values are the same JSON.
 - **Breaking.** A bound value reaches the page as the JSON text that serde
   writes for its type, written once, where it went through a
