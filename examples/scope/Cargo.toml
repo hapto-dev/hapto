@@ -1,0 +1,69 @@
+[package]
+name = "hapto-example-scope"
+description = "A scope that draws the last 8,192 samples that played through it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["audio", "plugin", "scope", "vst3", "example"]
+categories = ["multimedia::audio"]
+publish.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+# Who the plugin is, to every host: `hapto_host::manifest_info!` reads it,
+# with the version and description above.
+[package.metadata.hapto]
+name = "Hapto Example Scope"
+vendor = "Hapto"
+id = "dev.hapto.example-scope"
+vst3-class-id = "893e4a87-ab98-4029-85cb-9fe94943b204"
+au-codes = { subtype = "SmSc", manufacturer = "Hapt" }
+category = "effect"
+
+[lib]
+# The cdylib is the VST3 module, and on macOS the Audio Unit's module as
+# well. The rlib lets tests drive it in-process.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["vst3", "au"]
+# The VST3 module's entry points, through Hapto's exporter.
+vst3 = ["hapto-host/vst3"]
+# The Audio Unit's entry point, through Hapto's exporter, on macOS. Elsewhere
+# it builds nothing.
+au = ["hapto-host/au"]
+# The scope as an app of its own, which `cargo hapto dev` runs and which
+# writes the page's bindings. The module never links it.
+standalone = ["dep:hapto-standalone"]
+
+[dependencies]
+hapto-host = { workspace = true, features = ["manifest"] }
+hapto-params.workspace = true
+hapto-standalone = { workspace = true, optional = true }
+hapto-webview.workspace = true
+serde.workspace = true
+# The trace's TypeScript type, which the page's bindings name.
+ts-rs.workspace = true
+
+# Embeds the page (`build.rs`).
+[build-dependencies]
+hapto-build.workspace = true
+
+[dev-dependencies]
+hapto-host = { workspace = true, features = ["vst3", "cabi", "test-host"] }
+hapto-testkit.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "hapto-example-scope-standalone"
+path = "src/bin/standalone.rs"
+required-features = ["standalone"]
