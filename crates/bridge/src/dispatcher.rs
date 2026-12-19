@@ -27,8 +27,8 @@ use serde_json::Value as Json;
 use serde_json::value::RawValue;
 
 use crate::{
-    CallResult, LearnState, MenuItem, NativeMessage, Outbox, PROTOCOL_VERSION, PageMessage,
-    ParamState, Position, RemapState, ValueState,
+    CallResult, EncodeError, LearnState, MenuItem, NativeMessage, Outbox, PROTOCOL_VERSION,
+    PageMessage, ParamState, Position, RemapState, ValueState,
 };
 
 mod presets;
@@ -146,9 +146,14 @@ pub struct Answer {
 impl Answer {
     /// Answers the call with `result`, which is the JSON text of the
     /// command's value or the text of what went wrong, which the page's call
-    /// rejects with. The reply carries the JSON text to the page as it is, so
-    /// the plugin's side writes it once, with
-    /// `serde_json::value::to_raw_value`, from the value's own type.
+    /// rejects with.
+    ///
+    /// The reply carries the JSON text to the page as it is, so the plugin's
+    /// side writes it once, with `serde_json::value::to_raw_value`, from the
+    /// value's own type. Text built by hand is passed on as it is too, so a
+    /// number outside an `f64`'s range, such as `1e400`, reaches the page as
+    /// `Infinity`. `to_raw_value` never writes one, because it writes a
+    /// non-finite float as `null`.
     pub fn send(mut self, result: Result<Box<RawValue>, String>) {
         self.put(result);
     }
@@ -229,8 +234,11 @@ pub struct Channels {
 impl Channels {
     /// Sends `message`, the JSON text of a value, through the page's channel
     /// `channel`, and returns whether the page that made the call still
-    /// listens. Once it doesn't, the message is dropped. The page gets the
-    /// text as it is, as it gets a call's result.
+    /// listens.
+    ///
+    /// Once that page doesn't listen, the message is dropped. The page gets
+    /// the text as it is, as it gets a call's result, so a number outside an
+    /// `f64`'s range reaches it as `Infinity`, as [`Answer::send`] says.
     pub fn message(&self, channel: u32, message: Box<RawValue>) -> bool {
         self.post(NativeMessage::Channel { channel, message })
     }
@@ -641,16 +649,12 @@ trait Bound {
 /// Returns the JSON text that serde writes for `value`, which the message
 /// carries to the page as it is.
 fn json<T: Serialize>(value: &T) -> Box<RawValue> {
-    written(value, "a bound value")
-}
-
-/// Returns the JSON text that serde writes for `value`. A value that serde
-/// can't write panics in a debug build, with `what` naming it, and is `null`
-/// in a release build.
-fn written<T: Serialize + ?Sized>(value: &T, what: &str) -> Box<RawValue> {
     // `to_raw_value` refuses invalid JSON that a broken `Serialize` impl wrote.
     let json = serde_json::value::to_raw_value(value);
-    debug_assert!(json.is_ok(), "serde cannot write {what} as JSON: {json:?}");
+    debug_assert!(
+        json.is_ok(),
+        "serde cannot write a bound value as JSON: {json:?}"
+    );
     json.unwrap_or_else(|_| RawValue::NULL.to_owned())
 }
 
@@ -1320,21 +1324,27 @@ impl<O: Outbox> Dispatcher<O> {
     }
 
     /// Posts an event to the page, which is something that happened and has
-    /// no current value to hold. Nothing is posted while no page session is
-    /// live, since no page is listening.
+    /// no current value to hold.
     ///
     /// The payload crosses as the JSON text that serde writes for its type,
     /// written once, as a bound value does. So an `f32` reaches the page as
-    /// its own shortest text, and a non-finite float as `null`. A payload
-    /// that serde can't write, such as a map keyed by tuples, is sent as
-    /// `null` in a release build.
+    /// its own shortest text, a non-finite float as `null`, and a struct's
+    /// fields in the order that it declares them. A map's keys come in the
+    /// order that it iterates them, so a `HashMap`'s order can change from
+    /// one event to the next, as [`BoundValues`] says.
+    ///
+    /// Nothing is posted while no page session is live, since no page is
+    /// listening. The payload is written all the same, so one that serde
+    /// can't write fails whether or not a page listens.
     ///
     /// Thread: UI.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// In a debug build, when serde can't write `payload` as JSON, with
-    /// serde's reason.
+    /// [`EncodeError`] when serde can't write `payload` as JSON, with serde's
+    /// reason, and nothing is posted. Whether it can write a value can depend
+    /// on the data, because a map keyed by pairs of numbers writes when it is
+    /// empty and fails once it holds an entry.
     ///
     /// # Examples
     ///
@@ -1345,31 +1355,33 @@ impl<O: Outbox> Dispatcher<O> {
     /// # let set = ParamSet::from_decls([ParamDecl::new("gain", "Gain", Kind::Bool, 0.0)])?;
     /// # let ui = set.take_ui().expect("the first UI handle");
     /// let mut native = Dispatcher::new(ui, BoundValues::new(), Vec::<String>::new());
-    /// native.event("learned", serde_json::json!({ "controller": 74 }));
+    /// native.event("learned", serde_json::json!({ "controller": 74 }))?;
     /// assert!(native.outbox_mut().is_empty(), "no page yet");
     ///
     /// native.receive(r#"{"type":"ready","protocol":9}"#);
-    /// native.event("learned", serde_json::json!({ "controller": 74 }));
+    /// native.event("learned", serde_json::json!({ "controller": 74 }))?;
     /// assert_eq!(
     ///     native.outbox_mut().last().map(String::as_str),
     ///     Some(r#"{"type":"event","name":"learned","payload":{"controller":74}}"#),
     /// );
     ///
     /// // An `f32` keeps its own shortest text.
-    /// native.event("level", -23.4_f32);
+    /// native.event("level", -23.4_f32)?;
     /// assert_eq!(
     ///     native.outbox_mut().last().map(String::as_str),
     ///     Some(r#"{"type":"event","name":"level","payload":-23.4}"#),
     /// );
-    /// # Ok::<(), hapto_params::DeclError>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn event(&mut self, name: &str, payload: impl Serialize) {
+    pub fn event(&mut self, name: &str, payload: impl Serialize) -> Result<(), EncodeError> {
+        let payload = serde_json::value::to_raw_value(&payload).map_err(EncodeError)?;
         if self.live() {
             self.post(&NativeMessage::Event {
                 name: name.to_owned(),
-                payload: written(&payload, "an event's payload"),
+                payload,
             });
         }
+        Ok(())
     }
 
     /// Ends the page session: the gestures the page left open close, once,

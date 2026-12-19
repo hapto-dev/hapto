@@ -4020,12 +4020,44 @@ writes for `T`. A value's key is its own: it never names a parameter.
   instance's mailbox and the editor's `Reply` to the bridge's `Answer::send`
   and `Channels::message`, which take text. `Dispatcher::event` takes any
   `Serialize` and writes it once itself. A command's result that serde can't
-  write still fails its call with serde's reason, and such a channel message
-  still fails its send with `SendError::Encode`. An event's payload that serde
-  can't write panics in a debug build and is `null` in a release build, as a
-  bound value is. `Driver::call` and `Driver::messages` read the text back
-  into a `serde_json::Value`, so a test compares a result with `json!` as the
-  page reads it.
+  write still fails its call with serde's reason, such a channel message
+  still fails its send with `SendError::Encode`, and such an event's payload
+  makes `Dispatcher::event` return an `EncodeError` and post nothing. These
+  return an error because each has a caller that can handle it, and because
+  whether serde can write a value can depend on the data, as a map keyed by
+  pairs of numbers writes when it is empty and fails once it holds an entry.
+  A bound value is written at the tick, which has no caller to return an
+  error to, so one that serde can't write panics in a debug build and is
+  `null` in a release build. `Driver::call` and `Driver::messages` read the
+  text that the page receives back into a `serde_json::Value` with
+  `serde_json`, so a test compares a result with `json!`. A whole number past
+  2^53 stays exact there, though the page reads it as the nearest double.
+- **Edge cases on the other paths.** Writing a command's result and a
+  channel's message once, where they went through the tree, changes these:
+  - A `u128` or an `i128` past 64 bits succeeds, and the page reads it as a
+    double, where the tree failed with "number out of range".
+  - A map keyed by `Option` encodes when no key is `None`, because
+    `serde_json`'s writer takes `Some(key)` as the key, where the tree
+    refused every `Option` key.
+  - A `Serialize` impl that writes invalid JSON, such as two keys before a
+    value, fails the call or the send with serde's reason, where the tree
+    sent an object that it had repaired.
+  - `Driver::call` and `Driver::messages` panic for text that `serde_json`
+    can't read back, which is a value 128 levels deep or more, or a number
+    outside an `f64`'s range.
+  - Text that a plugin builds by hand, such as a `RawValue` that it read from
+    a file, passes to the page as it is. So a number outside an `f64`'s
+    range, such as `1e400`, reaches the page as `Infinity`. `to_raw_value`
+    never writes one, because it writes a non-finite float as `null`.
+- **`serde_json`'s features.** The docs of the text, its order and its
+  equality assume that no crate in the build turns on `serde_json`'s
+  `preserve_order` or `arbitrary_precision` feature, which Cargo would turn
+  on for Hapto too. With `preserve_order`, a decoded message keeps an
+  object's keys in the order of its text, where they come back sorted. With
+  `arbitrary_precision`, two numbers are equal only when their texts are, so
+  `-234e-1` no longer equals `-23.4`, and a page's `set` no longer decodes.
+  No test runs under either feature. Open: whether Hapto refuses to build
+  with them, or works with both.
 - **Types.** `T` must be one serde can write as JSON: a map keyed by tuples
   is not, and a debug build panics with the reason when it reads the value,
   so the page gets no snapshot, where a release build sends null. A page's
@@ -4066,13 +4098,24 @@ be written once:
 - `Dispatcher::event` taking any `Serialize`, so a caller that passes
   `json!` still compiles, where `Answer::send` and `Channels::message` take
   text
-- a command's result or a channel's message that serde can't write failing
-  with an error, as before, where an event's payload follows a bound value
+- a command's result, a channel's message or an event's payload that serde
+  can't write failing with an error, where a bound value, which has no caller
+  at the tick, panics in a debug build and is `null` in a release build
+- `Dispatcher::event` returning a new `EncodeError`, rather than
+  `serde_json::Error`, and writing its payload even when no page listens, so
+  that whether it fails doesn't depend on a page
 - `Driver::call` and `Driver::messages` returning a `serde_json::Value` read
   back from the text, so an `f32` result equals the number of its shortest
-  text, and a result nested more than 128 levels deep panics
-- two `NativeMessage`s equal when they encode to the same JSON, and two
-  `CallResult`s when their values are the same JSON, written by hand
+  text, and a result 128 levels deep or more, or one that holds a number
+  outside an `f64`'s range, panics
+- two `NativeMessage`s equal when they are the same JSON, with each text that
+  they carry compared on its own and the rest compared as the encoded
+  message, and two `CallResult`s when their values are the same JSON, written
+  by hand
+- a whole number past 64 bits comparing as the nearest `f64` in those
+  equalities, as the page reads it
+- text built by hand passing to the page as it is, so a number outside an
+  `f64`'s range reaches it as `Infinity`
 
 **Alternatives.** The alternatives were a read command and a write command
 per value, which tell the page of no change made elsewhere, so a load left
@@ -4108,6 +4151,11 @@ again, and a `send(Err(..))` would have to name a type for its value. A
 `serde_json::Value` form could stay beside the text, such as a `Reply` method
 for each. But the messages' fields change type anyway, so the change breaks
 the API either way, and two forms would double it.
+
+The equality of two messages could compare a whole number past 64 bits
+exactly, by its text. But only tests compare messages, the page reads two
+such numbers as the same double, and `Driver` reads them back as that double
+too.
 
 [History](decision-history.md#d106-page-bound-values)
 

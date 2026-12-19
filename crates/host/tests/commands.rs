@@ -13,6 +13,7 @@ use hapto_host::{
     AuCodes, Block, Category, Commands, Driver, Editor, EditorParts, ParentWindow, Parts, Plugin,
     PluginInfo, ProcessSetup, Processor, Size, Status,
 };
+use hapto_testkit::contract::expect_contract_panic;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Value as Json, json};
@@ -24,6 +25,15 @@ struct Found {
     frames: u64,
     /// What kind of sample it is.
     kind: Kind,
+}
+
+/// JSON text that a command returns as it is, as text that a plugin read
+/// from a file would be.
+#[derive(Debug, Serialize, ts_rs::TS)]
+struct Verbatim {
+    /// The text.
+    #[ts(type = "unknown")]
+    json: Box<RawValue>,
 }
 
 /// A kind of sample.
@@ -114,6 +124,12 @@ impl Counter {
     /// Returns a map that JSON can't hold, because its keys are pairs.
     fn pairs() -> BTreeMap<(u8, u8), u8> {
         BTreeMap::from([((1, 2), 3)])
+    }
+
+    /// Returns the JSON text `json` as it is, inside an object.
+    fn verbatim(json: String) -> Result<Verbatim, String> {
+        let json = RawValue::from_string(json).map_err(|error| error.to_string())?;
+        Ok(Verbatim { json })
     }
 
     /// Calls `click` as the page would, while it runs.
@@ -247,11 +263,11 @@ fn call(command: &str, args: Json, results: &Results) {
     );
 }
 
-/// Calls `command` as a page does, with no arguments, and keeps its result's
-/// text in `texts`.
-fn call_for_text(command: &str, texts: &Texts) {
+/// Calls `command` with `args` as a page does, and keeps its result's text
+/// in `texts`.
+fn call_for_text(command: &str, args: Json, texts: &Texts) {
     let texts = Rc::clone(texts);
-    call_with(command, Json::Null, move |result| {
+    call_with(command, args, move |result| {
         texts.borrow_mut().push(result);
     });
 }
@@ -352,8 +368,9 @@ fn a_result_reaches_the_reply_as_the_json_text_that_serde_writes_for_it() {
     let app = app();
     let texts = Texts::default();
     for command in ["level", "silence", "pairs"] {
-        call_for_text(command, &texts);
+        call_for_text(command, Json::Null, &texts);
     }
+    call_for_text("verbatim", json!({ "json": "1e400" }), &texts);
     app.tick();
     let texts = texts.borrow();
     let texts: Vec<Result<&str, &str>> = texts
@@ -367,6 +384,9 @@ fn a_result_reaches_the_reply_as_the_json_text_that_serde_writes_for_it() {
             Ok("-23.4"),
             Ok("[null,null,null]"),
             Err(r#"the result of "pairs" doesn't encode as JSON: key must be a string"#),
+            // Text built by hand passes as it is, though the page reads this
+            // number as `Infinity`.
+            Ok(r#"{"json":1e400}"#),
         ]
     );
 }
@@ -422,6 +442,26 @@ fn a_test_reads_a_result_as_the_page_reads_its_text() {
         driver.call(&mut counter, "silence", Json::Null),
         Ok(json!([null, null, null]))
     );
+}
+
+#[test]
+fn a_test_that_cannot_read_a_result_back_panics() {
+    let (mut counter, driver) = counter();
+    let nested = |levels: usize| {
+        // The object around the text is one level.
+        let arrays = levels - 1;
+        json!({ "json": format!("{}{}", "[".repeat(arrays), "]".repeat(arrays)) })
+    };
+    assert!(driver.call(&mut counter, "verbatim", nested(127)).is_ok());
+    let cannot = "a test can't read back the JSON that the page gets";
+    let message = expect_contract_panic(cannot, || {
+        let _ = driver.call(&mut counter, "verbatim", nested(128));
+    });
+    assert!(message.contains("recursion limit exceeded"), "{message}");
+    let message = expect_contract_panic(cannot, || {
+        let _ = driver.call(&mut counter, "verbatim", json!({ "json": "1e400" }));
+    });
+    assert!(message.contains("number out of range"), "{message}");
 }
 
 #[test]
