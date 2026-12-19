@@ -1,7 +1,8 @@
 //! The frame check: `cargo xtask frames` builds the guard tests of large page
-//! values without optimisation and fails if a function that Hapto
-//! instantiates for one of their values has a stack frame with room for more
-//! copies of the value than it may hold.
+//! values without optimisation and fails if a function that they instantiate
+//! for one of their values has a stack frame with room for more copies of the
+//! value than it may hold, or if a function of Hapto's that holds none of
+//! their values has a frame larger than a function's own locals need.
 //!
 //! A build without optimisation keeps every copy of a value in the frame of
 //! the function that makes it. So a function that copies a value of 1 MiB has
@@ -28,9 +29,45 @@ use std::process::Command;
 /// The target that each test is built for, whose objects are ELF.
 pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 
+/// The flags that the check gives the compiler for every crate that a test
+/// builds, in place of those that the profile, `RUSTFLAGS` or Cargo's
+/// configuration would give. A generic function of Hapto's is compiled into
+/// the test, but from code that its own crate prepared, so its crate's flags
+/// matter too.
+pub const CODE_FLAGS: &[&str] = &[
+    // A debug build's code, whatever the dev profile says.
+    "-Copt-level=0",
+    "-Cdebug-assertions=on",
+    "-Coverflow-checks=on",
+    // No inlining, so a copy in a function marked `#[inline(always)]` stays
+    // in that function's own frame and isn't moved into its caller's, which
+    // may be the test's.
+    "-Zinline-llvm=no",
+    "-Zinline-mir=no",
+    // Full debug info, a debug build's default. The line tables that CI's
+    // builds keep leave a few locals out of slots of their own, so it is set
+    // here and the frames are the same in CI and on a developer's machine.
+    "-Cdebuginfo=2",
+];
+
+/// The flags that the check gives the compiler for the test itself.
+pub const OBJECT_FLAGS: &[&str] = &[
+    // Each function's frame size, in a `.stack_sizes` section.
+    "-Zemit-stack-sizes",
+    // The object alone, so no linker for the target is needed. Cargo builds
+    // the test every time, because the program that it expects is never
+    // linked.
+    "-Zno-link",
+    // One object.
+    "-Ccodegen-units=1",
+    // Symbols that name their generic arguments, so that a function's name
+    // holds the value's type.
+    "-Csymbol-mangling-version=v0",
+];
+
 /// Room in a frame for its own locals, beside the copies of a value that it
-/// may hold. Hapto's functions for the guard tests' values take less than
-/// 2 KiB.
+/// may hold. Hapto's functions in the guard tests take less than 3 KiB when
+/// they hold no copy.
 pub const LOCALS: u64 = 4 << 10;
 
 /// One function's stack frame.
@@ -40,6 +77,9 @@ pub struct Frame {
     pub function: String,
     /// The frame's size in bytes.
     pub size: u64,
+    /// The crate that defines the function, when the function isn't generic,
+    /// as [`owner`] returns it.
+    pub owner: Option<String>,
 }
 
 /// A guard test, whose binary the check builds, and the values that it
@@ -48,7 +88,8 @@ pub struct Frame {
 pub struct Guard {
     /// The package that holds the test.
     pub package: &'static str,
-    /// The test's name, as `cargo test --test` takes it.
+    /// The test's name, as `cargo test --test` takes it, which is also its
+    /// crate's name.
     pub test: &'static str,
     /// The types of the values.
     pub values: &'static [Watched],
@@ -87,8 +128,9 @@ pub struct Checked {
     pub size: u64,
     /// The most that its frame may take.
     pub budget: u64,
-    /// The watched type that it is instantiated for.
-    pub value: &'static str,
+    /// The watched type that it is instantiated for, or `None` for a
+    /// function of Hapto's that holds none, whose budget is [`LOCALS`].
+    pub value: Option<&'static str>,
 }
 
 impl Checked {
@@ -217,6 +259,27 @@ pub const EXCEPTIONS: &[Exception] = &[
         copies: 1,
         why: "`Parts::saved_value` takes its default by value",
     },
+    Exception {
+        functions: "<alloc::rcs::arc::Arc<*>>::new",
+        copies: 1,
+        why: "`Arc::new` moves the value into its allocation through a copy in its own \
+              frame. Its caller builds the value that it passes, so a copy that Hapto \
+              makes for the call is in Hapto's frame",
+    },
+    Exception {
+        functions: "<* as serde_core::de::Deserialize>::deserialize::<*",
+        copies: 1,
+        why: "a type's own `Deserialize`, which the two decodes call, builds the value \
+              on the stack, as serde does. The saved value's test builds its table in \
+              a closure",
+    },
+    Exception {
+        functions: "<core::result::Result<*>>::map::<*, <* as \
+                    serde_core::de::Deserialize>::deserialize<*>::{closure#*}>",
+        copies: 1,
+        why: "a `Deserialize` that maps what it decodes to the value, as the saved \
+              value's test does, returns the value through the frame of `map`",
+    },
 ];
 
 /// Returns the frame of each function in `object`, an ELF object built with
@@ -233,6 +296,7 @@ pub fn frames(object: &[u8]) -> Result<Vec<Frame>, String> {
         .map(|(symbol, size)| Frame {
             function: demangled(&symbol),
             size,
+            owner: owner(&symbol),
         })
         .collect())
 }
@@ -246,119 +310,282 @@ pub fn demangled(symbol: &str) -> String {
     }
 }
 
-/// Returns each of `frames` that is checked, with its budget.
+/// Returns the name of the crate that defines the function that `symbol`
+/// names, when the function isn't generic. Such a function is a free function,
+/// a closure in one, or a method of an impl whose type and trait take no
+/// generic arguments.
 ///
-/// A frame is checked for each of `values` whose type its function's name
-/// holds, when the name also holds a Hapto crate's path. Those are Hapto's own
-/// generic functions, and those of the standard library and its other
-/// dependencies that Hapto instantiates with one of its own types around the
-/// value. The guard test's own functions, and those that it calls to build a
-/// value, aren't checked. A frame may hold its type's
-/// [`copies`](Watched::copies), or those of an exception whose pattern
-/// matches its function, whichever is more, and [`LOCALS`] beside them. Each
-/// exception that matches a checked function is marked in `used`, which has
-/// one flag for each of `exceptions`.
+/// Returns `None` for an instance of generic code, such as a function with
+/// generic arguments or a trait's provided method, which belongs to the crate
+/// of the trait and not of the type that it is instantiated for. Returns
+/// `None` for a symbol that isn't mangled as Rust's v0 too.
+pub fn owner(symbol: &str) -> Option<String> {
+    // The demangled name shows a generic argument in angle brackets, apart
+    // from those around the type of a method's impl at its start.
+    let name = demangled(symbol);
+    if name.strip_prefix('<').unwrap_or(&name).contains('<') {
+        return None;
+    }
+    // A v0 path nests a name in a namespace with `N`, and starts an impl's
+    // path with `M`, or `X` for a trait's impl, followed by the path of the
+    // module that holds the impl. `C` is a crate's root. A trait's provided
+    // method starts with `Y`, and generic arguments with `I`.
+    let mut rest = symbol
+        .strip_prefix("_R")?
+        .trim_start_matches(|c: char| c.is_ascii_digit());
+    loop {
+        let (tag, after) = rest.split_at_checked(1)?;
+        rest = match tag {
+            "N" => after.get(1..)?,
+            "M" | "X" => skip_disambiguator(after)?,
+            "C" => return crate_name(skip_disambiguator(after)?),
+            _ => return None,
+        };
+    }
+}
+
+/// Returns `rest` after the disambiguator at its start, `s` and a base-62
+/// number that ends with `_`, if it has one.
+fn skip_disambiguator(rest: &str) -> Option<&str> {
+    match rest.strip_prefix('s') {
+        Some(number) => number.split_once('_').map(|(_, rest)| rest),
+        None => Some(rest),
+    }
+}
+
+/// Returns the identifier at the start of `rest`, which is its length in
+/// decimal and then its bytes, when it is ASCII.
+fn crate_name(rest: &str) -> Option<String> {
+    let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+    let length: usize = rest[..digits].parse().ok()?;
+    let rest = &rest[digits..];
+    let rest = rest.strip_prefix('_').unwrap_or(rest);
+    rest.get(..length).map(str::to_owned)
+}
+
+/// Returns each of `frames`, those of `guard`'s test, that is checked, with
+/// its budget.
 ///
-/// # Errors
+/// A frame is checked against each of the guard's values whose type its
+/// function's name holds. Those are Hapto's generic functions, and those of
+/// the standard library and its other dependencies that are instantiated with
+/// the value, alone or inside one of Hapto's types. The test's own functions
+/// that aren't generic, which build a value on purpose, aren't checked. A
+/// frame may hold its type's [`copies`](Watched::copies), or those of an
+/// exception whose pattern matches its function, whichever is more, and
+/// [`LOCALS`] beside them.
 ///
-/// Returns which of `values` no checked function is instantiated for, so
-/// that a renamed type or test can't pass by checking nothing.
+/// A function of Hapto's whose name holds none of the values, but starts with
+/// a Hapto crate's path, may take [`LOCALS`], unless an exception names it.
+/// So a helper of Hapto's that is generic over an array's length, and not
+/// over its type, can't hold a copy unseen.
+///
+/// Each exception that matches a checked function is marked in `used`, which
+/// has one flag for each of `exceptions`.
 pub fn check(
     frames: &[Frame],
-    values: &'static [Watched],
+    guard: &Guard,
     exceptions: &[Exception],
     used: &mut [bool],
-) -> Result<Vec<Checked>, String> {
+) -> Vec<Checked> {
+    let own = |frame: &Frame| frame.owner.as_deref() == Some(guard.test);
     let mut checked = Vec::new();
-    for value in values {
-        let before = checked.len();
+    for value in guard.values {
         for frame in frames {
             let name = frame.function.as_str();
-            if !holds(name, value.name) || !holds_crate(name, "hapto_") {
+            if !holds(name, value.name) || own(frame) {
                 continue;
             }
-            let mut copies = value.copies;
-            for (exception, used) in exceptions.iter().zip(used.iter_mut()) {
-                if matches(exception.functions, name) {
-                    *used = true;
-                    copies = copies.max(exception.copies);
-                }
-            }
+            let copies = named(exceptions, name, used)
+                .into_iter()
+                .fold(value.copies, u64::max);
             checked.push(Checked {
                 function: frame.function.clone(),
                 size: frame.size,
                 budget: copies * value.size + LOCALS,
-                value: value.name,
+                value: Some(value.name),
             });
         }
-        if checked.len() == before {
-            return Err(format!(
-                "no function of Hapto's is instantiated for `{}`, so its test or the \
-                 frame check's table changed",
-                value.name
-            ));
-        }
     }
-    Ok(checked)
+    for frame in frames {
+        let name = frame.function.as_str();
+        let hapto = name.trim_start_matches('<').starts_with("hapto_");
+        if !hapto || own(frame) || guard.values.iter().any(|value| holds(name, value.name)) {
+            continue;
+        }
+        if named(exceptions, name, used).is_some() {
+            continue;
+        }
+        checked.push(Checked {
+            function: frame.function.clone(),
+            size: frame.size,
+            budget: LOCALS,
+            value: None,
+        });
+    }
+    checked
 }
 
-/// Builds each of [`GUARDS`] with `toolchain`, a nightly toolchain, checks
-/// their frames and prints what it found. Returns how many frames are larger
-/// than their budget.
+/// Returns the most copies that an exception which matches `name` allows, or
+/// `None` when none matches, and marks each that matches in `used`.
+fn named(exceptions: &[Exception], name: &str, used: &mut [bool]) -> Option<u64> {
+    let mut copies = None;
+    for (exception, used) in exceptions.iter().zip(used.iter_mut()) {
+        if matches(exception.functions, name) {
+            *used = true;
+            copies = copies.max(Some(exception.copies));
+        }
+    }
+    copies
+}
+
+/// Writes to `report` what `checked`, the frames of `guard`'s test that
+/// [`check`] returned, show: the largest frame for each value and for the
+/// functions that hold none, and each frame that is larger than its budget.
+/// Returns how many frames are larger than their budget.
 ///
 /// # Errors
 ///
-/// Returns why a test didn't build or its object can't be read, which of a
-/// test's values no function is instantiated for, or which exception matched
-/// no function.
+/// Returns which of the guard's values no checked function of Hapto's is
+/// instantiated for, after it writes the report, so that a renamed type or
+/// test can't pass by checking nothing.
+pub fn tally(guard: &Guard, checked: &[Checked], report: &mut String) -> Result<usize, String> {
+    let _ = writeln!(report, "{} --test {}", guard.package, guard.test);
+    let values = guard.values.iter().map(|value| Some(value.name));
+    for value in values.chain([None]) {
+        let of_value = || checked.iter().filter(|frame| frame.value == value);
+        let Some(largest) = of_value().max_by_key(|frame| frame.size) else {
+            continue;
+        };
+        let _ = writeln!(
+            report,
+            "  {}: {} functions, the largest frame {} bytes of the {} that it may take, in {}",
+            value.unwrap_or("Hapto's for none of these"),
+            of_value().count(),
+            largest.size,
+            largest.budget,
+            largest.function
+        );
+    }
+    let mut over = 0;
+    for frame in checked.iter().filter(|frame| frame.is_over()) {
+        let _ = match frame.value {
+            Some(value) => writeln!(
+                report,
+                "  OVER: {} has a frame of {} bytes, and may take {} for `{value}`",
+                frame.function, frame.size, frame.budget
+            ),
+            None => writeln!(
+                report,
+                "  OVER: {} has a frame of {} bytes, and may take {} as a function of \
+                 Hapto's for none of the test's values",
+                frame.function, frame.size, frame.budget
+            ),
+        };
+        over += 1;
+    }
+    let found = |value: &Watched| {
+        checked
+            .iter()
+            .any(|frame| frame.value == Some(value.name) && holds_crate(&frame.function, "hapto_"))
+    };
+    let missing: Vec<&str> = guard
+        .values
+        .iter()
+        .filter(|value| !found(value))
+        .map(|value| value.name)
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "no function of Hapto's is instantiated for `{}`, so its test or the frame \
+             check's table changed",
+            missing.join("`, `")
+        ));
+    }
+    Ok(over)
+}
+
+/// Returns `Ok` when each of `exceptions` matched a function, as `used`
+/// marks them.
+///
+/// # Errors
+///
+/// Returns which exception matched no function.
+pub fn unused(exceptions: &[Exception], used: &[bool]) -> Result<(), String> {
+    match exceptions.iter().zip(used).find(|(_, used)| !**used) {
+        Some((exception, _)) => Err(format!(
+            "the exception `{}` matched no function of any guard test, so remove it or \
+             correct its pattern",
+            exception.functions
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Builds each of [`GUARDS`] with `toolchain`, a nightly toolchain, checks
+/// their frames and prints what it found for each test as the test is done.
+/// Returns how many frames are larger than their budget.
+///
+/// # Errors
+///
+/// Returns why `toolchain` isn't a nightly, why a test didn't build or its
+/// object can't be read, which of a test's values no function is instantiated
+/// for, or which exception matched no function.
 pub fn run(root: &Path, toolchain: &str) -> Result<usize, String> {
+    nightly(toolchain)?;
     let objects = target_dir(root).join("frames");
     std::fs::create_dir_all(&objects).map_err(|e| format!("{}: {e}", objects.display()))?;
     let mut used = vec![false; EXCEPTIONS.len()];
     let mut found = 0;
-    let mut report = String::new();
     for guard in GUARDS {
         let object = objects.join(format!("{}-{}.o", guard.package, guard.test));
         build(root, toolchain, guard, &object)?;
         let bytes = std::fs::read(&object).map_err(|e| format!("{}: {e}", object.display()))?;
         let frames = frames(&bytes).map_err(|e| format!("{}: {e}", object.display()))?;
-        let checked = check(&frames, guard.values, EXCEPTIONS, &mut used)
-            .map_err(|e| format!("{} --test {}: {e}", guard.package, guard.test))?;
-        let _ = writeln!(report, "{} --test {}", guard.package, guard.test);
-        for value in guard.values {
-            let of_value = || checked.iter().filter(|frame| frame.value == value.name);
-            let Some(largest) = of_value().max_by_key(|frame| frame.size) else {
-                continue;
-            };
-            let _ = writeln!(
-                report,
-                "  {}: {} functions, the largest frame {} bytes of the {} that it may \
-                 take, in {}",
-                value.name,
-                of_value().count(),
-                largest.size,
-                largest.budget,
-                largest.function
-            );
-        }
-        for frame in checked.iter().filter(|frame| frame.is_over()) {
-            let _ = writeln!(
-                report,
-                "  OVER: {} has a frame of {} bytes, and may take {} for `{}`",
-                frame.function, frame.size, frame.budget, frame.value
-            );
-            found += 1;
-        }
+        let checked = check(&frames, guard, EXCEPTIONS, &mut used);
+        let mut report = String::new();
+        let over = tally(guard, &checked, &mut report);
+        print!("{report}");
+        found += over.map_err(|e| format!("{} --test {}: {e}", guard.package, guard.test))?;
     }
-    print!("{report}");
-    if let Some((exception, _)) = EXCEPTIONS.iter().zip(&used).find(|(_, used)| !**used) {
+    unused(EXCEPTIONS, &used)?;
+    Ok(found)
+}
+
+/// Returns `Ok` when `toolchain` is a nightly compiler, which takes the `-Z`
+/// flags that the check needs.
+fn nightly(toolchain: &str) -> Result<(), String> {
+    let output = Command::new("rustc")
+        .arg(format!("+{toolchain}"))
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("rustc +{toolchain}: {e}"))?;
+    let version = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() {
         return Err(format!(
-            "the exception `{}` matched no function of any guard test, so remove it \
-             or correct its pattern",
-            exception.functions
+            "rustc +{toolchain} didn't run, so the toolchain that NIGHTLY names isn't \
+             installed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    Ok(found)
+    if !is_nightly(&version) {
+        return Err(format!(
+            "NIGHTLY names {toolchain}, which is {}, and the check needs a nightly \
+             compiler for its -Z flags. Set NIGHTLY to one, such as the nightly that \
+             .github/workflows/nightly.yml pins",
+            version.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `version`, what `rustc --version` prints, is a nightly's or a
+/// compiler built from source, which take `-Z` flags.
+pub fn is_nightly(version: &str) -> bool {
+    version
+        .split_whitespace()
+        .nth(1)
+        .is_some_and(|number| number.ends_with("-nightly") || number.ends_with("-dev"))
 }
 
 /// Builds `guard`'s test for [`TARGET`] without optimisation, and writes its
@@ -370,12 +597,6 @@ fn build(root: &Path, toolchain: &str, guard: &Guard, object: &Path) -> Result<(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("{}: {e}", object.display())),
     }
-    // `-Z no-link` stops after the object, so no linker for the target is
-    // needed. One codegen unit makes one object. Cargo builds the test every
-    // time, because the program that it expects is never linked. Full debug
-    // info, a debug build's default, keeps a few more locals in slots of
-    // their own than the line tables that CI's builds keep, so it is set here
-    // and the frames are the same in CI and on a developer's machine.
     let status = Command::new("cargo")
         .arg(format!("+{toolchain}"))
         .args([
@@ -387,10 +608,9 @@ fn build(root: &Path, toolchain: &str, guard: &Guard, object: &Path) -> Result<(
             guard.test,
         ])
         .args(["--target", TARGET, "--"])
-        .args(["-Z", "emit-stack-sizes", "-Z", "no-link"])
-        .args(["-C", "codegen-units=1", "-C", "debuginfo=2"])
-        .args(["-C", "symbol-mangling-version=v0"])
+        .args(OBJECT_FLAGS)
         .arg(format!("--emit=obj={}", object.display()))
+        .env("CARGO_ENCODED_RUSTFLAGS", CODE_FLAGS.join("\x1f"))
         .env("CARGO_INCREMENTAL", "0")
         .current_dir(root)
         .status()
@@ -398,8 +618,8 @@ fn build(root: &Path, toolchain: &str, guard: &Guard, object: &Path) -> Result<(
     if !status.success() {
         return Err(format!(
             "{} --test {} didn't build with {toolchain} for {TARGET}. The check needs the \
-             nightly toolchain that NIGHTLY names, with the target's standard library, \
-             which `rustup target add {TARGET} --toolchain {toolchain}` adds",
+             target's standard library, which `rustup target add {TARGET} --toolchain \
+             {toolchain}` adds",
             guard.package, guard.test
         ));
     }
@@ -414,8 +634,8 @@ fn target_dir(root: &Path) -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from)
 }
 
-/// Whether `name` holds the type `value` whole, not as the start of a longer
-/// name.
+/// Whether `name` holds the type `value` whole, not as the start or the end
+/// of a longer name.
 fn holds(name: &str, value: &str) -> bool {
     name.match_indices(value).any(|(at, _)| {
         let before = name[..at].chars().next_back();

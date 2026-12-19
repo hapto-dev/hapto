@@ -30,7 +30,9 @@ Its page, a Vite and React app in `page/`, shows in the host's window.
 - `cargo clippy` warns of a function whose frame is larger than 64 KiB and of
   an array of more than 16 KiB on the stack, at the limits in `clippy.toml`.
   A host may give its threads little stack, and a debug build keeps each copy
-  of a value in the frame that makes it.
+  of a value in the frame that makes it. Make a large live value from a
+  `static` with `LiveValue::from_ref`, as its docs show. The lints count a
+  constant as a local of each function that names it.
 
 Its identity is in `Cargo.toml`, under `[package.metadata.hapto]`: a host
 knows the plugin by its ids for good, so they never change once it ships.

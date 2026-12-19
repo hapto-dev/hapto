@@ -155,10 +155,11 @@ A field's doc starts with a label:
   crate root's `#![cfg_attr(docsrs, feature(doc_cfg))]`.
 - **Page values.** Hapto's own code never holds a page value's `T` inline in a
   struct that it moves, and never passes or returns it by value except at the
-  calls that the 16 KiB limit bounds. A build without optimisation copies a
-  value at every move, so each wrapper or call that held the value would put
-  one more copy of it on the stack of every path through it, until a large
-  value overflows a host's thread ([where a page's value is
+  calls that the 16 KiB limit bounds and the exceptions that
+  `xtask/src/frames.rs` lists. A build without optimisation copies a value at
+  every move, so each wrapper or call that held the value would put one more
+  copy of it on the stack of every path through it, until a large value
+  overflows a host's thread ([where a page's value is
   kept](decisions.md#d164-where-a-pages-value-is-kept)).
 
 ## The filter, for every comment

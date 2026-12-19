@@ -3,12 +3,17 @@
 //!
 //! The samples are a live value of 32 KiB, which is more than the calls that
 //! take a value by value compile for. So the plugin makes the value from a
-//! constant with `LiveValue::from_ref`, its processor changes it in place
-//! with `LiveWriter::write_with`, and the plugin and the page's side read it
-//! where it is kept with `LiveValue::with`. None of the value goes through a
+//! static with `LiveValue::from_ref`, its processor changes it in place with
+//! `LiveWriter::write_with`, and the plugin and the page's side read it where
+//! it is kept with `LiveValue::with`. None of the value goes through a
 //! thread's stack. CI builds and tests the scope on each system, so a large
 //! value goes through the VST3 exporter and the C interface in Hapto's own
 //! tests, and through the dev host by hand.
+
+// The stack lints that a crate from `cargo hapto init` turns on, so CI's
+// Clippy fails if the scope stops passing them. The limits are in the
+// workspace's `clippy.toml`.
+#![warn(clippy::large_stack_arrays, clippy::large_stack_frames)]
 
 #[cfg(feature = "vst3")]
 hapto_host::export_vst3!(Scope);
@@ -43,12 +48,16 @@ pub struct Trace {
     samples: [f32; LENGTH],
 }
 
-impl Trace {
-    /// Silence, which the trace rests at.
-    pub const SILENT: Trace = Trace {
-        samples: [0.0; LENGTH],
-    };
+/// Silence, which the trace rests at.
+///
+/// It is a static and not a constant, so that `&SILENT` is the address of
+/// one value in static memory. Clippy's stack lints count a constant of an
+/// array as a local of each function that names it.
+static SILENT: Trace = Trace {
+    samples: [0.0; LENGTH],
+};
 
+impl Trace {
     /// The samples, the oldest first.
     pub fn samples(&self) -> &[f32; LENGTH] {
         &self.samples
@@ -120,10 +129,9 @@ impl Plugin for Scope {
     type Processor = ScopeProcessor;
 
     fn new((): (), parts: Parts) -> Self {
-        // A reference to a constant is a reference to static memory, so the
-        // trace is copied from there to the heap and never built on the
-        // stack.
-        let trace = LiveValue::from_ref(&Trace::SILENT, parts.set());
+        // The trace is copied from static memory to the heap, and never
+        // built on the stack.
+        let trace = LiveValue::from_ref(&SILENT, parts.set());
         Scope {
             values: ScopeValues { trace },
         }

@@ -284,9 +284,9 @@ jobs:
       - name: MIDI-CI's messages without an allocator
         run: cargo build -p hapto-ci --no-default-features --locked
 
-  # The frames of Hapto's functions for the large values of the guard tests,
-  # in a build without optimisation, where each copy of a value stays in the
-  # frame that makes it. The compiler writes a function's frame size only with
+  # The frames of the functions that the guard tests instantiate for their
+  # large values, in a build without optimisation, where each copy of a value
+  # stays in the frame that makes it. The compiler writes a function's frame size only with
   # a nightly flag and only into ELF objects, so this lane runs on Linux, with
   # the nightly that nightly.yml pins. docs/testing.md says what each frame
   # may hold, and why the check reads frames as well as running the tests.

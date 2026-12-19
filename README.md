@@ -34,9 +34,9 @@ versioning](https://semver.org/): before 1.0, a minor version may break the API.
   a plugin's editor in the host's window on all three), the Audio Units exporter
   (AUv2, macOS), the C interface and the generic JUCE adapter, the page's React
   hooks, protocol and native side, MIDI in and out through every exporter and
-  the standalone app's devices, the example gain, EQ and synth, the MIDI probe,
-  the standalone app and its dev host on Windows, Linux and macOS, `cargo
-  hapto`, and the comparison against plain JUCE.
+  the standalone app's devices, the example gain, EQ, synth and scope, the MIDI
+  probe, the standalone app and its dev host on Windows, Linux and macOS,
+  `cargo hapto`, and the comparison against plain JUCE.
 - **Not built:** the CLAP exporter.
   [ROADMAP.md](ROADMAP.md) says what comes next.
 

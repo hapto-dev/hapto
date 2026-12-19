@@ -18,9 +18,9 @@
 //! source builds xtask with `--no-default-features` and skips the generators.
 //!
 //! `frames` builds the guard tests of large page values with a nightly
-//! compiler and fails if a function of Hapto's that they instantiate has a
-//! stack frame with room for a copy of a value that it shouldn't hold, as
-//! [`frames`] says.
+//! compiler and fails if a function that they instantiate has a stack frame
+//! with room for a copy of a value that it shouldn't hold, as [`frames`]
+//! says.
 
 use std::path::{Path, PathBuf};
 

@@ -3,10 +3,12 @@
 //!
 //! Each function has an entry in a `.stack_sizes` section, which is the
 //! function's address, eight bytes, and its frame's size, an unsigned LEB128.
-//! The object isn't linked, so each address is a relocation, against the
-//! function's symbol or against its section with the function's offset as the
-//! addend. So each entry's function is the function symbol at the place that
-//! the entry's relocation names.
+//! The compiler writes a `.stack_sizes` section for each function's section,
+//! or one for the object when its functions share a section. The object isn't
+//! linked, so each address is a relocation, against the function's symbol or
+//! against its section with the function's offset as the addend. So each
+//! entry's function is the function symbol at the place that the entry's
+//! relocation names.
 
 use std::collections::HashMap;
 
@@ -14,6 +16,9 @@ use std::collections::HashMap;
 const SHT_SYMTAB: u32 = 2;
 /// A section's type that holds relocations with addends.
 const SHT_RELA: u32 = 4;
+/// A section's type that holds relocations whose addends are in the section
+/// that they relocate.
+const SHT_REL: u32 = 9;
 /// A section's type that takes no room in the file.
 const SHT_NOBITS: u32 = 8;
 /// A section's type that holds the section index of each symbol whose index
@@ -47,10 +52,13 @@ struct Symbol<'a> {
 /// # Errors
 ///
 /// Returns why `object` can't be read, such as when it isn't such an object,
-/// has no `.stack_sizes` section or has an entry that names no function.
+/// has no `.stack_sizes` section, has an entry that names no function, or has
+/// a header that points past its end.
 pub(crate) fn stack_sizes(object: &[u8]) -> Result<Vec<(String, u64)>, String> {
     let sections = sections(object)?;
     let symbols = symbols(&sections)?;
+    // Of two function symbols at one place, the first in the table names the
+    // function.
     let mut functions: HashMap<(u32, u64), &str> = HashMap::new();
     for symbol in symbols.iter().filter(|symbol| symbol.kind == STT_FUNC) {
         functions
@@ -64,6 +72,16 @@ pub(crate) fn stack_sizes(object: &[u8]) -> Result<Vec<(String, u64)>, String> {
             continue;
         }
         read_any = true;
+        if sections
+            .iter()
+            .any(|other| other.kind == SHT_REL && other.info as usize == index)
+        {
+            return Err(
+                "the stack sizes' relocations are SHT_REL, and the reader reads only \
+                 SHT_RELA, which x86_64 uses"
+                    .into(),
+            );
+        }
         let mut targets: HashMap<u64, (u32, u64)> = HashMap::new();
         for relocations in &sections {
             if relocations.kind != SHT_RELA || relocations.info as usize != index {
@@ -123,9 +141,10 @@ fn sections(object: &[u8]) -> Result<Vec<Section<'_>>, String> {
         return Err("an ELF section header that isn't 64 bytes".into());
     }
     let header = |index: usize| -> Result<&[u8], String> {
-        let start = table + 64 * index;
-        object
-            .get(start..start + 64)
+        index
+            .checked_mul(64)
+            .and_then(|at| at.checked_add(table))
+            .and_then(|start| slice_at(object, start, 64))
             .ok_or_else(|| "a section header past the end of the object".into())
     };
     // An object of 0xff00 sections or more keeps the count and the index of
@@ -133,6 +152,11 @@ fn sections(object: &[u8]) -> Result<Vec<Section<'_>>, String> {
     let mut count = usize::from(u16_at(object, 0x3c)?);
     if count == 0 {
         count = usize_of(u64_at(header(0)?, 32)?)?;
+    }
+    // Each header takes 64 bytes of the object, so a larger count is wrong,
+    // and room for it couldn't be reserved.
+    if count > object.len() / 64 {
+        return Err("more section headers than the object has room for".into());
     }
     let mut names = usize::from(u16_at(object, 0x3e)?);
     if names == usize::from(SHN_XINDEX) {
@@ -148,9 +172,7 @@ fn sections(object: &[u8]) -> Result<Vec<Section<'_>>, String> {
         } else {
             let start = usize_of(u64_at(header, 24)?)?;
             let size = usize_of(u64_at(header, 32)?)?;
-            object
-                .get(start..start + size)
-                .ok_or("a section past the end of the object")?
+            slice_at(object, start, size).ok_or("a section past the end of the object")?
         };
         name_offsets.push(u32_at(header, 0)? as usize);
         sections.push(Section {
@@ -190,10 +212,10 @@ fn symbols<'a>(sections: &[Section<'a>]) -> Result<Vec<Symbol<'a>>, String> {
     for (number, entry) in table.data.as_chunks::<24>().0.iter().enumerate() {
         let mut section = u32::from(u16_at(entry, 6)?);
         if section == u32::from(SHN_XINDEX) {
-            section = u32_at(
-                wide.ok_or("a symbol's section index is missing")?,
-                number * 4,
-            )?;
+            let at = number
+                .checked_mul(4)
+                .ok_or("a symbol's section index is missing")?;
+            section = u32_at(wide.ok_or("a symbol's section index is missing")?, at)?;
         }
         symbols.push(Symbol {
             name: string_at(names, u32_at(entry, 0)? as usize)?,
@@ -243,10 +265,15 @@ fn u64_at(bytes: &[u8], at: usize) -> Result<u64, String> {
 }
 
 fn array_at<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], String> {
-    bytes
-        .get(at..at + N)
+    slice_at(bytes, at, N)
         .and_then(|slice| slice.try_into().ok())
         .ok_or_else(|| "a field past the end of the object".into())
+}
+
+/// Returns the `len` bytes at `start` in `bytes`, or `None` when they run
+/// past its end, or past the largest address.
+fn slice_at(bytes: &[u8], start: usize, len: usize) -> Option<&[u8]> {
+    bytes.get(start..start.checked_add(len)?)
 }
 
 fn usize_of(value: u64) -> Result<usize, String> {

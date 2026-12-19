@@ -9,7 +9,10 @@ rust-version = "1.99"
 publish = false
 
 # A workspace of its own. To make it a member of another, delete this table
-# and list the crate in that workspace's `members`.
+# and list the crate in that workspace's `members`. Then move the two keys of
+# the crate's `clippy.toml` into the workspace's `clippy.toml` and delete the
+# crate's own, because Clippy reads only the nearest one, so the crate's would
+# hide the workspace's settings.
 [workspace]
 
 # Who the plugin is, to every host: `hapto_host::manifest_info!` reads it,

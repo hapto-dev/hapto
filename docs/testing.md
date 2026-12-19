@@ -35,7 +35,7 @@ xvfb-run -a scripts/run-audio-server-tests.sh   # pull request; Linux, with Pipe
 cd page && npm ci && npm run typecheck && npm test                   # pull request
 cd examples/gain/page && npm ci && npm run typecheck && npm test && npm run build   # pull request: the gain's page
 cd examples/scope/page && npm ci && npm run typecheck && npm test && npm run build   # pull request: the scope's page
-NIGHTLY=nightly-2026-11-04 cargo xtask frames   # pull request (the stack frames lane): no frame of Hapto's holds a copy of a large value that it shouldn't. On Windows or macOS, run `rustup target add x86_64-unknown-linux-gnu --toolchain nightly-2026-11-04` first (section 6)
+NIGHTLY=nightly-2026-11-04 cargo xtask frames   # pull request (the stack frames lane): no frame that a guard test instantiates holds a copy of a large value that it shouldn't. On Windows or macOS, run `rustup target add x86_64-unknown-linux-gnu --toolchain nightly-2026-11-04` first (section 6)
 cargo test -p hapto-webview --features helper --test hidden_window -- --ignored   # by hand on Windows, in the macOS leg of `rust`, and in the linux and coverage lanes under xvfb-run: the page in a real WebView2, in WKWebView on the main thread, or in WebKitGTK through the page's helper, in windows never shown, except that on Linux two tests map theirs to read the page's pixels and send it keys through XTest
 cargo test -p hapto-example-gain --test page -- --ignored              # by hand, Windows, with the gain's page built: the same, for its page
 cargo test -p hapto-host --all-features --lib system_menu -- --ignored   # full run, in the Windows leg of `rust`, and by hand on Windows after a change to the system's menu: the menu pops up over a hidden window, and keys that each test posts choose an item in a submenu, the item after the submenu, or nothing. Leave the desktop alone while they run. If a menu stays up, click outside it to close it, and run the tests again
@@ -154,7 +154,7 @@ takes a minute or two and one hung for 23 minutes.
 | `core builds alone`: The fuzz crate's lockfile is current | `fuzz/Cargo.lock`, the lockfile of the fuzz crate outside the workspace, needs no change, as the nightly fuzz lane reads it `--locked`: a new dependency of a crate it fuzzes updates it in the same pull request. |
 | `core builds alone`: Build the core alone | Every workspace crate but the host, the WebView shell, the standalone app, the example plugins, the test tools and xtask builds on a runner with no WebView or GTK libraries; a new crate is built there until it is excluded. |
 | `core builds alone`: MIDI-CI's messages without an allocator | `hapto-ci` builds without its `alloc` feature, which leaves out the responder, the initiator and the conformance suite, so a device's firmware without an allocator can read and write messages and each profile's details and Profile Specific Data, and cut Property Exchange's data into chunks. |
-| `stack frames` | No function of Hapto's that a guard test of large page values instantiates for its values has a stack frame with room for more copies of a value than it may hold, in a debug build for x86_64 Linux (see [section 6](#6-a-pages-value-never-goes-through-the-stack)). |
+| `stack frames` | No function that a guard test of large page values instantiates for its values has a stack frame with room for more copies of a value than it may hold, and no function of Hapto's that holds none of them has a frame larger than 4 KiB, in a debug build for x86_64 Linux (see [section 6](#6-a-pages-value-never-goes-through-the-stack)). |
 | `protocol shape history` (pull requests) | `crates/bridge/protocol-shape.txt` only gains lines against the base revision (see [Repository checks](#repository-checks)). |
 | `loom models` | The lock-free hand-offs are correct under every interleaving their atomics allow, and `scripts/run-loom.py` fails unless every model ran (section 3). |
 | `page`: Typecheck, Test | The page compiles against the committed generated types, and its tests pass. |
@@ -846,10 +846,11 @@ not in the format they parse:
   lists no system;
 - `crates/bridge/tests/fixtures_messages.rs` fails on a fixture list with no
   entry;
-- `cargo xtask frames` fails when a test's object has no `.stack_sizes`
-  section, when an entry in it names no function, when no function of
-  Hapto's is instantiated for one of a test's values, and when an exception
-  in its table matches no function.
+- `cargo xtask frames` fails when `NIGHTLY` names a compiler that isn't a
+  nightly, when a test's object has no `.stack_sizes` section, when an entry
+  in it names no function, when no function of Hapto's is instantiated for
+  one of a test's values, and when an exception in its table matches no
+  function.
 
 `scripts/run-benches.sh` is the exception: when the base revision has no
 benchmarks it says so and runs the current ones alone, so that comparison has
@@ -868,10 +869,10 @@ this, and [the style guide](style.md#haptos-own-rules) states it for code.
 Two checks hold Hapto to it, and a lint holds a plugin's own code.
 
 **The guard tests.** Each crate whose code makes, writes, ticks, reads,
-records or saves a page's value has a test binary of its own that runs each
-such path with a value of 1 MiB on a thread whose stack is 256 KiB, so a copy
-of the value on the stack overflows it. CI runs them in a debug build and an
-optimised one.
+records or saves a page's value has a guard test. Most are test binaries of
+their own that run each such path with a value of 1 MiB on a thread whose
+stack is 256 KiB, so a copy of the value on the stack overflows it. CI runs
+them in a debug build and an optimised one.
 
 - `crates/params/tests/large_values.rs`: a live value and a plain value by
   reference, and each call by value at the 16 KiB limit;
@@ -879,8 +880,11 @@ optimised one.
   write;
 - `crates/undo/tests/large_value.rs`: undo's enrolment, its tick, an undo and
   a redo;
-- `crates/host/tests/values.rs` and `large_saved_value.rs`: the derive, and a
-  saved value's capture and load.
+- `crates/host/tests/large_saved_value.rs`: a saved value's capture and load;
+- `crates/host/tests/values.rs`: the derive, with a live value and a plain
+  value of 32 KiB on the test's own stack, among the host's other tests of the
+  derive. The derive builds each field's default on the stack, so it holds one
+  copy, and the frame check allows it that.
 
 A new public method of `LiveValue`, `LiveWriter`, `Value` or `ValueGesture`,
 or a new path of Hapto's that takes a page's value, isn't done until the guard
@@ -888,13 +892,15 @@ test of its crate calls it with the large value.
 
 **The frame check.** `cargo xtask frames` builds those test binaries without
 optimisation and reads the size of each function's stack frame. It fails when a
-function of Hapto's that is instantiated for one of the tests' values has a
-frame with room for more copies of the value than it may hold. A function of
-Hapto's is one whose name holds a Hapto crate's path, so it is one of Hapto's
-own generic functions, or one of the standard library's or `triple_buffer`'s
-that Hapto instantiates with one of its own types around the value. A frame that
-holds a copy of a value of 1 MiB is 1 MiB or more, so the check finds one copy
-that fits the tests' stack, and one on a path that no test runs.
+function that is instantiated for one of the tests' values has a frame with
+room for more copies of the value than it may hold. It checks every function
+whose name holds the value's type: Hapto's own generic functions, and those of
+the standard library and other crates that are instantiated with the value,
+alone or inside one of Hapto's types. It skips the test's own functions that
+aren't generic, which build a value on purpose. A frame that holds a copy of a
+value is at least as large as the value. So the check finds a single copy,
+which the guard tests miss for a value of 16 KiB, and a copy on a path that no
+test runs.
 
 A frame's budget is the copies that it may hold, times the value's size, and
 4 KiB for its own locals. A function that takes the value by reference may
@@ -902,17 +908,26 @@ hold none, and Hapto's take less than 2 KiB. A plain value's call by value
 holds one, as it moves the value into an `Arc`. The table in
 `xtask/src/frames.rs` lists the exceptions, each with its reason. `merge`
 holds four copies, the page's decode and a saved value's load hold three, and
-the derive and `Parts::saved_value` hold one. A new guard test, or a new type
-in one, joins the table. The check fails when a type in it, or an exception,
-matches no function, so a renamed test can't pass by checking nothing.
+the derive and `Parts::saved_value` hold one. So do `Arc::new`, a value's own
+`Deserialize`, which the two decodes call, and the `map` through which the
+saved value's test returns what it decodes. A function of Hapto's whose name
+holds none of the values, but starts with a Hapto crate's path, may take
+4 KiB unless an exception names it, so a helper that is generic over an
+array's length, and not its type, can't hold a copy unseen. A new guard test,
+or a new type in one, joins the table. The check fails when a type in it, or
+an exception, matches no function, so a renamed test can't pass by checking
+nothing.
 
 The compiler writes a function's frame size only with the nightly flag
 `-Z emit-stack-sizes`, and only into ELF objects. So the check builds each test
 for x86_64 Linux on any system, stops before the link, and reads the object's
-`.stack_sizes` sections. It builds with full debug info, as a debug build has by
-default, so a frame is the same in CI and on a developer's machine. The
-`stack frames` lane runs it on Linux with the nightly that the nightly workflow
-pins. On Windows or macOS, add the target to that nightly first:
+`.stack_sizes` sections. It gives every crate that the test builds a debug
+build's flags, with full debug info and no inlining, in place of what the
+profile, `RUSTFLAGS` or Cargo's configuration say. So a frame is the same in
+CI and on a developer's machine, and a copy in a function marked
+`#[inline(always)]` stays in that function's frame. The `stack frames` lane
+runs it on Linux with the nightly that the nightly workflow pins. On Windows
+or macOS, add the target to that nightly first:
 
 ```sh
 rustup target add x86_64-unknown-linux-gnu --toolchain nightly-2026-11-04

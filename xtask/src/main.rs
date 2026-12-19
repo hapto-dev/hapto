@@ -9,7 +9,7 @@ const TASKS: &str = "  scan              read Rust file paths from stdin, print 
   wrap [--max N]    list the comment lines of crates/, examples/ and xtask/ longer than N columns (default 80)
   wrap --markdown [--max N]
                     list the prose lines of README.md, ARCHITECTURE.md, CHANGELOG.md, bench/README.md, page/README.md and docs/*.md longer than N columns
-  frames            build the large-value guard tests for x86_64 Linux with the nightly toolchain that NIGHTLY names (default nightly), and list each frame of Hapto's with room for more copies of a value than it may hold";
+  frames            build the large-value guard tests for x86_64 Linux with the nightly toolchain that NIGHTLY names (default nightly), and list each frame with room for more copies of a value than it may hold";
 
 fn usage() -> String {
     let gen_task = if cfg!(feature = "generate") {

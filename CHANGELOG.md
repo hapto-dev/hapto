@@ -598,8 +598,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   and the C interface, and `cargo hapto dev -p hapto-example-scope` runs it.
 - `cargo xtask frames`, which CI runs on each pull request, reads the stack
   frames of the functions that the guard tests of large page values
-  instantiate, and fails when one of Hapto's has room for a copy of a value
-  that it shouldn't hold. So a new copy of a page's value fails CI before a
+  instantiate, and fails when one has room for a copy of a value that it
+  shouldn't hold, or when one of Hapto's that holds none of their values has
+  a frame larger than 4 KiB. So a new copy of a page's value fails CI before a
   plugin meets it.
 - `hapto_host::au::HiddenWindow` puts an Audio Units editor's view in a window
   that is never shown, as a host puts the view in its own window, and takes the
