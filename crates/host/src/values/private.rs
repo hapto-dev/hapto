@@ -141,6 +141,6 @@ impl<T: Clone + Default> MakeField<ParamSet> for Value<T> {
 #[diagnostic::do_not_recommend]
 impl<T: Copy + Default + PartialEq + Send + 'static> MakeField<ParamSet> for LiveValue<T> {
     fn make(set: &ParamSet) -> Self {
-        LiveValue::new(T::default(), set)
+        LiveValue::from_ref(&T::default(), set)
     }
 }

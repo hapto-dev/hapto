@@ -1,20 +1,31 @@
 //! Values that the audio thread writes, and the tick that takes them for the
 //! page and the plugin's main thread.
 //!
-//! A `triple_buffer` carries each one, so this crate writes no `unsafe`.
-//! Checked in its 9.0.0 source, the version that is pinned exactly:
+//! Each value is kept on the heap. The value that the page reads, the resting
+//! value, the writer's two copies and the three buffers that carry it between
+//! the threads are each an allocation of their own, made on the main thread,
+//! and a value is copied from one to another with one `memcpy`. So nothing
+//! here holds a value inline in a struct that it moves, and the calls that
+//! take or lend a value by reference need no more stack for a larger value.
+//! The calls that take or return a value by value compile only for one of
+//! `BY_VALUE_LIMIT` bytes or less.
+//!
+//! A `triple_buffer` of pointers to the three buffers carries each value, so
+//! the hand-off between the threads needs no `unsafe`. The one `unsafe` block
+//! is in `heap`, which copies a value into a new allocation. Checked in
+//! `triple_buffer`'s 9.0.0 source, the version that is pinned exactly:
 //!
 //! - Each of the audio thread's writes copies the value into the input buffer
 //!   (`Input::input_buffer_mut`), and then publishes it (`Input::publish`),
 //!   which swaps buffer indices with one `swap(AcqRel)`. It never waits, locks,
-//!   allocates or frees, and a value that is `Copy` has nothing to drop.
+//!   allocates or frees, and a value that is `Copy` has nothing to drop. The
+//!   swap moves no pointer, so each allocation stays the buffer that it was
+//!   made as.
 //! - After a publish, the input buffer holds an older value, one that no tick
 //!   took or one that the tick has finished reading, and not the one just
 //!   written. So the writer keeps its own copy of the last value written,
 //!   which [`LiveWriter::write_with`] changes in place and then copies into
-//!   the input buffer. That copy is one `memcpy` from the writer to the buffer
-//!   in every build, so it puts nothing of the value's size on the audio
-//!   thread's stack.
+//!   the input buffer.
 //! - `Input::consumed` loads a dirty bit, relaxed, which the write's swap
 //!   sets and the tick's swap clears. The load is never older than the
 //!   writer's own swap, so a value that the tick hasn't taken never reads as
@@ -38,13 +49,49 @@
     )
 )]
 
+mod heap;
+mod refusals;
+
 use std::iter::zip;
-use std::slice;
+use std::marker::PhantomData;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use triple_buffer::{Input, Output, triple_buffer};
 
-use crate::{ParamSet, Value, audio_thread};
+use self::heap::Heap;
+use crate::{ParamSet, audio_thread};
+
+/// The size in bytes of the largest value that a call takes or returns by
+/// value.
+const BY_VALUE_LIMIT: usize = 16 << 10;
+
+/// A compile-time check of `T`'s size, which each call that takes or returns
+/// a `T` by value names.
+struct ByValue<T>(PhantomData<T>);
+
+impl<T> ByValue<T> {
+    /// Fails the build of a call that names it for a `T` of more than
+    /// [`BY_VALUE_LIMIT`]. In a build without optimisation, the caller of
+    /// such a call holds a copy of the value on the stack, and `merge`'s
+    /// frame holds four more before its closure runs.
+    const FITS: () = assert!(
+        size_of::<T>() <= BY_VALUE_LIMIT,
+        "a live value of more than 16 KiB can't be taken or returned by value, because that \
+         copies it through the stack, so make it with `LiveValue::from_ref`, read it with \
+         `LiveValue::with` and write it with `LiveWriter::write_with`"
+    );
+
+    /// Fails the build as [`FITS`](Self::FITS) does, for the calls that
+    /// combine a value with the last one written. They have no form by
+    /// reference yet, so the message names none.
+    const MERGES: () = assert!(
+        size_of::<T>() <= BY_VALUE_LIMIT,
+        "a live value of more than 16 KiB can't be merged, because `LiveWriter::merge` and \
+         `LiveWriter::write_max` take it by value, which copies it through the stack, and no \
+         call merges such a value in place yet"
+    );
+}
 
 /// A value that a plugin's processor writes and its page shows, such as a
 /// level, the keys held down or a spectrum's bins.
@@ -75,6 +122,22 @@ use crate::{ParamSet, Value, audio_thread};
 /// To keep a reading, such as a clip light that stays lit, read it with
 /// [`get`](Self::get) at each tick and store what it shows in a [`Value`].
 ///
+/// Hapto keeps the value on the heap, and copies it there with one `memcpy`.
+/// So the calls that take or lend it by reference put none of it on the
+/// stack, whatever its size. They are [`from_ref`](Self::from_ref),
+/// [`with`](Self::with) and [`LiveWriter::write_with`], and they make, read
+/// and write a value of more than 16 KiB, such as a large spectrum or a view
+/// of every key. [`new`](Self::new), [`get`](Self::get),
+/// [`LiveWriter::write`], [`LiveWriter::merge`] and [`LiveWriter::write_max`]
+/// take or return the value itself. They don't compile for a value of more
+/// than 16 KiB, because a build without optimisation copies it onto the stack
+/// several times, and a host may give its threads little. No call merges such
+/// a value yet.
+///
+/// The type's `PartialEq` runs at each tick under the value's locks, which
+/// are not reentrant. So one that calls the same value, or ticks its
+/// parameter set, deadlocks.
+///
 /// # Examples
 ///
 /// A stereo level meter, from the plugin, through its processor, to what the
@@ -102,8 +165,11 @@ use crate::{ParamSet, Value, audio_thread};
 ///
 /// # Panics
 ///
-/// In a build with `debug_assertions`, [`writer`](Self::writer) and
-/// [`get`](Self::get) panic while the thread holds an [`audio_thread`] mark.
+/// In a build with `debug_assertions`, [`writer`](Self::writer),
+/// [`get`](Self::get) and [`with`](Self::with) panic while the thread holds an
+/// [`audio_thread`] mark.
+///
+/// [`Value`]: crate::Value
 #[derive(Debug)]
 pub struct LiveValue<T: Copy + Send> {
     live: Arc<Live<T>>,
@@ -121,19 +187,74 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
     /// Creates a value that rests at `rest`, tied to `set`, the plugin's
     /// parameter set, whose tick takes it. [`LiveValue`] shows one.
     ///
+    /// It doesn't compile for a value of more than 16 KiB, as [`LiveValue`]
+    /// says. [`from_ref`](Self::from_ref) makes one of any size.
+    ///
     /// # Panics
     ///
     /// When `rest` isn't equal to itself, as a NaN isn't, because the value
     /// would then count as changed at every tick.
     pub fn new(rest: T, set: &ParamSet) -> Self {
+        let () = ByValue::<T>::FITS;
+        Self::from_ref(&rest, set)
+    }
+
+    /// Creates a value as [`new`](Self::new) does, and copies the resting
+    /// value from `rest` to the heap, so the call puts none of the value on
+    /// the stack, whatever its size.
+    ///
+    /// A resting value is usually a constant. A reference to a constant, such
+    /// as `&Spectrum::SILENT`, or to an array or a struct of constants that
+    /// is written at the call, such as `&[0.0; 8192]`, is a reference to
+    /// static memory, so the value is never built on the stack. A call such
+    /// as `&Spectrum::new()` builds the value on the stack first, even when
+    /// `new` is a `const fn`.
+    ///
+    /// # Examples
+    ///
+    /// A spectrum of 8,192 bins, 32 KiB, which the page's side reads where it
+    /// is kept:
+    ///
+    /// ```
+    /// use hapto_params::{LiveValue, ParamSet};
+    ///
+    /// #[derive(Debug, Clone, Copy, PartialEq)]
+    /// struct Spectrum {
+    ///     bins: [f32; 8192],
+    /// }
+    ///
+    /// impl Spectrum {
+    ///     const SILENT: Spectrum = Spectrum { bins: [0.0; 8192] };
+    /// }
+    ///
+    /// let set = ParamSet::from_decls([])?;
+    /// let spectrum = LiveValue::from_ref(&Spectrum::SILENT, &set);
+    ///
+    /// // The processor's writer changes the bins in place.
+    /// let mut writer = spectrum.writer();
+    /// writer.write_with(|spectrum| spectrum.bins[440] = 0.5);
+    ///
+    /// // After the tick, the plugin reads the loudest bin without a copy.
+    /// # set.tick_live(true);
+    /// let loudest = spectrum.with(|spectrum| spectrum.bins.iter().copied().fold(0.0, f32::max));
+    /// assert_eq!(loudest, 0.5);
+    /// # Ok::<(), hapto_params::DeclError>(())
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `rest` isn't equal to itself, as [`new`](Self::new) says.
+    pub fn from_ref(rest: &T, set: &ParamSet) -> Self {
         assert!(
             is_itself(rest),
             "a live value's resting value isn't equal to itself, as a NaN isn't, so give it one \
              that is"
         );
+        let rest = Heap::from_ref(rest);
         let (_, output) = triple_buffer(&rest);
         let live = Arc::new(Live {
-            shown: Value::new(rest, set),
+            shown: Mutex::new(rest.clone()),
+            changes: AtomicU64::new(0),
             reader: Mutex::new(Reader { output, rest }),
         });
         let ticked: Weak<Live<T>> = Arc::downgrade(&live);
@@ -155,23 +276,45 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
         reader.output = output;
         LiveWriter {
             input,
-            copies: Box::new(Copies {
-                rest: reader.rest,
-                held: reader.rest,
-            }),
+            rest: reader.rest.clone(),
+            held: reader.rest.clone(),
         }
     }
 
-    /// Returns the value that the last tick took, which the page shows.
+    /// Returns a copy of the value that the last tick took, which the page
+    /// shows.
+    ///
+    /// It doesn't compile for a value of more than 16 KiB, as [`LiveValue`]
+    /// says. [`with`](Self::with) reads one of any size.
     ///
     /// Thread: any but audio.
     pub fn get(&self) -> T {
-        self.live.shown.get()
+        let () = ByValue::<T>::FITS;
+        **self.live.shown("LiveValue::get")
+    }
+
+    /// Calls `read` with the value that the last tick took, where it is kept,
+    /// and returns what `read` returns. [`from_ref`](Self::from_ref) shows
+    /// one.
+    ///
+    /// `read` runs under the lock that the tick stores the value under, which
+    /// is not reentrant, and a tick holds two more locks while it waits for
+    /// that one. So a tick waits until `read` returns, and `read` must do
+    /// none of these, each of which can deadlock:
+    ///
+    /// - call [`get`](Self::get) or `with` on the same value;
+    /// - call the same value's [`writer`](Self::writer);
+    /// - make a live value with the same parameter set;
+    /// - tick that set.
+    ///
+    /// Thread: any but audio.
+    pub fn with<R>(&self, read: impl FnOnce(&T) -> R) -> R {
+        read(&self.live.shown("LiveValue::with"))
     }
 
     /// Returns how many ticks have found it changed.
     pub fn changes(&self) -> u64 {
-        self.live.shown.changes()
+        self.live.changes.load(Ordering::Acquire)
     }
 }
 
@@ -191,17 +334,12 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
 /// A write copies the value and swaps one atomic, whether or not a page is
 /// open. It never waits, locks, allocates or frees.
 ///
-/// The writer keeps two copies of the value, its resting value and the last
-/// value written, in a box that [`LiveValue::writer`] makes. So a processor
-/// that holds a writer stays small however large the value is.
+/// The writer keeps its two copies of the value, the resting value and the
+/// last value written, on the heap, where [`LiveValue::writer`] puts them. So a
+/// processor that holds a writer stays small however large the value is.
 ///
 /// Once it is dropped, a tick takes the resting value. Drop it off the audio
 /// thread, as the processor that holds it is.
-///
-/// # Panics
-///
-/// In a build with `debug_assertions`, dropping it panics while the thread
-/// holds an [`audio_thread`] mark.
 ///
 /// # Examples
 ///
@@ -240,20 +378,19 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
 /// # assert_eq!(level.get(), Level { peak: 0.9, rms: 0.125 });
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
+///
+/// # Panics
+///
+/// In a build with `debug_assertions`, dropping it panics while the thread
+/// holds an [`audio_thread`] mark.
 #[derive(Debug)]
 pub struct LiveWriter<T: Copy + Send> {
-    input: Input<T>,
-    copies: Box<Copies<T>>,
-}
-
-/// A writer's own copies of its value, which it keeps in a box.
-#[derive(Debug)]
-struct Copies<T> {
-    rest: T,
+    input: Input<Heap<T>>,
+    rest: Heap<T>,
     /// The last value written, which `merge` combines with while no tick has
     /// taken it, and which `write_with` changes in place. After a `fill` that
     /// panicked, it holds what `fill` left, which was never written.
-    held: T,
+    held: Heap<T>,
 }
 
 impl<T: Copy + Send> LiveWriter<T> {
@@ -261,10 +398,14 @@ impl<T: Copy + Send> LiveWriter<T> {
     /// has taken yet. A level written this way loses a peak from an earlier
     /// block, so a meter uses [`write_max`](LiveWriter::write_max).
     ///
+    /// It doesn't compile for a value of more than 16 KiB, as [`LiveValue`]
+    /// says. [`write_with`](Self::write_with) writes one of any size.
+    ///
     /// Thread: audio.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn write(&mut self, value: T) {
-        self.copies.held = value;
+        let () = ByValue::<T>::FITS;
+        *self.held = value;
         self.publish();
     }
 
@@ -280,14 +421,15 @@ impl<T: Copy + Send> LiveWriter<T> {
     /// [`write_max`](LiveWriter::write_max).
     ///
     /// Use it for a value of more than a few kilobytes, such as a spectrum or
-    /// a view of every key, or for one that a block builds field by field.
-    /// `write` takes its value by value, so the caller may build it on the
-    /// audio thread's stack, which a host may keep small. This method changes
-    /// the value where the writer keeps it and copies it from there into the
-    /// buffer that the tick reads, so the writer puts none of it on the
-    /// stack. In a build without optimisation, an assignment of a large field
-    /// inside `fill` still goes through the stack, but `copy_from_slice`
-    /// doesn't.
+    /// a view of every key, or for one that a block builds field by field. It
+    /// is the one way to write a value of more than 16 KiB, as [`LiveValue`]
+    /// says. `write` takes its value by value, so the caller may build it on
+    /// the audio thread's stack, which a host may keep small. This method
+    /// changes the value where the writer keeps it and copies it from there
+    /// into the buffer that the tick reads, so the writer puts none of it on
+    /// the stack. In a build without optimisation, an assignment of a large
+    /// field inside `fill` still goes through the stack, but
+    /// `copy_from_slice` doesn't, as the second example shows.
     ///
     /// `fill` runs on the audio thread, so it must not wait, lock, allocate or
     /// free either. If it panics, nothing is written, and the next
@@ -297,7 +439,7 @@ impl<T: Copy + Send> LiveWriter<T> {
     ///
     /// # Examples
     ///
-    /// A spectrum of 4,096 bins, 16 KiB, whose bins fall by half in each block
+    /// A spectrum of 8,192 bins, 32 KiB, whose bins fall by half in each block
     /// unless the block measures more:
     ///
     /// ```
@@ -307,7 +449,11 @@ impl<T: Copy + Send> LiveWriter<T> {
     ///
     /// #[derive(Debug, Clone, Copy, PartialEq)]
     /// struct Spectrum {
-    ///     bins: [f32; 4096],
+    ///     bins: [f32; 8192],
+    /// }
+    ///
+    /// impl Spectrum {
+    ///     const SILENT: Spectrum = Spectrum { bins: [0.0; 8192] };
     /// }
     ///
     /// struct Analyser {
@@ -328,9 +474,9 @@ impl<T: Copy + Send> LiveWriter<T> {
     /// }
     ///
     /// let set = ParamSet::from_decls([])?;
-    /// let spectrum = LiveValue::new(Spectrum { bins: [0.0; 4096] }, &set);
+    /// let spectrum = LiveValue::from_ref(&Spectrum::SILENT, &set);
     /// let mut analyser = Analyser {
-    ///     magnitudes: vec![0.0; 4096],
+    ///     magnitudes: vec![0.0; 8192],
     ///     spectrum: spectrum.writer(),
     /// };
     ///
@@ -343,12 +489,46 @@ impl<T: Copy + Send> LiveWriter<T> {
     ///
     /// // So the first bin fell by half from the last value written.
     /// # set.tick_live(true);
-    /// assert_eq!(spectrum.get().bins[0], 0.5);
+    /// assert_eq!(spectrum.with(|spectrum| spectrum.bins[0]), 0.5);
+    /// # Ok::<(), hapto_params::DeclError>(())
+    /// ```
+    ///
+    /// A view of every key that the processor builds in a buffer of its own
+    /// and then writes whole. In a build without optimisation,
+    /// `*shown = *view` copies the view to the audio thread's stack and from
+    /// there to the writer. A slice copy is one `memcpy` in every build:
+    ///
+    /// ```
+    /// use std::slice;
+    ///
+    /// use hapto_params::{LiveValue, LiveWriter, ParamSet};
+    ///
+    /// #[derive(Debug, Clone, Copy, PartialEq)]
+    /// struct View {
+    ///     keys: [[f32; 64]; 128],
+    /// }
+    ///
+    /// /// Called on the audio thread, once `view` is complete.
+    /// fn show(writer: &mut LiveWriter<View>, view: &View) {
+    ///     writer.write_with(|shown| {
+    ///         slice::from_mut(shown).copy_from_slice(slice::from_ref(view));
+    ///     });
+    /// }
+    ///
+    /// static AT_REST: View = View { keys: [[0.0; 64]; 128] };
+    /// static SOUNDING: View = View { keys: [[0.5; 64]; 128] };
+    ///
+    /// let set = ParamSet::from_decls([])?;
+    /// let view = LiveValue::from_ref(&AT_REST, &set);
+    /// let mut writer = view.writer();
+    /// show(&mut writer, &SOUNDING);
+    /// # set.tick_live(true);
+    /// assert!(view.with(|view| *view == SOUNDING));
     /// # Ok::<(), hapto_params::DeclError>(())
     /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn write_with(&mut self, fill: impl FnOnce(&mut T)) {
-        fill(&mut self.copies.held);
+        fill(&mut self.held);
         self.publish();
     }
 
@@ -360,24 +540,25 @@ impl<T: Copy + Send> LiveWriter<T> {
     /// same, so two ticks may take it. So use a `combine` that gives the same
     /// for a value twice as for once, such as a maximum, and not a sum.
     ///
+    /// It doesn't compile for a value of more than 16 KiB, as [`LiveValue`]
+    /// says, and no call merges such a value yet.
+    ///
     /// Thread: audio.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn merge(&mut self, value: T, combine: impl FnOnce(T, T) -> T) {
-        let value = if self.input.consumed() {
+        let () = ByValue::<T>::MERGES;
+        *self.held = if self.input.consumed() {
             value
         } else {
-            combine(self.copies.held, value)
+            combine(*self.held, value)
         };
-        self.write(value);
+        self.publish();
     }
 
     /// Copies the last value written into the input buffer, which holds an
     /// older value, and publishes it.
     fn publish(&mut self) {
-        let buffer = self.input.input_buffer_mut();
-        // A slice copy is one `memcpy` in every build. An assignment would go
-        // through a temporary on the stack in a build without optimisation.
-        slice::from_mut(buffer).copy_from_slice(slice::from_ref(&self.copies.held));
+        self.input.input_buffer_mut().copy_from(&self.held);
         self.input.publish();
     }
 }
@@ -394,7 +575,7 @@ impl LiveWriter<f32> {
     /// Thread: audio.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn write_max(&mut self, value: f32) {
-        self.merge(finite(value, self.copies.rest), f32::max);
+        self.merge(finite(value, *self.rest), f32::max);
     }
 }
 
@@ -408,26 +589,31 @@ impl<const N: usize> LiveWriter<[f32; N]> {
     /// channels as they are. An infinity is written as the largest finite
     /// number, because JSON has none.
     ///
+    /// It doesn't compile for levels of more than 16 KiB, which is 4,096
+    /// channels, as [`LiveValue`] says, and no call merges such a value yet.
+    ///
     /// Thread: audio.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn write_max(&mut self, mut values: [f32; N]) {
-        for (value, rest) in zip(&mut values, self.copies.rest) {
-            *value = finite(*value, rest);
+    pub fn write_max(&mut self, values: [f32; N]) {
+        let () = ByValue::<[f32; N]>::MERGES;
+        // This is `merge` with a maximum, written in place. `merge` passes
+        // the arrays by value, which a build without optimisation copies
+        // through the stack many times.
+        let taken = self.input.consumed();
+        let largest: &mut [f32; N] = &mut self.held;
+        for ((largest, value), rest) in zip(zip(largest, &values), &*self.rest) {
+            let value = finite(*value, *rest);
+            *largest = if taken { value } else { largest.max(value) };
         }
-        self.merge(values, |mut largest, values| {
-            for (largest, value) in zip(&mut largest, values) {
-                *largest = largest.max(value);
-            }
-            largest
-        });
+        self.publish();
     }
 }
 
 impl<T: Copy + Send> Drop for LiveWriter<T> {
     fn drop(&mut self) {
         audio_thread::assert_not_here("dropping a LiveWriter");
-        self.copies.held = self.copies.rest;
-        self.publish();
+        self.input.input_buffer_mut().copy_from(&self.rest);
+        self.input.publish();
     }
 }
 
@@ -435,20 +621,31 @@ impl<T: Copy + Send> Drop for LiveWriter<T> {
 #[derive(Debug)]
 struct Live<T: Send> {
     /// What the last tick took, which the page is bound to.
-    shown: Value<T>,
+    shown: Mutex<Heap<T>>,
+    /// How many ticks have found the value changed. A tick moves it after it
+    /// unlocks `shown`, so a value read under that lock is at least as new as
+    /// a count read before it.
+    changes: AtomicU64,
     reader: Mutex<Reader<T>>,
 }
 
 /// The tick's end of the newest writer's buffer.
 #[derive(Debug)]
 struct Reader<T: Send> {
-    output: Output<T>,
-    rest: T,
+    output: Output<Heap<T>>,
+    rest: Heap<T>,
 }
 
 impl<T: Send> Live<T> {
     fn reader(&self) -> MutexGuard<'_, Reader<T>> {
         self.reader.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Locks the shown value for `what`, which names the call in the panic
+    /// that a debug build raises on the audio thread.
+    fn shown(&self, what: &str) -> MutexGuard<'_, Heap<T>> {
+        audio_thread::assert_not_here(what);
+        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -461,14 +658,22 @@ trait Ticked: Send + Sync {
 
 impl<T: Copy + PartialEq + Send> Ticked for Live<T> {
     fn tick(&self, playing: bool) {
+        // The value is compared and copied where the buffer or the reader
+        // keeps it, under the reader's lock, so none of it goes on the stack.
+        // Nothing in Hapto takes the reader's lock while it holds the shown
+        // value's.
         let mut reader = self.reader();
-        let rest = reader.rest;
-        let newest = if playing { *reader.output.read() } else { rest };
-        drop(reader);
+        let Reader { output, rest } = &mut *reader;
+        let newest: &T = if playing { output.read() } else { rest };
         // One that isn't equal to itself would count as changed at every
         // tick.
-        let value = if is_itself(newest) { newest } else { rest };
-        self.shown.set_if_changed(value);
+        let value: &T = if is_itself(newest) { newest } else { rest };
+        let mut shown = self.shown("a live value's tick");
+        if **shown != *value {
+            shown.copy_from(value);
+            drop(shown);
+            self.changes.fetch_add(1, Ordering::Release);
+        }
     }
 }
 
@@ -499,7 +704,7 @@ impl LiveValues {
 
 /// Whether `value` is equal to itself, as a NaN isn't.
 #[expect(clippy::eq_op, reason = "a NaN isn't equal to itself")]
-fn is_itself<T: Copy + PartialEq>(value: T) -> bool {
+fn is_itself<T: PartialEq>(value: &T) -> bool {
     value == value
 }
 

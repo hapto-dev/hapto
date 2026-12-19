@@ -4,7 +4,8 @@
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
 
 use hapto_params::{LiveValue, LiveWriter, ParamSet};
 
@@ -109,8 +110,9 @@ fn a_new_writer_s_first_write_in_place_starts_from_the_resting_value() {
     let keys = LiveValue::new(7_u32, &set);
     let mut old = keys.writer();
     old.write(3);
+    assert_eq!(ticked(&set, &keys), 3);
     // The writer that takes its place starts from the resting value, and not
-    // from what the one before wrote.
+    // from what the one before wrote, which the page still shows.
     let mut new = keys.writer();
     new.write_with(|keys| {
         assert_eq!(*keys, 7);
@@ -197,6 +199,68 @@ fn a_tick_takes_the_largest_of_each_channel() {
     assert_eq!(ticked(&set, &level), [0.5, 0.75]);
     writer.write_max([0.125, 0.25]);
     assert_eq!(ticked(&set, &level), [0.125, 0.25]);
+}
+
+#[test]
+fn the_largest_of_each_channel_is_what_merge_gives_with_a_maximum() {
+    /// What each step does to a writer, between two ticks or at one.
+    enum Step {
+        Max([f32; 3]),
+        Write([f32; 3]),
+        InPlace(f32),
+        Tick(bool),
+    }
+    let set = set();
+    let levels = LiveValue::new([0.0_f32, -60.0, 1.0], &set);
+    let merged = LiveValue::new([0.0_f32, -60.0, 1.0], &set);
+    let mut writers = (levels.writer(), merged.writer());
+    let steps = [
+        Step::Max([0.5, -20.0, 0.0]),
+        Step::Max([0.25, -10.0, f32::NAN]),
+        Step::Tick(true),
+        Step::Max([0.125, f32::NEG_INFINITY, 2.0]),
+        Step::Write([0.0, 0.0, 0.0]),
+        Step::Max([f32::INFINITY, -1.0, -1.0]),
+        Step::Tick(true),
+        Step::InPlace(0.75),
+        Step::Max([0.5, 0.5, 0.5]),
+        Step::Tick(false),
+        Step::Max([f32::NAN, 0.25, 0.25]),
+        Step::Tick(true),
+    ];
+    for step in steps {
+        match step {
+            Step::Max(values) => {
+                writers.0.write_max(values);
+                let rest = [0.0_f32, -60.0, 1.0];
+                let mut finite = values;
+                for (value, rest) in finite.iter_mut().zip(rest) {
+                    let value_or_rest = if value.is_nan() { rest } else { *value };
+                    *value = value_or_rest.clamp(f32::MIN, f32::MAX);
+                }
+                writers.1.merge(finite, |mut largest, values| {
+                    for (largest, value) in largest.iter_mut().zip(values) {
+                        *largest = largest.max(value);
+                    }
+                    largest
+                });
+            }
+            Step::Write(values) => {
+                writers.0.write(values);
+                writers.1.write(values);
+            }
+            Step::InPlace(first) => {
+                writers.0.write_with(|levels| levels[0] = first);
+                writers.1.write_with(|levels| levels[0] = first);
+            }
+            Step::Tick(playing) => {
+                set.tick_live(playing);
+                assert_eq!(levels.get(), merged.get());
+            }
+        }
+    }
+    assert_eq!(levels.get(), [0.75, 0.5, 0.5]);
+    assert_eq!(levels.changes(), merged.changes());
 }
 
 #[test]
@@ -313,6 +377,73 @@ fn a_resting_value_that_is_a_nan_panics() {
 }
 
 #[test]
+#[should_panic(expected = "isn't equal to itself, as a NaN isn't")]
+fn a_resting_value_from_a_reference_that_is_a_nan_panics() {
+    let _ = LiveValue::from_ref(&[0.0, f32::NAN], &set());
+}
+
+#[test]
+fn a_value_made_from_a_reference_rests_at_a_copy_of_it() {
+    let set = set();
+    let mut rest = View {
+        keys: [7; 4],
+        pedal: true,
+    };
+    let view = LiveValue::from_ref(&rest, &set);
+    // The value keeps a copy of its own, which a later change doesn't reach.
+    rest.keys = [0; 4];
+    assert_ne!(view.get(), rest);
+    let made = View {
+        keys: [7; 4],
+        pedal: true,
+    };
+    assert_eq!(view.get(), made);
+    let mut writer = view.writer();
+    writer.write_with(|view| {
+        assert_eq!(*view, made, "the writer starts from it too");
+        view.pedal = false;
+    });
+    assert!(!ticked(&set, &view).pedal);
+    set.tick_live(false);
+    assert_eq!(view.get(), made, "at rest");
+    drop(writer);
+    assert_eq!(ticked(&set, &view), made, "once the writer is gone");
+}
+
+#[test]
+fn a_read_by_reference_lends_what_the_last_tick_took() {
+    let set = set();
+    let keys = LiveValue::new([0_u8; 4], &set);
+    let mut writer = keys.writer();
+    writer.write([1, 2, 3, 4]);
+    assert_eq!(keys.with(|keys| keys[3]), 0, "no tick has taken it yet");
+    set.tick_live(true);
+    writer.write([5; 4]);
+    assert_eq!(keys.with(|keys| *keys), [1, 2, 3, 4]);
+    assert_eq!(keys.with(|keys| *keys), keys.get());
+    assert_eq!(keys.clone().with(|keys| keys[0]), 1, "each handle reads it");
+    // A read on another thread, which has another stack, lends the same
+    // place, so it is the value's own and not a copy on the reader's stack.
+    let place = |keys: &[u8; 4]| (&raw const *keys).addr();
+    let elsewhere = thread::scope(|scope| scope.spawn(|| keys.with(place)).join());
+    assert_eq!(keys.with(place), elsewhere.expect("the read"));
+}
+
+#[test]
+fn a_read_that_panics_leaves_the_value_to_the_next_read_and_tick() {
+    let set = set();
+    let level = LiveValue::new(0.25_f32, &set);
+    let mut writer = level.writer();
+    let panicked = panic::catch_unwind(AssertUnwindSafe(|| {
+        level.with(|_| panic!("a read that panics"));
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(level.with(|level| *level), 0.25);
+    writer.write(0.5);
+    assert_eq!(ticked(&set, &level), 0.5);
+}
+
+#[test]
 fn a_dropped_writer_leaves_the_resting_value() {
     let set = set();
     let keys = LiveValue::new(7_u32, &set);
@@ -378,6 +509,100 @@ fn a_writer_goes_to_the_audio_thread_and_a_value_to_any_other() {
     fn shared<T: Send + Sync>() {}
     sent::<LiveWriter<f32>>();
     shared::<LiveValue<f32>>();
+}
+
+/// A value of 64 words that all hold one number, so that a read which is
+/// part one value and part another shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Numbered([u64; 64]);
+
+impl Numbered {
+    /// Returns the value's number.
+    ///
+    /// # Panics
+    ///
+    /// When its words differ, which is a torn read.
+    fn number(&self) -> u64 {
+        let [first, rest @ ..] = &self.0;
+        assert!(rest.iter().all(|word| word == first), "a torn read");
+        *first
+    }
+}
+
+/// Sets its flag as it drops, so that the threads which wait for the flag end
+/// when the thread that holds this panics too.
+struct Done<'a>(&'a AtomicBool);
+
+impl Drop for Done<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+#[test]
+fn a_reader_never_sees_a_torn_or_an_older_value_while_others_write_and_tick() {
+    // Few enough for Miri, which runs this test with the three threads.
+    let writes: u64 = if cfg!(miri) { 100 } else { 100_000 };
+    let set = set();
+    let live = LiveValue::from_ref(&Numbered([0; 64]), &set);
+    let mut writer = live.writer();
+    let ticked = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let _ticked = Done(&ticked);
+        let audio = scope.spawn(|| {
+            for number in 1..=writes {
+                writer.write_with(|numbered| numbered.0.fill(number));
+                thread::yield_now();
+            }
+        });
+        scope.spawn(|| {
+            let mut last = 0;
+            while !ticked.load(Ordering::Acquire) {
+                let seen = live.with(Numbered::number);
+                assert!(seen >= last, "{seen} after {last}");
+                last = seen;
+                thread::yield_now();
+            }
+        });
+        while !audio.is_finished() {
+            set.tick_live(true);
+        }
+        // The last write may have landed after the last tick.
+        set.tick_live(true);
+    });
+    assert_eq!(live.with(Numbered::number), writes);
+}
+
+#[test]
+fn a_value_read_after_the_change_count_is_at_least_as_new_as_the_count() {
+    // A page reads the count and then the value, and keeps the count as the
+    // one it has shown. A count that moved before its value was stored would
+    // let a page keep the value before it for good.
+    let changes: u64 = if cfg!(miri) { 50 } else { 100_000 };
+    let set = set();
+    let live = LiveValue::from_ref(&Numbered([0; 64]), &set);
+    let mut writer = live.writer();
+    let ticked = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let _ticked = Done(&ticked);
+        // Several readers, so that one is often between its two reads as the
+        // tick lets go of the value.
+        for _ in 0..3 {
+            scope.spawn(|| {
+                while !ticked.load(Ordering::Acquire) {
+                    let count = live.changes();
+                    let number = live.with(Numbered::number);
+                    // Each change raises the number by one, from 0.
+                    assert!(number >= count, "a count of {count}, then value {number}");
+                }
+            });
+        }
+        for number in 1..=changes {
+            writer.write_with(|numbered| numbered.0.fill(number));
+            set.tick_live(true);
+        }
+    });
+    assert_eq!(live.changes(), changes);
 }
 
 #[test]
