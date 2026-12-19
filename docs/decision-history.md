@@ -1436,6 +1436,42 @@ write with no value decodes as null, as a call's absent arguments do, and
 `useValue` shows a value set until the native side's answer, as `useParam`
 does. To confirm.
 
+On 2026-12-18 both owners approved writing each value's JSON once, as text,
+and carrying that text to the message that the page receives, knowing that it
+changes the text of every `f32` that the page receives. Until then a value
+crossed as a `serde_json::Value`, which the message then wrote as text. A
+measurement of a frame of about 61 KB, without warming the heap up, took
+405 µs and 147,874 bytes through the tree and 76 µs and 61,132 bytes written
+once. The tree also widened every `f32` to an `f64`, so `-23.4` reached the
+page as `-23.399999618530273`, and it sorted an object's keys.
+
+Built the same day. In a release build, a tick that sends a frame of about
+61 KB of meters and spectrum bands went from about 250 µs to about 167 µs.
+The gain is smaller than the measurement above suggests, mostly because that
+measurement ran without warming the heap up. Warm, the tree takes about
+228 µs and the text about 77 µs, so at 30 frames a second a tick took about
+7.5 ms of the main thread in each second before and takes about 5.0 ms after.
+A tick also copies the value and the message, and `serde_json` checks the
+text that it has written, which takes about 38 µs of the 167.
+
+These choices of the implementer's wait for the owners, and the record lists
+them too:
+
+- `ValueState` holds the text as `serde_json`'s `RawValue`, not as a type of
+  Hapto's own, and the record weighs that against a newtype.
+- Two states are equal when their keys are equal and their values are the
+  same JSON, as before.
+- Decoding a message parses the value and writes its text again.
+- The check of the text stays, in place of the `unsafe`
+  `RawValue::from_string_unchecked`.
+- A command's result, a channel's message and an event stay on the tree.
+- A map's keys come in the order that it iterates them, so a `HashMap`'s
+  order can change whenever the map is rebuilt, where the tree sorted them.
+- A `u128` or `i128` past 64 bits is written whole. Through the tree, a debug
+  build panicked on one and a release build sent null.
+
+To confirm.
+
 ### D107. The keyboard goes back to the host
 
 [The decision](decisions.md#d107-the-keyboard-goes-back-to-the-host)
