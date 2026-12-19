@@ -3,6 +3,7 @@
 //! exporter.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::rc::Rc;
 
@@ -13,6 +14,7 @@ use hapto_host::{
     PluginInfo, ProcessSetup, Processor, Size, Status,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Value as Json, json};
 
 /// What a lookup found, which the page reads.
@@ -97,6 +99,21 @@ impl Counter {
     /// A command that panics.
     fn break_now(&self) {
         panic!("the command breaks");
+    }
+
+    /// Returns a level whose `f32` a `serde_json::Value` would widen.
+    fn level() -> f32 {
+        -23.4
+    }
+
+    /// Returns levels that no JSON number holds.
+    fn silence() -> [f32; 3] {
+        [f32::NAN, f32::INFINITY, f32::NEG_INFINITY]
+    }
+
+    /// Returns a map that JSON can't hold, because its keys are pairs.
+    fn pairs() -> BTreeMap<(u8, u8), u8> {
+        BTreeMap::from([((1, 2), 3)])
     }
 
     /// Calls `click` as the page would, while it runs.
@@ -199,8 +216,13 @@ impl Plugin for Counter {
     }
 }
 
-/// The results of a page's calls, in the order they came.
+/// The results of a page's calls, in the order they came, each as the JSON
+/// that the page reads.
 type Results = Rc<RefCell<Vec<Result<Json, String>>>>;
+
+/// The results of a page's calls, in the order they came, each as the JSON
+/// text that the page gets.
+type Texts = Rc<RefCell<Vec<Result<Box<RawValue>, String>>>>;
 
 /// The counter as an app, with its editor made, so its parts can call.
 fn app() -> Standalone<Counter> {
@@ -211,18 +233,37 @@ fn app() -> Standalone<Counter> {
     app
 }
 
-/// Calls `command` with `args` as a page does, and returns where its result
-/// lands.
+/// Calls `command` with `args` as a page does, and keeps its result in
+/// `results`.
 fn call(command: &str, args: Json, results: &Results) {
     let results = Rc::clone(results);
+    call_with(
+        command,
+        args,
+        move |result: Result<Box<RawValue>, String>| {
+            let result = result.map(|text| serde_json::from_str(text.get()).expect("JSON"));
+            results.borrow_mut().push(result);
+        },
+    );
+}
+
+/// Calls `command` as a page does, with no arguments, and keeps its result's
+/// text in `texts`.
+fn call_for_text(command: &str, texts: &Texts) {
+    let texts = Rc::clone(texts);
+    call_with(command, Json::Null, move |result| {
+        texts.borrow_mut().push(result);
+    });
+}
+
+/// Calls `command` with `args` as a page does, through `reply`.
+fn call_with(command: &str, args: Json, reply: impl hapto_host::ipc::Reply) {
     PARTS.with(|parts| {
         parts
             .borrow()
             .as_ref()
             .expect("an editor was made")
-            .call(command, args, move |result| {
-                results.borrow_mut().push(result)
-            });
+            .call(command, args, reply);
     });
 }
 
@@ -307,6 +348,30 @@ fn arguments_that_do_not_fit_fail_the_call_and_run_nothing() {
 }
 
 #[test]
+fn a_result_reaches_the_reply_as_the_json_text_that_serde_writes_for_it() {
+    let app = app();
+    let texts = Texts::default();
+    for command in ["level", "silence", "pairs"] {
+        call_for_text(command, &texts);
+    }
+    app.tick();
+    let texts = texts.borrow();
+    let texts: Vec<Result<&str, &str>> = texts
+        .iter()
+        .map(|text| text.as_deref().map(RawValue::get).map_err(String::as_str))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            // Through a `serde_json::Value`, -23.399999618530273.
+            Ok("-23.4"),
+            Ok("[null,null,null]"),
+            Err(r#"the result of "pairs" doesn't encode as JSON: key must be a string"#),
+        ]
+    );
+}
+
+#[test]
 fn a_panic_in_a_command_fails_its_call_and_is_a_fault() {
     let app = app();
     let results = Results::default();
@@ -344,6 +409,18 @@ fn a_test_calls_a_command_as_the_page_does() {
     assert_eq!(
         driver.call(&mut counter, "nothing", Json::Null),
         Err(r#"the plugin has no command "nothing""#.to_owned())
+    );
+}
+
+#[test]
+fn a_test_reads_a_result_as_the_page_reads_its_text() {
+    let (mut counter, driver) = counter();
+    let level = driver.call(&mut counter, "level", Json::Null);
+    assert_eq!(level, Ok(json!(-23.4)));
+    assert_ne!(level, Ok(json!(-23.4_f32)), "the f64 that a tree holds");
+    assert_eq!(
+        driver.call(&mut counter, "silence", Json::Null),
+        Ok(json!([null, null, null]))
     );
 }
 

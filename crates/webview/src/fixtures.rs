@@ -1,7 +1,8 @@
 //! The crate's unit tests share a plugin, its editor's parts and a page of
-//! one file. The plugin has one parameter, two values, a `dialog` command and
-//! a `meter` command that keeps a channel. Other plugins have its parameter
-//! and no values, one of them with learn on and one with remaps.
+//! one file. The plugin has one parameter, two values, a `dialog` command, a
+//! `meter` command that keeps a channel and a `level` command that sends and
+//! returns an `f32`. Other plugins have its parameter and no values, one of
+//! them with learn on and one with remaps.
 
 use std::cell::RefCell;
 
@@ -108,6 +109,10 @@ pub(crate) fn meter() -> Option<Channel<f32>> {
     METER.with(|meter| meter.borrow().clone())
 }
 
+/// The level that the `level` command sends and returns, whose `f32` a
+/// `serde_json::Value` would widen to `-23.399999618530273`.
+pub(crate) const LEVEL: f32 = -23.4;
+
 #[hapto_host::commands]
 impl Panel {
     /// Runs what [`during_dialog`] gave, as a command that shows a dialog
@@ -126,6 +131,12 @@ impl Panel {
         levels.send(0.25)?;
         METER.with(|meter| *meter.borrow_mut() = Some(levels));
         Ok(())
+    }
+
+    /// Sends [`LEVEL`] through `levels`, and returns it.
+    fn level(&mut self, levels: Channel<f32>) -> Result<f32, String> {
+        levels.send(LEVEL)?;
+        Ok(LEVEL)
     }
 }
 

@@ -4000,6 +4000,21 @@ writes for `T`. A value's key is its own: it never names a parameter.
   order needs a `BTreeMap`, an `IndexMap` or a sort of its own. Keys that are
   whole numbers are unaffected, because JavaScript lists them first, in
   numeric order. A `setValue` decodes through a `serde_json::Value`.
+- **Other paths.** A command's result, a channel's message and an event
+  cross as text too, so an `f32` reaches the page as the same text whichever
+  path it takes, and `===` between two of them holds in the page.
+  `hapto-host` writes a command's result where the command returns, and a
+  channel's message where `Channel::send` sends it, each once, with
+  `to_raw_value`. The text travels as a `Box<RawValue>` through the
+  instance's mailbox and the editor's `Reply` to the bridge's `Answer::send`
+  and `Channels::message`, which take text. `Dispatcher::event` takes any
+  `Serialize` and writes it once itself. A command's result that serde can't
+  write still fails its call with serde's reason, and such a channel message
+  still fails its send with `SendError::Encode`. An event's payload that serde
+  can't write panics in a debug build and is `null` in a release build, as a
+  bound value is. `Driver::call` and `Driver::messages` read the text back
+  into a `serde_json::Value`, so a test compares a result with `json!` as the
+  page reads it.
 - **Types.** `T` must be one serde can write as JSON: a map keyed by tuples
   is not, and a debug build panics with the reason when it reads the value,
   so the page gets no snapshot, where a release build sends null. A page's
@@ -4013,10 +4028,6 @@ from the page (D140). Open: a value dragged by a control, such as a slider on a
 plain value, would record a step per tick the drag spans; gestures on a value
 wait for a page control that needs one.
 
-Open: a command's result, a channel's message and an event still cross as a
-`serde_json::Value`, so an `f32` among them reaches the page widened to an
-`f64`, and an object's keys come sorted.
-
 To confirm, the choices made beyond the owners' when a value's text came to
 be written once:
 
@@ -4026,16 +4037,31 @@ be written once:
   and a decode of its own, which each field that carries text would need
   again. A `JsonText` newtype would keep them in one place, could give authors
   a constructor without `serde_json`'s `raw_value` feature, and could change
-  its representation without breaking the API again. The recommendation is to
-  keep `RawValue` until the clean-up before the first tag, and to consider
-  `JsonText` then if commands, channels and events carry text too.
+  its representation without breaking the API again. Commands, channels and
+  events now carry text too, so `NativeMessage` and `CallResult` need an
+  equality of their own as well, and three more fields need the decode. The
+  recommendation is to keep `RawValue` until the clean-up before the first
+  tag, and to weigh `JsonText` then.
 - an equality of two states that compares their values as JSON, and a decode
   that parses the value and writes its text again
 - keeping `serde_json`'s check of the text that it has written
-- leaving a command's result, a channel's message and an event on the tree
 - a map's keys in the order that it iterates them, which for a `HashMap` can
   change
 - a `u128` or `i128` past 64 bits, which the tree refused, written whole
+- a command's result and a channel's message written as text in
+  `hapto-host`, where their types are known, and carried as a
+  `Box<RawValue>` through `Reply`, `Answer::send` and `Channels::message`,
+  whose types change
+- `Dispatcher::event` taking any `Serialize`, so a caller that passes
+  `json!` still compiles, where `Answer::send` and `Channels::message` take
+  text
+- a command's result or a channel's message that serde can't write failing
+  with an error, as before, where an event's payload follows a bound value
+- `Driver::call` and `Driver::messages` returning a `serde_json::Value` read
+  back from the text, so an `f32` result equals the number of its shortest
+  text, and a result nested more than 128 levels deep panics
+- two `NativeMessage`s equal when they encode to the same JSON, and two
+  `CallResult`s when their values are the same JSON, written by hand
 
 **Alternatives.** The alternatives were a read command and a write command
 per value, which tell the page of no change made elsewhere, so a load left
@@ -4059,6 +4085,18 @@ that writes two keys before a value, and unchecked text would carry it to the
 page. Such an impl now gets a debug panic or a release `null`, where the tree
 sent an object that it had repaired. The call is also `unsafe`, which the
 workspace denies outside the boundary code.
+
+A command's result, a channel's message and an event could have stayed on
+the tree. The same `f32` then reached the page as `-23.4` from a bound value
+and as `-23.399999618530273` from a command, so `===` between the two was
+false. `Answer::send` and `Channels::message` could take any `Serialize` and
+write the text in the bridge. But a result and a message reach them through
+the instance's mailbox and the editor's `Reply`, which carry no type, so
+`hapto-host` would write the text and the bridge would copy and check it
+again, and a `send(Err(..))` would have to name a type for its value. A
+`serde_json::Value` form could stay beside the text, such as a `Reply` method
+for each. But the messages' fields change type anyway, so the change breaks
+the API either way, and two forms would double it.
 
 [History](decision-history.md#d106-page-bound-values)
 

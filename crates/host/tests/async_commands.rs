@@ -21,6 +21,7 @@ use hapto_host::{
     Plugin, PluginHandle, PluginInfo, ProcessSetup, Processor, Size, Status,
 };
 use hapto_testkit::sync::{PATIENCE, wait_until};
+use serde_json::value::RawValue;
 use serde_json::{Value as Json, json};
 
 thread_local! {
@@ -364,18 +365,26 @@ impl Kept {
     }
 }
 
+/// Returns the JSON that the page reads from `text`.
+fn read(text: &RawValue) -> Json {
+    serde_json::from_str(text.get()).expect("JSON")
+}
+
 impl Reply for Kept {
-    fn result(&mut self, result: Result<Json, String>) {
+    fn result(&mut self, result: Result<Box<RawValue>, String>) {
+        let result = result.map(|text| read(&text));
         self.got.borrow_mut().push(Got::Result(result));
     }
 
-    fn message(&mut self, channel: u32, message: Json) -> bool {
+    fn message(&mut self, channel: u32, message: Box<RawValue>) -> bool {
         let left = self.listening.get();
         if left == 0 {
             return false;
         }
         self.listening.set(left - 1);
-        self.got.borrow_mut().push(Got::Message(channel, message));
+        self.got
+            .borrow_mut()
+            .push(Got::Message(channel, read(&message)));
         true
     }
 
@@ -548,7 +557,9 @@ fn a_reply_that_is_a_closure_closes_the_channels_it_cannot_take() {
     call_with(
         "meter",
         json!({ "levels": "__CHANNEL__:7" }),
-        move |result| into.borrow_mut().push(result),
+        move |result: Result<Box<RawValue>, String>| {
+            into.borrow_mut().push(result.map(|text| read(&text)));
+        },
     );
     tick_until(&app, "the meter's result", || !results.borrow().is_empty());
     assert!(matches!(results.borrow()[0], Ok(Json::Number(_))));

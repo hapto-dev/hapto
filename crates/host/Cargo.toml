@@ -91,7 +91,9 @@ hapto-session.workspace = true
 hapto-ump.workspace = true
 hapto-undo.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `raw_value` lets a command's result and a channel's message travel to the
+# page as the JSON text that serde wrote, so each is written once.
+serde_json = { workspace = true, features = ["raw_value"] }
 # The TypeScript of the plugin's commands, which the standalone app writes for
 # the page.
 ts-rs.workspace = true
