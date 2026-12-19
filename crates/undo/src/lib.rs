@@ -120,6 +120,19 @@ pub struct Entry {
 /// the bytes its stored values keep alive ([`UndoSize`], so a vector's heap
 /// counts) plus a fixed overhead of 32 units, once, when it is recorded.
 ///
+/// A plain value's step shares its value before with the step ahead of it,
+/// and books it only when that step doesn't. So the steps book what they hold,
+/// with two exceptions:
+///
+/// - Once the oldest step of a value is pruned, the value's oldest step kept
+///   holds one value more than it books, so the history may keep one value
+///   more than it books for each value whose steps are kept.
+/// - A step made after an undo, a redo, or a host or learned write during a
+///   gesture books its value before again, though a step that the history
+///   keeps may book it already. So a history that is often undone may keep
+///   about half the steps that the bound allows, and never more memory than it
+///   books.
+///
 /// # Examples
 ///
 /// ```

@@ -5,6 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::{
@@ -132,6 +133,50 @@ fn a_saved_value_loads_into_a_second_instance() {
     second_driver.tick();
     assert_eq!(reopened.get(), moved);
     assert_eq!(second.saved().save(), block);
+}
+
+/// A table of 32 KiB, which is more than a plain value's `new` and `get`
+/// compile for. A save holds its first entry.
+#[derive(Clone)]
+struct Table([u32; 8192]);
+
+impl Serialize for Table {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(self.0[0])
+    }
+}
+
+impl<'de> Deserialize<'de> for Table {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        u32::deserialize(deserializer).map(|entry| Table([entry; 8192]))
+    }
+}
+
+#[test]
+fn a_saved_value_over_the_by_value_limit_saves_loads_and_shares_its_default() {
+    let older = parts().saved().save();
+
+    let mut parts = parts();
+    let driver = Driver::of(&parts);
+    let table = parts
+        .saved_value("table", Table([1; 8192]))
+        .expect("a free key");
+    let default = table.with(std::ptr::from_ref);
+    table.set_arc(Arc::new(Table([2; 8192])));
+    driver.tick();
+    assert_eq!(extra(&parts), json!({ "table": 2 }));
+    let block = parts.saved().save();
+
+    parts.saved().load(&older).expect("a saved block");
+    driver.tick();
+    assert_eq!(
+        table.with(std::ptr::from_ref),
+        default,
+        "the default, shared and not copied"
+    );
+    parts.saved().load(&block).expect("a saved block");
+    driver.tick();
+    assert_eq!(table.with(|table| table.0[8191]), 2);
 }
 
 #[test]

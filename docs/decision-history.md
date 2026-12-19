@@ -49,6 +49,20 @@ MiB under the default bound (the first audit's finding 5). Decided on
 The byte cap that overrides the floor was a reviewer's suggestion in the second
 audit.
 
+On 2026-12-18 a plain value's undo step began to share its two values with the
+value and with the steps beside it (D164). Both owners chose that the step
+books its shared memory once. The first build booked the larger of its two
+values. An audit found that a derived write between edits let the history keep
+twice what it booked, so a step now books its value after, and its value before
+only when the step recorded just before it doesn't hold it. That is to
+confirm. The bound's test of a small value moved from a `u32` to a `u64`, so
+that a step still books 40 units and 750 fit. Its test of a 64 KiB value now
+keeps 15 steps where it kept 7, which hold about the megabyte that the test
+allows. A second review found that a clear left each value's next step one
+value short, so every clear now resets the flag, and that a step made after an
+undo, a redo or a host write during a gesture books its value before again,
+which is documented.
+
 ### D9. Sequential consistency of the learn dispatch table
 
 [The decision](decisions.md#d9-sequential-consistency-of-the-learn-dispatch-table)
@@ -3230,6 +3244,11 @@ place of the source's numbers for the page to put into words.
 A plugin that refreshed its page's values at each tick read each one back,
 compared it and set it, and made each value by hand. Built on 2026-12-10.
 
+On 2026-12-18 the value held moved to an `Arc` (D164). `set_if_changed` now
+moves only a value that differs into a new `Arc`, and it stopped compiling for
+a value of more than 16 KiB, so a plugin that refreshes such a value at each
+tick keeps its data in a `Vec` or a `Box` inside the value.
+
 ### D140. Values that the processor writes
 
 [The decision](decisions.md#d140-values-that-the-processor-writes)
@@ -3266,6 +3285,10 @@ it through `Value::set_if_changed`. `new`, `get`, `write`, `merge` and
 `write_max` stopped compiling for a value of more than 16 KiB. `write_max` for
 several channels was rewritten in place, because a test of the calls by value
 at 16 KiB found that it copied its array 17 times in a debug build.
+
+When plain values moved to an `Arc` the same day, the docs said that a reading
+of more than 16 KiB that the plugin keeps goes through the stack as it is
+copied into a plain value.
 
 ### D141. Values that the plugin hands its processor
 
@@ -4924,7 +4947,7 @@ the tick took about 1.75 MiB in the instrument's debug build. A debug profile
 at `opt-level = 1` still copied the value 11 times to make it. A plain value's
 write took 1,744,447 bytes in a debug build, closing a gesture 854,399, and
 undo's read of its changes 597,071. So the rule covers plain values too, though
-they aren't changed yet.
+they weren't changed yet.
 
 After the change, for the same value:
 
@@ -4990,6 +5013,150 @@ code. What changed:
 - The docs said that no path's stack grows with the value, which holds for the
   calls by reference alone, and the derive's default was left out of the
   changelog.
+
+Later that day both owners chose how plain values follow the rule, also as a
+working solution ahead of the clean-up before the first tag, in a second pull
+request on top of the first. They chose an `Arc` for the value, for a
+gesture's before and after and for each commit, a write that shares one `Arc`,
+with `set_if_changed` comparing the held value with the new one in place, with
+`PartialEq`, before it makes the `Arc`, undo's baseline and steps holding the
+same `Arc`s and booking a step's shared memory once, `Value::with`
+with no lock held, the same limit for a plain value's calls by value, `get` and
+`read` still returning a copy through whichever of two ways was faster, and the
+page's side and saved values reading by reference. The rest is the
+implementer's, to confirm.
+
+How deep each path went into the stack for a value of 42,520 bytes in a debug
+build on Windows, in bytes. Before is the first pull request, by value. After
+is this change, by reference through `from_arc`, `set_arc` and `with`.
+
+| Path | Before | After |
+| --- | ---: | ---: |
+| making the value | 682,415 | 2,207 |
+| a write | 1,744,455 | 2,255 |
+| a write that a tracker takes | 1,790,071 | 4,127 |
+| opening a gesture | 128,423 | 887 |
+| closing a gesture | 855,271 | 1,303 |
+| `Tracker::take` | 597,079 | 3,039 |
+| a replay | 1,789,759 | 4,079 |
+| reading the value | 43,255 by `get` | 759 by `with` |
+| undo's tick after a write | 1,364,479 | 5,695 |
+| an undo | 1,791,679 | 5,879 |
+
+A value of 16 KiB passed by value took 264,647 bytes in `new` and 672,911 in
+`set` before, and 51,239 and 51,207 after, about three copies. `get` and
+`read` took one and two copies, as before. A release build took four copies
+to make the value and to take its commits before, two to close a gesture,
+eight for undo's tick, an undo and a redo, and one for each other call, and
+none of the value by reference after.
+
+`get` and `read` were timed both ways in a release build. Each time is the
+median of three runs, and each run the best of five loops. A `Value<u32>`'s
+`get` took 7.2 ns cloning under the lock, as it did, and 14.2 ns cloning
+through the `Arc` after the unlock, and a `Value<String>`'s took 25.7 ns and
+31.6 ns. Cloning under the lock was kept. A `Value<u32>`'s `set` went from
+11.9 ns to 45.5 ns, because a write now makes one allocation, a
+`Value<String>`'s from 53.5 ns to 62.5 ns, and an equal value's
+`set_if_changed` from 7.9 ns to 7.6 ns.
+
+The same day two reviewers audited the change, one for correctness and undo
+and one for the API, the docs, the tests and the record. They compared 2,000
+random sequences of a plain value's calls and 3,000 of undo's against the
+first pull request, and what an observer sees was the same in each. What
+changed:
+
+- The page's write of a bound plain value and a saved value's load decoded the
+  value in their own frames, which a debug build sized for six and five copies
+  of it and an optimised build for two, on every call. That included a write
+  that failed to decode and a load of a project without the value's key, so
+  one write from the page of a value of 1 MiB overflowed a thread of 1 MiB in
+  both builds. Each now decodes in a function of its own, and a load without
+  the key never decodes. The decode holds three copies in a debug build and
+  one in an optimised one, and a simple type's own `Deserialize` two and one
+  more. The docs give the sizes that a main thread of 1 MiB takes, and a
+  binding that the page reads alone became an Open item.
+- The drop tests let an `Arc` go that the value still shared, so three drops
+  moved under the lock passed every test. Three sequences in which the
+  dropped `Arc` is the last now catch them.
+- With a derived write between edits, the history kept about twice what it
+  booked, because a step booked the larger of its two values whatever it
+  shared. A step now books its value before only when the step recorded just
+  before it doesn't hold it. Tests of a value that grows, one that shrinks
+  and edits with derived writes between them pin the rule.
+- A `Value<T>` now crosses threads only when `T` is `Sync`, which nothing
+  recorded. The CHANGELOG has a line marked as breaking.
+- The limit's message sent `set_if_changed` and `set_from` to `set_arc`, which
+  writes as the user and never compares. They have a message of their own.
+- The page's side read the count and then the value, and a test now shows
+  that a write landing during a tick is sent at the next one. The two are
+  read together under one lock.
+- That an equal value's `set_if_changed` allocates nothing had no test, and an
+  allocation gate now checks it.
+- `with`'s docs say that undo's steps share the value, so a type with interior
+  mutability mustn't be changed through it, and that `T`'s `Drop` may run on
+  the thread that lets go of the last `Arc`.
+- The docs and the limit's message name a `Box` or a `Vec` first, because it
+  keeps every call, and `from_arc`, `set_arc` and `with` second.
+- The record said that a write compares by reference, gave copy counts that
+  disagreed with the measurements, gave the rule no exceptions and left the
+  owners' qualifier out. Its To confirm and Open lists gained the choices and
+  the gaps that the reviewers found, and a release count of four copies became
+  eight.
+
+A reviewer then looked at the fixes again. It ran 3,000 random sequences of
+undo on this change and on its first version with no pruning, and every value
+and every listing was the same. It measured the decode's frames, which matched
+the description's, ran both new stack tests on the old code, where they
+overflowed, and confirmed the page's read under one lock, the drop sequences
+and the allocation gate. What changed:
+
+- Each value's flag survived a clear that undo's enrolment doesn't see, the
+  plugin's, one after a restore and one that ends a walk. After four values
+  were edited and the history cleared, one edit of each kept twice what it
+  booked. Every clear now resets each value's flag, so only pruning leaves a
+  value unbooked, one for each value whose steps are kept.
+- A step made after an undo, a redo, or a host or learned write during a
+  gesture books its value before again, though a step that the history keeps
+  books it already. It keeps fewer steps, never more memory than it books, so
+  the docs say so, and the `Weak<T>` that would avoid part of it is to
+  confirm.
+- No test caught a step that booked by the flag alone, without comparing the
+  `Arc`s, or an equal step that moved the baseline without clearing the flag.
+  Tests of a write of an equal value between edits, of a host write in every
+  other gesture and of a clear now catch them. A flag cleared even for the
+  same `Arc` is caught by none, because only `set_arc` of the `Arc` that the
+  value holds already reaches it.
+- An optimised build decoded a simple type of 1 MiB straight into the heap,
+  so the docs give two copies as the most to plan for there.
+- "Comparing by reference" could be read as comparing pointers, so the
+  owners' line says that `set_if_changed` compares the two values with
+  `PartialEq`.
+
+Twenty-four of twenty-five broken versions of the change were each caught in a
+debug build and an optimised one:
+
+- A write, a gesture's open, `Tracker::take`, `with`, an undo's replay or
+  undo's baseline that copied the value overflowed a stack test.
+- A write that cloned the value, `with` that copied it out and a
+  `Tracker::take` that cloned each commit also failed the test of a `Clone`
+  that panics.
+- A page's side that serialised a copy overflowed its test, one that read the
+  value before the count failed the test of a write during the tick, and one
+  that read through `read` as before didn't build.
+- A write or a load that decoded in its own frame, as before, overflowed the
+  decode's stack tests.
+- A step that booked both values, the larger of the two, or its value after
+  alone, one that booked by the flag alone, an equal step that left the flag
+  set, and a clear that left it set each failed the bound's tests. A flag
+  cleared even for the same `Arc` failed none.
+- A saved value's load that copied its default failed both tests that the
+  default is shared.
+- A write that dropped what it replaced under the lock, a replay's stale
+  commits, a coalesced commit's value or a gesture's after-value dropped under
+  the lock deadlocked the drop tests.
+- `with` that held the lock deadlocked the test of a read that writes its own
+  value, and an equal value's `set_if_changed` that made its `Arc` first
+  failed the allocation gate.
 
 ## Rules
 

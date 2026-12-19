@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use hapto_params::{Float, Kind, List, Origin, ParamDecl, ParamSet, Value};
+use hapto_params::{Commit, Float, Kind, List, Origin, ParamDecl, ParamSet, Value};
 use hapto_testkit::sync::PATIENCE;
 
 /// What an element's `Drop` calls.
@@ -182,20 +182,38 @@ fn every_value_a_plain_value_lets_go_of_drops_after_the_unlock() {
             value.set(reaches.clone());
         }
         drop(drag);
+        // A gesture's after-value that a host write left behind, which only
+        // the gesture holds when the next write in it replaces it.
+        let drag = value.begin();
+        drag.set(reaches.clone());
+        value.set_from(reaches.clone(), Origin::Host);
+        drag.set(reaches.clone());
+        drop(drag);
         // Tracked: a coalesced write, the commits a replay drops, and the
         // queue the tracker's end drops.
         let tracker = value.take_tracker().expect("untracked");
         value.set(reaches.clone());
         value.set(reaches.clone());
-        assert!(tracker.downgrade().replay(reaches.clone()));
+        assert!(tracker.downgrade().replay(Arc::new(reaches.clone())));
         value.set(reaches.clone());
+        // A coalesced commit that only the queue holds, because the value
+        // and the gesture have moved on from it.
+        let drag = value.begin();
+        value.set_from(reaches.clone(), Origin::Host);
+        drag.set(reaches.clone());
+        value.set_from(reaches.clone(), Origin::Host);
+        drop(drag);
+        // Commits that only the queue holds, which a replay drops.
+        value.set(reaches.clone());
+        value.set_from(reaches.clone(), Origin::Host);
+        assert!(tracker.downgrade().replay(Arc::new(reaches.clone())));
         drop(tracker);
         reaches.stop();
     });
 }
 
 #[test]
-fn a_write_whose_clone_panics_changes_nothing() {
+fn a_write_clones_nothing_and_a_clone_that_panics_changes_nothing() {
     finishes("a plain value", || {
         let set = ParamSet::from_decls([]).expect("valid");
         let writer = set.clock().writer();
@@ -205,23 +223,54 @@ fn a_write_whose_clone_panics_changes_nothing() {
         element.reaches.reach(move || {
             let _ = handle.gesture_open();
         });
+        let tracker = value.take_tracker().expect("untracked");
 
-        // A restore during a gesture clones twice: the value it stores, and
-        // the gesture's new before. Either may panic.
+        // A restore during a gesture stores the value, the gesture's new
+        // before and a commit, and the gesture's write stores its after. Each
+        // shares the value that the write was given, so none of them clones
+        // it, and no clone panics.
         let drag = value.begin();
-        for clones in [0, 1] {
-            let next = element.tagged(1);
-            element.panic_after(clones);
-            let unwound = {
-                let _applying = writer.applying();
-                panic::catch_unwind(AssertUnwindSafe(|| value.set(next))).is_err()
-            };
-            element.panic_after(i32::MAX);
-            assert!(unwound, "clone {clones} panicked");
-            assert_eq!(value.get().tag, 0, "clone {clones}: the value stands");
-            assert_eq!(value.changes(), 0, "clone {clones}: no change");
+        element.panic_after(0);
+        {
+            let _applying = writer.applying();
+            value.set(element.tagged(1));
         }
+        drag.set(element.tagged(2));
         drop(drag);
+        assert_eq!(value.with(|element| element.tag), 2);
+        assert_eq!(value.changes(), 2);
+        let commits = tracker.take();
+        let [restored, dragged] = &commits[..] else {
+            panic!("a restore and a gesture expected");
+        };
+        let (
+            Commit::Set {
+                value: restored, ..
+            },
+            Commit::Gesture { before, after },
+        ) = (&restored.commit, &dragged.commit)
+        else {
+            panic!("a restore and a gesture expected");
+        };
+        assert!(
+            Arc::ptr_eq(restored, before),
+            "the restore and the gesture share one value"
+        );
+        assert_eq!((before.tag, after.tag), (1, 2));
+
+        // `get` and `read` clone the value under the lock. A clone that
+        // panics there changes nothing, and the next call reads the value.
+        element.panic_after(0);
+        let got = panic::catch_unwind(AssertUnwindSafe(|| value.get()));
+        assert!(got.is_err(), "get's clone panicked");
+        element.panic_after(0);
+        let read = panic::catch_unwind(AssertUnwindSafe(|| value.read()));
+        assert!(read.is_err(), "read's clone panicked");
+        element.panic_after(i32::MAX);
+        assert_eq!(value.get().tag, 2, "the value stands");
+        assert_eq!(value.changes(), 2, "no change");
+        drop(commits);
+        drop(tracker);
         element.reaches.stop();
     });
 }

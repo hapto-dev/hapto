@@ -3,6 +3,7 @@
 use std::any::Any;
 use std::fmt;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use hapto_params::{
     Commit, ParamId, ParamRef, RestoreStamp, Stamped, TrackedRef, Tracker, UiParams, Value,
@@ -32,12 +33,19 @@ pub(crate) trait Polled: fmt::Debug {
     /// Whether `handle` is a handle to what it tracks: a `Value` or a `List`
     /// of the type it was enrolled with.
     fn tracks(&self, handle: &dyn Any) -> bool;
+    /// Takes note that the history dropped every entry, so no step holds
+    /// what the next step starts from.
+    fn cleared(&mut self) {}
 }
 
 struct Enrolled<T: Clone> {
     tracker: Tracker<T>,
-    /// The value the next step outside a gesture starts from.
-    baseline: T,
+    /// The value the next step outside a gesture starts from, shared with the
+    /// value.
+    baseline: Arc<T>,
+    /// Whether the newest step recorded from this value moved it to
+    /// `baseline`, so that step books `baseline` already.
+    booked: bool,
     name: String,
 }
 
@@ -50,24 +58,43 @@ impl<T: Clone> fmt::Debug for Enrolled<T> {
 }
 
 impl<T: Clone + UndoEq + UndoSize + 'static> Enrolled<T> {
-    fn step(&self, before: T, after: T) -> Box<dyn Step> {
-        Box::new(ValueStep {
+    /// Records a step from `before` to `after` at `sequence`, unless the two
+    /// are the same value for undo, and moves the baseline to `after`.
+    fn step(&mut self, before: Arc<T>, after: Arc<T>, sequence: u64, record: &mut Record<'_>) {
+        if T::undo_eq(&before, &after) {
+            self.moved(after);
+            return;
+        }
+        // The step before this one books `before` already when it moved the
+        // value there, because the two share one `Arc`.
+        let books_before = !(self.booked && Arc::ptr_eq(&before, &self.baseline));
+        let step = ValueStep {
             target: self.tracker.downgrade(),
             before,
-            after,
-        })
+            after: Arc::clone(&after),
+            books_before,
+        };
+        record(sequence, &self.name, Box::new(step));
+        self.baseline = after;
+        self.booked = true;
+    }
+
+    /// Moves the baseline to `value` with no step, so no step books it
+    /// unless it is the baseline already.
+    fn moved(&mut self, value: Arc<T>) {
+        if !Arc::ptr_eq(&self.baseline, &value) {
+            self.baseline = value;
+            self.booked = false;
+        }
     }
 
     /// Records the coalesced writes outside a gesture as one step from the
     /// baseline, if they changed it. The step takes the sequence of the
     /// newest write, when the value settled.
-    fn flush(&mut self, pending: &mut Option<(T, u64)>, record: &mut Record<'_>) {
+    fn flush(&mut self, pending: &mut Option<(Arc<T>, u64)>, record: &mut Record<'_>) {
         if let Some((value, sequence)) = pending.take() {
-            if !self.baseline.undo_eq(&value) {
-                let step = self.step(self.baseline.clone(), value.clone());
-                record(sequence, &self.name, step);
-            }
-            self.baseline = value;
+            let before = Arc::clone(&self.baseline);
+            self.step(before, value, sequence, record);
         }
     }
 }
@@ -85,10 +112,10 @@ impl<T: Clone + UndoEq + UndoSize + 'static> Polled for Enrolled<T> {
                 // From before a restore the history has since seen: the
                 // baseline follows it and nothing records.
                 self.flush(&mut pending, record);
-                self.baseline = match commit {
+                self.moved(match commit {
                     Commit::Set { value, .. } => value,
                     Commit::Gesture { after, .. } => after,
-                };
+                });
                 continue;
             }
             match commit {
@@ -103,19 +130,19 @@ impl<T: Clone + UndoEq + UndoSize + 'static> Polled for Enrolled<T> {
                     recorded: false,
                 } => {
                     self.flush(&mut pending, record);
-                    self.baseline = value;
+                    self.moved(value);
                 }
                 Commit::Gesture { before, after } => {
                     self.flush(&mut pending, record);
-                    if !before.undo_eq(&after) {
-                        let step = self.step(before, after.clone());
-                        record(sequence, &self.name, step);
-                    }
-                    self.baseline = after;
+                    self.step(before, after, sequence, record);
                 }
             }
         }
         self.flush(&mut pending, record);
+    }
+
+    fn cleared(&mut self) {
+        self.booked = false;
     }
 
     fn gesture_open(&self) -> bool {
@@ -201,11 +228,15 @@ impl Step for ParamStep {
 }
 
 /// A plain value's step, which replays as nothing once the value is dropped
-/// or forgotten.
+/// or forgotten. Its two values are shared with the value and with the steps
+/// beside it, so a replay moves a pointer.
 struct ValueStep<T> {
     target: TrackedRef<T>,
-    before: T,
-    after: T,
+    before: Arc<T>,
+    after: Arc<T>,
+    /// Whether it books `before`, which the step recorded just before it
+    /// books already when that step moved the value there.
+    books_before: bool,
 }
 
 impl<T> fmt::Debug for ValueStep<T> {
@@ -216,15 +247,27 @@ impl<T> fmt::Debug for ValueStep<T> {
 
 impl<T: Clone + UndoSize> Step for ValueStep<T> {
     fn undo(&mut self) {
-        self.target.replay(self.before.clone());
+        self.target.replay(Arc::clone(&self.before));
     }
 
     fn redo(&mut self) {
-        self.target.replay(self.after.clone());
+        self.target.replay(Arc::clone(&self.after));
     }
 
+    /// Books its value after, and its value before unless the step recorded
+    /// just before it books that value already. So each value that the steps
+    /// hold is booked once, when the step that first holds it is recorded,
+    /// but for the exceptions that [`Bound`](crate::Bound) lists. An undo, a
+    /// redo, or a host or learned write during a gesture moves the baseline
+    /// with no step, so the next step books its value before again even when
+    /// a step that the history keeps books it already.
     fn units(&self) -> usize {
-        booked(self.before.undo_size() + self.after.undo_size())
+        let before = if self.books_before {
+            T::undo_size(&self.before)
+        } else {
+            0
+        };
+        booked(before + T::undo_size(&self.after))
     }
 }
 
@@ -359,10 +402,11 @@ impl History {
     {
         self.same_clock(value.clock())?;
         let tracker = value.take_tracker().ok_or(HistoryError::AlreadyEnrolled)?;
-        let baseline = value.get();
+        let baseline = value.read_shared().value;
         self.shared.values.borrow_mut().push(Box::new(Enrolled {
             tracker,
             baseline,
+            booked: false,
             name: name.to_owned(),
         }));
         Ok(())
@@ -530,8 +574,9 @@ mod tests {
         let tracker = value.take_tracker().expect("untracked");
         let step = ValueStep {
             target: tracker.downgrade(),
-            before: 1,
-            after: 2,
+            before: Arc::new(1),
+            after: Arc::new(2),
+            books_before: true,
         };
         assert!(!step.writes_parameters());
     }

@@ -2682,18 +2682,36 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d164-where-a-pages-value-is-kept)
 
 - `crates/params/src/live/heap.rs`: module, `Heap`, `Heap::from_ref`, `Heap::copy_from`
-- `crates/params/src/live.rs`: module, `BY_VALUE_LIMIT`, `ByValue`, `ByValue::FITS`, `ByValue::MERGES`, `LiveValue::new`, `LiveValue::from_ref`, `LiveValue::writer`, `LiveValue::get`, `LiveValue::with`, `LiveWriter`, `LiveWriter::write`, `LiveWriter::merge`, `LiveWriter::publish`, `LiveWriter::write_max`, `Live`, `Live::shown`, `Live::changes`, `Reader`, `Ticked::tick`
+- `crates/params/src/by_value.rs`: module, `BY_VALUE_LIMIT`, `ByValue`, `ByValue::LIVE`, `ByValue::LIVE_MERGE`, `ByValue::PLAIN`, `ByValue::PLAIN_WITHOUT_ARC`
+- `crates/params/src/live.rs`: module, `LiveValue::new`, `LiveValue::from_ref`, `LiveValue::writer`, `LiveValue::get`, `LiveValue::with`, `LiveWriter`, `LiveWriter::write`, `LiveWriter::merge`, `LiveWriter::publish`, `LiveWriter::write_max`, `Live`, `Live::shown`, `Live::changes`, `Reader`, `Ticked::tick`
 - `crates/params/src/live/refusals.rs`: module, `NewByValue`, `GetByValue`, `WriteByValue`, `MergeByValue`, `WriteMaxByValue`, `ByReference`
-- `crates/bridge/src/dispatcher.rs`: `Bound::read`
+- `crates/params/src/value.rs`: module, `State`, `Value`, `Value::new`, `Value::from_arc`, `Value::get`, `Value::with`, `Value::read`, `Value::read_shared`, `Value::set`, `Value::set_arc`, `Value::set_if_changed`, `Value::set_from`, `Value::begin`, `Value::write`, `Value::store`, `ValueGesture::set`, `Tracker::take`, `Tracker::take_before`, `TrackedRef::replay`
+- `crates/params/src/value/refusals.rs`: module, `NewByValue`, `GetByValue`, `ReadByValue`, `SetByValue`, `SetIfChangedByValue`, `SetFromByValue`, `GestureSetByValue`, `ByReference`
+- `crates/undo/src/enroll.rs`: `Polled::cleared`, `Enrolled::baseline`, `Enrolled::booked`, `Enrolled::step`, `Enrolled::moved`, `Enrolled::flush`, `Enrolled::cleared`, `ValueStep`, `ValueStep::books_before`, `ValueStep::units`, `History::enroll`
+- `crates/undo/src/history.rs`: `History::clear`, `History::observe_clock`, `History::cleared_all`, `Walk::finish`, `Walk::drop`
+- `crates/undo/src/lib.rs`: `Bound`
+- `crates/bridge/src/dispatcher.rs`: `BoundValues`, `Bound::read`, `Bound::write`, `decoded`
 - `crates/host/src/values/private.rs`: `MakeField::make`
+- `crates/host/src/parts/saved.rs`: `ValueSection::default`, `ValueSection::capture`, `ValueSection::apply`, `decoded`, `SavedValue::register`
+- `crates/host/src/parts.rs`: `Parts::saved_value`
 - `Cargo.toml`: `unsafe_code`
 - `.github/workflows/nightly.yml`: `--test large_values`
 - test `crates/params/src/live/heap.rs`: `a_copy_from_a_reference_holds_the_same_value_at_its_own_address`, `a_clone_is_a_second_allocation_that_changes_alone`, `a_copy_over_the_value_held_replaces_all_of_it`, `no_copy_calls_the_type_s_clone`, `a_value_of_no_size_is_copied_too`
-- test `crates/params/tests/large_values.rs`: module, `every_call_by_reference_runs_a_megabyte_on_a_stack_of_256_kib`, `a_live_value_at_the_limit_is_passed_by_value_on_a_stack_of_256_kib`
+- test `crates/params/tests/large_values.rs`: module, `every_call_by_reference_runs_a_megabyte_on_a_stack_of_256_kib`, `a_live_value_at_the_limit_is_passed_by_value_on_a_stack_of_256_kib`, `every_plain_call_by_reference_runs_a_megabyte_on_a_stack_of_256_kib`, `a_plain_value_at_the_limit_is_passed_by_value_on_a_stack_of_256_kib`
+- test `crates/undo/tests/large_value.rs`: module, `undo_records_and_replays_a_megabyte_on_a_stack_of_256_kib`
+- test `crates/params/tests/value.rs`: `a_value_made_or_written_in_an_arc_keeps_that_arc`, `a_read_by_reference_holds_no_lock_so_it_may_write_the_same_value`
+- test `crates/params/tests/drops.rs`: `a_write_clones_nothing_and_a_clone_that_panics_changes_nothing`
+- test `crates/params/tests/audio_thread.rs`: `a_value_read_by_reference_is_refused_on_the_audio_thread`
+- test `crates/params/tests/alloc_gate.rs`: `a_plain_value_s_write_of_an_equal_value_does_not_allocate`
+- test `crates/undo/tests/bound.rs`: `kept`, `eight_hundred_edits_of_a_small_value_keep_what_the_default_bound_implies`, `eight_hundred_edits_of_a_64_kib_value_stay_under_the_bound`, `edits_with_a_derived_write_between_them_book_both_of_each_step_s_values`, `edits_with_an_equal_write_between_them_book_both_of_each_step_s_values`, `gestures_with_a_host_write_in_every_other_book_what_they_hold_and_more`, `a_clear_and_one_edit_of_each_value_book_what_they_keep`, `edits_of_a_value_that_grows_or_shrinks_book_each_new_value_once`
+- test `crates/bridge/tests/dispatcher.rs`: `Hooked`, `HOOK`, `a_write_that_lands_while_the_tick_reads_a_value_is_sent_at_the_next_tick`
+- test `crates/host/tests/large_saved_value.rs`: module, `STACK`, `a_load_without_a_large_value_s_key_holds_none_of_it_on_the_stack`
+- test `crates/undo/tests/enroll.rs`: `a_forgotten_or_dropped_value_replays_as_nothing`
 - test `crates/params/tests/live_stack.rs`: module, `a_write_in_place_needs_no_room_for_the_value_on_the_stack`, `a_tick_needs_no_room_for_the_value_on_the_stack`
 - test `crates/params/tests/live.rs`: `a_value_made_from_a_reference_rests_at_a_copy_of_it`, `a_read_by_reference_lends_what_the_last_tick_took`, `a_writer_of_a_large_value_is_small`, `a_reader_never_sees_a_torn_or_an_older_value_while_others_write_and_tick`, `a_value_read_after_the_change_count_is_at_least_as_new_as_the_count`
-- test `crates/bridge/tests/large_value.rs`: module, `a_snapshot_and_a_tick_read_a_live_value_of_a_megabyte_on_a_stack_of_256_kib`
-- test `crates/host/tests/values.rs`: `KeyView`, `the_derive_makes_a_live_value_that_is_too_large_to_pass_by_value`
+- test `crates/bridge/tests/large_value.rs`: module, `a_snapshot_and_a_tick_read_a_live_value_of_a_megabyte_on_a_stack_of_256_kib`, `a_snapshot_and_a_tick_read_a_plain_value_of_a_megabyte_on_a_stack_of_256_kib`, `Panel`, `PANEL_STACK`, `a_refused_write_of_a_large_plain_value_holds_it_only_while_it_decodes`
+- test `crates/host/tests/values.rs`: `KeyView`, `the_derive_makes_a_live_value_that_is_too_large_to_pass_by_value`, `Table`, `the_derive_makes_a_plain_value_that_is_too_large_to_pass_by_value`
+- test `crates/host/tests/saved_values.rs`: `Table`, `a_saved_value_over_the_by_value_limit_saves_loads_and_shares_its_default`
 
 ## Parameters
 
@@ -3496,12 +3514,12 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d139-values-that-skip-equal-writes)
 
-- `crates/params/src/value.rs`: `Value::set_if_changed`, `Value::write_if`
+- `crates/params/src/value.rs`: `Value::set_if_changed`, `Value::store`
 - `crates/host/src/values.rs`: `ValueFields::new`
 - `crates/host/src/values/private.rs`: `MakeFields`, `MakeField`
 - `crates/macros/src/values.rs`: module, `fields`
 - test `crates/params/tests/value.rs`: module, `a_value_that_differs_is_written_as_set_writes_it`, `an_equal_value_moves_no_count_keeps_the_origin_and_commits_nothing`, `a_gesture_takes_only_the_values_that_differ`, `an_equal_value_is_no_write_while_a_restore_applies_either`, `a_value_that_isnt_equal_to_itself_is_written_at_every_call`, `of_two_threads_that_write_one_value_only_one_writes_it`
-- test `crates/params/tests/drops.rs`: `every_value_a_plain_value_lets_go_of_drops_after_the_unlock`, `a_write_whose_clone_panics_changes_nothing`
+- test `crates/params/tests/drops.rs`: `every_value_a_plain_value_lets_go_of_drops_after_the_unlock`, `a_write_clones_nothing_and_a_clone_that_panics_changes_nothing`
 - test `crates/params/tests/audio_thread.rs`: `a_value_write_is_refused_on_the_audio_thread_though_it_is_equal`
 - test `crates/bridge/tests/dispatcher.rs`: `a_value_refreshed_at_each_tick_is_posted_only_as_it_changes`
 - test `crates/host/tests/values.rs`: `new_makes_each_value_at_its_default_in_the_set_that_it_is_given`, `a_type_of_the_plugin_s_may_have_any_short_name`

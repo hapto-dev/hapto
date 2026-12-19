@@ -709,7 +709,10 @@ label again.
 A value that the plugin works out, such as a file's name, can be written from
 `idle` at each tick with [`set_if_changed`](../crates/params/src/value.rs),
 which sends the page only what changed. If each value of a struct starts at its
-type's default, `MyValues::new(parts.set())` makes the struct.
+type's default, `MyValues::new(parts.set())` makes the struct. A value of more
+than 16 KiB keeps its data in a `Vec` or a `Box` inside the value, so that
+`set_if_changed` still compiles for it, as
+[`Value`](../crates/params/src/value.rs)'s docs show.
 
 A command is for what is not state, such as the version that the page asks for
 once and shows beside its title, or a write that the plugin must check or

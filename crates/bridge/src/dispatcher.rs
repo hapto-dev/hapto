@@ -19,6 +19,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use hapto_params::{Gesture, LiveValue, ParamDecl, ParamId, UiParams, Value, Watch};
 use serde::Serialize;
@@ -650,14 +651,25 @@ where
     }
 
     fn read(&self) -> (u64, Json) {
-        let reading = Value::read(self);
-        (reading.changes, json(&reading.value))
+        let reading = self.read_shared();
+        (reading.changes, json(&*reading.value))
     }
 
     fn write(&self, value: Json) -> Result<(), Unwritten> {
-        let value = T::deserialize(value).map_err(|_| Unwritten::Mistyped)?;
-        self.set(value);
+        let value = decoded(value).ok_or(Unwritten::Mistyped)?;
+        self.set_arc(value);
         Ok(())
+    }
+}
+
+/// Returns `value` decoded as a `T` in a new `Arc`, or `None` when it doesn't
+/// decode. serde builds the value on the stack, so the copies that this needs
+/// are in this function's frame, and the frame of `Bound::write` holds none.
+#[inline(never)]
+fn decoded<T: DeserializeOwned>(value: Json) -> Option<Arc<T>> {
+    match T::deserialize(value) {
+        Ok(value) => Some(Arc::new(value)),
+        Err(_) => None,
     }
 }
 
@@ -700,6 +712,14 @@ where
 /// A plugin that must refuse or change what the page writes keeps a command
 /// for it (`hapto_host::commands`): a bound value stores every write that
 /// decodes.
+///
+/// A write decodes the value on the stack, as [`Value`]'s docs say, and so
+/// does one that fails to decode. So on a main thread of 1 MiB, the page's
+/// write of a value of more than about 200 KB overflows in a debug build. An
+/// optimised build holds up to about two copies, so plan for about 500 KB
+/// there, though the optimiser often builds a simple type straight into the
+/// heap. Open: no binding lets the page read a plain value that it can't
+/// write.
 ///
 /// A [`LiveValue`], which the plugin's processor writes, is bound with
 /// [`live_value`](Self::live_value). The page reads it as it reads the

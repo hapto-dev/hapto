@@ -1,12 +1,13 @@
 //! The audio-thread path of hapto-params does not allocate: the host write,
 //! the learned write, the reads around them, the group check and the writes
-//! of a live value.
+//! of a live value. Nor does a plain value's write of an equal value, which
+//! makes no `Arc`.
 
 hapto_testkit::install_alloc_gate!();
 
 use hapto_params::{
     Bool, Changes, Choice, Choices, Float, HostEvent, Kind, LiveValue, ParamDecl, ParamSet,
-    ParamSetBuilder, Range,
+    ParamSetBuilder, Range, Value,
 };
 use hapto_testkit::alloc::assert_no_allocations;
 
@@ -186,6 +187,18 @@ fn writing_a_live_value_does_not_allocate() {
             old_bins.write_with(|bins| bins.fill(peak));
         });
     }
+}
+
+#[test]
+fn a_plain_value_s_write_of_an_equal_value_does_not_allocate() {
+    let set = ParamSet::from_decls([]).expect("valid");
+    let count = Value::new(7_u32, &set);
+    // On macOS a lock allocates the first time that it's taken.
+    assert!(!count.set_if_changed(7));
+    assert_no_allocations("an equal value's set_if_changed", || {
+        assert!(!count.set_if_changed(7));
+    });
+    assert_eq!(count.changes(), 0);
 }
 
 #[test]

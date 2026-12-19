@@ -53,45 +53,14 @@ mod heap;
 mod refusals;
 
 use std::iter::zip;
-use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use triple_buffer::{Input, Output, triple_buffer};
 
 use self::heap::Heap;
+use crate::by_value::ByValue;
 use crate::{ParamSet, audio_thread};
-
-/// The size in bytes of the largest value that a call takes or returns by
-/// value.
-const BY_VALUE_LIMIT: usize = 16 << 10;
-
-/// A compile-time check of `T`'s size, which each call that takes or returns
-/// a `T` by value names.
-struct ByValue<T>(PhantomData<T>);
-
-impl<T> ByValue<T> {
-    /// Fails the build of a call that names it for a `T` of more than
-    /// [`BY_VALUE_LIMIT`]. In a build without optimisation, the caller of
-    /// such a call holds a copy of the value on the stack, and `merge`'s
-    /// frame holds four more before its closure runs.
-    const FITS: () = assert!(
-        size_of::<T>() <= BY_VALUE_LIMIT,
-        "a live value of more than 16 KiB can't be taken or returned by value, because that \
-         copies it through the stack, so make it with `LiveValue::from_ref`, read it with \
-         `LiveValue::with` and write it with `LiveWriter::write_with`"
-    );
-
-    /// Fails the build as [`FITS`](Self::FITS) does, for the calls that
-    /// combine a value with the last one written. They have no form by
-    /// reference yet, so the message names none.
-    const MERGES: () = assert!(
-        size_of::<T>() <= BY_VALUE_LIMIT,
-        "a live value of more than 16 KiB can't be merged, because `LiveWriter::merge` and \
-         `LiveWriter::write_max` take it by value, which copies it through the stack, and no \
-         call merges such a value in place yet"
-    );
-}
 
 /// A value that a plugin's processor writes and its page shows, such as a
 /// level, the keys held down or a spectrum's bins.
@@ -195,7 +164,7 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
     /// When `rest` isn't equal to itself, as a NaN isn't, because the value
     /// would then count as changed at every tick.
     pub fn new(rest: T, set: &ParamSet) -> Self {
-        let () = ByValue::<T>::FITS;
+        let () = ByValue::<T>::LIVE;
         Self::from_ref(&rest, set)
     }
 
@@ -289,7 +258,7 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
     ///
     /// Thread: any but audio.
     pub fn get(&self) -> T {
-        let () = ByValue::<T>::FITS;
+        let () = ByValue::<T>::LIVE;
         **self.live.shown("LiveValue::get")
     }
 
@@ -404,7 +373,7 @@ impl<T: Copy + Send> LiveWriter<T> {
     /// Thread: audio.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn write(&mut self, value: T) {
-        let () = ByValue::<T>::FITS;
+        let () = ByValue::<T>::LIVE;
         *self.held = value;
         self.publish();
     }
@@ -546,7 +515,7 @@ impl<T: Copy + Send> LiveWriter<T> {
     /// Thread: audio.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn merge(&mut self, value: T, combine: impl FnOnce(T, T) -> T) {
-        let () = ByValue::<T>::MERGES;
+        let () = ByValue::<T>::LIVE_MERGE;
         *self.held = if self.input.consumed() {
             value
         } else {
@@ -595,7 +564,7 @@ impl<const N: usize> LiveWriter<[f32; N]> {
     /// Thread: audio.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn write_max(&mut self, values: [f32; N]) {
-        let () = ByValue::<[f32; N]>::MERGES;
+        let () = ByValue::<[f32; N]>::LIVE_MERGE;
         // This is `merge` with a maximum, written in place. `merge` passes
         // the arrays by value, which a build without optimisation copies
         // through the stack many times.
