@@ -1,6 +1,9 @@
-//! Instruction counts for the audio thread's parameter calls: a host's write,
-//! one kind of parameter at a time, and the reads a block makes. Run by CI
-//! with iai-callgrind, which compares them with the pull request's base.
+//! Instruction counts for parameter and value calls. On the audio thread,
+//! they are a host's write, one kind of parameter at a time, the reads a
+//! block makes and a live value's write. Off it, they are a plain value's
+//! writes, with undo tracking it and without, and the tick that takes the
+//! live values. Run by CI with iai-callgrind, which compares them with the
+//! pull request's base.
 
 #![allow(missing_docs, reason = "the benchmark macros generate public items")]
 
@@ -8,7 +11,8 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 use hapto_params::{
-    AnyParam, AudioParams, Changes, Float, Kind, ParamDecl, ParamId, ParamSet, ParamSetBuilder,
+    AnyParam, AudioParams, Changes, Float, Kind, LiveValue, LiveWriter, ParamDecl, ParamId,
+    ParamSet, ParamSetBuilder, Tracker, Value,
 };
 use iai_callgrind::{library_benchmark, library_benchmark_group, main};
 
@@ -96,4 +100,117 @@ fn summed_by_id(state: Four) -> Four {
 }
 
 library_benchmark_group!(name = params; benchmarks = host_write, get, moved, summed_by_id);
-main!(library_benchmark_groups = params);
+
+/// A plain value, and the tracker that undo's enrollment takes, if it took
+/// one.
+struct Plain {
+    value: Value<u32>,
+    /// Kept, because the value queues no commit once its tracker drops.
+    _tracker: Option<Tracker<u32>>,
+}
+
+/// A plain value that undo doesn't track, written once.
+fn untracked_value() -> Plain {
+    let set = ParamSet::from_decls([]).expect("valid");
+    let value = Value::new(0, &set);
+    // A thread's first write sets up the thread-local that holds its restore
+    // marks. No later write pays for that, so the write is made here, outside
+    // the count.
+    value.set(1);
+    Plain {
+        value,
+        _tracker: None,
+    }
+}
+
+/// A plain value that undo tracks, written once and its commit taken.
+fn tracked_value() -> Plain {
+    let set = ParamSet::from_decls([]).expect("valid");
+    let value = Value::new(0, &set);
+    let tracker = value.take_tracker().expect("the value's first tracker");
+    // As in `untracked_value`, and the write gives the commit queue room.
+    // Taking the commit, as undo's tick does, empties the queue, so the
+    // counted write queues its own commit instead of coalescing with this one.
+    value.set(1);
+    drop(tracker.take());
+    Plain {
+        value,
+        _tracker: Some(tracker),
+    }
+}
+
+#[library_benchmark]
+#[bench::untracked(untracked_value())]
+#[bench::tracked(tracked_value())]
+fn plain_set(state: Plain) -> Plain {
+    state.value.set(black_box(2));
+    state
+}
+
+#[library_benchmark]
+#[bench::equal(untracked_value())]
+fn plain_set_if_changed(state: Plain) -> Plain {
+    black_box(state.value.set_if_changed(black_box(1)));
+    state
+}
+
+// The close queues one commit, because undo tracks the value.
+#[library_benchmark]
+#[bench::tracked(tracked_value())]
+fn plain_gesture(state: Plain) -> Plain {
+    let gesture = state.value.begin();
+    gesture.set(black_box(2));
+    drop(gesture);
+    state
+}
+
+/// A meter's live value, its set, which ticks it, and its processor's
+/// writer.
+struct Meter {
+    set: Arc<ParamSet>,
+    /// Kept, because a tick lets go of a live value with no handle left.
+    _level: LiveValue<f32>,
+    writer: LiveWriter<f32>,
+}
+
+/// A meter whose last tick took the newest value written.
+fn meter() -> Meter {
+    let set = ParamSet::from_decls([]).expect("valid");
+    let level = LiveValue::new(0.0, &set);
+    let mut writer = level.writer();
+    writer.write_max(0.5);
+    set.tick_live(true);
+    Meter {
+        set,
+        _level: level,
+        writer,
+    }
+}
+
+/// A meter with a peak written that no tick has taken, so the counted write
+/// combines with it, as every block but the first between two ticks does.
+fn meter_with_a_peak_waiting() -> Meter {
+    let mut meter = meter();
+    meter.writer.write_max(0.5);
+    meter
+}
+
+#[library_benchmark]
+#[bench::peak_waiting(meter_with_a_peak_waiting())]
+fn live_write_max(mut state: Meter) -> Meter {
+    state.writer.write_max(black_box(0.75));
+    state
+}
+
+#[library_benchmark]
+#[bench::unchanged(meter())]
+fn live_tick(state: Meter) -> Meter {
+    state.set.tick_live(black_box(true));
+    state
+}
+
+library_benchmark_group!(
+    name = values;
+    benchmarks = plain_set, plain_set_if_changed, plain_gesture, live_write_max, live_tick
+);
+main!(library_benchmark_groups = params, values);
