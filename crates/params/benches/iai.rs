@@ -1,6 +1,6 @@
 //! Instruction counts for parameter and value calls. On the audio thread,
 //! they are a host's write, one kind of parameter at a time, the reads a
-//! block makes and a live value's write. Off it, they are a plain value's
+//! block makes and a live value's writes. Off it, they are a plain value's
 //! writes, with undo tracking it and without, and the tick that takes the
 //! live values. Run by CI with iai-callgrind, which compares them with the
 //! pull request's base.
@@ -165,52 +165,65 @@ fn plain_gesture(state: Plain) -> Plain {
 }
 
 /// A meter's live value, its set, which ticks it, and its processor's
-/// writer.
-struct Meter {
+/// writer. The benchmarks take it in a box and hand it back, so the count
+/// includes the move of one pointer, whatever the writer's size.
+struct Meter<T: Copy + Send> {
     set: Arc<ParamSet>,
     /// Kept, because a tick lets go of a live value with no handle left.
-    _level: LiveValue<f32>,
-    writer: LiveWriter<f32>,
+    _level: LiveValue<T>,
+    writer: LiveWriter<T>,
 }
 
-/// A meter whose last tick took the newest value written.
-fn meter() -> Meter {
+/// A meter that rests at `rest`, whose last tick took `written`.
+fn meter<T: Copy + PartialEq + Send + 'static>(rest: T, written: T) -> Box<Meter<T>> {
     let set = ParamSet::from_decls([]).expect("valid");
-    let level = LiveValue::new(0.0, &set);
+    let level = LiveValue::new(rest, &set);
     let mut writer = level.writer();
-    writer.write_max(0.5);
+    writer.write(written);
     set.tick_live(true);
-    Meter {
+    Box::new(Meter {
         set,
         _level: level,
         writer,
-    }
+    })
 }
 
-/// A meter with a peak written that no tick has taken, so the counted write
+/// A meter with `peak` written that no tick has taken, so the counted write
 /// combines with it, as every block but the first between two ticks does.
-fn meter_with_a_peak_waiting() -> Meter {
-    let mut meter = meter();
-    meter.writer.write_max(0.5);
+fn meter_with_a_peak_waiting<T: Copy + PartialEq + Send + 'static>(
+    rest: T,
+    peak: T,
+) -> Box<Meter<T>> {
+    let mut meter = meter(rest, peak);
+    meter.writer.write(peak);
     meter
 }
 
 #[library_benchmark]
-#[bench::peak_waiting(meter_with_a_peak_waiting())]
-fn live_write_max(mut state: Meter) -> Meter {
+#[bench::peak_waiting(meter_with_a_peak_waiting(0.0_f32, 0.5))]
+fn live_write_max(mut state: Box<Meter<f32>>) -> Box<Meter<f32>> {
     state.writer.write_max(black_box(0.75));
     state
 }
 
+// The first channel takes the new peak and the second keeps the one waiting.
 #[library_benchmark]
-#[bench::unchanged(meter())]
-fn live_tick(state: Meter) -> Meter {
+#[bench::peak_waiting(meter_with_a_peak_waiting([0.0_f32; 2], [0.5; 2]))]
+fn live_write_max_stereo(mut state: Box<Meter<[f32; 2]>>) -> Box<Meter<[f32; 2]>> {
+    state.writer.write_max(black_box([0.75, 0.25]));
+    state
+}
+
+#[library_benchmark]
+#[bench::unchanged(meter(0.0_f32, 0.5))]
+fn live_tick(state: Box<Meter<f32>>) -> Box<Meter<f32>> {
     state.set.tick_live(black_box(true));
     state
 }
 
 library_benchmark_group!(
     name = values;
-    benchmarks = plain_set, plain_set_if_changed, plain_gesture, live_write_max, live_tick
+    benchmarks = plain_set, plain_set_if_changed, plain_gesture, live_write_max,
+        live_write_max_stereo, live_tick
 );
 main!(library_benchmark_groups = params, values);

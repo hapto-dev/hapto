@@ -1063,10 +1063,12 @@ the report. It says nothing about Windows- and macOS-only code.
 counts, which do not vary with the machine's load. Given a base revision it
 records the base's counts, then fails if any count at the current revision is
 more than 2 % higher. A benchmark function is what is counted, so each hands
-back the state its setup made, and freeing it falls outside the count. A base
-without the benchmarks is run alone. On a pull request they cover the EQ's
-block, a host write, learn's dispatch, UMP decoding, walking audio by frame and
-by channel, a voice placed by its pan, a `Poly`'s notes and rendered voices, a
-plain value's writes with undo tracking it and without, and a live value's
-write and tick. Instruction counts say nothing about time or cache behaviour.
-The runner's version must equal the `iai-callgrind` dependency's.
+back the state its setup made, and freeing it falls outside the count. A state
+that may change size, such as a live value's writer, goes in a box, so that
+moving it isn't counted as part of the call. A base without the benchmarks is
+run alone. On a pull request they cover the EQ's block, a host write, learn's
+dispatch, UMP decoding, walking audio by frame and by channel, a voice placed by
+its pan, a `Poly`'s notes and rendered voices, a plain value's writes with undo
+tracking it and without, and a live value's write, mono and stereo, and its
+tick. Instruction counts say nothing about time or cache behaviour. The runner's
+version must equal the `iai-callgrind` dependency's.
