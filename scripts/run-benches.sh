@@ -16,13 +16,14 @@ if [[ -z "${RUN_BENCHES_COPY:-}" ]]; then
 fi
 
 TOLERANCE="${TOLERANCE:-2%}"
-# Every workspace crate with a bench target named iai runs it. The example EQ
-# is built without its VST3 module. Its package name is read from the
-# checkout, since the base may name it differently.
+# Every workspace crate with a bench target named iai runs it, even after
+# another crate's fails, so that one run shows every count that grew. The
+# example EQ is built without its VST3 module. Its package name is read from
+# the checkout, since the base may name it differently.
 bench() {
     local eq
     eq="$(sed -n 's/^name = "\(.*\)"$/\1/p' examples/eq/Cargo.toml | head -n 1)"
-    cargo bench --locked --workspace --no-default-features --features "$eq/cabi" --bench iai -- "$@"
+    cargo bench --locked --no-fail-fast --workspace --no-default-features --features "$eq/cabi" --bench iai -- "$@"
 }
 
 base="${1:-}"
