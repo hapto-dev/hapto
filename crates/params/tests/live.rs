@@ -1,6 +1,8 @@
 //! Live values: which of the values that the audio thread wrote each tick
-//! takes, and when a tick takes the resting value instead.
+//! takes, when a tick takes the resting value instead, and where a write in
+//! place starts.
 
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -27,6 +29,144 @@ fn a_tick_takes_the_newest_value_written() {
     assert_eq!(keys.get(), 0, "no tick has taken it yet");
     assert_eq!(ticked(&set, &keys), 1);
     assert_eq!(ticked(&set, &keys), 1, "it stays until the next write");
+}
+
+/// A value with fields that a write in place may set one at a time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct View {
+    keys: [u8; 4],
+    pedal: bool,
+}
+
+#[test]
+fn a_write_in_place_starts_from_the_last_value_written() {
+    let set = set();
+    let rest = View {
+        keys: [0; 4],
+        pedal: false,
+    };
+    let view = LiveValue::new(rest, &set);
+    let mut writer = view.writer();
+    writer.write_with(|view| {
+        assert_eq!(*view, rest, "the first starts from the resting value");
+        view.keys = [1, 2, 3, 4];
+    });
+    assert_eq!(ticked(&set, &view).keys, [1, 2, 3, 4]);
+    writer.write_with(|view| view.pedal = true);
+    let both = View {
+        keys: [1, 2, 3, 4],
+        pedal: true,
+    };
+    assert_eq!(ticked(&set, &view), both, "the keys stay as they were");
+    writer.write(View {
+        keys: [5; 4],
+        pedal: false,
+    });
+    writer.write_with(|view| view.keys[0] = 9);
+    let after_a_write = View {
+        keys: [9, 5, 5, 5],
+        pedal: false,
+    };
+    assert_eq!(ticked(&set, &view), after_a_write);
+}
+
+#[test]
+fn a_tick_takes_the_newest_value_written_in_place() {
+    let set = set();
+    let keys = LiveValue::new(0_u32, &set);
+    let mut writer = keys.writer();
+    writer.write_with(|keys| *keys = 3);
+    writer.write_with(|keys| *keys += 1);
+    assert_eq!(keys.get(), 0, "no tick has taken it yet");
+    assert_eq!(ticked(&set, &keys), 4);
+    assert_eq!(ticked(&set, &keys), 4, "it stays until the next write");
+    writer.write(7);
+    writer.write_with(|keys| *keys *= 2);
+    assert_eq!(ticked(&set, &keys), 14);
+    writer.write_with(|keys| *keys = 1);
+    writer.write(5);
+    assert_eq!(ticked(&set, &keys), 5);
+}
+
+#[test]
+fn merge_combines_with_a_value_written_in_place() {
+    let set = set();
+    let count = LiveValue::new(0_i32, &set);
+    let mut writer = count.writer();
+    writer.write_with(|count| *count = 1);
+    writer.merge(2, |last, value| last * 10 + value);
+    assert_eq!(ticked(&set, &count), 12);
+    // Once a tick has taken the value, a merge doesn't combine with it.
+    writer.write_with(|count| *count = 3);
+    assert_eq!(ticked(&set, &count), 3);
+    writer.merge(4, |_, _| panic!("no value waits"));
+    assert_eq!(ticked(&set, &count), 4);
+}
+
+#[test]
+fn a_new_writer_s_first_write_in_place_starts_from_the_resting_value() {
+    let set = set();
+    let keys = LiveValue::new(7_u32, &set);
+    let mut old = keys.writer();
+    old.write(3);
+    // The writer that takes its place starts from the resting value, and not
+    // from what the one before wrote.
+    let mut new = keys.writer();
+    new.write_with(|keys| {
+        assert_eq!(*keys, 7);
+        *keys += 1;
+    });
+    assert_eq!(ticked(&set, &keys), 8);
+}
+
+#[test]
+fn a_write_in_place_after_a_resting_tick_starts_from_the_value_before() {
+    let set = set();
+    let keys = LiveValue::new(0_u32, &set);
+    let mut writer = keys.writer();
+    writer.write(5);
+    assert_eq!(ticked(&set, &keys), 5);
+    set.tick_live(false);
+    assert_eq!(keys.get(), 0);
+    // When blocks come back, so does the last value written.
+    writer.write_with(|keys| *keys += 1);
+    assert_eq!(ticked(&set, &keys), 6);
+}
+
+#[test]
+fn a_write_in_place_that_panics_writes_nothing_and_the_next_starts_from_what_it_left() {
+    let set = set();
+    let rest = View {
+        keys: [0; 4],
+        pedal: false,
+    };
+    let view = LiveValue::new(rest, &set);
+    let mut writer = view.writer();
+    writer.write_with(|view| view.keys[0] = 1);
+    let panicked = panic::catch_unwind(AssertUnwindSafe(|| {
+        writer.write_with(|view| {
+            view.keys[1] = 2;
+            panic!("a fill that panics halfway");
+        });
+    }));
+    assert!(panicked.is_err());
+    let first = View {
+        keys: [1, 0, 0, 0],
+        pedal: false,
+    };
+    assert_eq!(ticked(&set, &view), first, "nothing was written");
+    writer.write_with(|view| view.pedal = true);
+    let left = View {
+        keys: [1, 2, 0, 0],
+        pedal: true,
+    };
+    assert_eq!(ticked(&set, &view), left);
+}
+
+#[test]
+fn a_writer_of_a_large_value_is_small() {
+    // A processor holds its writers, and an activation moves the processor.
+    assert!(size_of::<LiveWriter<[u8; 1 << 20]>>() <= 4 * size_of::<usize>());
 }
 
 #[test]

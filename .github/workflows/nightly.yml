@@ -70,7 +70,10 @@ jobs:
       # sources, did not finish in 25 minutes, so it is skipped. Learn's
       # allocation gate is not run: it fails on Windows under both models
       # inside std's allocator (docs/testing.md), and Linux has not run it
-      # yet. The other crates' integration tests are not run here either:
+      # yet. hapto-params' live value tests drive the triple buffer from two
+      # threads and take a few seconds under either model. Their test of
+      # 100,000 writes didn't finish in 3 minutes, so it is skipped. The other
+      # crates' integration tests are not run here either:
       # hapto-undo's does not finish in an hour under the interpreter. The
       # standalone app is left out with the host: its tests write files, which
       # the interpreter's isolation refuses. cargo-hapto is a binary alone, so
@@ -80,6 +83,7 @@ jobs:
           cargo +"$NIGHTLY" miri test --workspace --exclude hapto-host --exclude hapto-standalone --exclude cargo-hapto --exclude hapto-example-eq --exclude hapto-example-gain --exclude hapto-example-midi-probe --exclude hapto-example-synth --exclude hapto-testkit --exclude xtask --lib --locked
           cargo +"$NIGHTLY" miri test -p hapto-ump --tests --locked
           cargo +"$NIGHTLY" miri test -p hapto-learn --test capture --test dispatch --test saved --test targets --locked -- --skip the_table_at_the_ceiling
+          cargo +"$NIGHTLY" miri test -p hapto-params --test live --test live_stack --locked -- --skip no_peak_is_lost_while_another_thread_ticks
         env:
           MIRIFLAGS: -Zmiri-ignore-leaks -Zmiri-disable-isolation ${{ matrix.flags }}
           PROPTEST_CASES: "4"

@@ -3247,6 +3247,18 @@ because `hapto-midi` has neither serde nor ts-rs. So the note tracker has no
 call that returns one, and a processor collects it from the notes that the
 tracker holds. `insert` and `remove` answer whether the set changed.
 
+On 2026-12-18 `write_with` came, approved by one of the owners that day. An
+instrument built on Hapto wrote a view of every key, 42,520 bytes, about 30
+times a second, and its processor reserved about 43 KB of the audio thread's
+stack for it, because `write` takes its value by value. The implementer chose
+the name, a closure that gets `&mut T`, and a closure that changes the writer's
+own copy, which is then copied into the buffer once. `write` goes through the
+same copy in place of `Input::write`. An assignment into the buffer still went
+through a temporary on the stack in a debug build, so the copy is a slice copy.
+`merge` has no form in place yet. An audit the same day moved the writer's two
+copies of the value into a box, because the instrument had boxed its writer to
+keep its processor small. All of these are to confirm.
+
 ### D141. Values that the plugin hands its processor
 
 [The decision](decisions.md#d141-values-that-the-plugin-hands-its-processor)
