@@ -176,7 +176,7 @@ comments never cite an id: they state the reason in words, and
 | D137 | [How does a plugin that doesn't play its notes on `Poly`'s voices follow them? (D116, D117)](#d137-notes-tracked-apart-from-voices) | With `hapto-midi`'s `NoteTracker`, which `Poly` is built on. It reports when a note starts, when its key comes up under a pedal that holds it, when it is released and when it is cut off. It lists the notes held, oldest first, and gives each note's `Expression` and the damper of every key. A released note stays tracked until the plugin drops it or a new note takes its place. | to confirm |
 | D138 | [How does a page name the controller that drives a parameter? (D134)](#d138-the-controller-that-drives-a-parameter) | By a name that Rust makes, such as "CC 20 on channel 2", which is the `Display` of learn's `Source`. A parameter's state carries it beside its learn, and `useParam` returns it as `controller`. Forget in the parameter's menu names the controller too, unless the plugin sets the menu's labels. | to confirm |
 | D139 | [How does a plugin refresh its page's values at each tick, and make them, without a line of its own for each? (U7, D106, D128)](#d139-values-that-skip-equal-writes) | With `Value::set_if_changed`, which writes a value only if it differs from the one held, under one lock. An equal value is no write, so it moves no change count, keeps the origin, records nothing for undo and posts nothing. And with `ValueFields::new`, which the derive writes and which makes a struct whose values all have defaults. | to confirm |
-| D140 | [How does a page show what the audio thread is doing, such as a level or the keys held down? (D9, D106, D128, D139)](#d140-values-that-the-processor-writes) | With a `LiveValue<T>` among the values of the page. Each activation's processor has a `LiveWriter<T>`, whose write copies the value and swaps one atomic, and whose `write_with` changes the last value written in place, so a large value needs no room on the audio thread's stack. Each tick takes the newest, or with `write_max` the largest since the tick before, so a level meter loses no peak, and the page is sent it if it changed. It has its resting value while the plugin isn't active and once the host runs no blocks. The page can't set it. | to confirm |
+| D140 | [How does a page show what the audio thread is doing, such as a level or the keys held down? (D9, D106, D128, D139)](#d140-values-that-the-processor-writes) | With a `LiveValue<T>` among the values of the page. Each activation's processor has a `LiveWriter<T>`, whose write copies the value and swaps one atomic, and whose `write_with` changes the last value written in place. Hapto keeps the value on the heap (D164), so a large one that is made, written and read by reference needs no room on any thread's stack. Each tick takes the newest, or with `write_max` the largest since the tick before, so a level meter loses no peak, and the page is sent it if it changed. It has its resting value while the plugin isn't active and once the host runs no blocks. The page can't set it. | to confirm |
 | D141 | [How does a plugin give its processor something large that a worker thread loaded, such as a sample, while the processor plays? (D9, D127)](#d141-values-that-the-plugin-hands-its-processor) | Through a `Handoff<T>`, which `Parts::handoff` returns. Its `send` hands over a value from any thread but audio, and each activation's processor takes the newest from a `HandoffReceiver<T>` of its own, which it plays through `&mut T`. The audio thread never drops a value, and Hapto frees one that was replaced at the next tick. A value outlives the activation, unless the plugin clears it. | to confirm |
 | D142 | [Can a plugin keep a learned controller out of the MIDI that it reads? (L5)](#d142-a-learned-controller-and-the-plugins-midi) | Yes, with `Config::exclusive`, which is off by default. Before the processor reads a block, learn then removes each message that a mapping matches, and each that it captures while a target is armed. A note-off still reaches the processor, and so do a footswitch that comes up to 0, a channel mode message and a controller that the plugin shares (D155). | to confirm |
 | D143 | [How does a user teach an instrument which controller is its sustain pedal? (L1, L5, L9, D134, D142)](#d143-a-remap) | Through a remap, a controller that the plugin reads and that the user may replace with another one, which `Plugin::REMAPS` names with a key. It's one of learn's targets. Learn rewrites the other controller's messages into the plugin's own, so the processor needs no code, and the page shows and teaches it with `useRemap`. A controller that the user taught to a remap does nothing else, unless the plugin shares it, and the newer mapping wins. The plugin's shared controllers stay in the block (D155). | to confirm |
@@ -196,6 +196,7 @@ comments never cite an id: they state the reason in words, and
 | D161 | [How does a plugin find the files that ship with it? (D105, D109, D123)](#d161-a-plugins-own-files) | Through two functions of `hapto-host`. `module_file` returns the file that holds the plugin's code, which in a host is the plugin's module and not the host's program. `resources_folder` returns the bundle's `Contents/Resources` when the module is two folders below a `Contents` folder, as in a VST3 bundle, an Audio Units component and a macOS app, and the module's own folder otherwise. Neither checks that a file is there. `cargo hapto build` copies into the bundle the files and folders that the manifest lists under `resources`. | to confirm |
 | D162 | [What does one `cargo hapto build` make, and how does a plugin's standalone app ship? (D109, D123, D161)](#d162-the-app-that-ships) | The manifest declares what the crate ships, and the command line narrows one run. The crate's default features declare its plugin formats, as before, and `standalone = true` in `[package.metadata.hapto]` declares that its app ships. A plain build lays out all of it under `target/bundle/`: the app as a folder that holds the program with the plugin's resources beside it on Windows and Linux, and as a signed app bundle on macOS. `--format` narrows a run to `vst3`, `au` or `standalone`, and refuses `standalone` or `au` for a crate that has none. | to confirm |
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
+| D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Where a plain value is kept is a separate decision. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -8538,17 +8539,20 @@ reads it with `useValue`.
   some fields writes the others as they were. The writer then copies the value
   into the buffer with one `memcpy`, in a debug build too. A test writes a value
   of 1 MiB in place on a thread with a stack of 256 KiB. `merge` has no form in
-  place, because no value that is merged is large yet. The writer keeps its two
-  copies of the value, the resting value and the last value written, in a box,
-  so a processor that holds a writer stays small however large the value is.
+  place, because no value that is merged is large yet. Hapto keeps every copy
+  of the value on the heap (D164), the writer's two among them, so a processor
+  that holds a writer stays small however large the value is. A value of more
+  than 16 KiB is made, read and written by reference, as D164 says.
 - **The tick.** The plugin's tick takes each value once, before it runs any of
-  the plugin's code, and stores it with `Value::set_if_changed` (D139). Every
-  page and the plugin's own code then read the one that was taken. So the page
-  gets one message a tick at most, and none for a value that hasn't changed.
-  And a peak that one reader saw isn't lost to another, such as a second window
-  of the editor, as it would be if each reader took the value itself. The
-  parameter set keeps the list of live values, so the plugin needs no parts for
-  it.
+  the plugin's code, and stores it if it differs from the one that the page
+  reads, as `Value::set_if_changed` does (D139). Every page and the plugin's
+  own code then read the one that was taken. So the page gets one message a
+  tick at most, and none for a value that hasn't changed. And a peak that one
+  reader saw isn't lost to another, such as a second window of the editor, as
+  it would be if each reader took the value itself. The parameter set keeps the
+  list of live values, so the plugin needs no parts for it. The tick reads and
+  compares the value where it is kept and copies it with one `memcpy`, so it
+  puts none of the value on the main thread's stack (D164).
 - **Each activation.** `LiveValue::writer` makes a writer for one activation's
   processor. The one before it writes to a buffer that nothing reads, so the
   processor that an activation replaces may play on until it is dropped.
@@ -8573,8 +8577,9 @@ reads it with `useValue`.
   all the same stores nothing and is counted in `Refusals::read_only_values`.
   It is answered with the value held, as one that doesn't decode is. The
   protocol doesn't change.
-- **The plugin's main thread.** `LiveValue::get` returns what the last tick
-  took.
+- **The plugin's main thread.** `LiveValue::get` returns a copy of what the
+  last tick took, and `LiveValue::with` calls a closure with it where it is
+  kept.
 - **A stream.** The page's README listed a `useMeter` as not built, which would
   send the page every value that the processor writes. A level meter no longer
   waits for it, so it is now `useStream`, for a page such as an oscilloscope.
@@ -8593,13 +8598,8 @@ Open:
   runs inside the tick, so every meter stops until it closes.
 - A page that has stalled, such as a hidden window's, still gets a message at
   each tick that the value changes, as it does for an automated parameter.
-- A tick copies a value through the main thread's stack. In the instrument's
-  release build it reserved 127,640 bytes there for a value of 42,520 bytes,
-  which is three copies, and making a writer copies the value too. A debug
-  build makes many more copies, so a tick of that value needs more than 1 MiB,
-  which is what a Windows program's main thread gets by default, and fits in
-  2 MiB. A large value in a debug build, or a value of megabytes, needs the
-  tick to read it in place.
+- `merge`, and `write_max` for more than 4,096 channels, take their values by
+  value, so no call merges a value of more than 16 KiB yet (D164).
 
 To confirm, the choices made beyond the owner's:
 
@@ -8619,9 +8619,9 @@ To confirm, the choices made beyond the owner's:
 - a slice copy into the buffer, which is one `memcpy` in a debug build too, and
   `write` and the writer's drop going through it as well, in place of
   `Input::write`
-- the writer keeping its two copies of the value in a box, which `writer` makes
-  on the main thread, so that a writer is small whatever the value's size
 - no `merge_with` until a value that is merged is large
+- `write_max` for several channels written in place, and not through `merge`,
+  whose arrays a debug build copied through the audio thread's stack many times
 - the resting value, and half a second without a block before it shows
 - a NaN shown as the resting value, and a panic for a resting value that is one
 - the tick, and not each page, taking the value
@@ -8629,6 +8629,10 @@ To confirm, the choices made beyond the owner's:
 - `readonly` in the bindings' `Values` as the mark of a value that the page
   can't set
 - `triple_buffer` as a dependency of `hapto-params`
+
+Where the value is kept, `from_ref`, `with`, the limit on the calls by value and
+the `unsafe` copy are D164's, which says what both owners decided and what is
+still to confirm.
 
 **Alternatives.** Each plugin could have kept writing atomics of its own, which
 is what this replaces. A type of its own for a meter, `Meter<2>`, would have
@@ -12717,6 +12721,186 @@ The activation could run on a thread with a larger stack. But `Plugin` need not
 be `Send`, and its `activate` runs on the main thread, inside the host's call.
 
 [History](decision-history.md#d163-where-the-engine-keeps-a-processor)
+
+### D164. Where a live value is kept
+
+**Question and C++ Seam.** Where does Hapto keep a live value, so that a large
+one doesn't overflow the stack of the thread that makes, writes, ticks or reads
+it? (D139, D140, D163) Not checked against the C++ Seam. JUCE 8.0.12's WebView
+example keeps its spectrum in a `std::vector` and hands it on by reference, so a
+JUCE author expects a large value to work.
+
+**Rust.** On the heap, under one rule.
+
+- **The rule.** Hapto's own code never holds a live value's `T` inline in a
+  struct that it moves, and takes or returns it by value only at the calls that
+  a limit bounds. A call that takes a `T` by value copies it to the heap in its
+  first statement. From there the value is copied from one allocation to
+  another with one `memcpy`, or lent by reference. A move in Rust is a copy
+  unless the optimiser removes it, and a build without optimisation removes
+  none. So a value held inline is copied once for each struct that wraps it and
+  each call that passes it on, and the stack that a path needs is the value's
+  size times a number that Hapto's own code sets.
+- **The copies.** A live value (D140) with a writer keeps seven copies of its
+  value, each of the value's full size, in an allocation of its own that the
+  main thread makes. They are the value that the page reads, the resting value,
+  the three buffers of the `triple_buffer`, and the writer's resting value and
+  last value written. It keeps five before its first writer, and five more for
+  each writer that an activation replaced and that hasn't dropped yet. The
+  `triple_buffer` carries three pointers, and its swap moves none of them. The
+  value that the page reads has a lock and a change count of its own, in place
+  of a `Value<T>`, which keeps room for a gesture's two values and whose write
+  keeps many locals of the value's size.
+- **By reference.** `LiveValue::from_ref` copies the resting value from a
+  reference to the heap. A resting value is usually a constant, and a reference
+  to a constant is a reference to static memory, so the value is never built on
+  the stack. A call builds its result on the stack first, a `const fn`'s
+  too. `LiveValue::with` calls a closure with the value that the last tick
+  took, where it is kept, under that value's lock. `LiveWriter::write_with`
+  changes the last value written in place (D140). The page's side reads a bound
+  live value with `with`.
+- **By value.** `LiveValue::new` and `get`, and `LiveWriter::write`, `merge`
+  and `write_max`, still take or return the value itself, which is the short
+  form for a level or a few keys. Each compiles only for a value of 16 KiB or
+  less. For a larger one the build fails with Hapto's own message, and the
+  compiler's note names the plugin's line. The message names the three calls
+  by reference, except for `merge` and `write_max`, whose message says that no
+  call merges such a value yet. In a debug build the caller of each holds one
+  copy of the value on the stack. `merge`'s own frame holds four more before
+  its closure runs, and each of the others adds a few hundred bytes. So the
+  caller and Hapto's own code put at most about 80 KiB of a value on the stack.
+- **The copy to the heap.** One private function, `Heap::from_ref`, allocates a
+  box for the value and copies the value's bytes into it, with `unsafe`. It is
+  sound because the type is `Copy`, so its bytes are a valid value, and because
+  the box is a new allocation, which the reference can't overlap. The standard
+  library has no safe call that does this. `Box::new(*value)` builds the copy
+  on the stack first. The calls that clone from a reference into a new box copy
+  the bytes directly only for a type whose `Clone` is derived, through a marker
+  that isn't public, and they cost a type with a hand-written `Clone` five
+  copies on the stack in a debug build. Every later copy is a slice copy into
+  an allocation that already holds a value, which is safe code and one `memcpy`
+  for any `Copy` type. `hapto-params` allows `unsafe` on that one function, and
+  Miri runs its tests.
+- **The tick.** It reads the newest value where the buffer keeps it, or the
+  resting value where the reader keeps it, compares it with the value that the
+  page reads, and copies it over that one if it differs. It holds the reader's
+  lock while it takes the other value's lock, so the type's `PartialEq` runs
+  under both. Nothing in Hapto takes them in the other order.
+- **The derive.** `ValueFields::new` makes a live value with
+  `from_ref(&T::default())`, so it also makes one that is too large for `new`.
+  The default is on the stack there about twice in a debug build, once in the
+  derive's frame and once inside the type's own `default`. A plugin with a
+  value of megabytes makes that field itself, from a constant.
+- **The audio thread.** A write loads two more pointers than with the value held
+  inline, those of the writer's last value and of the buffer, and `write_max` a
+  third, the resting value's. Nothing on the audio thread allocates or frees,
+  and the hand-off is the same swap of one atomic.
+
+Tests run each call by reference with a value of 1 MiB on a thread whose stack
+is 256 KiB, in a debug build and an optimised one. They make the value and its
+writers, write in place, tick while blocks run and at rest, read, and drop
+each. Another does the same through the page's side, for its snapshot, its tick
+and its answer to a write. A copy of the value on the stack overflows it in a
+debug build. An optimised build leaves some copies out, so there the tests
+catch a copy in a read, in the tick's comparison and on the page's side, and
+only the debug run guards the copy to the heap, the writer's copy into its
+buffer and its drop.
+
+A test on the same stack runs each call by value with a value of 16 KiB. It
+fails once a call puts the value on the stack about 15 times, as `write_max`
+did through `merge` with 17. So it doesn't pin `merge`'s five copies, which
+could grow to 12 unseen. Doc tests show that each of those calls fails to
+build for one element more than the limit and builds at 16 KiB.
+
+Two tests run a writer, a tick and readers on threads of their own. One checks
+that no read is torn or older than the read before it, and Miri runs it with
+100 writes. The other checks that a value read after the change count is at
+least as new as the count, which fails if the tick moves the count before it
+stores the value.
+
+The stack tests are in binaries of their own, away from the other tests,
+because a stack overflow ends the process.
+
+Decided by both owners:
+
+- the rule, for live values
+- the `unsafe` copy in one private function, with a Miri test, as a working
+  solution that is looked at again before the first tag
+- a build error above 16 KiB for the live calls that take or return a value by
+  value
+- the names `from_ref` and `with`
+
+To confirm, chosen by one owner:
+
+- the rule for live values alone, so that where a plain value is kept is a
+  decision of its own
+
+To confirm, each chosen in the implementation:
+
+- `write_max` for several channels counted as a call by value, with the same
+  limit
+- the value that the page reads kept by the live value itself, with a lock and
+  a change count of its own
+- the tick holding the reader's lock while it takes that value's lock
+- `with` running its closure under that lock, so a tick waits for it, in place
+  of a second copy that a closure could read with no lock held
+- the limit checked through an associated constant that each call names, so
+  that the compiler's note names the plugin's call, with a message of its own
+  for `merge` and `write_max`
+- the derive making a live value with `from_ref(&T::default())`
+- the heap type and the limit's doc tests in modules of their own,
+  `live/heap.rs` and `live/refusals.rs`
+- the tests' sizes
+
+Open:
+
+- A plain value holds its `T` inline (D139), so its write, a gesture's close and
+  undo's read of its changes each copy a large value through the stack many
+  times in a debug build. A plain value's type can hold a `Box` or a `Vec`,
+  which a live value's can't, so an author has a way round it.
+- `cargo check` doesn't report a value over the limit, because the compiler
+  finds it only as it builds the call for the value's type. `cargo build` and
+  `cargo test` do.
+- A plugin's own code may still pass a large value by value. In a debug build a
+  function keeps a slot for every large temporary that it names, all at once.
+  Only the plugin can avoid that, with the calls by reference.
+- No call merges a value of more than 16 KiB yet. `merge`, and `write_max`
+  for more than 4,096 channels, take their values by value, and `write_with`
+  can't tell whether a tick has taken the last value, so it can't stand in for
+  them. `write_max` is already written in place, so a
+  `write_max_from(&[f32; N])` would be the cheap way out for a spectrum's
+  peaks. `merge` needs a form in place.
+- `merge` passes its closure two values and takes one back, all by value, so
+  what the closure does with them adds to the stack. A closure that took the
+  larger of each of two arrays of 16 KiB, with `zip` over the second by value,
+  brought `merge` to about 225 KiB in a debug build. A form of `merge` in
+  place would end that too.
+- The compiler names the plugin's line for the first call over the limit with
+  a given type only. Each later build names the next.
+- The plugin's struct and a handoff's value still cross Hapto's API by value
+  (`Plugin::new`, `Handoff::send`), and nothing measures them yet.
+
+**Alternatives.** Each path could have been fixed on its own, as `write_with`
+fixed the write. But each wrapper and each new call can add a copy, and nothing
+fails until a plugin's value is large enough. The value could have crossed the
+threads as bytes that the processor encodes. But JSON costs too much to write
+on the audio thread for a view of every key, a binary form needs a decoder and
+a schema on the page, and a meter needs its typed value for `write_max`. A
+stream of every value written is not the newest value, and its items would have
+to cross the same way. A size limit alone would have refused a large live
+value, which must be `Copy` and so can't hold a `Box` as a plain value can. A
+debug profile that optimises, or a larger stack, is the plugin's or the host's
+to set, and an optimised build still copied the value eight times as it made a
+live value. The copy to the heap could have stayed safe, with the value held as
+a boxed array of one that the standard library clones from a slice. But that
+depends on how the author wrote `Clone`, and on a marker that isn't public.
+`bytemuck`'s `zeroed_box` needs every value's type to be `Zeroable`, which an
+`Option<u8>` isn't. `from_ref` could have taken a `Box<T>`, which leaves the
+author to fill the box. `with` could have returned a guard, as a `Mutex` does,
+but a guard that is still held at the next tick would deadlock it. The limit
+could have been a sentence in the docs, which nothing checks.
+
+[History](decision-history.md#d164-where-a-live-value-is-kept)
 
 ## How to read this
 
