@@ -2677,9 +2677,9 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/large_processor.rs`: module, `vst3_activates_a_large_processor_on_a_small_stack`, `the_c_interface_activates_a_large_processor_on_a_small_stack`, `the_standalone_app_activates_a_large_processor_on_a_small_stack`, `audio_units_activates_a_large_processor_on_a_small_stack`
 - test `crates/host/src/engine/tests.rs`: `a_panic_in_deactivate_is_a_fault_and_the_processor_drops_once`, `reactivations_while_another_thread_plays_hand_each_processor_back_once`
 
-### D164. Where a page's value is kept
+### D164. Where a live value is kept
 
-[Record section](decisions.md#d164-where-a-pages-value-is-kept)
+[Record section](decisions.md#d164-where-a-live-value-is-kept)
 
 - `crates/params/src/live/heap.rs`: module, `Heap`, `Heap::from_ref`, `Heap::copy_from`
 - `crates/params/src/live.rs`: module, `BY_VALUE_LIMIT`, `ByValue`, `ByValue::FITS`, `ByValue::MERGES`, `LiveValue::new`, `LiveValue::from_ref`, `LiveValue::writer`, `LiveValue::get`, `LiveValue::with`, `LiveWriter`, `LiveWriter::write`, `LiveWriter::merge`, `LiveWriter::publish`, `LiveWriter::write_max`, `Live`, `Live::shown`, `Live::changes`, `Reader`, `Ticked::tick`

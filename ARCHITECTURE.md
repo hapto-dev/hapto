@@ -525,7 +525,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   `windows_backend`'s `signal`, `alsa`, `coremidi`), with a `// SAFETY:`
   comment on every hand-written block. `params` allows it on the one function
   that copies a live value into a new allocation (`live/heap.rs`), because the
-  standard library has no safe call for that ([where a page's value is
+  standard library has no safe call for that ([where a live value is
   kept][heap]).
 - A panic never unwinds into a host. An exporter catches it at the entry point,
   counts it as a fault, and a processor that panicked plays silence until the
@@ -693,7 +693,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 [generator]: docs/decisions.md#d27-what-runs-the-generator
 [handoff]: docs/decisions.md#d141-values-that-the-plugin-hands-its-processor
 [header]: docs/decisions.md#d63-keeping-the-c-header-true
-[heap]: docs/decisions.md#d164-where-a-pages-value-is-kept
+[heap]: docs/decisions.md#d164-where-a-live-value-is-kept
 [live]: docs/decisions.md#d140-values-that-the-processor-writes
 [load]: docs/decisions.md#d39-a-load-between-a-replays-check-and-its-write
 [mark]: docs/decisions.md#d67-checking-the-audio-thread-locking-rule

@@ -196,7 +196,7 @@ comments never cite an id: they state the reason in words, and
 | D161 | [How does a plugin find the files that ship with it? (D105, D109, D123)](#d161-a-plugins-own-files) | Through two functions of `hapto-host`. `module_file` returns the file that holds the plugin's code, which in a host is the plugin's module and not the host's program. `resources_folder` returns the bundle's `Contents/Resources` when the module is two folders below a `Contents` folder, as in a VST3 bundle, an Audio Units component and a macOS app, and the module's own folder otherwise. Neither checks that a file is there. `cargo hapto build` copies into the bundle the files and folders that the manifest lists under `resources`. | to confirm |
 | D162 | [What does one `cargo hapto build` make, and how does a plugin's standalone app ship? (D109, D123, D161)](#d162-the-app-that-ships) | The manifest declares what the crate ships, and the command line narrows one run. The crate's default features declare its plugin formats, as before, and `standalone = true` in `[package.metadata.hapto]` declares that its app ships. A plain build lays out all of it under `target/bundle/`: the app as a folder that holds the program with the plugin's resources beside it on Windows and Linux, and as a signed app bundle on macOS. `--format` narrows a run to `vst3`, `au` or `standalone`, and refuses `standalone` or `au` for a crate that has none. | to confirm |
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
-| D164 | [Where does Hapto keep a value that a page shows, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-pages-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds the value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. Live values follow it first. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. A plain value isn't changed yet. | to confirm |
+| D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Where a plain value is kept is a separate decision. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -12722,17 +12722,17 @@ be `Send`, and its `activate` runs on the main thread, inside the host's call.
 
 [History](decision-history.md#d163-where-the-engine-keeps-a-processor)
 
-### D164. Where a page's value is kept
+### D164. Where a live value is kept
 
-**Question and C++ Seam.** Where does Hapto keep a value that a page shows, so
-that a large one doesn't overflow the stack of the thread that makes, writes,
-ticks or reads it? (D139, D140, D163) Not checked against the C++ Seam. JUCE
-8.0.12's WebView example keeps its spectrum in a `std::vector` and hands it on
-by reference, so a JUCE author expects a large value to work.
+**Question and C++ Seam.** Where does Hapto keep a live value, so that a large
+one doesn't overflow the stack of the thread that makes, writes, ticks or reads
+it? (D139, D140, D163) Not checked against the C++ Seam. JUCE 8.0.12's WebView
+example keeps its spectrum in a `std::vector` and hands it on by reference, so a
+JUCE author expects a large value to work.
 
 **Rust.** On the heap, under one rule.
 
-- **The rule.** Hapto's own code never holds a page value's `T` inline in a
+- **The rule.** Hapto's own code never holds a live value's `T` inline in a
   struct that it moves, and takes or returns it by value only at the calls that
   a limit bounds. A call that takes a `T` by value copies it to the heap in its
   first statement. From there the value is copied from one allocation to
@@ -12741,16 +12741,16 @@ by reference, so a JUCE author expects a large value to work.
   none. So a value held inline is copied once for each struct that wraps it and
   each call that passes it on, and the stack that a path needs is the value's
   size times a number that Hapto's own code sets.
-- **Live values.** They follow the rule first (D140). A live value with a
-  writer keeps seven copies of its value, each of the value's full size, in an
-  allocation of its own that the main thread makes. They are the value that the
-  page reads, the resting value, the three buffers of the `triple_buffer`, and
-  the writer's resting value and last value written. It keeps five before its
-  first writer, and five more for each writer that an activation replaced and
-  that hasn't dropped yet. The `triple_buffer` carries three pointers, and its
-  swap moves none of them. The value that the page reads has a lock and a
-  change count of its own, in place of a `Value<T>`, which keeps room for a
-  gesture's two values and whose write keeps many locals of the value's size.
+- **The copies.** A live value (D140) with a writer keeps seven copies of its
+  value, each of the value's full size, in an allocation of its own that the
+  main thread makes. They are the value that the page reads, the resting value,
+  the three buffers of the `triple_buffer`, and the writer's resting value and
+  last value written. It keeps five before its first writer, and five more for
+  each writer that an activation replaced and that hasn't dropped yet. The
+  `triple_buffer` carries three pointers, and its swap moves none of them. The
+  value that the page reads has a lock and a change count of its own, in place
+  of a `Value<T>`, which keeps room for a gesture's two values and whose write
+  keeps many locals of the value's size.
 - **By reference.** `LiveValue::from_ref` copies the resting value from a
   reference to the heap. A resting value is usually a constant, and a reference
   to a constant is a reference to static memory, so the value is never built on
@@ -12791,8 +12791,10 @@ by reference, so a JUCE author expects a large value to work.
   The default is on the stack there about twice in a debug build, once in the
   derive's frame and once inside the type's own `default`. A plugin with a
   value of megabytes makes that field itself, from a constant.
-- **The audio thread.** A write follows one more pointer. Nothing on the audio
-  thread allocates or frees, and the hand-off is the same swap of one atomic.
+- **The audio thread.** A write loads two more pointers than with the value held
+  inline, those of the writer's last value and of the buffer, and `write_max` a
+  third, the resting value's. Nothing on the audio thread allocates or frees,
+  and the hand-off is the same swap of one atomic.
 
 Tests run each call by reference with a value of 1 MiB on a thread whose stack
 is 256 KiB, in a debug build and an optimised one. They make the value and its
@@ -12821,12 +12823,17 @@ because a stack overflow ends the process.
 
 Decided by both owners:
 
-- the rule, with live values first
+- the rule, for live values
 - the `unsafe` copy in one private function, with a Miri test, as a working
   solution that is looked at again before the first tag
 - a build error above 16 KiB for the live calls that take or return a value by
   value
 - the names `from_ref` and `with`
+
+To confirm, chosen by one owner:
+
+- the rule for live values alone, so that where a plain value is kept is a
+  decision of its own
 
 To confirm, each chosen in the implementation:
 
@@ -12847,11 +12854,10 @@ To confirm, each chosen in the implementation:
 
 Open:
 
-- A plain value still holds its `T` inline (D139), so its write, a gesture's
-  close and undo's read of its changes each copy a large value through the
-  stack many times in a debug build. A plain value's type can hold a `Box` or a
-  `Vec`, which a live value's can't, so an author has a way round it until the
-  rule reaches `Value<T>`.
+- A plain value holds its `T` inline (D139), so its write, a gesture's close and
+  undo's read of its changes each copy a large value through the stack many
+  times in a debug build. A plain value's type can hold a `Box` or a `Vec`,
+  which a live value's can't, so an author has a way round it.
 - `cargo check` doesn't report a value over the limit, because the compiler
   finds it only as it builds the call for the value's type. `cargo build` and
   `cargo test` do.
@@ -12894,7 +12900,7 @@ author to fill the box. `with` could have returned a guard, as a `Mutex` does,
 but a guard that is still held at the next tick would deadlock it. The limit
 could have been a sentence in the docs, which nothing checks.
 
-[History](decision-history.md#d164-where-a-pages-value-is-kept)
+[History](decision-history.md#d164-where-a-live-value-is-kept)
 
 ## How to read this
 

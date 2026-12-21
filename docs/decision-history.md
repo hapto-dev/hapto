@@ -4887,9 +4887,9 @@ passes the test. They stay, so the copies keep frames of their own however the
 code changes, and without both the guard and the mark the test overflows in an
 optimised build.
 
-### D164. Where a page's value is kept
+### D164. Where a live value is kept
 
-[The decision](decisions.md#d164-where-a-pages-value-is-kept)
+[The decision](decisions.md#d164-where-a-live-value-is-kept)
 
 Chosen on 2026-12-18. Both owners approved it that day as a working solution,
 ahead of a clean-up before the first tag. They approved the rule with live
@@ -4923,8 +4923,8 @@ release build, and making its writer 15 and 6 times. Without the tick's fix,
 the tick took about 1.75 MiB in the instrument's debug build. A debug profile
 at `opt-level = 1` still copied the value 11 times to make it. A plain value's
 write took 1,744,447 bytes in a debug build, closing a gesture 854,399, and
-undo's read of its changes 597,071. So the rule covers plain values too, though
-they aren't changed yet.
+undo's read of its changes 597,071. So the rule was written to cover plain
+values too, though they weren't changed.
 
 After the change, for the same value:
 
@@ -4990,6 +4990,15 @@ code. What changed:
 - The docs said that no path's stack grows with the value, which holds for the
   calls by reference alone, and the derive's default was left out of the
   changelog.
+
+On 2026-12-21 one owner kept the rule to live values, to confirm. A plain
+value's type can hold a `Box` or a `Vec`, which a live value's can't, so where a
+plain value is kept is decided on its own. The same day that owner accepted the
+cost to a small value's write. The benchmark of a meter's `write_max` counts 60
+instructions, against 57 with every copy held inline as before `write_with`, and
+the three more load the pointers to the writer's two copies and to the buffer.
+The cheapest layout found without more `unsafe`, with the writer's two copies in
+one allocation, counts 59.
 
 ## Rules
 
