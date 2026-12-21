@@ -567,7 +567,11 @@ fn a_reader_never_sees_a_torn_or_an_older_value_while_others_write_and_tick() {
         while !audio.is_finished() {
             set.tick_live(true);
         }
-        // The last write may have landed after the last tick.
+        // The last write may land after the last tick, and `is_finished`
+        // orders nothing, so the tick's load of the buffer's dirty bit could
+        // still read the bit from before that write. The join orders every
+        // write before the tick.
+        audio.join().expect("the writing thread");
         set.tick_live(true);
     });
     assert_eq!(live.with(Numbered::number), writes);
