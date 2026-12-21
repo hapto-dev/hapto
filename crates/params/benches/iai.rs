@@ -1,9 +1,10 @@
 //! Instruction counts for parameter and value calls. On the audio thread,
 //! they are a host's write, one kind of parameter at a time, the reads a
-//! block makes and a live value's writes. Off it, they are a plain value's
-//! writes, with undo tracking it and without, and the tick that takes the
-//! live values. Run by CI with iai-callgrind, which compares them with the
-//! pull request's base.
+//! block makes and a live value's writes. Off it, they are a knob's click and
+//! one move of its drag, a plain value's writes, with undo tracking it and
+//! without, a project load's writes, and the tick that takes the live values.
+//! Run by CI with iai-callgrind, which compares them with the pull request's
+//! base.
 
 #![allow(missing_docs, reason = "the benchmark macros generate public items")]
 
@@ -11,8 +12,9 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 use hapto_params::{
-    AnyParam, AudioParams, Changes, Float, Kind, LiveValue, LiveWriter, ParamDecl, ParamId,
-    ParamSet, ParamSetBuilder, Tracker, Value,
+    AnyParam, AudioParams, Changes, Declarer, Float, FloatDecl, Gesture, Kind, LiveValue,
+    LiveWriter, ParamDecl, ParamId, ParamSet, ParamSetBuilder, ProgramParams, RestoreWriter,
+    Tracker, UiParams, Value,
 };
 use iai_callgrind::{library_benchmark, library_benchmark_group, main};
 
@@ -99,24 +101,85 @@ fn summed_by_id(state: Four) -> Four {
     state
 }
 
-library_benchmark_group!(name = params; benchmarks = host_write, get, moved, summed_by_id);
+/// A parameter as the main thread writes it, from a page or an editor.
+struct Knob {
+    ui: UiParams,
+    param: Float,
+}
+
+/// A parameter that the host lists, or one made at run time, which it
+/// doesn't.
+fn knob(listed: bool) -> Box<Knob> {
+    let decl = ParamDecl::new("a", "a", Kind::continuous(0.0, 1.0, 0.0, None), 0.0);
+    let set = ParamSet::from_decls([decl]).expect("valid");
+    let param = if listed {
+        set.bind("a").expect("continuous")
+    } else {
+        let decl = FloatDecl::new("b", "b", 0.0..=1.0, 0.0);
+        Declarer::run_time_one(&set, Box::new(|_| None), decl).0
+    };
+    let ui = set.take_ui().expect("the first UI handle");
+    assert!(ui.write(&param, 0.25), "a click before the counted one");
+    Box::new(Knob { ui, param })
+}
+
+#[library_benchmark]
+#[bench::listed(knob(true))]
+#[bench::unlisted(knob(false))]
+fn knob_click(state: Box<Knob>) -> Box<Knob> {
+    black_box(state.ui.write(&state.param, black_box(0.5)));
+    state
+}
+
+/// A knob whose drag is open and has moved once.
+fn dragged_knob(listed: bool) -> Box<(Gesture, Knob)> {
+    let knob = knob(listed);
+    let drag = knob.ui.begin(&knob.param);
+    drag.write(0.75);
+    Box::new((drag, *knob))
+}
+
+#[library_benchmark]
+#[bench::listed(dragged_knob(true))]
+#[bench::unlisted(dragged_knob(false))]
+fn knob_move(state: Box<(Gesture, Knob)>) -> Box<(Gesture, Knob)> {
+    black_box(state.0.write(black_box(0.5)));
+    state
+}
+
+fn loading_param() -> (ProgramParams, ParamId) {
+    let (set, _, id) = one(Kind::continuous(0.0, 1.0, 0.0, None));
+    (set.program(), id)
+}
+
+#[library_benchmark]
+#[bench::float(loading_param())]
+fn param_load(state: (ProgramParams, ParamId)) -> (ProgramParams, ParamId) {
+    state.0.load().restore(black_box(state.1), black_box(0.5));
+    state
+}
+
+library_benchmark_group!(
+    name = params;
+    benchmarks = host_write, get, moved, summed_by_id, knob_click, knob_move, param_load
+);
 
 /// A plain value, and the tracker that undo's enrollment takes, if it took
 /// one.
-struct Plain {
-    value: Value<u32>,
+struct Plain<T: Clone> {
+    value: Value<T>,
     /// Kept, because the value queues no commit once its tracker drops.
-    _tracker: Option<Tracker<u32>>,
+    _tracker: Option<Tracker<T>>,
 }
 
 /// A plain value that undo doesn't track, written once.
-fn untracked_value() -> Plain {
+fn untracked_value<T: Clone>(first: T, second: T) -> Plain<T> {
     let set = ParamSet::from_decls([]).expect("valid");
-    let value = Value::new(0, &set);
+    let value = Value::new(first, &set);
     // A thread's first write sets up the thread-local that holds its restore
     // marks. No later write pays for that, so the write is made here, outside
     // the count.
-    value.set(1);
+    value.set(second);
     Plain {
         value,
         _tracker: None,
@@ -124,14 +187,14 @@ fn untracked_value() -> Plain {
 }
 
 /// A plain value that undo tracks, written once and its commit taken.
-fn tracked_value() -> Plain {
+fn tracked_value<T: Clone>(first: T, second: T) -> Plain<T> {
     let set = ParamSet::from_decls([]).expect("valid");
-    let value = Value::new(0, &set);
+    let value = Value::new(first, &set);
     let tracker = value.take_tracker().expect("the value's first tracker");
     // As in `untracked_value`, and the write gives the commit queue room.
     // Taking the commit, as undo's tick does, empties the queue, so the
     // counted write queues its own commit instead of coalescing with this one.
-    value.set(1);
+    value.set(second);
     drop(tracker.take());
     Plain {
         value,
@@ -140,24 +203,60 @@ fn tracked_value() -> Plain {
 }
 
 #[library_benchmark]
-#[bench::untracked(untracked_value())]
-#[bench::tracked(tracked_value())]
-fn plain_set(state: Plain) -> Plain {
+#[bench::untracked(untracked_value(0, 1))]
+#[bench::tracked(tracked_value(0, 1))]
+fn plain_set(state: Plain<u32>) -> Plain<u32> {
     state.value.set(black_box(2));
     state
 }
 
+fn text(number: u32) -> String {
+    format!("{number:024}")
+}
+
+// A clone of the text allocates, so a write that makes one shows here.
 #[library_benchmark]
-#[bench::equal(untracked_value())]
-fn plain_set_if_changed(state: Plain) -> Plain {
+#[bench::untracked(untracked_value(text(0), text(1)), text(2))]
+#[bench::tracked(tracked_value(text(0), text(1)), text(2))]
+fn plain_set_text(state: Plain<String>, next: String) -> Plain<String> {
+    state.value.set(black_box(next));
+    state
+}
+
+/// A plain value that undo tracks, and the writer that marks a load's writes.
+fn loading_value() -> (Plain<u32>, RestoreWriter) {
+    let set = ParamSet::from_decls([]).expect("valid");
+    let value = Value::new(0, &set);
+    let tracker = value.take_tracker().expect("the value's first tracker");
+    value.set(1);
+    drop(tracker.take());
+    let plain = Plain {
+        value,
+        _tracker: Some(tracker),
+    };
+    (plain, set.clock().writer())
+}
+
+#[library_benchmark]
+#[bench::tracked(loading_value())]
+fn plain_load(state: (Plain<u32>, RestoreWriter)) -> (Plain<u32>, RestoreWriter) {
+    let applying = state.1.applying();
+    state.0.value.set(black_box(2));
+    drop(applying);
+    state
+}
+
+#[library_benchmark]
+#[bench::equal(untracked_value(0, 1))]
+fn plain_set_if_changed(state: Plain<u32>) -> Plain<u32> {
     black_box(state.value.set_if_changed(black_box(1)));
     state
 }
 
 // The close queues one commit, because undo tracks the value.
 #[library_benchmark]
-#[bench::tracked(tracked_value())]
-fn plain_gesture(state: Plain) -> Plain {
+#[bench::tracked(tracked_value(0, 1))]
+fn plain_gesture(state: Plain<u32>) -> Plain<u32> {
     let gesture = state.value.begin();
     gesture.set(black_box(2));
     drop(gesture);
@@ -214,8 +313,17 @@ fn live_write_max_stereo(mut state: Box<Meter<[f32; 2]>>) -> Box<Meter<[f32; 2]>
     state
 }
 
+// The write of a value that isn't a level: which of 128 keys are down.
+#[library_benchmark]
+#[bench::keys(meter([0_u8; 128], [1; 128]))]
+fn live_write(mut state: Box<Meter<[u8; 128]>>) -> Box<Meter<[u8; 128]>> {
+    state.writer.write(black_box([2; 128]));
+    state
+}
+
 #[library_benchmark]
 #[bench::unchanged(meter(0.0_f32, 0.5))]
+#[bench::peak_waiting(meter_with_a_peak_waiting(0.0_f32, 0.5))]
 fn live_tick(state: Box<Meter<f32>>) -> Box<Meter<f32>> {
     state.set.tick_live(black_box(true));
     state
@@ -223,7 +331,7 @@ fn live_tick(state: Box<Meter<f32>>) -> Box<Meter<f32>> {
 
 library_benchmark_group!(
     name = values;
-    benchmarks = plain_set, plain_set_if_changed, plain_gesture, live_write_max,
-        live_write_max_stereo, live_tick
+    benchmarks = plain_set, plain_set_text, plain_set_if_changed, plain_gesture, plain_load,
+        live_write_max, live_write_max_stereo, live_write, live_tick
 );
 main!(library_benchmark_groups = params, values);

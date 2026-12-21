@@ -1468,6 +1468,7 @@ version = "0.1.0"
 dependencies = [
  "hapto-params",
  "hapto-testkit",
+ "iai-callgrind",
  "proptest",
 ]
 
