@@ -270,10 +270,12 @@ fn table(articulations: Articulations) -> [[u8; 16]; 17] {
     table
 }
 
-/// Returns the articulations that `host` returns on `channel` of `bus`.
+/// Returns the articulations that `host` returns on `channel` of `bus`,
+/// which is an empty table where it answers that there are none.
 fn info<P: Plugin>(host: &TestHost<P>, bus: i32, channel: i16) -> [[u8; 16]; 17] {
     let (answer, table) = host.articulation_info(bus, channel, true);
-    assert_eq!(answer, kResultOk);
+    let none = table == [[0; 16]; 17];
+    assert_eq!(answer, if none { kResultFalse } else { kResultOk });
     table
 }
 

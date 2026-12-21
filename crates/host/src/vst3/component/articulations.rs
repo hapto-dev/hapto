@@ -4,8 +4,9 @@
 //!
 //! `getVariationsInfo` returns what the engine last read of the plugin's
 //! `articulations`, where its profiles let them list, as
-//! [`Plugin::profiles`](crate::Plugin::profiles) says, and a change of what
-//! a host sees reaches it as a restart at the next tick.
+//! [`Plugin::profiles`](crate::Plugin::profiles) says, or `kResultFalse` for
+//! a channel that lists none. A change of what a host sees reaches it as a
+//! restart at the next tick.
 
 use ::vst3::Steinberg::Vst::NoteOnOrchestralArticulation::{
     ClassificationVariations, IInfoTrait, Variations,
@@ -43,7 +44,13 @@ impl<P: Plugin> IInfoTrait for Component<P> {
             };
             let shown =
                 engine.with_told(|offers, played| shown(Told::new(offers, played), group, channel));
-            let Some(articulations) = shown.flatten() else {
+            // The SDK also allows a table of zeros here, but Cubase 16.0.10
+            // crashes on one: it builds an Expression Map from each new
+            // instrument track's table, gets none, and uses it anyway.
+            let Some(articulations) = shown
+                .flatten()
+                .filter(|articulations| *articulations != Articulations::NONE)
+            else {
                 return kResultFalse;
             };
             // SAFETY: the SDK passes a reference, so `info` is valid for

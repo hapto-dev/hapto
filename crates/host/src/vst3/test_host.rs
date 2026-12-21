@@ -1058,7 +1058,8 @@ impl<P: Plugin> TestHost<P> {
     /// `channel` (0 to 15) of event bus `bus`, as a host reads them through
     /// `NoteOnOrchestralArticulation::IInfo`: the number of variations of
     /// each subclass in each of VST3's 17 classifications, whose first is
-    /// attribute type 0x10. Returns `None` if the plugin refuses the call.
+    /// attribute type 0x10. Returns `None` if the plugin refuses the call,
+    /// as it does for a channel that plays none.
     ///
     /// The plugin's [`articulations`](crate::Plugin::articulations) and its
     /// MIDI-CI profiles make the table, as
@@ -1072,7 +1073,7 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// let host = TestHost::<Synth>::new();
     /// // The synth plays no orchestral articulations.
-    /// assert_eq!(host.articulation_table(0, 0), Some([[0; 16]; 17]));
+    /// assert_eq!(host.articulation_table(0, 0), None);
     /// // It has no second event bus.
     /// assert_eq!(host.articulation_table(1, 0), None);
     /// ```
