@@ -1,5 +1,5 @@
-//! Replay: the baseline follows it, it never records itself, and stale steps
-//! replay as nothing.
+//! Replay: the next step starts from what it left, it never records itself, and
+//! stale steps replay as nothing.
 
 use std::sync::Arc;
 

@@ -92,13 +92,13 @@ fn the_applying_mark_belongs_to_the_thread_that_took_it() {
         let [commit] = commits.as_slice() else {
             panic!("one commit expected: {commits:?}");
         };
-        assert!(matches!(
+        assert_eq!(
             commit.commit,
-            Commit::Set {
-                value: 7,
-                recorded: true
+            Commit {
+                before: 0,
+                after: 7
             }
-        ));
+        );
 
         // The thread that holds the mark is still part of the apply.
         value.set(8);

@@ -1,7 +1,6 @@
 //! Enrollment and recording: which writes become steps, and what each step
 //! holds.
 
-use std::cell::RefCell;
 use std::sync::Arc;
 
 use hapto_params::{
@@ -103,6 +102,13 @@ fn enrolling_records_nothing_and_earlier_writes_never_record() {
     assert!(rig.history.is_empty());
     assert_eq!(rig.history.undo(), Ok(false));
     assert_eq!((rig.set.value(p), value.get()), (7.0, 2));
+
+    // Nor does one that waited for a tick when undo let go of the value.
+    value.set(3);
+    assert!(rig.history.forget(&value));
+    rig.history.enroll(&value, "v").expect("forgotten");
+    rig.history.tick();
+    assert!(rig.history.is_empty());
 }
 
 #[test]
@@ -126,6 +132,17 @@ fn a_gesture_open_at_enrollment_records_from_its_open_value() {
     assert_eq!(value.get(), 1);
     assert_eq!(rig.history.undo(), Ok(false));
     assert_eq!(rig.history.redo(), Ok(true));
+    assert_eq!(value.get(), 4);
+
+    // So does one that stays open while undo lets go of the value and takes
+    // it back.
+    let drag = value.begin();
+    drag.set(5);
+    assert!(rig.history.forget(&value));
+    rig.history.enroll(&value, "Value").expect("forgotten");
+    drag.set(6);
+    drop(drag);
+    assert_eq!(rig.history.undo(), Ok(true));
     assert_eq!(value.get(), 4);
 
     let drag = rig.ui.begin(p);
@@ -389,8 +406,8 @@ fn a_forgotten_or_dropped_value_replays_as_nothing() {
     rig.history.tick();
     assert_eq!(
         Arc::strong_count(&count),
-        held - 2,
-        "the tick forgot the dead enrollment and its baseline"
+        held - 1,
+        "its enrollment held no copy"
     );
     rig.history.jump(0).expect("idle");
     assert_eq!((rig.set.value(p), kept.get()), (9.0, 2));
@@ -398,7 +415,7 @@ fn a_forgotten_or_dropped_value_replays_as_nothing() {
     rig.history.jump(3).expect("idle");
     assert_eq!(
         Arc::strong_count(&count),
-        held - 2,
+        held - 1,
         "no replay brought the value back"
     );
 
@@ -440,7 +457,7 @@ fn only_a_plain_values_own_writes_record() {
     rig.history.tick();
     assert_eq!(rig.history.len(), 1);
     rig.history.undo().expect("idle");
-    assert_eq!(value.get(), 6, "the baseline followed every derived write");
+    assert_eq!(value.get(), 6, "the last derived write");
 }
 
 #[test]
@@ -667,6 +684,13 @@ fn a_derived_write_inside_a_drag_follows_its_origin() {
     assert_eq!(value.get(), 3, "the value at the open, not the host's");
     rig.history.redo().expect("idle");
     assert_eq!(value.get(), 5, "the user's last write");
+
+    let drag = value.begin();
+    value.set_from(6, Origin::Program);
+    drop(drag);
+    rig.history.tick();
+    rig.history.undo().expect("idle");
+    assert_eq!(value.get(), 5, "the plugin's own change is the drag's too");
 }
 
 #[test]
@@ -729,60 +753,6 @@ fn only_a_parameters_enrolment_ticks_and_one_enrolled_already_never_does() {
     assert_eq!(rig.names(), ["v"]);
 }
 
-thread_local! {
-    /// What the next drop of an `Enrols` enrols, once.
-    static ENROL: RefCell<Option<(History, ParamId)>> = const { RefCell::new(None) };
-}
-
-/// A plain value whose drop enrols the parameter `ENROL` holds: a
-/// destructor a tick runs may run any code.
-#[derive(Clone)]
-struct Enrols;
-
-impl hapto_undo::UndoSize for Enrols {}
-
-impl hapto_undo::UndoEq for Enrols {
-    fn undo_eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Drop for Enrols {
-    fn drop(&mut self) {
-        if let Some((history, id)) = ENROL.with(|armed| armed.borrow_mut().take()) {
-            assert_eq!(history.enroll_param(id), Ok(()));
-        }
-    }
-}
-
-#[test]
-fn an_enrolment_a_destructor_beats_inside_its_tick_is_refused_after_that_tick() {
-    // The tick drops a gone value's copy, whose destructor enrols the same
-    // parameter first. The enrolment is refused, and its tick has recorded
-    // what was pending.
-    let rig = rig(&["p"]);
-    let p = rig.ids[0];
-    let value = rig.value(0_i32);
-    rig.history.enroll(&value, "v").expect("first");
-    let enrols = rig.value(Enrols);
-    rig.history.enroll(&enrols, "enrols").expect("first");
-    // Only the history's copy is left, until the tick finds the value gone.
-    drop(enrols);
-    ENROL.with(|armed| *armed.borrow_mut() = Some((rig.history.clone(), p)));
-    value.set(1);
-
-    assert_eq!(
-        rig.history.enroll_param(p),
-        Err(HistoryError::AlreadyEnrolled)
-    );
-    let ran = ENROL.with(|armed| armed.borrow().is_none());
-    assert!(ran, "the destructor ran");
-    assert_eq!(rig.names(), ["v"], "the refused enrolment ticked");
-    assert!(rig.ui.write(p, 8.0));
-    rig.history.tick();
-    assert_eq!(rig.names(), ["v", "p"], "the destructor's enrolment stands");
-}
-
 #[test]
 fn a_worker_write_during_an_undos_tick_never_records_over_the_replay() {
     // For plain values: the write waits past the cut, the undo writes over
@@ -833,7 +803,7 @@ fn clear_records_what_changed_first_so_nothing_from_before_it_lists_after() {
     value.set(2);
     rig.history.tick();
     rig.history.undo().expect("idle");
-    assert_eq!(value.get(), 1, "the baseline moved before the clear");
+    assert_eq!(value.get(), 1, "the value at the clear");
 }
 
 #[test]
@@ -866,7 +836,7 @@ fn a_plain_value_gesture_records_from_its_first_open_after_what_came_before() {
 }
 
 #[test]
-fn a_plain_value_gesture_back_to_its_start_records_nothing_and_still_moves_the_baseline() {
+fn a_plain_value_gesture_back_to_its_start_records_nothing_and_a_later_step_starts_at_its_end() {
     let rig = rig(&[]);
     let value = rig.value(1_i32);
     rig.history.enroll(&value, "v").expect("first");
@@ -884,7 +854,7 @@ fn a_plain_value_gesture_back_to_its_start_records_nothing_and_still_moves_the_b
     value.set(5);
     rig.history.tick();
     rig.history.undo().expect("idle");
-    assert_eq!(value.get(), 3, "the close moved the baseline");
+    assert_eq!(value.get(), 3, "the gesture's last value");
 }
 
 #[test]
@@ -1067,16 +1037,26 @@ enum ValueOp {
     Begin,
     End,
     Set(u8),
+    SetFrom(u8, Origin),
     Applied(u8),
     Tick,
 }
 
 fn value_op() -> impl Strategy<Value = ValueOp> {
+    let origin = prop::sample::select(vec![
+        Origin::User,
+        Origin::Program,
+        Origin::Host,
+        Origin::Learn,
+        Origin::Restore,
+        Origin::Replay,
+    ]);
     prop_oneof![
         Just(ValueOp::Begin),
         Just(ValueOp::End),
         (0_u8..4).prop_map(ValueOp::Set),
         (0_u8..4).prop_map(ValueOp::Set),
+        (0_u8..4, origin).prop_map(|(value, origin)| ValueOp::SetFrom(value, origin)),
         (0_u8..4).prop_map(ValueOp::Applied),
         Just(ValueOp::Tick),
     ]
@@ -1084,28 +1064,40 @@ fn value_op() -> impl Strategy<Value = ValueOp> {
 
 /// What the rules say a plain value records.
 ///
-/// Writes outside a gesture coalesce until a tick or another event; a gesture
-/// is one step from its open, or from a restore during it, to its last
-/// recorded write; a write under the applying mark records nothing and moves
-/// the baseline.
+/// A step starts from the value that its first write replaced. Its own writes
+/// outside a gesture are one step until a tick or another write. A gesture is
+/// one step, from its open, or from a restore during it, to the last write that
+/// is its own or derived from the user's or the plugin's. No other write
+/// records, and a replay drops what waits for the tick.
 #[derive(Debug, Default)]
 struct ValueModel {
     value: u8,
-    baseline: u8,
-    pending: Option<u8>,
+    /// The step that its own writes outside a gesture make so far.
+    writes: Option<(u8, u8)>,
     gestures: u32,
     before: u8,
     after: Option<u8>,
+    /// What the next tick records.
+    waiting: Vec<(u8, u8)>,
     steps: Vec<(u8, u8)>,
 }
 
 impl ValueModel {
-    fn flush(&mut self) {
-        if let Some(value) = self.pending.take() {
-            if value != self.baseline {
-                self.steps.push((self.baseline, value));
+    /// A write inside a gesture, or a derived one.
+    fn write(&mut self, value: u8, origin: Origin) {
+        self.waiting.extend(self.writes.take());
+        self.value = value;
+        match origin {
+            Origin::User | Origin::Program => self.after = Some(value),
+            Origin::Restore | Origin::Replay => {
+                self.before = value;
+                self.after = None;
             }
-            self.baseline = value;
+            // A host's or learned write is no part of a gesture.
+            _ => {}
+        }
+        if origin == Origin::Replay {
+            self.waiting.clear();
         }
     }
 
@@ -1119,38 +1111,26 @@ impl ValueModel {
                 self.gestures += 1;
             }
             ValueOp::End => {
-                if self.gestures == 0 {
-                    return;
-                }
-                self.gestures -= 1;
-                if self.gestures == 0
-                    && let Some(after) = self.after.take()
+                if self.gestures == 1
+                    && let Some(after) = self.after
                 {
-                    self.flush();
-                    if after != self.before {
-                        self.steps.push((self.before, after));
-                    }
-                    self.baseline = after;
+                    self.waiting.push((self.before, after));
                 }
+                self.gestures = self.gestures.saturating_sub(1);
             }
-            ValueOp::Set(value) => {
+            ValueOp::Set(value) if self.gestures == 0 => {
+                let before = self.writes.map_or(self.value, |(before, _)| before);
+                self.writes = Some((before, value));
                 self.value = value;
-                if self.gestures > 0 {
-                    self.after = Some(value);
-                } else {
-                    self.pending = Some(value);
-                }
             }
-            ValueOp::Applied(value) => {
-                self.value = value;
-                if self.gestures > 0 {
-                    self.before = value;
-                    self.after = None;
-                }
-                self.flush();
-                self.baseline = value;
+            ValueOp::Set(value) => self.write(value, Origin::User),
+            ValueOp::SetFrom(value, origin) => self.write(value, origin),
+            ValueOp::Applied(value) => self.write(value, Origin::Restore),
+            ValueOp::Tick => {
+                self.waiting.extend(self.writes.take());
+                let differs = |&(before, after): &(u8, u8)| before != after;
+                self.steps.extend(self.waiting.drain(..).filter(differs));
             }
-            ValueOp::Tick => self.flush(),
         }
     }
 }
@@ -1182,6 +1162,7 @@ proptest! {
                     tokens.pop();
                 }
                 ValueOp::Set(v) => value.set(v),
+                ValueOp::SetFrom(v, origin) => value.set_from(v, origin),
                 ValueOp::Applied(v) => {
                     let _applying = rig.writer.applying();
                     value.set(v);

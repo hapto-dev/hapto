@@ -195,33 +195,46 @@ fn every_value_a_plain_value_lets_go_of_drops_after_the_unlock() {
 }
 
 #[test]
-fn a_write_whose_clone_panics_changes_nothing() {
+fn no_write_clones_the_value_and_a_take_whose_clone_panics_takes_nothing() {
     finishes("a plain value", || {
         let set = ParamSet::from_decls([]).expect("valid");
         let writer = set.clock().writer();
         let element = Brittle::new();
-        let value = Value::new(element.clone(), &set);
+        let value = Value::new(element.tagged(0), &set);
         let handle = value.clone();
         element.reaches.reach(move || {
             let _ = handle.gesture_open();
         });
 
-        // A restore during a gesture clones twice: the value it stores, and
-        // the gesture's new before. Either may panic.
+        // Any clone from here on panics.
+        element.panic_after(0);
+        value.set(element.tagged(1));
         let drag = value.begin();
-        for clones in [0, 1] {
-            let next = element.tagged(1);
-            element.panic_after(clones);
-            let unwound = {
-                let _applying = writer.applying();
-                panic::catch_unwind(AssertUnwindSafe(|| value.set(next))).is_err()
-            };
-            element.panic_after(i32::MAX);
-            assert!(unwound, "clone {clones} panicked");
-            assert_eq!(value.get().tag, 0, "clone {clones}: the value stands");
-            assert_eq!(value.changes(), 0, "clone {clones}: no change");
-        }
+        drag.set(element.tagged(2));
+        let tracker = value.take_tracker().expect("untracked");
         drop(drag);
+        value.set(element.tagged(3));
+        let drag = value.begin();
+        value.set_from(element.tagged(4), Origin::Host);
+        drag.set(element.tagged(5));
+        {
+            let _applying = writer.applying();
+            value.set(element.tagged(6));
+        }
+        drag.set(element.tagged(7));
+        value.set_from(element.tagged(8), Origin::Host);
+        drop(drag);
+
+        let take = AssertUnwindSafe(|| tracker.take());
+        assert!(panic::catch_unwind(take).is_err(), "the clone panicked");
+        element.panic_after(i32::MAX);
+        let taken = tracker.take().into_iter();
+        let tags: Vec<_> = taken
+            .map(|taken| (taken.commit.before.tag, taken.commit.after.tag))
+            .collect();
+        assert_eq!(tags, [(1, 2), (2, 3), (6, 7)]);
+        assert_eq!((value.get().tag, value.changes()), (8, 8));
+        drop(tracker);
         element.reaches.stop();
     });
 }

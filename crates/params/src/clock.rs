@@ -176,8 +176,9 @@ impl RestoreReader {
         }
     }
 
-    /// Whether a restore is applying on the calling thread. While it is,
-    /// this thread's writes record nothing and baselines follow them.
+    /// Whether a restore is applying on the calling thread. While it is, this
+    /// thread's writes record nothing, and the next step starts from what they
+    /// left.
     pub fn applying(&self) -> bool {
         let address = self.clock.address();
         MARKS.with(|marks| marks.borrow().iter().any(|(clock, _)| *clock == address))

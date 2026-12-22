@@ -34,7 +34,7 @@ move its line here; when a decision gains code, add one.
 
 - `crates/params/src/events.rs`: `GestureRecord::before`
 - `crates/params/src/ui.rs`: module, `ParamGesture::user_before`
-- `crates/params/src/value.rs`: `Commit`, `Value`
+- `crates/params/src/value.rs`: `State`, `State::replaced_in_gesture`, `Value`
 - `crates/undo/src/enroll.rs`: module, `History::enroll_param`, `History::enroll`
 - test `crates/params/tests/writes.rs`: module
 - test `crates/undo/tests/enroll.rs`: module, `a_gesture_open_at_enrollment_records_from_its_open_value`, `a_plain_value_gesture_records_from_its_first_open_after_what_came_before`
@@ -221,7 +221,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/params/tests/writes.rs`: `a_step_carries_the_restore_stamp_at_its_close`
 - test `crates/session/tests/session.rs`: `a_pass_that_left_a_busy_participant_owed_is_not_completed`
 - test `crates/undo/src/history/tests.rs`: `a_replay_stops_before_its_next_write_when_a_restore_is_stored`
-- test `crates/undo/tests/restore.rs`: module, `history_from_before_a_restore_is_cleared_and_never_replays`, `steps_recorded_between_a_store_and_its_apply_are_dropped_at_completion`, `a_plain_value_gesture_across_a_restore_moves_the_baseline_with_no_write_after`, `list_verbs_made_after_a_reset_an_apply_or_a_restore_undo_as_usual`, `plain_value_writes_coalesce_only_within_one_stamp`, `the_listing_counter_reads_the_clock`
+- test `crates/undo/tests/restore.rs`: module, `history_from_before_a_restore_is_cleared_and_never_replays`, `steps_recorded_between_a_store_and_its_apply_are_dropped_at_completion`, `the_step_after_a_plain_value_gesture_across_a_restore_starts_from_the_restored_value`, `list_verbs_made_after_a_reset_an_apply_or_a_restore_undo_as_usual`, `plain_value_writes_coalesce_only_within_one_stamp`, `the_listing_counter_reads_the_clock`
 
 ### D21. What a learn binding records of its MIDI source
 
@@ -379,7 +379,7 @@ move its line here; when a decision gains code, add one.
 - `crates/params/src/lib.rs`: module
 - `crates/params/src/value.rs`: module, `Value`
 - `crates/undo/src/enroll.rs`: module, `History::enroll`
-- test `crates/undo/tests/enroll.rs`: module, `undo_waits_while_a_plain_value_gesture_is_open`, `a_plain_value_gesture_records_from_its_first_open_after_what_came_before`, `a_plain_value_gesture_back_to_its_start_records_nothing_and_still_moves_the_baseline`, `a_plain_value_records_what_the_model_says`
+- test `crates/undo/tests/enroll.rs`: module, `undo_waits_while_a_plain_value_gesture_is_open`, `a_plain_value_gesture_records_from_its_first_open_after_what_came_before`, `a_plain_value_gesture_back_to_its_start_records_nothing_and_a_later_step_starts_at_its_end`, `a_plain_value_records_what_the_model_says`
 
 ### D30. An NRPN data entry with only its high byte
 
@@ -515,7 +515,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d41-a-list-step-replaying-against-a-waiting-verb)
 
 - `crates/params/src/list.rs`: `TrackedList`, `TrackedList::current`
-- `crates/params/src/value.rs`: `Value::write`
+- `crates/params/src/value.rs`: `Value::store`
 - `crates/undo/src/list.rs`: `MoveStep`
 - test `crates/undo/src/list.rs`: `a_verb_waiting_when_a_step_replays_makes_the_lists_steps_stale_for_good`
 - test `crates/undo/tests/enroll.rs`: `a_worker_write_during_an_undos_tick_never_records_over_the_replay`
@@ -564,8 +564,8 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d46-a-derived-write-and-a-plain-values-open-gesture)
 
-- `crates/params/src/value.rs`: `Commit`, `Value::write`
-- test `crates/undo/tests/enroll.rs`: `a_derived_write_inside_a_drag_follows_its_origin`
+- `crates/params/src/value.rs`: `State::replaced_in_gesture`, `State::settle`
+- test `crates/undo/tests/enroll.rs`: `a_derived_write_inside_a_drag_follows_its_origin`, `a_plain_value_records_what_the_model_says`
 
 ### D47. When a lone NRPN high byte settles as coarse
 
@@ -2905,14 +2905,14 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#u4-a-gesture-is-one-step)
 
 - `crates/undo/src/enroll.rs`: `History::enroll_param`
-- test `crates/undo/tests/enroll.rs`: `a_gesture_is_one_step_and_a_host_write_during_it_never_joins`, `a_plain_value_gesture_back_to_its_start_records_nothing_and_still_moves_the_baseline`
+- test `crates/undo/tests/enroll.rs`: `a_gesture_is_one_step_and_a_host_write_during_it_never_joins`, `a_plain_value_gesture_back_to_its_start_records_nothing_and_a_later_step_starts_at_its_end`
 
 ### U5. Writes outside a gesture
 
 [Record section](decisions.md#u5-writes-outside-a-gesture)
 
-- `crates/params/src/value.rs`: module
-- `crates/undo/src/enroll.rs`: module, `Enrolled::baseline`, `Enrolled::flush`, `History::enroll`
+- `crates/params/src/value.rs`: module, `Commit`, `State::replaced`
+- `crates/undo/src/enroll.rs`: module, `Enrolled::poll`, `History::enroll`
 - `crates/undo/src/lib.rs`: module
 - test `crates/undo/tests/enroll.rs`: module, `outside_a_gesture_a_value_records_each_change_and_a_parameter_nothing`, `a_plain_value_gesture_records_from_its_first_open_after_what_came_before`
 
@@ -2929,17 +2929,17 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#u7-no-op-writes-record-nothing-by-a-reflexive-equality)
 
-- `crates/undo/src/enroll.rs`: `Enrolled::flush`
+- `crates/undo/src/enroll.rs`: `Enrolled::poll`
 - `crates/undo/src/eq.rs`: module, `UndoEq`, `undo_by_eq`, `undo_by_fields`
 - `crates/undo/src/history.rs`: module
 - `crates/undo/src/lib.rs`: module
-- test `crates/undo/tests/enroll.rs`: module, `a_no_op_write_keeps_the_redo_nan_payloads_included`, `a_plain_value_gesture_back_to_its_start_records_nothing_and_still_moves_the_baseline`
+- test `crates/undo/tests/enroll.rs`: module, `a_no_op_write_keeps_the_redo_nan_payloads_included`, `a_plain_value_gesture_back_to_its_start_records_nothing_and_a_later_step_starts_at_its_end`
 
-### U8. The baseline follows replay
+### U8. The first change after a replay
 
-[Record section](decisions.md#u8-the-baseline-follows-replay)
+[Record section](decisions.md#u8-the-first-change-after-a-replay)
 
-- `crates/undo/src/enroll.rs`: `Enrolled::baseline`, `Enrolled::poll`
+- `crates/params/src/value.rs`: `State::replaced`, `State::settle`
 - test `crates/undo/tests/enroll.rs`: `the_next_change_after_a_replay_starts_from_what_the_replay_left`
 - test `crates/undo/tests/replay.rs`: module, `an_edit_after_undo_starts_from_the_undone_state`
 
@@ -3003,7 +3003,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#u14-one-history-thread)
 
 - `crates/params/src/value.rs`: module
-- `crates/undo/src/enroll.rs`: `Enrolled::flush`, `History::enroll`
+- `crates/undo/src/enroll.rs`: `Enrolled::poll`, `History::enroll`
 - `crates/undo/src/history.rs`: module, `History`
 - `crates/undo/src/lib.rs`: module
 - test `crates/undo/tests/enroll.rs`: `writes_between_two_ticks_coalesce_latest_winning`
@@ -3012,7 +3012,7 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#u15-host-exclusion)
 
-- `crates/params/src/value.rs`: `Value`, `Value::write`
+- `crates/params/src/value.rs`: `State::settle`, `Value`, `Value::store`
 - `crates/undo/src/enroll.rs`: module, `History::enroll_param`
 - test `crates/undo/tests/enroll.rs`: module, `a_gesture_is_one_step_and_a_host_write_during_it_never_joins`, `outside_a_gesture_a_value_records_each_change_and_a_parameter_nothing`, `only_a_plain_values_own_writes_record`, `a_derived_write_inside_a_drag_follows_its_origin`
 
@@ -3021,7 +3021,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#u16-restores-are-not-edits)
 
 - `crates/params/src/clock.rs`: module, `RestoreWriter::applying`, `RestoreReader::applying`
-- `crates/params/src/value.rs`: module, `Commit`, `Value`, `Value::write`
+- `crates/params/src/value.rs`: module, `State::replaced_in_gesture`, `Value`, `Value::store`
 - `crates/session/src/lib.rs`: module
 - `crates/session/src/ui.rs`: `UiState::apply`
 - `crates/undo/src/enroll.rs`: `Enrolled::poll`
@@ -3030,7 +3030,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/params/tests/writes.rs`: `a_user_write_while_a_restore_applies_is_refused_in_debug`
 - test `crates/undo/src/history/tests.rs`: `a_replay_stops_before_its_next_write_when_a_restore_is_stored`
 - test `crates/undo/tests/list.rs`: `a_verb_made_while_a_restore_applies_records_nothing`
-- test `crates/undo/tests/restore.rs`: module, `history_from_before_a_restore_is_cleared_and_never_replays`, `writes_under_the_applying_mark_record_nothing_and_clear_nothing`, `a_plain_value_gesture_open_across_a_restore_records_from_the_restored_value`, `a_parameter_drag_across_a_restore_keeps_its_before_and_the_restore_stands`, `a_plain_value_gesture_across_a_restore_moves_the_baseline_with_no_write_after`, `a_write_under_the_applying_mark_is_the_restores_and_nothing_derived_records`
+- test `crates/undo/tests/restore.rs`: module, `history_from_before_a_restore_is_cleared_and_never_replays`, `writes_under_the_applying_mark_record_nothing_and_clear_nothing`, `a_plain_value_gesture_open_across_a_restore_records_from_the_restored_value`, `a_parameter_drag_across_a_restore_keeps_its_before_and_the_restore_stands`, `the_step_after_a_plain_value_gesture_across_a_restore_starts_from_the_restored_value`, `a_write_under_the_applying_mark_is_the_restores_and_nothing_derived_records`
 
 ### U17. Lists
 
@@ -3496,12 +3496,12 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d139-values-that-skip-equal-writes)
 
-- `crates/params/src/value.rs`: `Value::set_if_changed`, `Value::write_if`
+- `crates/params/src/value.rs`: `Value::set_if_changed`, `Value::store`
 - `crates/host/src/values.rs`: `ValueFields::new`
 - `crates/host/src/values/private.rs`: `MakeFields`, `MakeField`
 - `crates/macros/src/values.rs`: module, `fields`
 - test `crates/params/tests/value.rs`: module, `a_value_that_differs_is_written_as_set_writes_it`, `an_equal_value_moves_no_count_keeps_the_origin_and_commits_nothing`, `a_gesture_takes_only_the_values_that_differ`, `an_equal_value_is_no_write_while_a_restore_applies_either`, `a_value_that_isnt_equal_to_itself_is_written_at_every_call`, `of_two_threads_that_write_one_value_only_one_writes_it`
-- test `crates/params/tests/drops.rs`: `every_value_a_plain_value_lets_go_of_drops_after_the_unlock`, `a_write_whose_clone_panics_changes_nothing`
+- test `crates/params/tests/drops.rs`: `every_value_a_plain_value_lets_go_of_drops_after_the_unlock`, `no_write_clones_the_value_and_a_take_whose_clone_panics_takes_nothing`
 - test `crates/params/tests/audio_thread.rs`: `a_value_write_is_refused_on_the_audio_thread_though_it_is_equal`
 - test `crates/bridge/tests/dispatcher.rs`: `a_value_refreshed_at_each_tick_is_posted_only_as_it_changes`
 - test `crates/host/tests/values.rs`: `new_makes_each_value_at_its_default_in_the_set_that_it_is_given`, `a_type_of_the_plugin_s_may_have_any_short_name`

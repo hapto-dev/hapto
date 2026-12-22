@@ -1486,8 +1486,8 @@ gesture? (D43, U15, U16) Not checked against C++.
 records from the value it wrote (U16). A write derived from a user's or the
 plugin's own change joins the gesture as its newest after-value, so a linked
 value echoing the user's drag back keeps the drag. A write derived from a host
-or learned change leaves the gesture's before and after alone (U15); the
-baseline still follows it.
+or learned change leaves the gesture's before and after alone (U15), and if it
+comes last, the next step starts from the value that it wrote.
 
 [History](decision-history.md#d46-a-derived-write-and-a-plain-values-open-gesture)
 
@@ -1511,15 +1511,15 @@ once on the audio thread.
 **Question and C++ Seam.** How does a plain `Value` serve as a learn `Target`?
 (L7, D29, D33) Not applicable: C++ had no "the user owns it" rule (L7).
 
-**Rust.** As a parameter does. A target over a plain `Value` writes each
-learned value with `Value::set_from` and `Origin::Learn`, and opens no gesture
-in `begin`. Undo records no learned write: the history's baseline follows it,
-as it follows a host's write. So a learned value is never an undo step, and a
-gesture open on the value is always the user's: the target's `Target::held` is
-`Value::gesture_open`, and learn holds its values back while the user drags.
-A user's gesture open while learn writes keeps its own before and after, and
-an undo refused under D33 waits only for the user. Hapto has no ready-made
-target for a plain value, since no plugin learns into one yet.
+**Rust.** As a parameter does. A target over a plain `Value` writes each learned
+value with `Value::set_from` and `Origin::Learn`, and opens no gesture in
+`begin`. Undo records no learned write, and the next step starts from the value
+that it wrote, as after a host's write. So a learned value is never an undo
+step, and a gesture open on the value is always the user's: the target's
+`Target::held` is `Value::gesture_open`, and learn holds its values back while
+the user drags. A user's gesture open while learn writes keeps its own before
+and after, and an undo refused under D33 waits only for the user. Hapto has no
+ready-made target for a plain value, since no plugin learns into one yet.
 
 **Alternatives.** Learn's burst was a gesture on the value, as `Target`'s
 example once suggested. `Value` reports only whether some gesture is open, so
@@ -12754,9 +12754,8 @@ JUCE author expects a large value to work.
   each writer that an activation replaced and that hasn't dropped yet. The
   `triple_buffer` carries three pointers, and its swap moves none of them. The
   value that the page reads, the resting value and the tick's end of the buffer
-  share one lock, with a change count beside it, in place of a `Value<T>`, which
-  keeps room for a gesture's two values and whose write keeps many locals of the
-  value's size.
+  share one lock, with a change count beside it, in place of a `Value<T>`, whose
+  write keeps many locals of the value's size.
 - **By reference.** `LiveValue::from_ref` copies the resting value from a
   reference to the heap. A resting value is usually a constant, and a reference
   to a constant is a reference to static memory, so the value is never built on
@@ -13420,10 +13419,11 @@ policy; `HistoryError::AlreadyEnrolled` for a second enrollment. There is one
 
 ### U2. Enrollment records nothing
 
-**Invariant.** Enrolling captures the current value as the baseline and records
-no step. Nothing written before enrollment, or while not enrolled, is ever
-recorded, except within a gesture already open at enrollment (U3). That
-exception is D2's design: C++ recorded only what changed after the enrollment.
+**Invariant.** Enrolling records no step, and the first step after it starts
+from the value that its first write replaces. Nothing written before enrollment,
+or while not enrolled, is ever recorded, except within a gesture already open at
+enrollment (U3). That exception is D2's design: C++ recorded only what changed
+after the enrollment.
 
 **Why.** A before-state the value never held makes undo write a value the user
 never chose. C++ took the baseline from the live value from its first recorder
@@ -13472,7 +13472,8 @@ records nothing".
 
 **Invariant.** Outside any gesture, a plain value records each committed change
 as its own step, with the value it settled on (after any correction), and a
-parameter records nothing. Either way the baseline advances to the newest value.
+parameter records nothing. Either way the next step starts from the newest
+value.
 
 **Why.** Plain values have no host to protect. Recording the announced value
 instead of the settled one made one corrected write into two steps, so the first
@@ -13487,8 +13488,10 @@ committed change is what one tick sees: a plain value's writes between two ticks
 coalesce into one step, latest value wins, whichever thread made them (U14).
 Undo, redo and jump tick first, so they undo a change made since the last tick.
 Commits queue until a tick takes them, so the plugin ticks the history on every
-UI tick, editor open or not. Within one tick, steps record in the order their
-changes happened (D36).
+UI tick, editor open or not. A commit keeps the value that its first write
+replaced, so a write clones nothing for undo, and the history holds no value but
+its steps'. Within one tick, steps record in the order their changes happened
+(D36).
 
 ### U6. Transactions
 
@@ -13531,7 +13534,7 @@ zero's sign keeps the redo. C++ guaranteed this only for trivially copyable
 payloads (`seam_UndoRecorder.h:62-73`); `UndoEq` makes every enrolled type state
 it.
 
-### U8. The baseline follows replay
+### U8. The first change after a replay
 
 **Invariant.** After an undo or redo, the next real change records the value the
 replay left as its before-state.
@@ -13547,16 +13550,16 @@ History size and cursor move only by the undo or redo itself.
 **Why.** A re-recorded replay inserts a phantom step whose push destroys the
 redo (`9242759`).
 
-**Rust.** The replay writes with `Origin::Replay`, which updates baselines and
-bumps change counters but never records. A gesture a replay opens emits no
-`GestureRecord` at its close, since nothing else would stop it recording a
-phantom step that destroys the redo. In C++ the enrollment ignored its own
-replay's gesture (`seam_UndoRecorder.h:814`), but during an undo or redo a
-second guard already refused to record (`:880-881`, since `822d806`). Line 814
-mattered for the write-back at record time (U11), whose gesture would otherwise
-have recorded a step inside the one being recorded. C++ needed a per-value flag
-that relied on synchronous delivery, plus a first-in-first-out list of exact
-targets for collections whose writes were deferred; both are moot.
+**Rust.** The replay writes with `Origin::Replay`, which bumps change counters
+but never records. A gesture a replay opens emits no `GestureRecord` at its
+close, since nothing else would stop it recording a phantom step that destroys
+the redo. In C++ the enrollment ignored its own replay's gesture
+(`seam_UndoRecorder.h:814`), but during an undo or redo a second guard already
+refused to record (`:880-881`, since `822d806`). Line 814 mattered for the
+write-back at record time (U11), whose gesture would otherwise have recorded a
+step inside the one being recorded. C++ needed a per-value flag that relied on
+synchronous delivery, plus a first-in-first-out list of exact targets for
+collections whose writes were deferred; both are moot.
 
 Pinned by: `undo_recorder_test` "replay drives observers through set() without
 re-recording"; `undo_host_param_test` "parameter replay brackets a complete host
@@ -13565,7 +13568,8 @@ gesture".
 ### U10. Writes caused by a replay
 
 **Invariant.** A write caused by a replay (a derived value updated from the
-replayed one) lands but records nothing, and its baseline advances.
+replayed one) lands but records nothing, and the next step starts from the value
+that it wrote.
 
 **Why.** Effects re-run on undo, but they are not new user actions. Recording
 them mid-replay broke every debug undo over the derived-value pattern
@@ -13674,12 +13678,12 @@ writes, program writes and gestures (property 6 in section 7).
 ### U16. Restores are not edits
 
 **Invariant.** Writes made while restoring (a full restore, or a late
-participant's apply) record nothing, and baselines follow the restored values. A
-plain value whose gesture is open across a restore records from the restored
-value. A parameter's open gesture keeps its pre-drag before-state and records
-the drag's last value, but its close writes nothing, so the restored value
-stands (D11); undoing that step writes the pre-drag value, which predates the
-restore. C++ called this "the drag wins": on an enrolled parameter the close
+participant's apply) record nothing, and the next step starts from the restored
+value. A plain value whose gesture is open across a restore records from the
+restored value. A parameter's open gesture keeps its pre-drag before-state and
+records the drag's last value, but its close writes nothing, so the restored
+value stands (D11); undoing that step writes the pre-drag value, which predates
+the restore. C++ called this "the drag wins": on an enrolled parameter the close
 wrote the drag's value back over the restore (U11). History recorded before a
 restore is cleared once the restore has applied; a late participant's apply
 clears nothing; a restore that lands during a replay cannot clear mid-walk.
@@ -13982,8 +13986,9 @@ saves. A session saved by a richer build must not lose data in a poorer one.
 ### S12. What a restore does to undo
 
 **Invariant.** Writes made while applying restored state, in a pass or a late
-apply, never become undo steps, and undo baselines follow them. History from
-before a restore (not a late apply) is cleared once it has applied.
+apply, never become undo steps, and the next step starts from the values that
+they leave. History from before a restore (not a late apply) is cleared once it
+has applied.
 
 **Why.** In C++ this was opt-in: a recorder kept restores out only after
 `ignoreRestores` (`undo_session_test` "without ignoreRestores the same restore

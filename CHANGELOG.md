@@ -1618,6 +1618,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   that is in a window, when the view first moves into one, and a view that a
   host never puts in a window opens no editor. The view is freed when the host
   lets it go, though the page's WebView holds the view that it opens in.
+- Undoing a change to a plain value that follows a gesture goes back to the
+  value that the change replaced. When `Value::set_from` wrote a host's or
+  learned value during the gesture, after the gesture's own last write, undo
+  went back to that last write, which the value no longer held, and a change
+  back to it recorded no step.
 - A plugin whose processor is large no longer overflows the stack when a host
   activates it. The engine held several copies of the processor on the stack, so
   a processor of about 90 KB could overflow the main thread of a Windows

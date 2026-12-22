@@ -135,7 +135,7 @@ fn steps_recorded_between_a_store_and_its_apply_are_dropped_at_completion() {
     value.set(8);
     rig.history.tick();
     rig.history.undo().expect("idle");
-    assert_eq!(value.get(), 7, "the baseline followed the restored value");
+    assert_eq!(value.get(), 7, "the restored value");
 }
 
 #[test]
@@ -159,11 +159,7 @@ fn a_record_or_commit_from_before_a_restore_never_records_after_it() {
     value.set(4);
     rig.history.tick();
     rig.history.undo().expect("idle");
-    assert_eq!(
-        value.get(),
-        2,
-        "the baseline still followed the stale change"
-    );
+    assert_eq!(value.get(), 2, "what the stale change left");
 }
 
 #[test]
@@ -231,7 +227,7 @@ fn a_parameter_drag_across_a_restore_keeps_its_before_and_the_restore_stands() {
 }
 
 #[test]
-fn a_plain_value_gesture_across_a_restore_moves_the_baseline_with_no_write_after() {
+fn the_step_after_a_plain_value_gesture_across_a_restore_starts_from_the_restored_value() {
     // The drag writes nothing after the restore, so the next
     // change starts from the restored value, for a full restore and for a
     // late participant's apply alike.
@@ -307,11 +303,7 @@ fn plain_value_writes_coalesce_only_within_one_stamp() {
     rig.history.tick();
     assert_eq!(rig.history.len(), 1);
     rig.history.undo().expect("idle");
-    assert_eq!(
-        value.get(),
-        1,
-        "the baseline followed the write from before"
-    );
+    assert_eq!(value.get(), 1, "what the write before left");
 }
 
 #[test]
