@@ -313,6 +313,14 @@ fn live_write_max_stereo(mut state: Box<Meter<[f32; 2]>>) -> Box<Meter<[f32; 2]>
     state
 }
 
+// Enough channels that the compiler handles several at once.
+#[library_benchmark]
+#[bench::peak_waiting(meter_with_a_peak_waiting([0.0_f32; 64], [0.5; 64]))]
+fn live_write_max_many(mut state: Box<Meter<[f32; 64]>>) -> Box<Meter<[f32; 64]>> {
+    state.writer.write_max(black_box([0.75; 64]));
+    state
+}
+
 // The write of a value that isn't a level: which of 128 keys are down.
 #[library_benchmark]
 #[bench::keys(meter([0_u8; 128], [1; 128]))]
@@ -332,6 +340,6 @@ fn live_tick(state: Box<Meter<f32>>) -> Box<Meter<f32>> {
 library_benchmark_group!(
     name = values;
     benchmarks = plain_set, plain_set_text, plain_set_if_changed, plain_gesture, plain_load,
-        live_write_max, live_write_max_stereo, live_write, live_tick
+        live_write_max, live_write_max_stereo, live_write_max_many, live_write, live_tick
 );
 main!(library_benchmark_groups = params, values);
