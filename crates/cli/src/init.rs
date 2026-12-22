@@ -38,6 +38,7 @@ const COMMON: &[(&str, &str)] = &[
     ("Cargo.toml", include_str!("../template/Cargo.toml.tmpl")),
     ("README.md", include_str!("../template/README.md.tmpl")),
     (".gitignore", include_str!("../template/gitignore.tmpl")),
+    ("clippy.toml", include_str!("../template/clippy.toml.tmpl")),
     (
         "src/bin/standalone.rs",
         include_str!("../template/src/bin/standalone.rs.tmpl"),

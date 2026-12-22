@@ -32,6 +32,9 @@ generate = [
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 syn = { version = "2", features = ["full", "visit"] }
+# The names of the functions whose frames `cargo xtask frames` reads, which
+# the compiler mangles.
+rustc-demangle = "0.1.28"
 hapto-bridge = { workspace = true, features = ["typescript"], optional = true }
 hapto-example-eq = { path = "../examples/eq", default-features = false, optional = true }
 hapto-host = { workspace = true, features = ["cabi"], optional = true }

@@ -305,6 +305,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   files in `presets/`, which MIDI Program Change chooses.
 - `examples/midi-probe`: a plugin that makes a host's MIDI heard and sends it
   back out, for checking MIDI through a real host by hand, in each format.
+- `examples/scope`: a scope whose page draws the last 8,192 samples that
+  played, a live value of 32 KiB that its processor writes in place, so a
+  value too large to pass by value runs through the tests of the VST3 exporter
+  and the C interface, and through the dev host by hand.
 - `page`: React hooks for the page, over a pluggable transport: a memory
   one for tests, and `webviewTransport` for a page in a plugin's window. Its
   client holds writes made before the native side answers in `src/held.ts`,
@@ -344,6 +348,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   Node and the plugin's app. `info` checks the tools and libraries that
   building and running a plugin need (`info.rs`).
 - `xtask`: `cargo xtask gen` writes every generated file; each has a drift gate.
+  `cargo xtask frames` reads the stack frames of the functions that the guard
+  tests of large live values instantiate (`frames.rs`, which reads the
+  objects through `frames/elf.rs`).
 - `bench`: the comparison against plain JUCE.
 
 ## From a host's call to your block

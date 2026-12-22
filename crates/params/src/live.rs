@@ -203,12 +203,15 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
     /// value from `rest` to the heap, so the call puts none of the value on
     /// the stack, whatever its size.
     ///
-    /// A resting value is usually a constant. A reference to a constant, such
-    /// as `&Spectrum::SILENT`, or to an array or a struct of constants that
-    /// is written at the call, such as `&[0.0; 8192]`, is a reference to
-    /// static memory, so the value is never built on the stack. A call such
-    /// as `&Spectrum::new()` builds the value on the stack first, even when
-    /// `new` is a `const fn`.
+    /// Give a large resting value as a `static`, such as `SILENT` below, so
+    /// that `&SILENT` is the address of one value in static memory and the
+    /// value is never built on the stack. A reference to a constant, or to an
+    /// array written at the call, such as `&[0.0; 8192]`, points at static
+    /// memory too, but Clippy's `large_stack_arrays` and `large_stack_frames`
+    /// count such a constant as a local of the function that names it. So a
+    /// crate that turns them on, as one that `cargo hapto init` writes does,
+    /// gets a warning for each. A call such as `&Spectrum::new()` builds the
+    /// value on the stack first, even when `new` is a `const fn`.
     ///
     /// # Examples
     ///
@@ -223,12 +226,10 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
     ///     bins: [f32; 8192],
     /// }
     ///
-    /// impl Spectrum {
-    ///     const SILENT: Spectrum = Spectrum { bins: [0.0; 8192] };
-    /// }
+    /// static SILENT: Spectrum = Spectrum { bins: [0.0; 8192] };
     ///
     /// let set = ParamSet::from_decls([])?;
-    /// let spectrum = LiveValue::from_ref(&Spectrum::SILENT, &set);
+    /// let spectrum = LiveValue::from_ref(&SILENT, &set);
     ///
     /// // The processor's writer changes the bins in place.
     /// let mut writer = spectrum.writer();
@@ -454,9 +455,7 @@ impl<T: Copy + Send> LiveWriter<T> {
     ///     bins: [f32; 8192],
     /// }
     ///
-    /// impl Spectrum {
-    ///     const SILENT: Spectrum = Spectrum { bins: [0.0; 8192] };
-    /// }
+    /// static SILENT: Spectrum = Spectrum { bins: [0.0; 8192] };
     ///
     /// struct Analyser {
     ///     /// What the block's analysis measured in each bin.
@@ -476,7 +475,7 @@ impl<T: Copy + Send> LiveWriter<T> {
     /// }
     ///
     /// let set = ParamSet::from_decls([])?;
-    /// let spectrum = LiveValue::from_ref(&Spectrum::SILENT, &set);
+    /// let spectrum = LiveValue::from_ref(&SILENT, &set);
     /// let mut analyser = Analyser {
     ///     magnitudes: vec![0.0; 8192],
     ///     spectrum: spectrum.writer(),

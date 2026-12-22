@@ -277,12 +277,37 @@ jobs:
       # example plugins), the test tools and xtask, so a new crate is
       # built here until it is excluded.
       - name: Build the core alone
-        run: cargo build --workspace --exclude hapto-host --exclude hapto-webview --exclude hapto-standalone --exclude hapto-example-eq --exclude hapto-example-gain --exclude hapto-example-midi-probe --exclude hapto-example-synth --exclude hapto-testkit --exclude xtask --locked
+        run: cargo build --workspace --exclude hapto-host --exclude hapto-webview --exclude hapto-standalone --exclude hapto-example-eq --exclude hapto-example-gain --exclude hapto-example-midi-probe --exclude hapto-example-scope --exclude hapto-example-synth --exclude hapto-testkit --exclude xtask --locked
       # MIDI-CI's messages build without the `alloc` feature, which the
       # responder, the initiator and the conformance suite need, so a device's
       # firmware without an allocator can read and write messages.
       - name: MIDI-CI's messages without an allocator
         run: cargo build -p hapto-ci --no-default-features --locked
+
+  # The frames of the functions that the guard tests instantiate for their
+  # large values, in a build without optimisation, where each copy of a value
+  # stays in the frame that makes it. The compiler writes a function's frame size only with
+  # a nightly flag and only into ELF objects, so this lane runs on Linux, with
+  # the nightly that nightly.yml pins. docs/testing.md says what each frame
+  # may hold, and why the check reads frames as well as running the tests.
+  frames:
+    name: stack frames
+    if: ${{ !github.event.pull_request.draft }}
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    env:
+      NIGHTLY: nightly-2026-11-04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: |
+          rustup toolchain install
+          rustup toolchain install "$NIGHTLY" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # xtask builds without the generators, as in core builds alone, and
+      # builds each guard test with the nightly.
+      - name: No frame of Hapto's holds a copy of a large value
+        run: cargo run -p xtask --no-default-features --locked -- frames
 
   loom:
     name: loom models
@@ -345,6 +370,7 @@ jobs:
           cache-dependency-path: |
             page/package-lock.json
             examples/gain/page/package-lock.json
+            examples/scope/page/package-lock.json
       - run: npm ci
       # Type-checks the page against the committed generated contract; the
       # rust job checks that contract against the Rust types.
@@ -367,6 +393,20 @@ jobs:
         run: npm test
       - name: The gain's page builds
         working-directory: examples/gain/page
+        run: npm run build
+      # The example scope's page, which draws a live value of 32 KiB, the
+      # same way.
+      - name: The scope's page installs
+        working-directory: examples/scope/page
+        run: npm ci
+      - name: The scope's page type-checks
+        working-directory: examples/scope/page
+        run: npm run typecheck
+      - name: The scope's page passes its tests
+        working-directory: examples/scope/page
+        run: npm test
+      - name: The scope's page builds
+        working-directory: examples/scope/page
         run: npm run build
 
   # Everything Hapto supports on Linux: the core, the bridge, the C interface
@@ -407,10 +447,12 @@ jobs:
         run: xvfb-run -a cargo test $PACKAGES $FEATURES --locked -- --skip alsa::tests
         env:
           PROPTEST_CASES: ${{ github.event_name == 'workflow_dispatch' && '4096' || '256' }}
-      # The gain's app writes the page's bindings, and the page lane
-      # type-checks the gain's page against them.
+      # The gain's and the scope's apps write their pages' bindings, and the
+      # page lane type-checks each page against them.
       - name: The gain's page bindings match its code
         run: cargo hapto check -p hapto-example-gain
+      - name: The scope's page bindings match its code
+        run: cargo hapto check -p hapto-example-scope
       - name: The ALSA backend against the sequencer
         run: scripts/run-sequencer-tests.sh
       # Against servers of the script's own, with the Test step's build.
@@ -501,7 +543,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libasound2-dev
           echo "PKG_CONFIG_ALLOW_CROSS=1" >> "$GITHUB_ENV"
       - name: Core and bridge
-        run: cargo check --locked --target ${{ matrix.target }} --workspace --exclude hapto-host --exclude hapto-webview --exclude hapto-standalone --exclude hapto-example-eq --exclude hapto-example-gain --exclude hapto-example-midi-probe --exclude hapto-example-synth --exclude hapto-testkit --exclude xtask
+        run: cargo check --locked --target ${{ matrix.target }} --workspace --exclude hapto-host --exclude hapto-webview --exclude hapto-standalone --exclude hapto-example-eq --exclude hapto-example-gain --exclude hapto-example-midi-probe --exclude hapto-example-scope --exclude hapto-example-synth --exclude hapto-testkit --exclude xtask
       - name: C interface and example EQ
         run: cargo check --locked --target ${{ matrix.target }} -p hapto-host -p hapto-example-eq --no-default-features --features hapto-host/cabi,hapto-example-eq/cabi
       - name: C interface alone

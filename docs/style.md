@@ -153,6 +153,14 @@ A field's doc starts with a label:
 - **Features.** A feature-gated public item shows on docs.rs which feature it
   needs, through `#[cfg_attr(docsrs, doc(cfg(feature = "...")))]` under the
   crate root's `#![cfg_attr(docsrs, feature(doc_cfg))]`.
+- **Live values.** Hapto's own code never holds a live value's `T` inline in a
+  struct that it moves, and never passes or returns it by value except at the
+  calls that the 16 KiB limit bounds and the exceptions that
+  `xtask/src/frames.rs` lists. A build without optimisation copies a value at
+  every move, so each wrapper or call that held the value would put one more
+  copy of it on the stack of every path through it, until a large value
+  overflows a host's thread ([where a live value is
+  kept](decisions.md#d164-where-a-live-value-is-kept)).
 
 ## The filter, for every comment
 
@@ -196,6 +204,9 @@ A field's doc starts with a label:
   names a site that is gone.
 - `cargo xtask wrap --max 80` and `cargo xtask wrap --markdown --max 80`: prose
   past 80 columns.
+- The guard tests of large live values and `cargo xtask frames`: a live value
+  that a path of Hapto's copies onto the stack
+  ([testing.md](testing.md#6-a-live-value-never-goes-through-the-stack)).
 
 The rest is review, and the first question there is the one at the top: is
 this the Rust shape?

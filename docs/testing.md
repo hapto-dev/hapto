@@ -34,6 +34,8 @@ scripts/run-sequencer-tests.sh       # pull request; Linux, with virtme-ng and Q
 xvfb-run -a scripts/run-audio-server-tests.sh   # pull request; Linux, with PipeWire, WirePlumber and valgrind: the app's PipeWire client against a PipeWire of the script's own, which leaves the user's alone
 cd page && npm ci && npm run typecheck && npm test                   # pull request
 cd examples/gain/page && npm ci && npm run typecheck && npm test && npm run build   # pull request: the gain's page
+cd examples/scope/page && npm ci && npm run typecheck && npm test && npm run build   # pull request: the scope's page
+NIGHTLY=nightly-2026-11-04 cargo xtask frames   # pull request (the stack frames lane): no frame that a guard test instantiates holds a copy of a large value that it shouldn't. On Windows or macOS, run `rustup target add x86_64-unknown-linux-gnu --toolchain nightly-2026-11-04` first (section 6)
 cargo test -p hapto-webview --features helper --test hidden_window -- --ignored   # by hand on Windows, in the macOS leg of `rust`, and in the linux and coverage lanes under xvfb-run: the page in a real WebView2, in WKWebView on the main thread, or in WebKitGTK through the page's helper, in windows never shown, except that on Linux two tests map theirs to read the page's pixels and send it keys through XTest
 cargo test -p hapto-example-gain --test page -- --ignored              # by hand, Windows, with the gain's page built: the same, for its page
 cargo test -p hapto-bridge --release --test frame_text -- --ignored --nocapture   # by hand: the size of a large bound value's frame and the time that a tick takes to send it, beside the same value written through a `serde_json::Value` and written once with `serde_json::to_string`
@@ -51,9 +53,10 @@ cargo run -p hapto-example-midi-probe --features standalone   # by hand, Windows
 cargo hapto dev -p hapto-example-gain   # by hand, Windows, Linux and macOS: the gain standalone with its page from Vite, restarted with its saved block after a change to Rust
 cargo run -p hapto-example-gain --features standalone,hapto-standalone/pipewire -- --signal sine   # by hand, Linux with PipeWire: the app as a node named after the plugin, which follows a new default output and plays again after PipeWire restarts
 cargo hapto dev -p hapto-example-gain --host   # by hand, Windows, Linux and macOS: the same through the dev host, in VST3 and, after its switch, the C interface
+cargo hapto dev -p hapto-example-scope --host   # by hand, Windows, Linux and macOS: the scope's trace, a live value of 32 KiB, follows the test signal in the app and through the dev host, in VST3 and the C interface
 cargo hapto info   # by hand, Windows, Linux and macOS: on a machine set up for Hapto, every line that Hapto needs says ok and the command exits 0. With Node off the PATH, node's and npm's lines say missing with what to install, and it exits 1. On Linux without pkg-config, the libraries' lines say not checked, and the last line names the packages that apt installs
 cargo run -p hapto-example-midi-probe --features standalone,hapto-standalone/dev-host -- --host   # by hand, Windows, Linux and macOS: the probe through the dev host on the computer's MIDI devices, in VST3 and the C interface. A keyboard's notes, controllers, RPNs and SysEx reach the probe, each device's switch opens and closes that device, Rescan finds a device plugged in, and Activity shows each message in and the probe's echo out. In the C interface, the MIDI-CI tab's Discover finds the probe and lists its profile and its Property Exchange resources, its buttons turn the profile off and on, Get shows each resource, a subscription to ChannelList shows the list again when the profile turns off, and Run conformance passes it, after which a Profile Inquiry still lists the profile. With keys held and a controller moved, Report shows the controller and each held note between the report's beginning and end, and the devices get none of it
-cargo test -p cargo-hapto -- --ignored   # full run, Windows, Linux and macOS: `cargo hapto init` writes an effect and an instrument, each with its page and without it, with this checkout's crates, and each builds and passes its tests and its page type-checks and builds, and so does an effect with the quick start's change made to it. An effect whose manifest says that its app ships gets the app from `cargo hapto build`, narrowed to it, and the program starts from where it is laid out, and on macOS `codesign` accepts the app. It needs Node and the network, for npm
+cargo test -p cargo-hapto -- --ignored   # full run, Windows, Linux and macOS: `cargo hapto init` writes an effect and an instrument, each with its page and without it, with this checkout's crates, and each builds, passes Clippy with the stack lints that it turns on and passes its tests, and its page type-checks and builds, and so does an effect with the quick start's change made to it. An effect whose manifest says that its app ships gets the app from `cargo hapto build`, narrowed to it, and the program starts from where it is laid out, and on macOS `codesign` accepts the app. It needs Node and the network, for npm
 cargo hapto validate -p hapto-example-eq   # full run (the validator lane), Windows, Linux and macOS, with pluginval 1.0.4 on the PATH or in PLUGINVAL, and on macOS `auval -strict` on the component, in process and out of process
 cargo hapto validate -p hapto-example-midi-probe   # full run (the validator lane): the same, for a plugin that takes and sends MIDI
 ```
@@ -84,12 +87,12 @@ median of 11 minutes, most of it the `linux` lane. Its lanes are `linux`, the
 macOS leg of `rust` (six steps: Clippy with all features, Clippy of the MIDI
 devices for Windows, Clippy of the Audio Units exporter alone, an audio output
 for the app's test, Test, and the page in a real web engine), `core builds
-alone`, `loom models`, `benchmarks`, `page`, `hapto.h` and `protocol shape
-history`. It runs once the pull request is ready for review. A draft runs
-nothing, and `main` is not tested again after a merge: the squash of a branch
-rebased onto `main` is the tree its pull request tested. So before a pull
-request, the commands above marked for it are run on the developer's machine,
-where they cover Windows.
+alone`, `stack frames`, `loom models`, `benchmarks`, `page`, `hapto.h` and
+`protocol shape history`. It runs once the pull request is ready for review.
+A draft runs nothing, and `main` is not tested again after a merge: the squash
+of a branch rebased onto `main` is the tree its pull request tested. So before
+a pull request, the commands above marked for it are run on the developer's
+machine, where they cover Windows.
 
 **The full run** is the same workflow started by hand, from any branch. It
 takes every lane in the table, the Windows leg of `rust`, every step of both
@@ -132,7 +135,7 @@ takes a minute or two and one hung for 23 minutes.
 | `rust`: Gate matrix (release) | The example EQ through the VST3 exporter and the C interface allocates nothing and equals the processor driven directly, across block sizes, sample rates and layouts (section 2). |
 | `rust`: Docs | Every doc builds with no warning, broken link included. |
 | `doc examples` (Windows, pinned nightly) | Every struct, enum, trait, function and macro a user can reach has a Rust example, in every library crate under `crates/` (see [Doc examples](#doc-examples)). |
-| `linux` | The code is formatted. Every crate builds with its default features, which build the examples as VST3 modules, and passes clippy, its tests, gates and matrix on Linux. The VST3 view's tests run in Xvfb's X server. The example EQ's module exports the entry points that a host looks for. The example gain's page bindings match the gain's code, as `cargo hapto check` finds through the gain's standalone app. The MIDI device layer's ALSA backend passes its tests against the sequencer, with devices of the tests' own. The runner's Azure kernel has no sound, so `scripts/run-sequencer-tests.sh` runs them in a VM booted with Ubuntu's generic kernel, on the runner's KVM. The page opens in WebKitGTK through its helper, in Xvfb's X server, as the page's tests say (the `hidden_window` line above). The gain's and the MIDI probe's standalone apps build and pass clippy with hapto-standalone's `dev-host` and `pipewire` features on. The app runs in Xvfb's X server, plays a block to ALSA's null device, and quits keeping its saved block once its stdin closes, and so does its dev host, whose bar and settings window each open in a helper of their own (`crates/standalone/tests/app.rs`). Against a PipeWire of its own, with a null sink as its audio output and WirePlumber to link the app's node to it, the app's PipeWire client starts, plays and stops its node three times, once directly and once under valgrind, and the app and its dev host play a block through PipeWire (`scripts/run-audio-server-tests.sh`). |
+| `linux` | The code is formatted. Every crate builds with its default features, which build the examples as VST3 modules, and passes clippy, its tests, gates and matrix on Linux. The VST3 view's tests run in Xvfb's X server. The example EQ's module exports the entry points that a host looks for. The example gain's and the example scope's page bindings match their code, as `cargo hapto check` finds through each one's standalone app. The MIDI device layer's ALSA backend passes its tests against the sequencer, with devices of the tests' own. The runner's Azure kernel has no sound, so `scripts/run-sequencer-tests.sh` runs them in a VM booted with Ubuntu's generic kernel, on the runner's KVM. The page opens in WebKitGTK through its helper, in Xvfb's X server, as the page's tests say (the `hidden_window` line above). The gain's, the MIDI probe's and the scope's standalone apps build and pass clippy with hapto-standalone's `dev-host` and `pipewire` features on. The app runs in Xvfb's X server, plays a block to ALSA's null device, and quits keeping its saved block once its stdin closes, and so does its dev host, whose bar and settings window each open in a helper of their own (`crates/standalone/tests/app.rs`). Against a PipeWire of its own, with a null sink as its audio output and WirePlumber to link the app's node to it, the app's PipeWire client starts, plays and stops its node three times, once directly and once under valgrind, and the app and its dev host play a block through PipeWire (`scripts/run-audio-server-tests.sh`). |
 | `hapto.h` | The header compiles as C11 and C++11 for x86_64 and aarch64, so its size and offset assertions hold for both. |
 | `cross check` (aarch64 Linux, aarch64 Android) | The core, the bridge and the C interface type-check for those targets. On Android, where the app doesn't run, `hapto-standalone` builds with no warning, its stub `main` and tests included. Nothing is linked or run. |
 | `cargo deny` | Every dependency of the workspace has a licence `deny.toml` lists, no advisory applies to any crate in the tree, unsound code included (four are named there: two in the benchmark harness, one in the GTK bindings' macros, and one in GLib's bindings, whose unsound iterator nothing in the tree makes), no source is outside crates.io. It does not read `fuzz/`, which is outside the workspace and whose libFuzzer is under NCSA. |
@@ -140,7 +143,7 @@ takes a minute or two and one hung for 23 minutes.
 | `plugin validators` (Windows, Linux, macOS): pluginval | pluginval 1.0.4, pinned by hash, passes the example EQ's VST3 bundle and the MIDI probe's at strictness level 5 without a GUI, run in the validator's own process, through `cargo hapto validate`, which lays each bundle out as an author's is. The probe takes and sends MIDI, so its controller proxies, note expressions and event buses are checked too. It does not show what a real host does with them. |
 | `plugin validators` (macOS): auval | `auval -strict`, which macOS ships, passes the example EQ's Audio Units component as an `aufx` and the MIDI probe's as an `aumu`, each loaded in `auval`'s own process and then out of process (`-oop`), as macOS loads some components for a host. It runs through `cargo hapto validate`, which installs each component for the runner's user and has macOS read its components again first. |
 | `plugin validators` (Windows, Linux, macOS): The Steinberg validator | The Steinberg validator, built from the VST3 SDK at a pinned commit, passes the same bundles. Each run goes on whether or not one before it passed. |
-| `cargo hapto init` (Windows, Linux, macOS) | Each crate that `cargo hapto init` writes, an effect and an instrument, each with its page and without it, builds with this checkout's crates and passes its own tests, a page's map matches its declarations, and the page type-checks and builds, so a change to the crates cannot break the template unseen. The quick start's change, made to a new effect from the page's own `diff` blocks, builds and passes too, its page included, so the page's change cannot stop working unseen. An ordinary test of the command applies the blocks alone, with no build, so a template that moves away from them fails in every run. |
+| `cargo hapto init` (Windows, Linux, macOS) | Each crate that `cargo hapto init` writes, an effect and an instrument, each with its page and without it, builds with this checkout's crates, passes Clippy with the stack lints that it turns on and passes its own tests, a page's map matches its declarations, and the page type-checks and builds, so a change to the crates cannot break the template unseen. The quick start's change, made to a new effect from the page's own `diff` blocks, builds and passes too, its page included, so the page's change cannot stop working unseen. An ordinary test of the command applies the blocks alone, with no build, so a template that moves away from them fails in every run. |
 | `benchmarks` | On a pull request, no benchmark's instruction count grew more than 2 % against the base (see [Benchmarks](#benchmarks)). |
 | `core builds alone`: No window, WebView or host dependency | No core crate or `hapto-bridge` links a window, WebView, UI toolkit or plugin-format crate, and no crate depends on one of its own layer or above (see [Repository checks](#repository-checks)). |
 | `core builds alone`: The notices name what each build carries | THIRD-PARTY-NOTICES names each crate that a plugin, a plugin for the JUCE adapter, the page's helper or the app carries under a licence that offers no choice, and each crate that one of its entries names, at the version that the build carries and in a part that covers the build. It names no version that those builds don't carry (see [Repository checks](#repository-checks)). |
@@ -153,10 +156,12 @@ takes a minute or two and one hung for 23 minutes.
 | `core builds alone`: The fuzz crate's lockfile is current | `fuzz/Cargo.lock`, the lockfile of the fuzz crate outside the workspace, needs no change, as the nightly fuzz lane reads it `--locked`: a new dependency of a crate it fuzzes updates it in the same pull request. |
 | `core builds alone`: Build the core alone | Every workspace crate but the host, the WebView shell, the standalone app, the example plugins, the test tools and xtask builds on a runner with no WebView or GTK libraries; a new crate is built there until it is excluded. |
 | `core builds alone`: MIDI-CI's messages without an allocator | `hapto-ci` builds without its `alloc` feature, which leaves out the responder, the initiator and the conformance suite, so a device's firmware without an allocator can read and write messages and each profile's details and Profile Specific Data, and cut Property Exchange's data into chunks. |
+| `stack frames` | No function that a guard test of large live values instantiates for its values has a stack frame with room for more copies of a value than it may hold, and no function of Hapto's that holds none of them has a frame larger than 4 KiB, in a debug build for x86_64 Linux (see [section 6](#6-a-live-value-never-goes-through-the-stack)). |
 | `protocol shape history` (pull requests) | `crates/bridge/protocol-shape.txt` only gains lines against the base revision (see [Repository checks](#repository-checks)). |
 | `loom models` | The lock-free hand-offs are correct under every interleaving their atomics allow, and `scripts/run-loom.py` fails unless every model ran (section 3). |
 | `page`: Typecheck, Test | The page compiles against the committed generated types, and its tests pass. |
 | `page`: the gain's page | The example gain's page installs, type-checks against the package and the gain's generated bindings, passes its component tests on the package's fake WebView (`mockWebView`), and builds the page that the gain embeds. No lane compiles the gain with its page embedded. |
+| `page`: the scope's page | The example scope's page installs, type-checks against the package and the scope's generated bindings, passes its tests on the fake WebView, and builds. |
 | `JUCE adapter` (macOS, started by hand) | The example EQ builds through the adapter as VST3 and AU, at the JUCE commit `bench/` pins, and both the Rust library and the plugin binaries hold arm64 and x86_64. It does not load the plugin. |
 | `JUCE adapter` (Windows, started by hand) | The example EQ's VST3 build through the adapter passes the Steinberg validator, built from the VST3 SDK at the pinned commit, as the native `plugin validators` lane passes Hapto's own. Open: no lane runs MIDI through the adapter's own code, its SysEx split and join among it; the C interface's tests stand in for the plugin's side, and the MIDI probe built through the adapter checks it in a real host by hand. |
 | Nightly: `miri` | `hapto-host`'s tests, on Linux and on Windows, the core crates' unit tests and some integration tests find no undefined behaviour under Stacked Borrows and Tree Borrows (see [Miri](#miri)). |
@@ -838,13 +843,100 @@ not in the format they parse:
 - `hapto_testkit::systems::assert_target_tables_match` fails when a build script
   lists no system;
 - `crates/bridge/tests/fixtures_messages.rs` fails on a fixture list with no
-  entry.
+  entry;
+- `cargo xtask frames` fails when `NIGHTLY` names a compiler that isn't a
+  nightly, when a test's object has no `.stack_sizes` section, when an entry
+  in it names no function, when no function of Hapto's is instantiated for
+  one of a test's values, and when an exception in its table matches no
+  function.
 
 `scripts/run-benches.sh` is the exception: when the base revision has no
 benchmarks it says so and runs the current ones alone, so that comparison has
 nothing to compare. A new check states in its first lines what input it reads
 and fails on an empty or foreign one. `scripts/test-checks.py` holds a test of
 that for each script above that reads input.
+
+## 6. A live value never goes through the stack
+
+A build without optimisation copies a value at every move, so a path that
+passes a live value by value through several of Hapto's functions holds that
+many copies of it on the stack at once, and a large value overflows the thread.
+[Where a live value is kept](decisions.md#d164-where-a-live-value-is-kept)
+gives the rule that ends this, and [the style guide](style.md#haptos-own-rules)
+states it for code. Two checks hold Hapto to it, and a lint holds a plugin's
+own code. They don't cover a plain value, which stays inline and whose limit of
+2 KiB bounds its copies ([where a plain value is
+kept](decisions.md#d165-where-a-plain-value-is-kept)).
+
+**The guard tests.** Each crate whose code makes, writes, ticks or reads a live
+value has a guard test. Two are test binaries of their own that run each such
+path with a value of 1 MiB on a thread whose stack is 256 KiB, so a copy of the
+value on the stack overflows it. CI runs them in a debug build and an optimised
+one.
+
+- `crates/params/tests/large_values.rs`: each call by reference, and each call
+  by value at the 16 KiB limit;
+- `crates/bridge/tests/large_value.rs`: the page's snapshot and its tick;
+- `crates/host/tests/values.rs`: the derive, with a live value of 32 KiB on the
+  test's own stack, among the host's other tests of the derive. The derive
+  builds each field's default on the stack, so it holds one copy, and the frame
+  check allows it that.
+
+A new public method of `LiveValue` or `LiveWriter`, or a new path of Hapto's
+that takes a live value, isn't done until the guard test of its crate calls it
+with the large value.
+
+**The frame check.** `cargo xtask frames` builds those test binaries without
+optimisation and reads the size of each function's stack frame. It fails when a
+function that is instantiated for one of the tests' values has a frame with
+room for more copies of the value than it may hold. It checks every function
+whose name holds the value's type: Hapto's own generic functions, and those of
+the standard library and other crates that are instantiated with the value,
+alone or inside one of Hapto's types. It skips the test's own functions that
+aren't generic, which build a value on purpose. A frame that holds a copy of a
+value is at least as large as the value. So the check finds a single copy,
+which the guard tests miss for a value of 16 KiB, and a copy on a path that no
+test runs.
+
+A frame's budget is the copies that it may hold, times the value's size, and 4
+KiB for its own locals. A function may hold none, and Hapto's take less than 2
+KiB, unless the table in `xtask/src/frames.rs` lists it as an exception with
+its reason. `merge` holds four copies and the derive one. A function of Hapto's
+whose name holds none of the values, but starts with a Hapto crate's path, may
+take 4 KiB unless an exception names it, so a helper that is generic over an
+array's length, and not its type, can't hold a copy unseen. A new guard test,
+or a new type in one, joins the table. The check fails when a type in it, or an
+exception, matches no function, so a renamed test can't pass by checking
+nothing.
+
+The compiler writes a function's frame size only with the nightly flag
+`-Z emit-stack-sizes`, and only into ELF objects. So the check builds each test
+for x86_64 Linux on any system, stops before the link, and reads the object's
+`.stack_sizes` sections. It gives every crate that the test builds a debug
+build's flags, with full debug info and no inlining, in place of what the
+profile, `RUSTFLAGS` or Cargo's configuration say. So a frame is the same in
+CI and on a developer's machine, and a copy in a function marked
+`#[inline(always)]` stays in that function's frame. The `stack frames` lane
+runs it on Linux with the nightly that the nightly workflow pins. On Windows
+or macOS, add the target to that nightly first:
+
+```sh
+rustup target add x86_64-unknown-linux-gnu --toolchain nightly-2026-11-04
+NIGHTLY=nightly-2026-11-04 cargo xtask frames
+```
+
+**A plugin's own code.** A plugin may still build a large value on the stack in
+its own functions. `cargo hapto init` turns on Clippy's `large_stack_frames` and
+`large_stack_arrays` in a new crate, at 64 KiB and 16 KiB, so the author's own
+concrete code is checked, and the template lane runs Clippy on each new crate.
+The lints don't see generic code before it is instantiated, which is why Hapto's
+own code has the two checks above. The example scope (`examples/scope`) keeps a
+live value of 32 KiB, so CI builds a large value into a plugin on each system
+and tests it through the VST3 exporter and the C interface, and the dev host
+shows one by hand.
+
+Open: the frame check reads only a debug build for x86_64 Linux. The guard
+tests' optimised run, on every system, stands in for the rest.
 
 ## Repository checks
 

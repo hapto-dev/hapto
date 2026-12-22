@@ -16,6 +16,11 @@
 //!
 //! They need no other crate of the workspace, so a lane that only reads
 //! source builds xtask with `--no-default-features` and skips the generators.
+//!
+//! `frames` builds the guard tests of large live values with a nightly
+//! compiler and fails if a function that they instantiate has a stack frame
+//! with room for a copy of a value that it shouldn't hold, as [`frames`]
+//! says.
 
 use std::path::{Path, PathBuf};
 
@@ -24,6 +29,7 @@ mod generate;
 #[cfg(feature = "generate")]
 pub use generate::{Generated, generated, page_test_params};
 
+pub mod frames;
 pub mod scan;
 pub mod wrap;
 

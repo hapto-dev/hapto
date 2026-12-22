@@ -1,0 +1,9 @@
+# The limits of the two stack lints that `Cargo.toml` turns on.
+
+# A function whose locals take more than 64 KiB. A build without optimisation
+# gives each large value or temporary that a function names a slot of its
+# own, all at once.
+stack-size-threshold = 65536
+# An array of more than 16 KiB on the stack, the most that Hapto's calls take
+# by value.
+array-size-threshold = 16384
