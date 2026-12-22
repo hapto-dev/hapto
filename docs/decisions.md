@@ -12753,15 +12753,16 @@ JUCE author expects a large value to work.
   last value written. It keeps five before its first writer, and five more for
   each writer that an activation replaced and that hasn't dropped yet. The
   `triple_buffer` carries three pointers, and its swap moves none of them. The
-  value that the page reads has a lock and a change count of its own, in place
-  of a `Value<T>`, which keeps room for a gesture's two values and whose write
-  keeps many locals of the value's size.
+  value that the page reads, the resting value and the tick's end of the buffer
+  share one lock, with a change count beside it, in place of a `Value<T>`, which
+  keeps room for a gesture's two values and whose write keeps many locals of the
+  value's size.
 - **By reference.** `LiveValue::from_ref` copies the resting value from a
   reference to the heap. A resting value is usually a constant, and a reference
   to a constant is a reference to static memory, so the value is never built on
   the stack. A call builds its result on the stack first, a `const fn`'s
   too. `LiveValue::with` calls a closure with the value that the last tick
-  took, where it is kept, under that value's lock. `LiveWriter::write_with`
+  took, where it is kept, under the live value's lock. `LiveWriter::write_with`
   changes the last value written in place (D140). The page's side reads a bound
   live value with `with`.
 - **By value.** `LiveValue::new` and `get`, and `LiveWriter::write`, `merge`
@@ -12787,10 +12788,10 @@ JUCE author expects a large value to work.
   for any `Copy` type. `hapto-params` allows `unsafe` on that one function, and
   Miri runs its tests.
 - **The tick.** It reads the newest value where the buffer keeps it, or the
-  resting value where the reader keeps it, compares it with the value that the
-  page reads, and copies it over that one if it differs. It holds the reader's
-  lock while it takes the other value's lock, so the type's `PartialEq` runs
-  under both. Nothing in Hapto takes them in the other order.
+  resting value, compares it with the value that the page reads, and copies it
+  over that one if it differs. All of that is under the live value's lock, so
+  the type's `PartialEq` runs under it, and a read waits until the value's tick
+  ends.
 - **The derive.** `ValueFields::new` makes a live value with
   `from_ref(&T::default())`, so it also makes one that is too large for `new`.
   The default is on the stack there about twice in a debug build, once in the
@@ -12844,9 +12845,8 @@ To confirm, each chosen in the implementation:
 
 - `write_max` for several channels counted as a call by value, with the same
   limit
-- the value that the page reads kept by the live value itself, with a lock and
-  a change count of its own
-- the tick holding the reader's lock while it takes that value's lock
+- the value that the page reads kept by the live value itself, with a change
+  count of its own and under one lock with the tick's end of the buffer
 - `with` running its closure under that lock, so a tick waits for it, in place
   of a second copy that a closure could read with no lock held
 - the limit checked through an associated constant that each call names, so
