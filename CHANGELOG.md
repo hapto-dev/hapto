@@ -11,6 +11,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** `Value::new` no longer compiles for a value of more than 2 KiB,
+  because a build without optimisation copies a plain value through the stack
+  at each write and each step of undo. The build error says to keep the bulk of
+  the data in a `Vec` inside the type, and `cargo check` doesn't report it.
 - **Breaking.** `LiveValue::new` and `get`, and `LiveWriter::write`, `merge`
   and `write_max`, no longer compile for a value of more than 16 KiB. Such a
   value is made with `LiveValue::from_ref`, read with `LiveValue::with` and

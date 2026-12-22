@@ -2695,6 +2695,17 @@ move its line here; when a decision gains code, add one.
 - test `crates/bridge/tests/large_value.rs`: module, `a_snapshot_and_a_tick_read_a_live_value_of_a_megabyte_on_a_stack_of_256_kib`
 - test `crates/host/tests/values.rs`: `KeyView`, `the_derive_makes_a_live_value_that_is_too_large_to_pass_by_value`
 
+### D165. Where a plain value is kept
+
+[Record section](decisions.md#d165-where-a-plain-value-is-kept)
+
+- `crates/params/src/value.rs`: `SIZE_LIMIT`, `State`, `State::replaced`, `State::replaced_in_gesture`, `Value`, `Value::FITS`, `Value::new`, `Value::store`, `Value::close`, `Tracker::take_before`
+- `crates/params/src/value/refusals.rs`: module, `NewTooLarge`
+- test `crates/params/tests/alloc_gate.rs`: `a_plain_values_second_gesture_outside_undo_does_not_allocate`
+- test `crates/params/tests/drops.rs`: `every_value_a_plain_value_lets_go_of_drops_after_the_unlock`, `no_write_clones_the_value_and_a_take_whose_clone_panics_takes_nothing`
+- test `crates/params/tests/value.rs`: `an_untracked_gesture_keeps_one_change_over_any_number_of_loads`, `a_gesture_tracked_after_a_load_is_one_change_from_the_loaded_value`
+- test `crates/undo/tests/plain_stack.rs`: module, `a_plain_value_at_the_limit_goes_through_undo_on_a_stack_of_256_kib`
+
 ## Parameters
 
 ### P1. One store per parameter

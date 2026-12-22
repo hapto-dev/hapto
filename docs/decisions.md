@@ -196,7 +196,8 @@ comments never cite an id: they state the reason in words, and
 | D161 | [How does a plugin find the files that ship with it? (D105, D109, D123)](#d161-a-plugins-own-files) | Through two functions of `hapto-host`. `module_file` returns the file that holds the plugin's code, which in a host is the plugin's module and not the host's program. `resources_folder` returns the bundle's `Contents/Resources` when the module is two folders below a `Contents` folder, as in a VST3 bundle, an Audio Units component and a macOS app, and the module's own folder otherwise. Neither checks that a file is there. `cargo hapto build` copies into the bundle the files and folders that the manifest lists under `resources`. | to confirm |
 | D162 | [What does one `cargo hapto build` make, and how does a plugin's standalone app ship? (D109, D123, D161)](#d162-the-app-that-ships) | The manifest declares what the crate ships, and the command line narrows one run. The crate's default features declare its plugin formats, as before, and `standalone = true` in `[package.metadata.hapto]` declares that its app ships. A plain build lays out all of it under `target/bundle/`: the app as a folder that holds the program with the plugin's resources beside it on Windows and Linux, and as a signed app bundle on macOS. `--format` narrows a run to `vst3`, `au` or `standalone`, and refuses `standalone` or `au` for a crate that has none. | to confirm |
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
-| D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Where a plain value is kept is a separate decision. | to confirm |
+| D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Where a plain value is kept is [a separate decision](#d165-where-a-plain-value-is-kept). | to confirm |
+| D165 | [Where does Hapto keep a plain value, so that a large one doesn't overflow the stack? (D139, D164)](#d165-where-a-plain-value-is-kept) | Inline, and `Value::new` doesn't compile for a value of more than 2 KiB, with a build error that says to keep the bulk of the data in a `Vec` inside the type. Undo's commits keep the values that the writes replace, so no write clones the value. serde's `rc` feature stays off. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -12838,7 +12839,7 @@ Decided by both owners:
 To confirm, chosen by one owner:
 
 - the rule for live values alone, so that where a plain value is kept is a
-  decision of its own
+  decision of its own ([D165](#d165-where-a-plain-value-is-kept))
 
 To confirm, each chosen in the implementation:
 
@@ -12858,10 +12859,6 @@ To confirm, each chosen in the implementation:
 
 Open:
 
-- A plain value holds its `T` inline (D139), so its write, a gesture's close and
-  undo's read of its changes each copy a large value through the stack many
-  times in a debug build. A plain value's type can hold a `Box` or a `Vec`,
-  which a live value's can't, so an author has a way round it.
 - `cargo check` doesn't report a value over the limit, because the compiler
   finds it only as it builds the call for the value's type. `cargo build` and
   `cargo test` do.
@@ -12905,6 +12902,86 @@ but a guard that is still held at the next tick would deadlock it. The limit
 could have been a sentence in the docs, which nothing checks.
 
 [History](decision-history.md#d164-where-a-live-value-is-kept)
+
+### D165. Where a plain value is kept
+
+**Question and C++ Seam.** Where does Hapto keep a plain value, so that a large
+one doesn't overflow the stack of the thread that writes it or undoes it? (D139,
+D164) Not checked against the C++ Seam.
+
+**Rust.** Inline, under a limit of 2 KiB.
+
+- **The value.** `Value<T>` keeps its `T` in the state behind its lock. A write
+  moves the new value in and the old one out, and clones neither.
+- **Undo's record.** A commit keeps the value that its first write replaced
+  (U5). The value that it ends on is the one that the next commit starts from,
+  or the one held, so the tick clones at most one value for each step. A value
+  that undo doesn't track queues no commit but an open gesture's, so a gesture
+  that is open when undo enrolls the value records from the value before the
+  drag (D2).
+- **The limit.** `Value::new` doesn't compile for a `T` of more than 2,048
+  bytes, and the build error says to keep the bulk of the data in a `Vec` inside
+  the type. It names neither a `Box` nor an `Arc`, because serde is expected to
+  build a value on the stack before it boxes it, so the page's write of a boxed
+  value would still put all of it there. The compiler finds the error as it
+  builds `Value::new` for the type, so `cargo build` and `cargo test` report it
+  and `cargo check` doesn't.
+- **The stack.** Measured on Windows, no call on a value at the limit takes more
+  than 80 KiB of a thread's stack in a build without optimisation, which is
+  about 40 times the value's size, and 20 KiB in an optimised one. A value of 16
+  KiB, the live value's limit, would take about 610 KiB, where the main thread
+  of a Windows program usually has 1 MiB.
+- **serde's `rc` feature.** Off. It would let a `Value<Arc<T>>` bind to the
+  page, but the page's write would still decode the whole `T` on the stack
+  first.
+
+Tests show that no write clones the value, that a gesture outside undo keeps one
+commit over any number of restores, and that a second one allocates nothing.
+Another runs a value of 2 KiB, enrolled in undo, through its writes, a gesture
+with a restore in it, `set_if_changed`, a read, undo, redo and a whole restore
+on a thread of 256 KiB, in a binary of its own, because a stack overflow ends
+the process. Doc tests show that `Value::new` fails to build for one byte more
+than the limit and builds at the limit.
+
+To confirm, chosen by one owner:
+
+- the `T` kept inline, and commits that hold the `T` by value, with no `Arc`
+- the limit of 2 KiB, checked as the build makes `Value::new`
+- D2 kept for a plain value as for a parameter
+- serde's `rc` feature left off
+
+To confirm, each chosen in the implementation:
+
+- a commit that keeps the value that its first write replaced, in place of a
+  clone of each value written
+- a value keeping the room for its commits, after an undo and outside undo too,
+  so that only the first one allocates
+- the limit checked through an associated constant that `new` names, in the form
+  of the live value's, with its doc tests in a module of their own,
+  `value/refusals.rs`
+- the tests' sizes
+
+Open:
+
+- A plain value whose type holds a `Box<T>` passes the limit. Nobody has
+  measured whether the page's write of one decodes the whole `T` on the stack,
+  as serde is expected to.
+- A list's commits also hold its elements by value, and a list has no limit of
+  its own.
+
+**Alternatives.** Every value could have been kept in an `Arc`, with undo's
+commits holding `Arc`s. That takes less stack and a value of any size, but every
+write of every plain value would pay an allocation, a `u32`'s included. Undo's
+record could have moved into a box that the enrolment makes, but every tracked
+write would still clone the value and would reach the record through the box.
+Undo could have gone on keeping a copy of each value, which changes the least
+code. But that copy had to follow every write that undo doesn't record, and it
+missed a host's write during a gesture (D46). With no limit, a gesture on a
+value of 42,520 bytes took 1,582 KiB of stack in a debug build. A trait that
+lets a type give undo a form of its own, such as a key into a store in place of
+a copy, waits for a type that needs it.
+
+[History](decision-history.md#d165-where-a-plain-value-is-kept)
 
 ## How to read this
 
