@@ -18,6 +18,11 @@ hapto-params.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 hapto-testkit.workspace = true
+iai-callgrind.workspace = true
+
+[[bench]]
+name = "iai"
+harness = false
 
 [lints]
 workspace = true

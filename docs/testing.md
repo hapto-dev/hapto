@@ -1058,7 +1058,7 @@ the report. It says nothing about Windows- and macOS-only code.
 ## Benchmarks
 
 `scripts/run-benches.sh` runs the `iai` benchmarks of `hapto-ump`,
-`hapto-audio`, `hapto-params`, `hapto-learn`, `hapto-midi` and
+`hapto-audio`, `hapto-params`, `hapto-undo`, `hapto-learn`, `hapto-midi` and
 `hapto-example-eq` under valgrind with iai-callgrind and prints instruction
 counts, which do not vary with the machine's load. Given a base revision it
 records the base's counts, then fails if any count at the current revision is
@@ -1066,9 +1066,18 @@ more than 2 % higher. A benchmark function is what is counted, so each hands
 back the state its setup made, and freeing it falls outside the count. A state
 that may change size, such as a live value's writer, goes in a box, so that
 moving it isn't counted as part of the call. A base without the benchmarks is
-run alone. On a pull request they cover the EQ's block, a host write, learn's
-dispatch, UMP decoding, walking audio by frame and by channel, a voice placed by
-its pan, a `Poly`'s notes and rendered voices, a plain value's writes with undo
-tracking it and without, and a live value's write, mono and stereo, and its
-tick. Instruction counts say nothing about time or cache behaviour. The runner's
-version must equal the `iai-callgrind` dependency's.
+run alone. On a pull request they cover:
+
+- the EQ's block, walking audio by frame and by channel, a voice placed by its
+  pan, and a `Poly`'s notes and rendered voices;
+- UMP decoding and learn's dispatch;
+- a parameter's writes: a host's, a project load's, a knob's click and one move
+  of its drag, for a parameter that the host lists and one that it doesn't;
+- a plain value's writes, with undo tracking it and without, and a project
+  load's;
+- a live value's writes, and the tick that takes them;
+- undo's tick, with and without a change to record, and an undo and a redo.
+
+Instruction counts say nothing about time or cache behaviour. A benchmark that
+allocates counts the C library's allocator too, whose work depends on what was
+freed before. The runner's version must equal the `iai-callgrind` dependency's.
