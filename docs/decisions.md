@@ -8179,28 +8179,33 @@ tick, as it reads the latency.
   links later is told at its first tick.
 - **VST3.** Only the VST3 exporter's host reads them today. The component
   implements `NoteOnOrchestralArticulation::IInfo`, whose `getVariationsInfo`
-  returns what the engine kept for each channel of each group's event bus, or
-  `kResultFalse` for a call that the threading rule refuses. Once the plugin
-  offers the Orchestral Articulation Profile, it returns them only where the
-  profile is on, and the component lists their note-on attribute types there
+  returns what the engine kept for each channel of each group's event bus. It
+  returns `kResultFalse` for a channel with no articulations, and for a call
+  that the threading rule refuses. The SDK also allows a table of zeros for such
+  a channel, but Cubase 16.0.10 crashes on one. It asks for the table as it adds
+  an instrument track and builds an Expression Map from it, which needs at least
+  two subclasses, and it uses the map without checking that it got one. Once the
+  plugin offers the Orchestral Articulation Profile, it returns them only where
+  the profile is on, and the component lists their note-on attribute types there
   as note expressions (D154). VST3 numbers its classifications from 0 for
-  attribute type 0x10, so the reserved ones and VST3's seventeenth stay
-  empty. VST3 names no restart flag for it, so a change that a host can see
-  sets `kNoteExpressionChanged`, because note expressions carry a note's
-  articulation, and `kKeyswitchChanged`, because key switches are VST3's
-  older articulations. A change on a channel where a profile keeps them off
-  sets neither (D154).
+  attribute type 0x10, so the reserved ones and VST3's seventeenth stay empty.
+  VST3 names no restart flag for it, so a change that a host can see sets
+  `kNoteExpressionChanged`, because note expressions carry a note's
+  articulation, and `kKeyswitchChanged`, because key switches are VST3's older
+  articulations. A change on a channel where a profile keeps them off sets
+  neither (D154).
 - **The MIDI probe.** Its one parameter picks which of two sets of
   articulations it plays on every channel, and it offers the Orchestral
   Articulation Profile on channel 1, so a VST3 host reads them there alone
   (D154), and a check by hand can watch it read them again.
 
-Open: whether Cubase 16 reads `IInfo`, and which of the two flags makes it read
-it again, because neither has been checked in a host. Open: `hapto-midi`
-decodes no articulation from a note-on, so a plugin reads the bits of a note's
-attribute to learn which one the note asks for. Open: the profile's details
-reply also declares optional features beside its sounds, such as its mute
-controllers and playing position. A plugin declares those through
+Open: which of the two flags makes Cubase 16 read `IInfo` again, because neither
+has been checked in a host. Open: whether to return `kResultFalse` for a table
+with a single subclass too, on which Cubase 16.0.10 would crash in the same way.
+Open: `hapto-midi` decodes no articulation from a note-on, so a plugin reads the
+bits of a note's attribute to learn which one the note asks for. Open: the
+profile's details reply also declares optional features beside its sounds, such
+as its mute controllers and playing position. A plugin declares those through
 `registered_controllers` and `note_controllers`, which D154 lists where the
 profile is on, but no MIDI-CI responder returns the details reply from the
 declarations yet (D24).

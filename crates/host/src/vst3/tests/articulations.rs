@@ -10,7 +10,9 @@ use ::vst3::Steinberg::Vst::{
     IComponent, IComponentHandler, IComponentHandlerTrait, IEditController, IEditControllerTrait,
     ParamID, ParamValue,
 };
-use ::vst3::Steinberg::{IPluginBaseTrait, int32, kInvalidArgument, kResultOk, tresult};
+use ::vst3::Steinberg::{
+    IPluginBaseTrait, int32, kInvalidArgument, kResultFalse, kResultOk, tresult,
+};
 use ::vst3::{Class, ComPtr, ComWrapper};
 use hapto_midi::{Articulations, Channel, Classification, Group};
 
@@ -121,10 +123,23 @@ fn a_plugin_s_articulations_reach_the_host_on_each_channel_of_the_event_bus() {
     let (_, last) = host.articulation_info(0, 15, true);
     assert_eq!((last[7][0x3], last[10][0xF]), (4, 16), "{last:?}");
     assert_eq!(last, table(LIBRARY));
-    assert_eq!(
-        host.articulation_info(0, 1, true),
-        (kResultOk, [[0; 16]; 17])
-    );
+    // A channel that plays none has no table.
+    assert_eq!(host.articulation_info(0, 1, true).0, kResultFalse);
+}
+
+/// Cubase 16.0.10 asks each new instrument track's plugin for its table, and
+/// crashes on an empty one.
+#[test]
+fn a_plugin_with_no_articulations_returns_false_on_every_channel() {
+    plays(Articulations::NONE, Articulations::NONE);
+    let host = TestHost::<Sampler<true>>::new();
+    for channel in 0..16 {
+        assert_eq!(
+            host.articulation_info(0, channel, true).0,
+            kResultFalse,
+            "channel {channel}"
+        );
+    }
 }
 
 #[test]

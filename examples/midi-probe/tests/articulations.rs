@@ -35,7 +35,7 @@ fn a_vst3_host_reads_the_probe_s_articulations_on_channel_1_alone() {
     // Sustains in two variations (classification 0x10, subclass 0x0) and a
     // spiccato (0x11, 0x5).
     assert_eq!((table[0][0x0], table[1][0x5]), (2, 1), "{table:?}");
-    assert_eq!(host.articulation_table(0, 1), Some([[0; 16]; 17]));
+    assert_eq!(host.articulation_table(0, 1), None);
     // The note-on attribute types of the core sounds and of the staccatos
     // and shorts follow VST3's six and the modulation, on channel 1 alone.
     let attributes = |channel: i16| -> Vec<u32> {
