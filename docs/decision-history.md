@@ -5000,6 +5000,46 @@ the three more load the pointers to the writer's two copies and to the buffer.
 The cheapest layout found without more `unsafe`, with the writer's two copies in
 one allocation, counts 59.
 
+### D165. Where a plain value is kept
+
+[The decision](decisions.md#d165-where-a-plain-value-is-kept)
+
+Chosen on 2026-12-21 by one owner, to confirm by the other. A pull request that
+kept every plain value in an `Arc`, with undo's commits holding `Arc`s, came
+first. The owner chose instead to keep the value inline under a limit, because
+the `Arc` costs every write an allocation, a `u32`'s included. The owner kept D2
+and gestures for plain values, and left serde's `rc` feature off.
+
+Two forms of that were built. The first moved undo's record into a box that the
+enrolment makes, and cloned the value at every tracked write. The second, the
+one kept, has a commit keep the value that its first write replaced. Before the
+change, every write cloned the value once, and every value kept room for three
+copies of it.
+
+On Windows with Rust 1.99.1, for a value of 2 KiB, in KiB of the thread's stack:
+
+| Call | Debug, before | Debug, after | Release, before | Release, after |
+| --- | --- | --- | --- | --- |
+| Make the value | 34.4 | 14.1 | 9.4 | 5.1 |
+| Write, outside undo | 83.3 | 31.5 | 2.4 | 6.4 |
+| Write, in undo | 88.2 | 61.7 | 3.6 | 7.4 |
+| Write if changed, in undo | 85.8 | 61.8 | 3.3 | 7.4 |
+| Gesture, in undo | 87.4 | 80.0 | 5.3 | 7.4 |
+| Restore during a gesture | 89.9 | 80.0 | 3.4 | 7.4 |
+| Tick that records the change | 67.9 | 69.4 | 18.4 | 20.0 |
+| Undo | 89.8 | 65.2 | 17.3 | 4.8 |
+| Redo | 89.6 | 65.0 | 18.0 | 4.8 |
+
+Such a value held 6,232 bytes of the heap before and 2,136 after. A write of a
+string that nothing tracks allocated once before and never after.
+
+An audit on 2026-12-22 compared 240,000 random sequences of calls before and
+after. 423 differ, and each has a host's or learned write inside a gesture,
+which is the fault that the change fixes (D46). The audit also found that every
+gesture outside undo allocated, where before none had, and now only the first
+does. It found that the property test couldn't reach D46's rule, and the test
+now writes with every origin.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

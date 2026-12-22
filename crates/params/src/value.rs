@@ -1,6 +1,8 @@
 //! Plain values: plugin state that is not a parameter, with gestures and
 //! origins like a parameter's but no host.
 
+mod refusals;
+
 use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::mem;
@@ -9,6 +11,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use crate::origin::Author;
 use crate::{Origin, ParamSet, Reading, RestoreReader, RestoreStamp, Stamped, audio_thread};
+
+/// The size in bytes of the largest plain value. In a build without
+/// optimisation, a write or a step of undo takes up to about 40 times the
+/// value's size of the thread's stack. That is 80 KiB at this limit, and would
+/// be about 610 KiB at 16 KiB, where the main thread of a Windows program
+/// usually has 1 MiB.
+const SIZE_LIMIT: usize = 2 << 10;
 
 /// A change that undo records, as a [`Tracker`] hands it on: the recorded
 /// writes outside a gesture that no other write came between, or a gesture
@@ -215,6 +224,11 @@ impl<T> Shared<T> {
 /// A plain value has its own gestures, from [`begin`](Self::begin), with no
 /// host to tell.
 ///
+/// The value is kept inline, and a build without optimisation copies it
+/// through the stack at each write and each step of undo. So
+/// [`new`](Self::new) doesn't compile for a `T` of more than 2 KiB, and a type
+/// with more data keeps the bulk of it in a `Vec` inside it.
+///
 /// `T`'s `Clone`, and its `PartialEq` in
 /// [`set_if_changed`](Self::set_if_changed), run under the value's lock, which
 /// is not reentrant, so one that calls the same value deadlocks. Its `Drop`
@@ -255,9 +269,21 @@ impl<T> Clone for Value<T> {
 }
 
 impl<T: Clone> Value<T> {
+    /// Fails the build of [`new`](Self::new) for a `T` of more than
+    /// [`SIZE_LIMIT`].
+    const FITS: () = assert!(
+        size_of::<T>() <= SIZE_LIMIT,
+        "a plain value of more than 2 KiB can't be made, because a build without optimisation \
+         copies it through the stack at each write and each step of undo, so keep the bulk of \
+         its data in a `Vec` inside the type"
+    );
+
     /// Creates a value holding `initial`, tied to `set` so restores and undo
     /// see it. [`Value`] shows one made and written.
+    ///
+    /// It doesn't compile for a `T` of more than 2 KiB, as [`Value`] says.
     pub fn new(initial: T, set: &ParamSet) -> Self {
+        let () = Self::FITS;
         let clock = set.clock().reader();
         Value {
             shared: Arc::new(Shared {
