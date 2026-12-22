@@ -230,8 +230,11 @@ impl<T> Shared<T> {
 ///
 /// The value is kept inline, and a build without optimisation copies it
 /// through the stack at each write and each step of undo. So
-/// [`new`](Self::new) doesn't compile for a `T` of more than 2 KiB, and a type
-/// with more data keeps the bulk of it in a `Vec` inside it.
+/// [`new`](Self::new) doesn't compile for a `T` of more than 2 KiB. Data of a
+/// fixed size up to about 16 KiB goes in a `Box`, as a `Value<Box<T>>`, whose
+/// JSON is the `T`'s own. More than that, or data whose length changes, goes in
+/// a `Vec`. serde builds a boxed `T` on the stack before it moves it into the
+/// box, and fills a `Vec` one element at a time.
 ///
 /// `T`'s `Clone`, and its `PartialEq` in
 /// [`set_if_changed`](Self::set_if_changed), run under the value's lock, which
@@ -273,13 +276,15 @@ impl<T> Clone for Value<T> {
 }
 
 impl<T: Clone> Value<T> {
-    /// Fails the build of [`new`](Self::new) for a `T` of more than
-    /// [`SIZE_LIMIT`].
-    const FITS: () = assert!(
+    /// Fails the build of [`new`](Self::new), and of a struct that derives
+    /// `hapto_host::ValueFields`, for a `T` of more than 2 KiB.
+    #[doc(hidden)]
+    pub const FITS: () = assert!(
         size_of::<T>() <= SIZE_LIMIT,
         "a plain value of more than 2 KiB can't be made, because a build without optimisation \
-         copies it through the stack at each write and each step of undo, so keep the bulk of \
-         its data in a `Vec` inside the type"
+         copies it through the stack at each write and each step of undo, so keep its data in a \
+         `Box`, as a `Value<Box<T>>`, or in a `Vec` if it is more than about 16 KiB or its \
+         length changes"
     );
 
     /// Creates a value holding `initial`, tied to `set` so restores and undo

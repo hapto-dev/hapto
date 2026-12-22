@@ -428,6 +428,30 @@ The host lists no label, so no edit tells it of a rename. Hapto tells it at
 that tick that the project changed, so the host asks to save a project in
 which only the label moved. A load is not such a change.
 
+### Which kind of value
+
+| The state | Its type |
+| --- | --- |
+| A number that the DSP reads, such as a gain | A parameter: `Float`, `Bool` or `Choice` |
+| What the processor shows on the page, such as a level | [`LiveValue<T>`](../crates/params/src/live.rs) |
+| Items that the user adds, removes and moves | [`List<T>`](../crates/params/src/list.rs) |
+| Anything else, such as a name, a selected tab or a step grid | A plain value, `Value<T>` |
+
+A plain value's own data is at most 2 KiB, because a debug build copies it
+through the stack at each write and each step of undo. What a `String`, a `Vec`
+or a `Box` points to is on the heap and doesn't count:
+
+| The data | Its value | Example |
+| --- | --- | --- |
+| Up to 2 KiB | `Value<T>` | `Value<[[u8; 16]; 16]>` |
+| A fixed size, from 2 KiB to about 16 KiB | `Value<Box<T>>` | `Value<Box<[[f32; 32]; 32]>>` |
+| More than that, or a length that changes | `Value<Vec<T>>` | `Value<Vec<Zone>>` |
+
+A `Box` is an allocation at each write, so a small value is faster without one.
+It changes neither the saved JSON nor the page's TypeScript type. A `Vec`'s type
+says nothing about its length, so the plugin checks the length of what a page
+or a saved project gives it.
+
 ### Presets
 
 The gain ships no presets, but a synth usually does. A preset is a saved block,

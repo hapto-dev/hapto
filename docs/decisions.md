@@ -13162,12 +13162,15 @@ D164) Not checked against the C++ Seam.
   that is open when undo enrolls the value records from the value before the
   drag (D2).
 - **The limit.** `Value::new` doesn't compile for a `T` of more than 2,048
-  bytes, and the build error says to keep the bulk of the data in a `Vec` inside
-  the type. It names neither a `Box` nor an `Arc`, because serde is expected to
-  build a value on the stack before it boxes it, so the page's write of a boxed
-  value would still put all of it there. The compiler finds the error as it
-  builds `Value::new` for the type, so `cargo build` and `cargo test` report it
-  and `cargo check` doesn't.
+  bytes. The build error says to keep the data in a `Box`, or in a `Vec` if it is
+  more than about 16 KiB or its length changes. serde builds a boxed value on
+  the stack before it moves it into the box. So in a build without optimisation
+  the page's write of one takes about 48 KiB of the stack for 4 KiB of data and
+  209 KiB for 16 KiB, where a `Vec` of 40 KiB takes 13 KiB. The compiler finds
+  the error as it builds `Value::new` for the type, so `cargo build` and `cargo
+  test` report it and `cargo check` doesn't. The `ValueFields` derive writes a
+  constant for each field that names the same check, so for a field `cargo
+  check` reports it too, at the field.
 - **The stack.** Measured on Windows, no call on a value at the limit takes more
   than 80 KiB of a thread's stack in a build without optimisation, which is
   about 40 times the value's size, and 20 KiB in an optimised one. A value of 16
@@ -13182,8 +13185,11 @@ commit over any number of restores, and that a second one allocates nothing.
 Another runs a value of 2 KiB, enrolled in undo, through its writes, a gesture
 with a restore in it, `set_if_changed`, a read, undo, redo and a whole restore
 on a thread of 256 KiB, in a binary of its own, because a stack overflow ends
-the process. Doc tests show that `Value::new` fails to build for one byte more
-than the limit and builds at the limit.
+the process. In a third, a page writes a boxed value of 4 KiB and a `Vec` of 40
+KiB on such a thread, and undo and redo take each back and forth. Doc tests show
+that `Value::new` fails to build for one byte more than the limit and builds at
+the limit, and that a struct that derives `ValueFields` fails to build with a
+field over the limit and builds with the same field boxed.
 
 To confirm, chosen by one owner:
 
@@ -13201,13 +13207,14 @@ To confirm, each chosen in the implementation:
 - the limit checked through an associated constant that `new` names, in the form
   of the live value's, with its doc tests in a module of their own,
   `value/refusals.rs`
+- that constant public and hidden from the docs, so that the derive can name it
+- a `Box` named up to about 16 KiB, which the limit doesn't enforce
 - the tests' sizes
 
 Open:
 
-- A plain value whose type holds a `Box<T>` passes the limit. Nobody has
-  measured whether the page's write of one decodes the whole `T` on the stack,
-  as serde is expected to.
+- A plain value whose type is a `Box<T>` passes the limit whatever the `T`'s
+  size, and nothing refuses one of more than 16 KiB.
 - A list's commits also hold its elements by value, and a list has no limit of
   its own.
 

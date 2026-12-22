@@ -66,6 +66,9 @@ pub trait FieldValue {
     /// Whether the page reads the value and never writes it.
     const READ_ONLY: bool;
 
+    /// Fails the build for a value whose type is too large to be made.
+    const FITS: () = ();
+
     /// Returns the value's TypeScript type, and collects in `types` the
     /// declarations of the types that it names.
     fn typescript(types: &mut TypeScript) -> String;
@@ -79,6 +82,7 @@ where
     T: Clone + Serialize + DeserializeOwned + TS + 'static,
 {
     const READ_ONLY: bool = false;
+    const FITS: () = Self::FITS;
 
     fn typescript(types: &mut TypeScript) -> String {
         types.of::<T>()

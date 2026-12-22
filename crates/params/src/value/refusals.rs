@@ -10,7 +10,8 @@
 //!
 //! The compiler finds the error as it builds `Value::new` for the value's
 //! type, so `cargo build` and `cargo test` report it and `cargo check`
-//! doesn't.
+//! doesn't. `hapto_host::ValueFields` reports it for a field of its struct in
+//! `cargo check` too.
 
 #![allow(dead_code, reason = "an item that exists only to carry doc tests")]
 

@@ -13,8 +13,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 - **Breaking.** `Value::new` no longer compiles for a value of more than 2 KiB,
   because a build without optimisation copies a plain value through the stack
-  at each write and each step of undo. The build error says to keep the bulk of
-  the data in a `Vec` inside the type, and `cargo check` doesn't report it.
+  at each write and each step of undo. The build error says to keep the data in
+  a `Box`, or in a `Vec` if it is more than about 16 KiB or its length changes.
+  `cargo check` reports it at the field for a struct that derives
+  `ValueFields`, and doesn't for a value made on its own.
 - `History::undo`, `redo` and `jump` return `HistoryError::GestureOpen` while a
   gesture is open on any plain value of the plugin. Before, only a gesture on a
   value enrolled in the history refused them. They work again once the gesture's

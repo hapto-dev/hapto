@@ -5261,6 +5261,21 @@ gesture outside undo allocated, where before none had, and now only the first
 does. It found that the property test couldn't reach D46's rule, and the test
 now writes with every origin.
 
+The build error first named only a `Vec`, because nobody had measured what a
+`Box` costs. Measured later that day, one edit that reads the value, changes one
+element and writes it back, in nanoseconds in a release build on Windows, with
+undo's tick included where undo tracks the value:
+
+| Size | Inline | In a `Box` | Inline, in undo | In a `Box`, in undo |
+| --- | ---: | ---: | ---: | ---: |
+| 4 bytes | 18 | 42 | 133 | 175 |
+| 256 bytes | 31 | 44 | 173 | 183 |
+| 1 KiB | 42 | 47 | 227 | 194 |
+| 2 KiB | 61 | 50 | 318 | 203 |
+
+So a small value is faster inline, and a `Box` is faster by the time a value
+reaches the limit.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
