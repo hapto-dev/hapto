@@ -59,6 +59,13 @@ struct Shared<T> {
     clock: RestoreReader,
 }
 
+impl<T> Drop for Shared<T> {
+    /// Takes a number, so that undo's next tick looks and forgets the list.
+    fn drop(&mut self) {
+        self.clock.sequence();
+    }
+}
+
 impl<T> Shared<T> {
     fn lock(&self) -> MutexGuard<'_, State<T>> {
         audio_thread::assert_not_here("a List call");

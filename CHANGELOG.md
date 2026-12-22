@@ -15,6 +15,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   because a build without optimisation copies a plain value through the stack
   at each write and each step of undo. The build error says to keep the bulk of
   the data in a `Vec` inside the type, and `cargo check` doesn't report it.
+- `History::undo`, `redo` and `jump` return `HistoryError::GestureOpen` while a
+  gesture is open on any plain value of the plugin. Before, only a gesture on a
+  value enrolled in the history refused them. They work again once the gesture's
+  token drops.
 - **Breaking.** `LiveValue::new` and `get`, and `LiveWriter::write`, `merge`
   and `write_max`, no longer compile for a value of more than 16 KiB. Such a
   value is made with `LiveValue::from_ref`, read with `LiveValue::with` and

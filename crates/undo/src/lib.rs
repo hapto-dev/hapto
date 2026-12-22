@@ -202,8 +202,9 @@ pub enum HistoryError {
     /// A replay is applying; undo, redo, jump and clear are refused until it
     /// finishes.
     Replaying,
-    /// A user gesture is open: undo, redo and jump wait until it closes, so
-    /// a replay never runs inside a drag.
+    /// A user gesture is open, on a parameter or on any plain value: undo,
+    /// redo and jump wait until it closes, so a replay never runs inside a
+    /// drag.
     GestureOpen,
     /// A jump past either end of the history.
     OutOfRange {

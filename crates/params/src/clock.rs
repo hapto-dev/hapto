@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::audio_thread;
 
-/// Keeps undo neutral to restores and orders what undo records. Plugins never
-/// touch it.
+/// Keeps undo neutral to restores, orders what undo records, and counts the
+/// open gestures on plain values, which undo waits for. Plugins never touch it.
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct RestoreClock {
@@ -20,6 +20,8 @@ pub struct RestoreClock {
     /// Numbers every change undo can record, so one tick's changes replay in
     /// order.
     sequence: AtomicU64,
+    /// The gestures open on plain values.
+    gestures: AtomicU64,
     /// Held by a load's writes and by a replay, so the two never interleave.
     loads: Mutex<()>,
 }
@@ -30,6 +32,7 @@ impl RestoreClock {
             stored: AtomicU64::new(0),
             completed: AtomicU64::new(0),
             sequence: AtomicU64::new(0),
+            gestures: AtomicU64::new(0),
             loads: Mutex::new(()),
         })
     }
@@ -211,11 +214,34 @@ impl RestoreReader {
 
     /// Takes the next number in the one sequence every recordable change takes.
     ///
-    /// A history takes one as each tick starts and records only the changes
-    /// numbered before it, so a change another thread makes mid-tick waits for
-    /// the next tick, in order.
+    /// A history takes one as a tick starts, unless no change took one since
+    /// the last tick, and records only the changes numbered before it. So a
+    /// change another thread makes mid-tick waits for the next tick, in order.
     pub fn sequence(&self) -> u64 {
-        self.clock.sequence.fetch_add(1, Ordering::Relaxed)
+        // A value is dropped with no lock held. This order makes a tick that
+        // sees the drop's number see that the value is gone.
+        self.clock.sequence.fetch_add(1, Ordering::AcqRel)
+    }
+
+    /// Counts a gesture that opened on a plain value.
+    pub(crate) fn gesture_opened(&self) {
+        self.clock.gestures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts a gesture that closed on a plain value.
+    pub(crate) fn gesture_closed(&self) {
+        self.clock.gestures.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// Returns whether a gesture is open on a plain value, in undo or not.
+    pub fn gesture_open(&self) -> bool {
+        self.clock.gestures.load(Ordering::Relaxed) > 0
+    }
+
+    /// Returns the number that the next change will take. While it stays the
+    /// same, nothing that undo can record has happened.
+    pub fn next_number(&self) -> u64 {
+        self.clock.sequence.load(Ordering::Relaxed)
     }
 }
 

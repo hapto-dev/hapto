@@ -2,16 +2,17 @@
 
 use std::any::Any;
 use std::fmt;
+use std::rc::Rc;
 
 use hapto_params::{List, ListCommit, ListTracker, RestoreStamp, Stamped, TrackedList};
 
-use crate::enroll::{Polled, Record};
+use crate::enroll::{Polled, Taken};
 use crate::history::{Step, booked};
 use crate::{History, HistoryError, UndoSize};
 
 struct EnrolledList<T> {
     tracker: ListTracker<T>,
-    name: String,
+    name: Rc<str>,
 }
 
 impl<T> fmt::Debug for EnrolledList<T> {
@@ -23,7 +24,7 @@ impl<T> fmt::Debug for EnrolledList<T> {
 }
 
 impl<T: UndoSize + Send + 'static> Polled for EnrolledList<T> {
-    fn poll(&mut self, seen: RestoreStamp, cut: u64, record: &mut Record<'_>) {
+    fn poll(self: Rc<Self>, seen: RestoreStamp, cut: u64, steps: &mut Vec<Taken>) {
         let (commits, target) = self.tracker.take_before(cut);
         for Stamped {
             stamp,
@@ -59,12 +60,8 @@ impl<T: UndoSize + Send + 'static> Polled for EnrolledList<T> {
                     })
                 }
             };
-            record(sequence, &self.name, step);
+            steps.push((sequence, Rc::clone(&self.name), step));
         }
-    }
-
-    fn gesture_open(&self) -> bool {
-        false
     }
 
     fn alive(&self) -> bool {
@@ -243,9 +240,9 @@ impl History {
     ) -> Result<(), HistoryError> {
         self.same_clock(list.clock())?;
         let tracker = list.take_tracker().ok_or(HistoryError::AlreadyEnrolled)?;
-        self.shared.values.borrow_mut().push(Box::new(EnrolledList {
+        self.shared.values.borrow_mut().push(Rc::new(EnrolledList {
             tracker,
-            name: name.to_owned(),
+            name: name.into(),
         }));
         Ok(())
     }

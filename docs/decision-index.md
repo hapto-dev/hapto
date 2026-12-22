@@ -423,7 +423,9 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d33-undo-during-a-user-gesture)
 
+- `crates/params/src/clock.rs`: `RestoreReader::gesture_open`
 - `crates/params/src/ui.rs`: `UiParams::user_gesture_open`, `UiParams::replay`
+- `crates/params/src/value.rs`: `Value::begin`, `Value::close`
 - `crates/undo/src/history.rs`: module, `History::ready_to_replay`
 - `crates/undo/src/lib.rs`: module, `HistoryError::GestureOpen`
 - test `crates/params/tests/writes.rs`: module, `undo_can_tell_when_a_user_gesture_is_open`
@@ -460,11 +462,12 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d37-whether-the-history-keeps-enrolled-values-alive)
 
 - `crates/params/src/lib.rs`: module
-- `crates/params/src/list.rs`: `List::take_tracker`, `ListTracker`
-- `crates/params/src/value.rs`: `Value::take_tracker`, `Tracker`
+- `crates/params/src/list.rs`: `List::take_tracker`, `ListTracker`, `Shared::drop`
+- `crates/params/src/value.rs`: `Shared::drop`, `Value::take_tracker`, `Tracker`
 - `crates/undo/src/enroll.rs`: module, `History::enroll`, `History::tick`
 - `crates/undo/src/lib.rs`: module
 - `crates/undo/src/list.rs`: `History::enroll_list`
+- test `crates/undo/src/enroll.rs`: `the_tick_forgets_a_value_whose_last_handle_dropped`
 - test `crates/undo/src/list.rs`: `the_tick_forgets_a_list_whose_last_handle_dropped`
 - test `crates/undo/tests/enroll.rs`: `a_forgotten_or_dropped_value_replays_as_nothing`
 - test `crates/undo/tests/list.rs`: module, `every_element_drops_exactly_once_whatever_drops_first`
@@ -525,13 +528,13 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d42-order-across-ticks)
 
-- `crates/params/src/clock.rs`: `RestoreReader::sequence`
+- `crates/params/src/clock.rs`: `RestoreReader::sequence`, `RestoreReader::next_number`
 - `crates/params/src/list.rs`: `ListTracker::take_before`, `TrackedList`
 - `crates/params/src/value.rs`: `Tracker::take_before`
 - `crates/undo/src/enroll.rs`: `Polled::poll`, `History::tick`
-- `crates/undo/src/history.rs`: `History::same_clock`, `History::cut`
+- `crates/undo/src/history.rs`: `History::same_clock`, `History::cut`, `History::took`
 - `crates/undo/src/lib.rs`: module, `HistoryError::OtherClock`
-- test `crates/undo/tests/enroll.rs`: `changes_made_during_a_tick_wait_for_the_next_one_in_order`, `a_value_or_list_made_with_another_clock_is_refused`
+- test `crates/undo/tests/enroll.rs`: `changes_made_during_a_tick_wait_for_the_next_one_in_order`, `a_value_or_list_made_with_another_clock_is_refused`, `a_tick_that_panics_leaves_the_changes_it_hasnt_reached_for_the_next`
 
 ### D43. A derived change records nothing
 
@@ -1179,7 +1182,7 @@ move its line here; when a decision gains code, add one.
 - `crates/params/src/program.rs`: `Load::restore_run_time`
 - `crates/params/src/set.rs`: `INSTANCES`, `next_instance`, `ParamSet::instance`, `ParamSet::made`
 - `crates/params/src/set/param_cell.rs`: `LISTED`, `ParamCell::run_time`, `ParamCell::hold`, `ParamCell::let_go`, `ParamCell::held`, `ParamCell::is_run_time`, `ParamCell::learned_write`, `ParamCell::id`
-- `crates/params/src/ui.rs`: module, `Which`, `GestureState`, `UiState::find`, `UiState::close`, `UiParams::begin`, `UiParams::is_open`, `UiParams::shown`, `UiParams::would_change`, `UiParams::replay_run_time`, `GestureRecords::take_run_time`, `Gesture::id`, `Edit::write`
+- `crates/params/src/ui.rs`: module, `Which`, `GestureState`, `UiState::find`, `UiState::close`, `UiParams::begin`, `UiParams::is_open`, `UiParams::shown`, `UiParams::would_change`, `UiParams::replay_run_time`, `GestureRecords::next_run_time`, `Gesture::id`, `Edit::write`
 - `crates/params/src/value.rs`: `Value`
 - `crates/session/src/ui.rs`: module, `SessionUi::tick`, `SessionUi::covered`
 - `crates/undo/src/enroll.rs`: `Replayed`, `ParamStep::replay`, `History::tick`
@@ -2960,8 +2963,7 @@ move its line here; when a decision gains code, add one.
 
 - `crates/params/src/list.rs`: `TrackedList`
 - `crates/params/src/ui.rs`: `UiParams::replay`
-- `crates/params/src/value.rs`: `TrackedRef::replay`
-- `crates/undo/src/enroll.rs`: `ParamStep`
+- `crates/undo/src/enroll.rs`: `ParamStep`, `ValueStep`
 - `crates/undo/src/history.rs`: `Step`
 - test `crates/undo/tests/enroll.rs`: `the_next_change_after_a_replay_starts_from_what_the_replay_left`
 - test `crates/undo/tests/replay.rs`: module, `a_replay_drives_the_value_through_its_normal_path_and_records_nothing`
@@ -2995,14 +2997,14 @@ move its line here; when a decision gains code, add one.
 
 - `crates/undo/src/history.rs`: module, `History`, `History::record`
 - test `crates/undo/src/history/tests.rs`: `a_request_made_during_a_replay_is_refused_and_the_cursor_moves_once`
+- test `crates/undo/tests/enroll.rs`: `a_destructor_that_an_undo_runs_may_forget_its_value_and_enroll_it_again`
 
 ### U13. Stale steps replay as no-ops
 
 [Record section](decisions.md#u13-stale-steps-replay-as-no-ops)
 
 - `crates/params/src/list.rs`: `TrackedList`
-- `crates/params/src/value.rs`: `Shared::generation`, `Tracker::downgrade`
-- `crates/undo/src/enroll.rs`: module, `ValueStep`, `History::forget_param`, `History::forget`
+- `crates/undo/src/enroll.rs`: module, `Enrolled`, `ValueStep`, `History::forget_param`, `History::forget`
 - `crates/undo/src/lib.rs`: module
 - `crates/undo/src/list.rs`: module, `History::forget_list`
 - test `crates/undo/tests/enroll.rs`: module, `a_forgotten_or_dropped_value_replays_as_nothing`

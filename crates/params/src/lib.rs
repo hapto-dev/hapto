@@ -168,7 +168,7 @@ pub use param::{
 pub use program::{Load, ProgramParams};
 pub use set::{AudioParams, DeclError, MAX_KEY_LEN, ParamSet, ParamSetBuilder};
 pub use ui::{Edit, Gesture, GestureRecords, UiParams};
-pub use value::{Commit, TrackedRef, Tracker, Value, ValueGesture};
+pub use value::{Commit, Tracker, Value, ValueGesture};
 pub use watch::Watch;
 
 /// Writes a struct's [`Params::declare`] from a `#[param(...)]` mark on each

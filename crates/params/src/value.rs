@@ -198,10 +198,14 @@ impl<T> State<T> {
 struct Shared<T> {
     state: Mutex<State<T>>,
     changes: AtomicU64,
-    /// Moves at every track and untrack, so a step from an old tracking
-    /// replays as nothing.
-    generation: AtomicU64,
     clock: RestoreReader,
+}
+
+impl<T> Drop for Shared<T> {
+    /// Takes a number, so that undo's next tick looks and forgets the value.
+    fn drop(&mut self) {
+        self.clock.sequence();
+    }
 }
 
 impl<T> Shared<T> {
@@ -295,7 +299,6 @@ impl<T: Clone> Value<T> {
                     commits: VecDeque::new(),
                 }),
                 changes: AtomicU64::new(0),
-                generation: AtomicU64::new(0),
                 clock,
             }),
         }
@@ -328,10 +331,9 @@ impl<T: Clone> Value<T> {
     /// ```
     pub fn read(&self) -> Reading<T> {
         let state = self.shared.lock();
-        // Every write moves the count after it unlocks, so under the lock the
-        // value is at least as new as the count.
+        // Every write moves the count under the lock, so the two agree here.
         Reading {
-            changes: self.shared.changes.load(Ordering::Acquire),
+            changes: self.shared.changes.load(Ordering::Relaxed),
             value: state.value.clone(),
             origin: state.origin,
         }
@@ -417,9 +419,14 @@ impl<T: Clone> Value<T> {
     /// Opens a gesture, or joins the one open. Writes until the last token
     /// closes are one undo step at most. The token stays on the thread that
     /// made it. [`ValueGesture`] shows one.
+    ///
+    /// Undo and redo are refused while any plain value of the plugin has a
+    /// token, even one that undo doesn't record. So a token that never drops
+    /// refuses them for good.
     pub fn begin(&self) -> ValueGesture<T> {
         let mut state = self.shared.lock();
-        state.gestures = state.gestures.saturating_add(1);
+        state.gestures += 1;
+        self.shared.clock.gesture_opened();
         ValueGesture {
             value: self.clone(),
             local: PhantomData,
@@ -440,10 +447,8 @@ impl<T: Clone> Value<T> {
             return None;
         }
         state.tracked = true;
-        let generation = self.shared.generation.fetch_add(1, Ordering::AcqRel) + 1;
         Some(Tracker {
             shared: Arc::downgrade(&self.shared),
-            generation,
         })
     }
 
@@ -478,14 +483,17 @@ impl<T: Clone> Value<T> {
         } else {
             (Some(old), After::Unwritten)
         };
+        // The lock orders the writers, so the count needs no atomic add.
+        let changes = self.shared.changes.load(Ordering::Relaxed) + 1;
+        self.shared.changes.store(changes, Ordering::Release);
         drop(state);
-        self.shared.changes.fetch_add(1, Ordering::Release);
         drop((stale, released));
     }
 
     fn close(&self) {
         let mut state = self.shared.lock();
-        state.gestures = state.gestures.saturating_sub(1);
+        state.gestures -= 1;
+        self.shared.clock.gesture_closed();
         if state.gestures > 0 {
             return;
         }
@@ -555,13 +563,11 @@ impl<T: Clone> Drop for ValueGesture<T> {
 ///
 /// It holds the value weakly, so it never keeps a value alive: once the
 /// value's last handle drops, its pending changes drop with it and the tracker
-/// takes nothing more. Dropping the tracker stops the changes and makes every
-/// [`TrackedRef`] from it replay as nothing.
+/// takes nothing more. Dropping the tracker stops the changes.
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct Tracker<T> {
     shared: Weak<Shared<T>>,
-    generation: u64,
 }
 
 impl<T: Clone> Tracker<T> {
@@ -575,69 +581,53 @@ impl<T: Clone> Tracker<T> {
         self.shared.strong_count() > 0
     }
 
-    /// Returns whether a gesture is open on the value; false once it is gone.
-    pub fn gesture_open(&self) -> bool {
-        self.shared
-            .upgrade()
-            .is_some_and(|shared| shared.lock().gestures > 0)
-    }
-
     /// Takes every change since the last take, oldest first. Nothing once the
     /// value is gone.
     pub fn take(&self) -> Vec<Stamped<Commit<T>>> {
-        self.take_before(u64::MAX)
+        std::iter::from_fn(|| self.take_before(u64::MAX)).collect()
     }
 
-    /// Takes the changes numbered before `cut`, oldest first; later ones wait
-    /// for a later take, and so does an open gesture's. The queue is in number
-    /// order, coalescing included, so this takes a prefix of it.
-    pub fn take_before(&self, cut: u64) -> Vec<Stamped<Commit<T>>> {
-        let Some(shared) = self.shared.upgrade() else {
-            return Vec::new();
-        };
-        let mut guard = shared.lock();
-        let State { value, commits, .. } = &mut *guard;
-        let end = commits
-            .partition_point(|change| change.by.place().is_some_and(|place| place.sequence < cut));
-        if end == 0 {
-            return Vec::new();
-        }
-        // A step owns both its values, so one that two of them share, or that
-        // the value still holds, is cloned. That comes before any change is
-        // taken, so a `Clone` that panics takes none.
-        for index in 0..end {
-            if matches!(commits[index].after, After::Next) {
-                let after = commits.get(index + 1).map_or(&*value, |next| &next.before);
-                let after = after.clone();
-                commits[index].after = After::Replaced(after);
-            }
-        }
-        let taken: Vec<_> = commits.drain(..end).collect();
-        drop(guard);
-        // After the unlock, since a `T`'s `Drop` may call the value.
-        taken
-            .into_iter()
-            .filter_map(|change| match (change.by.place(), change.after) {
-                (Some(Place { stamp, sequence }), After::Replaced(after)) => Some(Stamped {
+    /// Takes the oldest change if it is numbered before `cut`. A later one
+    /// waits for a later tick, and so does an open gesture's. The queue is in
+    /// number order, coalescing included.
+    pub fn take_before(&self, cut: u64) -> Option<Stamped<Commit<T>>> {
+        let shared = self.shared.upgrade()?;
+        loop {
+            let mut state = shared.lock();
+            let oldest = state.commits.front()?;
+            let Place { stamp, sequence } =
+                oldest.by.place().filter(|place| place.sequence < cut)?;
+            // A step owns both its values, so one that the next change or the
+            // value still holds is cloned. That comes before the change is
+            // taken, so a `Clone` that panics takes none.
+            let held = match oldest.after {
+                After::Next => {
+                    let next = state.commits.get(1);
+                    Some(next.map_or(&state.value, |next| &next.before).clone())
+                }
+                _ => None,
+            };
+            let Pending { before, after, .. } = state.commits.pop_front()?;
+            // Before any drop, since a `T`'s `Drop` may call the value.
+            drop(state);
+            let after = match after {
+                After::Replaced(after) => Some(after),
+                _ => held,
+            };
+            // A gesture with no write of its own makes no step.
+            if let Some(after) = after {
+                return Some(Stamped {
                     stamp,
                     sequence,
-                    commit: Commit {
-                        before: change.before,
-                        after,
-                    },
-                }),
-                _ => None,
-            })
-            .collect()
+                    commit: Commit { before, after },
+                });
+            }
+        }
     }
 
-    /// Returns a handle a recorded step keeps: it replays while this tracker
-    /// lives and the value does, and does nothing after.
-    pub fn downgrade(&self) -> TrackedRef<T> {
-        TrackedRef {
-            shared: Weak::clone(&self.shared),
-            generation: self.generation,
-        }
+    /// Returns the value, while it has a handle.
+    pub fn upgrade(&self) -> Option<Value<T>> {
+        self.shared.upgrade().map(|shared| Value { shared })
     }
 }
 
@@ -654,32 +644,7 @@ impl<T> Drop for Tracker<T> {
             .partition_point(|change| change.by.place().is_some());
         let stale: Vec<_> = state.commits.drain(..closed).collect();
         drop(state);
-        shared.generation.fetch_add(1, Ordering::AcqRel);
         // After the unlock, since a `T`'s `Drop` may call this value.
         drop(stale);
-    }
-}
-
-/// A recorded step's handle to a tracked [`Value`].
-#[doc(hidden)]
-#[derive(Debug)]
-pub struct TrackedRef<T> {
-    shared: Weak<Shared<T>>,
-    generation: u64,
-}
-
-impl<T: Clone> TrackedRef<T> {
-    /// Writes `value` as a replay: it moves the value and records
-    /// nothing. Does nothing once the value is dropped or no longer
-    /// tracked by the tracker this came from. Returns whether it wrote.
-    pub fn replay(&self, value: T) -> bool {
-        let Some(shared) = self.shared.upgrade() else {
-            return false;
-        };
-        if shared.generation.load(Ordering::Acquire) != self.generation {
-            return false;
-        }
-        Value { shared }.set_from(value, Origin::Replay);
-        true
     }
 }

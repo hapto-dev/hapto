@@ -5,7 +5,7 @@ use std::fmt;
 use std::rc::{Rc, Weak};
 
 use hapto_params::{
-    Commit, ParamId, ParamRef, RestoreStamp, Stamped, TrackedRef, Tracker, UiParams, Value,
+    Commit, Origin, ParamId, ParamRef, RestoreStamp, Stamped, Tracker, UiParams, Value,
     WeakParamRef,
 };
 
@@ -16,17 +16,16 @@ use crate::{History, HistoryError, UndoEq, UndoSize};
 /// it lives, so forgetting the parameter, which drops it, makes them inert.
 pub(crate) type Enrolment = Rc<()>;
 
-/// Where a poll hands each step it makes: its place in the clock's
-/// sequence, the enrolled name, the step.
-pub(crate) type Record<'a> = dyn FnMut(u64, &str, Box<dyn Step>) + 'a;
+/// A step that a tick takes: its place in the clock's sequence, its name and
+/// the step.
+pub(crate) type Taken = (u64, Rc<str>, Box<dyn Step>);
 
 /// An enrolled plain value or list, as the tick polls it.
 pub(crate) trait Polled: fmt::Debug {
-    /// Hands each step the changes numbered before `cut` make to `record`,
-    /// oldest first. A change stamped other than `seen` happened before a
-    /// restore the history has since seen: it records nothing.
-    fn poll(&mut self, seen: RestoreStamp, cut: u64, record: &mut Record<'_>);
-    fn gesture_open(&self) -> bool;
+    /// Pushes each step that the changes numbered before `cut` make, oldest
+    /// first. A change stamped other than `seen` happened before a restore the
+    /// history has since seen: it records nothing.
+    fn poll(self: Rc<Self>, seen: RestoreStamp, cut: u64, steps: &mut Vec<Taken>);
     /// Whether what it tracks still has a handle somewhere.
     fn alive(&self) -> bool;
     /// Whether `handle` is a handle to what it tracks: a `Value` or a `List`
@@ -34,12 +33,14 @@ pub(crate) trait Polled: fmt::Debug {
     fn tracks(&self, handle: &dyn Any) -> bool;
 }
 
-struct Enrolled<T: Clone> {
+/// A plain value's enrolment. As with a parameter's, its steps hold it weakly
+/// and replay only while it lives.
+struct Enrolled<T> {
     tracker: Tracker<T>,
-    name: String,
+    name: Rc<str>,
 }
 
-impl<T: Clone> fmt::Debug for Enrolled<T> {
+impl<T> fmt::Debug for Enrolled<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Enrolled")
             .field("name", &self.name)
@@ -48,27 +49,22 @@ impl<T: Clone> fmt::Debug for Enrolled<T> {
 }
 
 impl<T: Clone + UndoEq + UndoSize + 'static> Polled for Enrolled<T> {
-    fn poll(&mut self, seen: RestoreStamp, cut: u64, record: &mut Record<'_>) {
-        for Stamped {
+    fn poll(self: Rc<Self>, seen: RestoreStamp, cut: u64, steps: &mut Vec<Taken>) {
+        while let Some(Stamped {
             stamp,
             sequence,
             commit: Commit { before, after },
-        } in self.tracker.take_before(cut)
+        }) = self.tracker.take_before(cut)
         {
             if stamp == seen && !before.undo_eq(&after) {
-                let target = self.tracker.downgrade();
                 let step = ValueStep {
-                    target,
+                    target: Rc::downgrade(&self),
                     before,
                     after,
                 };
-                record(sequence, &self.name, Box::new(step));
+                steps.push((sequence, Rc::clone(&self.name), Box::new(step)));
             }
         }
-    }
-
-    fn gesture_open(&self) -> bool {
-        self.tracker.gesture_open()
     }
 
     fn alive(&self) -> bool {
@@ -152,9 +148,21 @@ impl Step for ParamStep {
 /// A plain value's step, which replays as nothing once the value is dropped
 /// or forgotten.
 struct ValueStep<T> {
-    target: TrackedRef<T>,
+    target: Weak<Enrolled<T>>,
     before: T,
     after: T,
+}
+
+impl<T: Clone> ValueStep<T> {
+    fn replay(&self, value: &T) {
+        // The write may run a `T`'s `Drop`, which may forget the value and
+        // enroll it again. `enroll` refuses while the old enrolment lives, so
+        // the step lets go of it first.
+        let enrolled = self.target.upgrade();
+        if let Some(target) = enrolled.and_then(|enrolled| enrolled.tracker.upgrade()) {
+            target.set_from(value.clone(), Origin::Replay);
+        }
+    }
 }
 
 impl<T> fmt::Debug for ValueStep<T> {
@@ -165,11 +173,11 @@ impl<T> fmt::Debug for ValueStep<T> {
 
 impl<T: Clone + UndoSize> Step for ValueStep<T> {
     fn undo(&mut self) {
-        self.target.replay(self.before.clone());
+        self.replay(&self.before);
     }
 
     fn redo(&mut self) {
-        self.target.replay(self.after.clone());
+        self.replay(&self.after);
     }
 
     fn units(&self) -> usize {
@@ -301,9 +309,9 @@ impl History {
     {
         self.same_clock(value.clock())?;
         let tracker = value.take_tracker().ok_or(HistoryError::AlreadyEnrolled)?;
-        self.shared.values.borrow_mut().push(Box::new(Enrolled {
+        self.shared.values.borrow_mut().push(Rc::new(Enrolled {
             tracker,
-            name: name.to_owned(),
+            name: name.into(),
         }));
         Ok(())
     }
@@ -380,13 +388,15 @@ impl History {
             return;
         }
         self.observe_clock();
+        let Some(cut) = self.cut() else {
+            return;
+        };
         let seen = self.seen();
-        let cut = self.cut();
-        let mut steps: Vec<(u64, String, Box<dyn Step>)> = Vec::new();
+        let mut steps = self.shared.steps.take();
         {
             let shared = &*self.shared;
             let params = shared.params.borrow();
-            for record in shared.records.take() {
+            while let Some(record) = shared.records.next() {
                 let Some(enrolment) = &params[record.id.index()] else {
                     continue;
                 };
@@ -403,16 +413,16 @@ impl History {
                     after: record.after,
                 };
                 let name = shared.ui.set().decl(record.id).name;
-                steps.push((record.sequence, name.to_owned(), Box::new(step)));
+                steps.push((record.sequence, name.into(), Box::new(step)));
             }
             // A parameter made at run time records whenever undo is on:
             // there is nothing to enrol, and the cost is the gestures that
             // closed, never how many such parameters exist.
-            for record in shared.records.take_run_time() {
+            while let Some(record) = shared.records.next_run_time() {
                 if record.stamp != seen {
                     continue;
                 }
-                let name = record.param.decl().name.to_owned();
+                let name = record.param.decl().name.into();
                 let step = ParamStep {
                     ui: shared.ui.clone(),
                     target: Replayed::RunTime(record.param.downgrade()),
@@ -423,18 +433,18 @@ impl History {
             }
             // An enrolment holds no copy of its value, so forgetting one here
             // runs none of the plugin's code.
-            shared.values.borrow_mut().retain_mut(|enrolled| {
-                enrolled.poll(seen, cut, &mut |sequence, name, step| {
-                    steps.push((sequence, name.to_owned(), step));
-                });
+            shared.values.borrow_mut().retain(|enrolled| {
+                Rc::clone(enrolled).poll(seen, cut, &mut steps);
                 enrolled.alive()
             });
         }
+        self.took(cut);
         steps.sort_by_key(|(sequence, ..)| *sequence);
-        for (_, name, step) in steps {
+        for (_, name, step) in steps.drain(..) {
             // Not replaying, so recording cannot be refused.
-            let _ = self.record(&name, vec![step]);
+            let _ = self.record(name, vec![step]);
         }
+        self.shared.steps.replace(steps);
     }
 }
 
@@ -463,13 +473,26 @@ mod tests {
             after: 1.0,
         };
         assert!(step.writes_parameters());
-        let value = Value::new(1_i32, &set);
-        let tracker = value.take_tracker().expect("untracked");
         let step = ValueStep {
-            target: tracker.downgrade(),
+            target: Weak::new(),
             before: 1,
             after: 2,
         };
         assert!(!step.writes_parameters());
+    }
+
+    #[test]
+    fn the_tick_forgets_a_value_whose_last_handle_dropped() {
+        // Nothing else changes, so the drop alone has to make the tick look.
+        let set = ParamSetBuilder::new().build();
+        let ui = set.take_ui().expect("the first UI handle");
+        let history = History::new(&ui, crate::Bound::default()).expect("the first history");
+        let value = Value::new(0_u8, &set);
+        history.enroll(&value, "value").expect("first");
+        history.tick();
+        assert_eq!(history.shared.values.borrow().len(), 1);
+        drop(value);
+        history.tick();
+        assert!(history.shared.values.borrow().is_empty());
     }
 }
