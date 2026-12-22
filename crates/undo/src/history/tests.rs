@@ -279,6 +279,25 @@ fn a_dropped_redo_gives_back_its_units() {
 }
 
 #[test]
+fn a_cleared_history_has_its_whole_cap_again() {
+    // 40 units an entry, so the cap of 100 holds two.
+    let bound = Bound {
+        max_units: 100,
+        min_entries: 1,
+    };
+    let (_set, _ui, history) = history(bound);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    for name in ["a", "b"] {
+        history.record(name, Probe::boxed("p", &log)).expect("idle");
+    }
+    history.clear().expect("idle");
+    for name in ["c", "d"] {
+        history.record(name, Probe::boxed("p", &log)).expect("idle");
+    }
+    assert_eq!(names(&history), [("c".into(), false), ("d".into(), false)]);
+}
+
+#[test]
 fn a_step_books_its_values_plus_32_once_and_pruning_drops_whole_entries() {
     // A parameter step stores two f32s, so books 40 units; 30,000 units
     // hold 750 of them.

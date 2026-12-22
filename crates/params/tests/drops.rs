@@ -187,7 +187,7 @@ fn every_value_a_plain_value_lets_go_of_drops_after_the_unlock() {
         let tracker = value.take_tracker().expect("untracked");
         value.set(reaches.clone());
         value.set(reaches.clone());
-        assert!(tracker.downgrade().replay(reaches.clone()));
+        value.set_from(reaches.clone(), Origin::Replay);
         value.set(reaches.clone());
         drop(tracker);
         reaches.stop();

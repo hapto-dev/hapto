@@ -1278,7 +1278,13 @@ edit and a replay open only on a changing write, so they tell the host then.
 
 **Rust.** Refused with `HistoryError::GestureOpen` until the gesture closes, so
 a replay is always one complete host gesture (U11) and the next step starts from
-what the replay left (U8).
+what the replay left (U8). A gesture on any plain value of the plugin refuses
+one, whether or not undo tracks the value, as a gesture on any parameter does.
+So one count answers for every value, and a gesture token that never drops
+refuses every later undo.
+
+To confirm, chosen by one owner: that a gesture on a plain value that undo
+doesn't track refuses a replay too.
 
 [History](decision-history.md#d33-undo-during-a-user-gesture)
 
@@ -1423,7 +1429,10 @@ keep its order? (D36, U14) Not applicable.
 
 **Rust.** Yes. The tick takes a number from the sequence as it starts and
 records only changes numbered before it; later ones wait for the next tick, in
-order. Each queue is in number order, so the tick takes a prefix of it.
+order. Each queue is in number order, so the tick takes a prefix of it. A tick
+that finds the sequence where the last one left it looks at nothing, because
+every change that undo records takes a number. The drop of the last handle to a
+value or a list takes one too, so that the next tick looks and forgets it (D37).
 
 **Alternatives.** The alternative was to say D36 holds only for writes on the UI
 thread.

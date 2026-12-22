@@ -671,14 +671,20 @@ impl GestureRecords {
     /// Takes the user gestures on listed parameters that closed with their
     /// value changed, oldest first, since the last call.
     pub fn take(&self) -> Vec<GestureRecord> {
-        self.state.records.borrow_mut().drain(..).collect()
+        std::iter::from_fn(|| self.next()).collect()
     }
 
-    /// Takes the gestures on parameters made at run time, as
-    /// [`take`](Self::take) does for listed ones. The two share one
+    /// Takes the oldest user gesture on a listed parameter that closed with
+    /// its value changed.
+    pub fn next(&self) -> Option<GestureRecord> {
+        self.state.records.borrow_mut().pop_front()
+    }
+
+    /// Takes the oldest gesture on a parameter made at run time, as
+    /// [`next`](Self::next) does for listed ones. The two share one
     /// numbering, so a history merges them in order.
-    pub fn take_run_time(&self) -> Vec<RunTimeRecord> {
-        self.state.run_time_records.borrow_mut().drain(..).collect()
+    pub fn next_run_time(&self) -> Option<RunTimeRecord> {
+        self.state.run_time_records.borrow_mut().pop_front()
     }
 }
 

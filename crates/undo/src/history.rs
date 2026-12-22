@@ -1,4 +1,4 @@
-//! The history: its two stacks of entries, the bound, and the replay walk.
+//! The history: its entries, the bound, and the replay walk.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use hapto_params::{GestureRecords, RestoreReader, RestoreStamp, UiParams};
 
-use crate::enroll::{Enrolment, Polled};
+use crate::enroll::{Enrolment, Polled, Taken};
 use crate::{Bound, Entry, HistoryError};
 
 /// What a step books on top of its stored values.
@@ -39,7 +39,7 @@ pub(crate) trait Step: fmt::Debug {
 
 #[derive(Debug)]
 struct Recorded {
-    name: String,
+    name: Rc<str>,
     steps: Vec<Box<dyn Step>>,
     units: usize,
 }
@@ -52,10 +52,11 @@ enum Phase {
 
 #[derive(Debug)]
 struct State {
-    /// The applied entries, oldest first, so pruning drops from the front.
-    applied: VecDeque<Recorded>,
-    /// The undone entries, the next to redo last.
-    undone: Vec<Recorded>,
+    /// The entries, oldest first, so pruning drops from the front.
+    entries: VecDeque<Recorded>,
+    /// How many entries are applied. The ones after them are undone, the next
+    /// to redo first.
+    cursor: usize,
     /// The booked size of every entry.
     units: usize,
     bound: Bound,
@@ -66,6 +67,9 @@ struct State {
     /// The restore clock's counts the history last saw. When they move, the
     /// history clears.
     seen: RestoreStamp,
+    /// The clock's next number as the last tick left it. A tick that finds the
+    /// same one has nothing to record.
+    ticked: u64,
 }
 
 /// An open transaction: its depth lives on the history, so every path that
@@ -73,7 +77,7 @@ struct State {
 #[derive(Debug)]
 struct Scope {
     /// The outermost transaction's name.
-    name: String,
+    name: Rc<str>,
     depth: usize,
     /// Whether the newest applied entry is the scope's and new steps join it.
     /// An undo or redo inside the scope ends it, so later steps form a new
@@ -91,7 +95,9 @@ pub(crate) struct Shared {
     clock: RestoreReader,
     /// Per parameter index, its enrolment while enrolled.
     pub(crate) params: RefCell<Vec<Option<Enrolment>>>,
-    pub(crate) values: RefCell<Vec<Box<dyn Polled>>>,
+    pub(crate) values: RefCell<Vec<Rc<dyn Polled>>>,
+    /// The list that a tick fills and empties, kept for its room.
+    pub(crate) steps: RefCell<Vec<Taken>>,
 }
 
 /// The undo history of one plugin instance. Clones share it, so an editor,
@@ -162,20 +168,22 @@ impl History {
         Ok(History {
             shared: Rc::new(Shared {
                 state: RefCell::new(State {
-                    applied: VecDeque::new(),
-                    undone: Vec::new(),
+                    entries: VecDeque::new(),
+                    cursor: 0,
                     units: 0,
                     bound,
                     phase: Phase::Idle,
                     version: 0,
                     scope: None,
                     seen: clock.stamp(),
+                    ticked: clock.next_number(),
                 }),
                 ui: ui.clone(),
                 records,
                 clock,
                 params: RefCell::new(vec![None; ui.set().len()]),
                 values: RefCell::new(Vec::new()),
+                steps: RefCell::new(Vec::new()),
             }),
         })
     }
@@ -185,13 +193,11 @@ impl History {
     pub fn entries(&self) -> Vec<Entry> {
         self.observe_clock();
         let state = self.shared.state.borrow();
-        let applied = state.applied.iter().map(|entry| (entry, false));
-        let undone = state.undone.iter().rev().map(|entry| (entry, true));
-        applied
-            .chain(undone)
-            .map(|(entry, undone)| Entry {
-                name: entry.name.clone(),
-                undone,
+        let entries = state.entries.iter().enumerate();
+        entries
+            .map(|(index, entry)| Entry {
+                name: entry.name.to_string(),
+                undone: index >= state.cursor,
             })
             .collect()
     }
@@ -199,13 +205,13 @@ impl History {
     /// Returns how many entries are applied: the index of the first undone one.
     pub fn cursor(&self) -> usize {
         self.observe_clock();
-        self.shared.state.borrow().applied.len()
+        self.shared.state.borrow().cursor
     }
 
     /// Returns how many entries there are, applied and undone.
     pub fn len(&self) -> usize {
         self.observe_clock();
-        self.shared.state.borrow().len()
+        self.shared.state.borrow().entries.len()
     }
 
     /// Returns whether there are no entries.
@@ -328,7 +334,7 @@ impl History {
         self.ready_to_replay()?;
         let (applied, len) = {
             let state = self.shared.state.borrow();
-            (state.applied.len(), state.len())
+            (state.cursor, state.entries.len())
         };
         if index > len {
             return Err(HistoryError::OutOfRange { index, len });
@@ -415,7 +421,7 @@ impl History {
             Some(scope) => scope.depth += 1,
             None => {
                 state.scope = Some(Scope {
-                    name: name.to_owned(),
+                    name: name.into(),
                     depth: 1,
                     joining: false,
                 });
@@ -450,7 +456,11 @@ impl History {
 
     /// Records `steps` as one entry named `name`, or as part of the open
     /// transaction's. Refused while a replay applies.
-    pub(crate) fn record(&self, name: &str, steps: Vec<Box<dyn Step>>) -> Result<(), HistoryError> {
+    pub(crate) fn record(
+        &self,
+        name: impl Into<Rc<str>>,
+        steps: Vec<Box<dyn Step>>,
+    ) -> Result<(), HistoryError> {
         let mut state = self.shared.state.borrow_mut();
         let state = &mut *state;
         if state.phase == Phase::Replaying {
@@ -463,7 +473,7 @@ impl History {
         state.units += units;
         if state.scope.as_ref().is_some_and(|scope| scope.joining) {
             let entry = state
-                .applied
+                .entries
                 .back_mut()
                 .expect("a joining scope has its entry");
             entry.steps.extend(steps);
@@ -477,13 +487,14 @@ impl History {
         let name = match &mut state.scope {
             Some(scope) => {
                 scope.joining = true;
-                scope.name.clone()
+                Rc::clone(&scope.name)
             }
-            None => name.to_owned(),
+            None => name.into(),
         };
         let redo = state.drop_undone();
         state.units -= redo;
-        state.applied.push_back(Recorded { name, steps, units });
+        state.entries.push_back(Recorded { name, steps, units });
+        state.cursor += 1;
         state.prune();
         state.version += 1;
         Ok(())
@@ -508,9 +519,17 @@ impl History {
     }
 
     /// A number from the clock's sequence: the tick records only changes
-    /// numbered before it.
-    pub(crate) fn cut(&self) -> u64 {
-        self.shared.clock.sequence()
+    /// numbered before it. `None` when no change took one since the last tick.
+    pub(crate) fn cut(&self) -> Option<u64> {
+        let clock = &self.shared.clock;
+        let changed = clock.next_number() != self.shared.state.borrow().ticked;
+        changed.then(|| clock.sequence())
+    }
+
+    /// Notes that a tick has taken every change numbered before `cut`. One
+    /// that a panic ended hasn't, so the next tick takes what it left.
+    pub(crate) fn took(&self, cut: u64) {
+        self.shared.state.borrow_mut().ticked = cut + 1;
     }
 
     /// Clears the history if the restore clock moved since it last looked:
@@ -525,19 +544,13 @@ impl History {
     }
 
     /// Refuses a replay inside another, and one inside a user gesture on a
-    /// parameter or an enrolled plain value, changing nothing; then records
-    /// what changed since the last tick.
+    /// parameter or a plain value, changing nothing; then records what changed
+    /// since the last tick.
     fn ready_to_replay(&self) -> Result<(), HistoryError> {
         if self.replaying() {
             return Err(HistoryError::Replaying);
         }
-        let value_gesture = self
-            .shared
-            .values
-            .borrow()
-            .iter()
-            .any(|value| value.gesture_open());
-        if self.shared.ui.user_gesture_open() || value_gesture {
+        if self.shared.ui.user_gesture_open() || self.shared.clock.gesture_open() {
             return Err(HistoryError::GestureOpen);
         }
         self.tick();
@@ -592,30 +605,24 @@ impl Drop for Transaction {
 }
 
 impl State {
-    fn len(&self) -> usize {
-        self.applied.len() + self.undone.len()
-    }
-
     fn next_to_replay(&mut self, direction: Direction) -> Option<&mut Recorded> {
-        match direction {
-            Direction::Undo => self.applied.back_mut(),
-            Direction::Redo => self.undone.last_mut(),
-        }
+        let index = match direction {
+            Direction::Undo => self.cursor.checked_sub(1)?,
+            Direction::Redo => self.cursor,
+        };
+        self.entries.get_mut(index)
     }
 
     /// Puts `steps` back in the entry a replay in `direction` applied, and
-    /// moves that entry to the other stack.
+    /// moves the cursor past that entry.
     fn settle(&mut self, direction: Direction, steps: Vec<Box<dyn Step>>) {
-        let taken = match direction {
-            Direction::Undo => self.applied.pop_back(),
-            Direction::Redo => self.undone.pop(),
-        };
         // During a walk, every request that could move an entry is refused.
-        let mut entry = taken.expect("a walk's entry stays in place until it settles");
-        entry.steps = steps;
+        self.next_to_replay(direction)
+            .expect("a walk's entry stays in place until it settles")
+            .steps = steps;
         match direction {
-            Direction::Undo => self.undone.push(entry),
-            Direction::Redo => self.applied.push_back(entry),
+            Direction::Undo => self.cursor -= 1,
+            Direction::Redo => self.cursor += 1,
         }
         self.end_joining();
     }
@@ -634,15 +641,16 @@ impl State {
     /// Drops the undone entries in listing order, the oldest first, and
     /// returns the units they held.
     fn drop_undone(&mut self) -> usize {
-        self.undone.drain(..).rev().map(|entry| entry.units).sum()
+        let undone = self.entries.drain(self.cursor..);
+        undone.map(|entry| entry.units).sum()
     }
 
     /// Drops every entry in listing order, moving the version if there were
     /// any.
     fn clear_all(&mut self) {
-        if self.len() > 0 {
-            self.applied.clear();
-            self.drop_undone();
+        if !self.entries.is_empty() {
+            self.entries.clear();
+            self.cursor = 0;
             self.units = 0;
             self.version += 1;
         }
@@ -659,18 +667,19 @@ impl State {
     /// over the cap and more than the floor are applied. Returns whether it
     /// dropped any.
     fn prune(&mut self) -> bool {
-        let before = self.applied.len();
+        let before = self.cursor;
         while self.units > self.bound.max_units
-            && self.applied.len() > self.bound.min_entries
-            && let Some(oldest) = self.applied.pop_front()
+            && self.cursor > self.bound.min_entries
+            && let Some(oldest) = self.entries.pop_front()
         {
             self.units -= oldest.units;
+            self.cursor -= 1;
         }
         // The joining entry is the newest, so it went only with the rest.
-        if self.applied.is_empty() {
+        if self.cursor == 0 {
             self.end_joining();
         }
-        self.applied.len() < before
+        self.cursor < before
     }
 }
 
@@ -738,8 +747,8 @@ impl<'a> Walk<'a> {
         };
     }
 
-    /// Ends the replay: it settles the entry on the other stack, or clears
-    /// the history if the clock moved during it. Returns whether it settled.
+    /// Ends the replay: it settles the entry, or clears the history if the
+    /// clock moved during it. Returns whether it settled.
     fn finish(mut self) -> bool {
         let (history, direction) = (self.history, self.direction);
         let steps = mem::take(&mut self.steps);

@@ -344,6 +344,12 @@ and the owner accepted that the same day.
 In Rust's first form the replay shared the drag's bracket, and the drag's step
 kept its before-value from before the replay.
 
+On 2026-12-22 one owner extended the refusal to a gesture on a plain value that
+undo doesn't track. Before, each undo locked every value that undo tracks to ask
+whether a gesture was open on it. One count of the open gestures on plain values
+replaced that, and counting only the tracked ones would have taken more code
+than the rule is worth.
+
 ### D34. A sync while a gesture is open
 
 [The decision](decisions.md#d34-a-sync-while-a-gesture-is-open)
@@ -420,6 +426,12 @@ still moved the cursor, and a later step then took the wrong element.
 Taken as the review recommended; confirmed by the owner. Without it, a worker's
 push then select could record as select, then push a tick later, so one undo
 left the selection past the end.
+
+On 2026-12-21 the tick began to compare the sequence with where the last one
+left it. Before, each tick locked every value and list that undo tracks. With
+one number in undo, a tick with nothing to record took 32 ns before and 3 after,
+on Windows in an optimised build, and it no longer grows with the number of
+values.
 
 ### D43. A derived change records nothing
 

@@ -1,7 +1,9 @@
 //! Enrollment and recording: which writes become steps, and what each step
 //! holds.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hapto_params::{
     Kind, List, Origin, ParamDecl, ParamId, ParamSet, ParamSetBuilder, RestoreWriter, UiParams,
@@ -438,6 +440,14 @@ fn undo_waits_while_a_plain_value_gesture_is_open() {
     drop(drag);
     assert_eq!(rig.history.undo(), Ok(true));
     assert_eq!(value.get(), 2);
+
+    // A value that undo doesn't record holds it off too.
+    let zoom = rig.value(1_i32);
+    let drag = zoom.begin();
+    assert_eq!(rig.history.redo(), Err(HistoryError::GestureOpen));
+    drop(drag);
+    assert_eq!(rig.history.redo(), Ok(true));
+    assert_eq!(value.get(), 3);
 }
 
 #[test]
@@ -772,6 +782,40 @@ fn a_worker_write_during_an_undos_tick_never_records_over_the_replay() {
     rig.history.tick();
     assert_eq!(rig.history.redo(), Ok(true), "the redo survived");
     assert_eq!(value.get(), 1);
+}
+
+/// Runs the hook when it drops.
+#[derive(Clone)]
+struct Dropping {
+    number: u8,
+}
+
+hapto_undo::undo_by_fields!(Dropping { number });
+
+impl Drop for Dropping {
+    fn drop(&mut self) {
+        if let Some(f) = HOOK.with(|hook| hook.borrow_mut().take()) {
+            f();
+        }
+    }
+}
+
+#[test]
+fn a_destructor_that_an_undo_runs_may_forget_its_value_and_enroll_it_again() {
+    let rig = rig(&[]);
+    let value = rig.value(Dropping { number: 0 });
+    rig.history.enroll(&value, "v").expect("first");
+    value.set(Dropping { number: 1 });
+    rig.history.tick();
+    let (history, own) = (rig.history.clone(), value.clone());
+    HOOK.set(Some(Box::new(move || {
+        assert!(history.forget(&own));
+        assert_eq!(history.enroll(&own, "again"), Ok(()));
+    })));
+    assert_eq!(rig.history.undo(), Ok(true));
+    value.set(Dropping { number: 2 });
+    rig.history.tick();
+    assert_eq!(rig.names(), ["again"]);
 }
 
 #[test]
@@ -1198,4 +1242,37 @@ fn a_value_and_a_list_start_with_the_restore_origin() {
     let list = List::new(vec![1_u8], &rig.set);
     let reading = list.read(<[_]>::len);
     assert_eq!((reading.changes, reading.origin), (0, Origin::Restore));
+}
+
+/// A value whose comparison panics once.
+#[derive(Clone)]
+struct PanicsOnce(Arc<AtomicBool>);
+
+impl hapto_undo::UndoSize for PanicsOnce {}
+
+impl hapto_undo::UndoEq for PanicsOnce {
+    fn undo_eq(&self, _: &Self) -> bool {
+        assert!(
+            !self.0.swap(false, Ordering::Relaxed),
+            "a comparison that panics"
+        );
+        false
+    }
+}
+
+#[test]
+fn a_tick_that_panics_leaves_the_changes_it_hasnt_reached_for_the_next() {
+    let rig = rig(&[]);
+    let first = rig.value(PanicsOnce(Arc::new(AtomicBool::new(true))));
+    let second = rig.value(0_i32);
+    rig.history.enroll(&first, "first").expect("first");
+    rig.history.enroll(&second, "second").expect("first");
+    first.set(PanicsOnce(Arc::default()));
+    second.set(1);
+
+    let ticked = catch_unwind(AssertUnwindSafe(|| rig.history.tick()));
+    assert!(ticked.is_err());
+    // Nothing changes in between.
+    rig.history.tick();
+    assert_eq!(rig.names(), ["second"]);
 }
