@@ -234,7 +234,10 @@ fn loading_value() -> (Plain<u32>, RestoreWriter) {
         value,
         _tracker: Some(tracker),
     };
-    (plain, set.clock().writer())
+    let writer = set.clock().writer();
+    // A thread's first mark allocates, so it comes before the count.
+    drop(writer.applying());
+    (plain, writer)
 }
 
 #[library_benchmark]
