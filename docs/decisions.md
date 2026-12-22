@@ -4001,6 +4001,16 @@ writes for `T`. A value's key is its own: it never names a parameter.
   messages, so the newest message is the value and none carries a revision
   number. Before the snapshot, the page's held queue keeps one write per key
   between two barriers, the latest, where the key's first write there was.
+- **Text.** The dispatcher writes a value's JSON once, as text, straight
+  from `T`, and the message that the page receives carries that text as it
+  is. So an `f32` reaches the page as its own shortest text, such as
+  `-23.4`, and an `f64` keeps its full precision. A struct's fields come in
+  the order that it declares them, and a map's keys come in the order that
+  it iterates them. A `HashMap`'s order can change whenever the map is
+  rebuilt, even between two ticks, so a page that shows a map's entries in
+  order needs a `BTreeMap`, an `IndexMap` or a sort of its own. Keys that are
+  whole numbers are unaffected, because JavaScript lists them first, in
+  numeric order. A `setValue` decodes through a `serde_json::Value`.
 - **Types.** `T` must be one serde can write as JSON: a map keyed by tuples
   is not, and a debug build panics with the reason when it reads the value,
   so the page gets no snapshot, where a release build sends null. A page's
@@ -4014,12 +4024,52 @@ from the page (D140). Open: a value dragged by a control, such as a slider on a
 plain value, would record a step per tick the drag spans; gestures on a value
 wait for a page control that needs one.
 
+Open: a command's result, a channel's message and an event still cross as a
+`serde_json::Value`, so an `f32` among them reaches the page widened to an
+`f64`, and an object's keys come sorted.
+
+To confirm, the choices made beyond the owners' when a value's text came to
+be written once:
+
+- `serde_json`'s `RawValue` as the type of `ValueState::value`, rather than a
+  type of Hapto's own. The bridge's API already shows `serde_json::Value`, and
+  `RawValue` already holds only valid JSON. But `ValueState` needs an equality
+  and a decode of its own, which each field that carries text would need
+  again. A `JsonText` newtype would keep them in one place, could give authors
+  a constructor without `serde_json`'s `raw_value` feature, and could change
+  its representation without breaking the API again. The recommendation is to
+  keep `RawValue` until the clean-up before the first tag, and to consider
+  `JsonText` then if commands, channels and events carry text too.
+- an equality of two states that compares their values as JSON, and a decode
+  that parses the value and writes its text again
+- keeping `serde_json`'s check of the text that it has written
+- leaving a command's result, a channel's message and an event on the tree
+- a map's keys in the order that it iterates them, which for a `HashMap` can
+  change
+- a `u128` or `i128` past 64 bits, which the tree refused, written whole
+
 **Alternatives.** The alternatives were a read command and a write command
 per value, which tell the page of no change made elsewhere, so a load left
 the page showing the old value; an event the plugin posts by hand after each
 change, which every plugin would have to remember on every path that
 writes; and a revisioned update, which a container changed in part needs and
 a value replaced whole does not.
+
+A value could cross as a `serde_json::Value`, which the message then writes
+as text. That builds a tree of every value that changes at every tick, widens
+every `f32` to an `f64`, so `-23.4` reaches the page as
+`-23.399999618530273`, and sorts an object's keys. In a release build, a tick
+that sends a frame of about 61 KB of meters and spectrum bands took about
+250 µs and sent 150,415 bytes that way. As text it takes about 167 µs and
+sends 61,033 bytes.
+
+The text could skip `serde_json`'s check of what it has written, about 38 µs
+of that tick, with `RawValue::from_string_unchecked`. But the check refuses
+invalid JSON from a `Serialize` impl that breaks serde's contract, such as one
+that writes two keys before a value, and unchecked text would carry it to the
+page. Such an impl now gets a debug panic or a release `null`, where the tree
+sent an object that it had repaired. The call is also `unsafe`, which the
+workspace denies outside the boundary code.
 
 [History](decision-history.md#d106-page-bound-values)
 

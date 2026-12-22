@@ -1343,15 +1343,17 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d106-page-bound-values)
 
-- `crates/bridge/src/protocol.rs`: `PageMessage::SetValue`, `NativeMessage::Value`, `NativeMessage::Snapshot`, `ValueState`
-- `crates/bridge/src/dispatcher.rs`: `Bound`, `BoundValues`, `BoundValues::value`, `Shown`, `Refusals`, `Dispatcher::new`, `Dispatcher::tick`, `Dispatcher::ready`, `Dispatcher::set_value`, `Dispatcher::value_state`
+- `crates/bridge/src/protocol.rs`: `PageMessage::SetValue`, `NativeMessage::Value`, `NativeMessage::Snapshot`, `ValueState`, `ValueState::value`, `same_json`, `json_text`
+- `crates/bridge/src/dispatcher.rs`: `Bound`, `Bound::read`, `json`, `BoundValues`, `BoundValues::value`, `Shown`, `Refusals`, `Dispatcher::new`, `Dispatcher::tick`, `Dispatcher::ready`, `Dispatcher::set_value`, `Dispatcher::value_state`
 - `crates/webview/src/lib.rs`: `Page::values`
 - `page/src/client.ts`: `bindValue`, `BoundValue`
 - `page/src/held.ts`: `ValueWrite`, `HeldValue`
 - `page/src/hooks.ts`: `useValue`, `UseValueResult`
 - `page/src/native.ts`: `isValueState`
 - `examples/gain/src/lib.rs`: `Gain::editor`
-- test `crates/bridge/tests/dispatcher.rs`: `a_ready_of_this_version_is_answered_with_every_parameter_and_value_in_order`, `a_load_an_undo_and_the_plugins_own_write_of_a_value_reach_the_page_at_the_next_tick_once`, `a_set_value_is_the_users_write_one_undo_step_and_is_answered`, `a_set_value_of_the_wrong_type_stores_nothing_is_counted_and_answered_with_the_value_held`, `a_set_value_naming_a_key_the_plugin_does_not_bind_is_dropped_and_counted`, `a_second_ready_answers_with_the_values_as_they_are_then`, `a_value_bound_twice_panics`
+- test `crates/bridge/tests/dispatcher.rs`: `a_ready_of_this_version_is_answered_with_every_parameter_and_value_in_order`, `a_load_an_undo_and_the_plugins_own_write_of_a_value_reach_the_page_at_the_next_tick_once`, `a_set_value_is_the_users_write_one_undo_step_and_is_answered`, `a_set_value_of_the_wrong_type_stores_nothing_is_counted_and_answered_with_the_value_held`, `a_set_value_naming_a_key_the_plugin_does_not_bind_is_dropped_and_counted`, `a_second_ready_answers_with_the_values_as_they_are_then`, `a_value_bound_twice_panics`, `an_f32_reaches_the_page_as_its_own_shortest_text`, `an_f64_reaches_the_page_with_its_full_precision`, `a_value_that_serde_cannot_write_panics_in_debug_and_is_null_in_release`, `a_non_finite_float_reaches_the_page_as_null`, `a_structs_fields_come_in_declaration_order_and_a_btree_maps_keys_sorted`
+- test `crates/bridge/tests/frame_text.rs`: module, `a_frame_reaches_the_page_as_the_text_that_serde_writes_for_its_type`, `a_frames_size_and_the_time_to_send_it`
+- test `crates/bridge/src/protocol.rs`: `a_value_state_is_encoded_with_its_text_as_it_is`, `value_states_are_equal_when_their_values_are_the_same_json`, `a_value_too_deep_to_parse_equals_only_its_own_text`, `a_decoded_value_message_equals_the_one_encoded`
 - test `crates/bridge/tests/alloc_gate.rs`: `a_tick_with_nothing_moved_does_not_allocate`
 - test `crates/webview/tests/hidden_window/page.rs`: `a_page_in_a_hidden_window_is_answered_and_its_set_reaches_the_parameter`
 - test `page/test/useValue.test.ts`: module

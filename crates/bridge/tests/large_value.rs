@@ -43,7 +43,7 @@ fn a_snapshot_and_a_tick_read_a_live_value_of_a_megabyte_on_a_stack_of_256_kib()
         let snapshot = page_got(&mut native);
         assert!(
             matches!(&snapshot[..], [NativeMessage::Snapshot { values, .. }]
-                if values[0].key == "view" && values[0].value == json!(0)),
+                if values[0].key == "view" && values[0].value.get() == "0"),
             "{snapshot:?}"
         );
         let mut writer = view.writer();
@@ -53,7 +53,7 @@ fn a_snapshot_and_a_tick_read_a_live_value_of_a_megabyte_on_a_stack_of_256_kib()
         let sent = page_got(&mut native);
         assert!(
             matches!(&sent[..], [NativeMessage::Value { state }]
-                if state.key == "view" && state.value == json!(7)),
+                if state.key == "view" && state.value.get() == "7"),
             "{sent:?}"
         );
         // A write that the page may not make is answered with the value held.
@@ -61,7 +61,7 @@ fn a_snapshot_and_a_tick_read_a_live_value_of_a_megabyte_on_a_stack_of_256_kib()
         native.receive(&write.to_string());
         let answered = page_got(&mut native);
         assert!(
-            matches!(&answered[..], [NativeMessage::Value { state }] if state.value == json!(7)),
+            matches!(&answered[..], [NativeMessage::Value { state }] if state.value.get() == "7"),
             "{answered:?}"
         );
     };
