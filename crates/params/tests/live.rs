@@ -354,6 +354,10 @@ fn the_largest_value_is_a_finite_number_whatever_is_written() {
         0.0,
         "a NaN alone is the resting value"
     );
+    let silent = LiveValue::new(f32::NEG_INFINITY, &set);
+    let mut writer = silent.writer();
+    writer.write_max(f32::NAN);
+    assert_eq!(ticked(&set, &silent), f32::MIN, "an infinite one too");
 }
 
 #[test]

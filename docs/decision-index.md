@@ -2682,7 +2682,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d164-where-a-live-value-is-kept)
 
 - `crates/params/src/live/heap.rs`: module, `Heap`, `Heap::from_ref`, `Heap::copy_from`
-- `crates/params/src/live.rs`: module, `BY_VALUE_LIMIT`, `ByValue`, `ByValue::FITS`, `ByValue::MERGES`, `LiveValue::new`, `LiveValue::from_ref`, `LiveValue::writer`, `LiveValue::get`, `LiveValue::with`, `LiveWriter`, `LiveWriter::write`, `LiveWriter::merge`, `LiveWriter::publish`, `LiveWriter::write_max`, `Live`, `Live::shown`, `Live::changes`, `Reader`, `Ticked::tick`
+- `crates/params/src/live.rs`: module, `BY_VALUE_LIMIT`, `ByValue`, `ByValue::FITS`, `ByValue::MERGES`, `LiveValue::new`, `LiveValue::from_ref`, `LiveValue::writer`, `LiveValue::get`, `LiveValue::with`, `LiveWriter`, `LiveWriter::write`, `LiveWriter::merge`, `LiveWriter::publish`, `LiveWriter::write_max`, `Live`, `Live::changes`, `Live::lock`, `Kept`, `Ticked::tick`
 - `crates/params/src/live/refusals.rs`: module, `NewByValue`, `GetByValue`, `WriteByValue`, `MergeByValue`, `WriteMaxByValue`, `ByReference`
 - `crates/bridge/src/dispatcher.rs`: `Bound::read`
 - `crates/host/src/values/private.rs`: `MakeField::make`
@@ -3511,7 +3511,7 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d140-values-that-the-processor-writes)
 
-- `crates/params/src/live.rs`: module, `LiveValue`, `LiveValue::new`, `LiveValue::from_ref`, `LiveValue::writer`, `LiveValue::get`, `LiveValue::with`, `LiveValue::changes`, `LiveWriter`, `LiveWriter::write`, `LiveWriter::write_with`, `LiveWriter::merge`, `LiveWriter::publish`, `LiveWriter::write_max`, `Live`, `Reader`, `Ticked::tick`, `LiveValues`, `is_itself`, `finite`
+- `crates/params/src/live.rs`: module, `LiveValue`, `LiveValue::new`, `LiveValue::from_ref`, `LiveValue::writer`, `LiveValue::get`, `LiveValue::with`, `LiveValue::changes`, `LiveWriter`, `LiveWriter::write`, `LiveWriter::write_with`, `LiveWriter::merge`, `LiveWriter::publish`, `LiveWriter::write_max`, `Live`, `Kept`, `Ticked::tick`, `LiveValues`, `is_itself`, `finite`, `larger`
 - `crates/params/src/set.rs`: `ParamSet::tick_live`, `ParamSet::live`
 - `crates/host/src/key_set.rs`: module, `KeySet`
 - test `crates/host/tests/key_set.rs`: module

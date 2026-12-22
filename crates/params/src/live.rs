@@ -253,9 +253,12 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
         let rest = Heap::from_ref(rest);
         let (_, output) = triple_buffer(&rest);
         let live = Arc::new(Live {
-            shown: Mutex::new(rest.clone()),
             changes: AtomicU64::new(0),
-            reader: Mutex::new(Reader { output, rest }),
+            kept: Mutex::new(Kept {
+                shown: rest.clone(),
+                output,
+                rest,
+            }),
         });
         let ticked: Weak<Live<T>> = Arc::downgrade(&live);
         set.live().add(ticked);
@@ -270,14 +273,13 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
     ///
     /// Thread: main.
     pub fn writer(&self) -> LiveWriter<T> {
-        audio_thread::assert_not_here("LiveValue::writer");
-        let mut reader = self.live.reader();
-        let (input, output) = triple_buffer(&reader.rest);
-        reader.output = output;
+        let mut kept = self.live.lock("LiveValue::writer");
+        let (input, output) = triple_buffer(&kept.rest);
+        kept.output = output;
         LiveWriter {
             input,
-            rest: reader.rest.clone(),
-            held: reader.rest.clone(),
+            rest: kept.rest.clone(),
+            held: kept.rest.clone(),
         }
     }
 
@@ -290,7 +292,7 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
     /// Thread: any but audio.
     pub fn get(&self) -> T {
         let () = ByValue::<T>::FITS;
-        **self.live.shown("LiveValue::get")
+        *self.live.lock("LiveValue::get").shown
     }
 
     /// Calls `read` with the value that the last tick took, where it is kept,
@@ -298,7 +300,7 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
     /// one.
     ///
     /// `read` runs under the lock that the tick stores the value under, which
-    /// is not reentrant, and a tick holds two more locks while it waits for
+    /// is not reentrant, and a tick holds one more lock while it waits for
     /// that one. So a tick waits until `read` returns, and `read` must do
     /// none of these, each of which can deadlock:
     ///
@@ -309,7 +311,7 @@ impl<T: Copy + PartialEq + Send + 'static> LiveValue<T> {
     ///
     /// Thread: any but audio.
     pub fn with<R>(&self, read: impl FnOnce(&T) -> R) -> R {
-        read(&self.live.shown("LiveValue::with"))
+        read(&self.live.lock("LiveValue::with").shown)
     }
 
     /// Returns how many ticks have found it changed.
@@ -575,7 +577,7 @@ impl LiveWriter<f32> {
     /// Thread: audio.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn write_max(&mut self, value: f32) {
-        self.merge(finite(value, *self.rest), f32::max);
+        self.merge(finite(value, *self.rest), larger);
     }
 }
 
@@ -603,7 +605,11 @@ impl<const N: usize> LiveWriter<[f32; N]> {
         let largest: &mut [f32; N] = &mut self.held;
         for ((largest, value), rest) in zip(zip(largest, &values), &*self.rest) {
             let value = finite(*value, *rest);
-            *largest = if taken { value } else { largest.max(value) };
+            *largest = if taken {
+                value
+            } else {
+                larger(*largest, value)
+            };
         }
         self.publish();
     }
@@ -620,32 +626,29 @@ impl<T: Copy + Send> Drop for LiveWriter<T> {
 /// A live value, as its handles share it.
 #[derive(Debug)]
 struct Live<T: Send> {
-    /// What the last tick took, which the page is bound to.
-    shown: Mutex<Heap<T>>,
     /// How many ticks have found the value changed. A tick moves it after it
-    /// unlocks `shown`, so a value read under that lock is at least as new as
-    /// a count read before it.
+    /// unlocks the value, so one read under the lock is at least as new as a
+    /// count read before it.
     changes: AtomicU64,
-    reader: Mutex<Reader<T>>,
+    kept: Mutex<Kept<T>>,
 }
 
-/// The tick's end of the newest writer's buffer.
+/// What a tick takes the value from and leaves it in.
 #[derive(Debug)]
-struct Reader<T: Send> {
+struct Kept<T: Send> {
+    /// What the last tick took, which the page is bound to.
+    shown: Heap<T>,
+    /// The tick's end of the newest writer's buffer.
     output: Output<Heap<T>>,
     rest: Heap<T>,
 }
 
 impl<T: Send> Live<T> {
-    fn reader(&self) -> MutexGuard<'_, Reader<T>> {
-        self.reader.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Locks the shown value for `what`, which names the call in the panic
-    /// that a debug build raises on the audio thread.
-    fn shown(&self, what: &str) -> MutexGuard<'_, Heap<T>> {
+    /// Locks the value for `what`, which names the call in the panic that a
+    /// debug build raises on the audio thread.
+    fn lock(&self, what: &str) -> MutexGuard<'_, Kept<T>> {
         audio_thread::assert_not_here(what);
-        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -658,22 +661,31 @@ trait Ticked: Send + Sync {
 
 impl<T: Copy + PartialEq + Send> Ticked for Live<T> {
     fn tick(&self, playing: bool) {
-        // The value is compared and copied where the buffer or the reader
-        // keeps it, under the reader's lock, so none of it goes on the stack.
-        // Nothing in Hapto takes the reader's lock while it holds the shown
-        // value's.
-        let mut reader = self.reader();
-        let Reader { output, rest } = &mut *reader;
+        let mut kept = self.lock("a live value's tick");
+        let Kept {
+            shown,
+            output,
+            rest,
+        } = &mut *kept;
+        // The value is compared and copied where the buffer or the lock keeps
+        // it, so none of it goes on the stack.
         let newest: &T = if playing { output.read() } else { rest };
+        // Most ticks find nothing new, and then compare the value only here.
+        if **shown == *newest {
+            return;
+        }
         // One that isn't equal to itself would count as changed at every
         // tick.
-        let value: &T = if is_itself(newest) { newest } else { rest };
-        let mut shown = self.shown("a live value's tick");
-        if **shown != *value {
-            shown.copy_from(value);
-            drop(shown);
-            self.changes.fetch_add(1, Ordering::Release);
-        }
+        let value: &T = if is_itself(newest) {
+            newest
+        } else if **shown == **rest {
+            return;
+        } else {
+            rest
+        };
+        shown.copy_from(value);
+        drop(kept);
+        self.changes.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -709,10 +721,17 @@ fn is_itself<T: PartialEq>(value: &T) -> bool {
 }
 
 /// `value`, with a NaN as `rest` and an infinity as the largest finite number
-/// of its sign.
+/// of its sign. It reads `rest` each time, because a branch around that would
+/// keep the compiler from handling several channels at once.
 fn finite(value: f32, rest: f32) -> f32 {
     let value = if value.is_nan() { rest } else { value };
     value.clamp(f32::MIN, f32::MAX)
+}
+
+/// The larger of the two. `value` comes from [`finite`], so it is no NaN, and
+/// [`f32::max`] would look for one again.
+fn larger(held: f32, value: f32) -> f32 {
+    if held > value { held } else { value }
 }
 
 #[cfg(all(test, not(loom)))]
