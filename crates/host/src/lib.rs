@@ -278,7 +278,11 @@ pub use hapto_macros::ValueFields;
 ///   `Result<T, E>` whose `T` it encodes and whose `E` is `Display`. An
 ///   `Err`'s text rejects the page's promise as an `Error`. An outcome that
 ///   the page acts on, such as a file that isn't there, belongs in `T`, as an
-///   enum. A command that returns nothing resolves `null`.
+///   enum. A command that returns nothing resolves `null`. The page gets the
+///   JSON text that serde writes for `T`, so a struct's fields come in the
+///   order that it declares them, and a map's keys in the order that it
+///   iterates them, which for a `HashMap` can change from one call to the
+///   next.
 /// - **TypeScript.** Each type that a command takes or returns must
 ///   implement `ts_rs::TS`. The standard types do, and a type of the
 ///   plugin's own derives it, so the plugin depends on `ts-rs = "12"`, the

@@ -19,8 +19,9 @@ use hapto_undo::{Bound, History};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
+use serde_json::value::RawValue;
 
-use crate::commands::private::{Begun, Context, Opening, Task};
+use crate::commands::private::{Begun, Context, Encoded, Opening, Task};
 use crate::handle;
 use crate::handoff::Handoff;
 use crate::mailbox::{Mailbox, Panic, Returned};
@@ -164,6 +165,20 @@ pub struct Parts {
 /// Raises `panic` again, as a test with no host does with a closure's panic.
 fn raise(panic: Panic) {
     panic::resume_unwind(panic)
+}
+
+/// Returns the JSON that `serde_json` reads back from `text`, which a
+/// command's result or a channel's message carries to the page, for a test to
+/// compare with `json!`.
+///
+/// # Panics
+///
+/// When `serde_json` can't read `text` back, because it is nested 128 levels
+/// deep or more, or holds a number outside an `f64`'s range, such as `1e400`.
+fn read_back(text: &RawValue) -> Json {
+    serde_json::from_str(text.get()).unwrap_or_else(|error| {
+        panic!("a test can't read back the JSON that the page gets: {error}")
+    })
 }
 
 /// How long [`Driver::call`] waits for an async command to end before it
@@ -839,6 +854,12 @@ impl Driver {
     /// tick the plugin. `args` is an object keyed by the command's parameter
     /// names, or `null` for a command that takes none.
     ///
+    /// The result is read back by `serde_json` from the text that the page
+    /// receives. So a command that returns the `f32` `-23.4` gives
+    /// `json!(-23.4)`, as the page reads it, not `json!(-23.4_f32)`, which
+    /// holds the `f64` `-23.399999618530273`. A whole number past 2^53 stays
+    /// exact here, though the page reads it as the nearest double.
+    ///
     /// The call goes through the instance's own mailbox, as the engine's
     /// does, so a handle that the command takes, or that the plugin keeps
     /// from its parts, works as it does in a host, and lives past the call.
@@ -875,9 +896,13 @@ impl Driver {
     ///
     /// # Panics
     ///
-    /// When the command panics, or a closure that a handle sends does, when
-    /// an async command hasn't ended within ten seconds, with a message that
-    /// names it, and when `P` isn't the plugin that the parts were made for.
+    /// - When the command panics, or a closure that a handle sends does.
+    /// - When an async command hasn't ended within ten seconds, with a
+    ///   message that names it.
+    /// - When `serde_json` can't read the result back, because it is nested
+    ///   128 levels deep or more, or holds a number outside an `f64`'s range,
+    ///   such as `1e400`, which only text that the plugin built by hand holds.
+    /// - When `P` isn't the plugin that the parts were made for.
     ///
     /// # Examples
     ///
@@ -898,15 +923,22 @@ impl Driver {
             Begun::Running(task) => self.drive(task, plugin, command, PATIENCE),
         };
         self.run_posted(plugin);
-        result
+        result.map(|text| read_back(&text))
     }
 
     /// Takes the messages that the commands that it called sent through the
     /// channel that the test numbered `channel`, in the order they were
     /// sent. A channel that a command keeps goes on sending, so a later call
-    /// takes what it sent since.
+    /// takes what it sent since. Each message is read back by `serde_json`
+    /// from the text that the page receives, as [`call`](Self::call)'s result
+    /// is.
     ///
     /// Thread: main.
+    ///
+    /// # Panics
+    ///
+    /// When `serde_json` can't read a message back, because it is nested 128
+    /// levels deep or more, or holds a number outside an `f64`'s range.
     ///
     /// # Examples
     ///
@@ -970,6 +1002,7 @@ impl Driver {
             match returned {
                 Returned::Message { channel, message } => {
                     if let Some(&page) = heard.pages.get(&channel) {
+                        let message = read_back(&message);
                         heard.messages.entry(page).or_default().push(message);
                     }
                 }
@@ -1039,7 +1072,7 @@ impl Driver {
         plugin: &mut P,
         command: &str,
         patience: Duration,
-    ) -> Result<Json, String> {
+    ) -> Encoded {
         let _runtime = async_runtime::enter();
         let waker = Waker::from(Arc::new(Unpark(thread::current())));
         let _waiting = self.mailbox.wake_on_arrival(waker.clone());

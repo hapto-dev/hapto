@@ -19,8 +19,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 hapto-params.workspace = true
 serde.workspace = true
-# `raw_value` lets a message carry a bound value's JSON text as serde wrote
-# it, so the value is written once.
+# `raw_value` lets a message carry the JSON text of a bound value, a call's
+# result, a channel's message or an event as serde wrote it, so each is
+# written once.
 serde_json = { workspace = true, features = ["raw_value"] }
 # `no-serde-warnings` is for the protocol's own types. It stays here, on a
 # dependency that a plugin's build leaves out, so that ts-rs still warns a

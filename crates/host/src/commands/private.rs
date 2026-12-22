@@ -21,6 +21,7 @@ use std::sync::{Arc, Weak};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 pub use serde_json::Value as Json;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
@@ -31,13 +32,17 @@ use crate::ipc::Channel;
 use crate::mailbox::Mailbox;
 use crate::typescript::TypeScript;
 
+/// A command's result as the page receives it, which is its value as the JSON
+/// text that serde wrote or the text of what went wrong.
+pub type Encoded = Result<Box<RawValue>, String>;
+
 /// An async command's future, which the runtime runs. It ends with the
 /// command's result, encoded.
-pub type Task = Pin<Box<dyn Future<Output = Result<Json, String>> + Send>>;
+pub type Task = Pin<Box<dyn Future<Output = Encoded> + Send>>;
 
 /// How a call began: a plain command's result, or an async one's future.
 pub(crate) enum Begun {
-    Done(Result<Json, String>),
+    Done(Encoded),
     Running(Task),
 }
 
@@ -314,17 +319,13 @@ pub trait ResultKind {
 impl<T, E> ResultKind for PhantomData<Result<T, E>> {}
 
 impl AsResult {
-    /// Encodes the `Ok` value of `result`, the result of `command`, or gives
-    /// its error's text.
+    /// Encodes the `Ok` value of `result`, the result of `command`, as JSON
+    /// text, or gives its error's text.
     ///
     /// # Errors
     ///
     /// The error's text, or why the value doesn't encode as JSON.
-    pub fn encode<T: Serialize, E: Display>(
-        self,
-        command: &str,
-        result: Result<T, E>,
-    ) -> Result<Json, String> {
+    pub fn encode<T: Serialize, E: Display>(self, command: &str, result: Result<T, E>) -> Encoded {
         let value = result.map_err(|error| error.to_string())?;
         encode(command, &value)
     }
@@ -356,12 +357,12 @@ pub trait ValueKind {
 impl<T: ?Sized> ValueKind for &PhantomData<T> {}
 
 impl AsValue {
-    /// Encodes `value`, the result of `command`.
+    /// Encodes `value`, the result of `command`, as JSON text.
     ///
     /// # Errors
     ///
     /// Says why the value doesn't encode as JSON.
-    pub fn encode<T: Serialize>(self, command: &str, value: T) -> Result<Json, String> {
+    pub fn encode<T: Serialize>(self, command: &str, value: T) -> Encoded {
         encode(command, &value)
     }
 
@@ -375,8 +376,9 @@ impl AsValue {
     }
 }
 
-/// Encodes `value`, the result of `command`.
-fn encode<T: Serialize>(command: &str, value: &T) -> Result<Json, String> {
-    serde_json::to_value(value)
+/// Encodes `value`, the result of `command`, as the JSON text that the page
+/// receives, written once, so an `f32` keeps its own shortest text.
+fn encode<T: Serialize>(command: &str, value: &T) -> Encoded {
+    serde_json::value::to_raw_value(value)
         .map_err(|error| format!("the result of {command:?} doesn't encode as JSON: {error}"))
 }

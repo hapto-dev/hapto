@@ -15,7 +15,7 @@ use hapto_host::ipc::Reply;
 use hapto_host::{EditorParts, PresetError, PresetLibrary, PresetRef};
 use hapto_learn::{Control, Learn, Remap, Takes, TargetId};
 use hapto_params::ParamId;
-use serde_json::Value as Json;
+use serde_json::value::RawValue;
 
 use crate::LearnTexts;
 use crate::menus::{ParamMenus, SharedPopups};
@@ -35,7 +35,8 @@ pub(crate) fn script(message: &str) -> String {
 
 /// A page's call of one of the plugin's commands, answered through the
 /// dispatcher: its result, and the messages of the channels that its
-/// arguments name.
+/// arguments name. Each reaches the page as the JSON text that the plugin's
+/// side wrote, which it passes on as it is.
 struct PageReply {
     /// The call's answer, until the result is sent.
     answer: Option<Answer>,
@@ -43,13 +44,13 @@ struct PageReply {
 }
 
 impl Reply for PageReply {
-    fn result(&mut self, result: Result<Json, String>) {
+    fn result(&mut self, result: Result<Box<RawValue>, String>) {
         if let Some(answer) = self.answer.take() {
             answer.send(result);
         }
     }
 
-    fn message(&mut self, channel: u32, message: Json) -> bool {
+    fn message(&mut self, channel: u32, message: Box<RawValue>) -> bool {
         self.channels.message(channel, message)
     }
 
@@ -471,9 +472,13 @@ mod tests {
     use hapto_bridge::BoundValues;
     use hapto_host::{Chosen, ContextMenu, Driver, HostMenus, Menu, MenuItem, Menus, Parts};
     use hapto_learn::{Control, Mapping, Source};
+    use hapto_testkit::sync::wait_until;
+    use serde_json::Value as Json;
 
     use super::*;
-    use crate::fixtures::{READY, SOFT, SUSTAIN, engine_panel, listener, meter, panel, piano};
+    use crate::fixtures::{
+        READING, READING_TEXT, READY, SOFT, SUSTAIN, engine_panel, listener, meter, panel, piano,
+    };
     use crate::menus::{NoPopups, Popups};
 
     #[test]
@@ -1353,6 +1358,61 @@ mod tests {
         app.tick();
         assert!(levels.is_closed(), "the tick found the page gone");
         assert_eq!(levels.send(0.75), Ok(()), "dropped, as Tauri drops it");
+    }
+
+    #[test]
+    fn each_path_reaches_the_page_as_the_text_that_serde_writes() {
+        let (app, parts) = engine_panel();
+        let level = hapto_params::Value::new(READING.level, parts.ui().set());
+        let values = BoundValues::new().value("level", &level);
+        let posted = Posted::default();
+        let native = Native::new(parts, values, posted.clone(), Rc::new(NoPopups), None);
+        native.deliver(READY);
+        native.deliver(
+            r#"{"type":"invoke","call":3,"command":"level","args":{"levels":"__CHANNEL__:2"}}"#,
+        );
+        app.tick();
+        native.tick();
+        // The async command runs on the runtime, and a later tick passes on
+        // what it sent and returned.
+        native.deliver(
+            r#"{"type":"invoke","call":4,"command":"level_later","args":{"levels":"__CHANNEL__:5"}}"#,
+        );
+        wait_until("the async command's reply", || {
+            app.tick();
+            native.tick();
+            let posted = posted.0.borrow();
+            posted
+                .last()
+                .is_some_and(|last| last.contains(r#""call":4"#))
+        });
+        let event = native.dispatcher.borrow_mut().event("level", READING);
+        event.expect("a reading writes");
+        let posted = posted.0.borrow();
+        assert!(
+            posted[0].ends_with(r#""values":[{"key":"level","value":-23.4}]}"#),
+            "{posted:?}"
+        );
+        // Through a `serde_json::Value`, the level would be
+        // -23.399999618530273, the count 1.8446744073709552e19, and the
+        // fields in alphabetical order.
+        let reading = READING_TEXT;
+        assert_eq!(
+            posted[1..],
+            [
+                format!(r#"{{"type":"channel","channel":2,"message":{reading}}}"#),
+                r#"{"type":"channelEnd","channel":2}"#.to_owned(),
+                format!(
+                    r#"{{"type":"reply","call":3,"result":{{"status":"ok","value":{reading}}}}}"#
+                ),
+                format!(r#"{{"type":"channel","channel":5,"message":{reading}}}"#),
+                r#"{"type":"channelEnd","channel":5}"#.to_owned(),
+                format!(
+                    r#"{{"type":"reply","call":4,"result":{{"status":"ok","value":{reading}}}}}"#
+                ),
+                format!(r#"{{"type":"event","name":"level","payload":{reading}}}"#),
+            ]
+        );
     }
 
     #[test]

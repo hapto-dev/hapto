@@ -234,7 +234,7 @@ impl<'a> Command<'a> {
                 |#plugin: &mut Self,
                  #args: ::hapto_host::__private::Json,
                  #cx: &mut ::hapto_host::__private::Context<Self>|
-                 -> ::std::result::Result<::hapto_host::__private::Json, ::std::string::String> {
+                 -> ::hapto_host::__private::Encoded {
                     #decode
                     let #returned = #call;
                     #encode

@@ -19,11 +19,12 @@ use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
 
 use serde_json::Value as Json;
+use serde_json::value::RawValue;
 
 use super::channel::Opened;
-use super::private::Task;
 #[cfg(hapto_editor)]
 use super::private::{self, Begun};
+use super::private::{Encoded, Task};
 #[cfg(hapto_editor)]
 use crate::Plugin;
 #[cfg(hapto_editor)]
@@ -43,6 +44,11 @@ use crate::mailbox::Returned;
 /// A closure that takes the result is one, for an editor whose page passes no
 /// channels.
 ///
+/// The result's value and each message come as the JSON text that serde
+/// wrote for the command's types, which the editor hands to its page as it
+/// is. So an `f32` reaches the page as its own shortest text, as it does from
+/// a bound value, and nothing builds a `serde_json::Value` on the way.
+///
 /// # Examples
 ///
 /// An editor's reply that keeps what reaches it, and a call through it:
@@ -53,24 +59,25 @@ use crate::mailbox::Returned;
 ///
 /// use hapto_host::EditorParts;
 /// use hapto_host::ipc::Reply;
-/// use serde_json::{Value as Json, json};
+/// use serde_json::json;
+/// use serde_json::value::RawValue;
 ///
-/// /// What reached a call's reply.
+/// /// What reached a call's reply, as the JSON text that the page gets.
 /// #[derive(Debug, Default)]
 /// struct Kept {
-///     result: Option<Result<Json, String>>,
-///     messages: Vec<(u32, Json)>,
+///     result: Option<Result<Box<RawValue>, String>>,
+///     messages: Vec<(u32, Box<RawValue>)>,
 /// }
 ///
 /// /// The reply that the editor hands over, which shares what it keeps.
 /// struct Keeping(Rc<RefCell<Kept>>);
 ///
 /// impl Reply for Keeping {
-///     fn result(&mut self, result: Result<Json, String>) {
+///     fn result(&mut self, result: Result<Box<RawValue>, String>) {
 ///         self.0.borrow_mut().result = Some(result);
 ///     }
 ///
-///     fn message(&mut self, channel: u32, message: Json) -> bool {
+///     fn message(&mut self, channel: u32, message: Box<RawValue>) -> bool {
 ///         self.0.borrow_mut().messages.push((channel, message));
 ///         true
 ///     }
@@ -85,16 +92,17 @@ use crate::mailbox::Returned;
 /// }
 /// ```
 pub trait Reply: 'static {
-    /// Takes the command's result, once: its value as JSON, or the text of
-    /// what went wrong, which the page's call rejects with.
-    fn result(&mut self, result: Result<Json, String>);
+    /// Takes the command's result, once, which is its value as JSON text or
+    /// the text of what went wrong, which the page's call rejects with.
+    fn result(&mut self, result: Result<Box<RawValue>, String>);
 
-    /// Takes a message that the command sent through the channel that the
-    /// page numbered `channel`, and returns whether the page can still take
-    /// the channel's messages. One that returns `false` closes the channel,
-    /// so the command's later sends fail. Messages may come before the
-    /// result and after it. The default takes none, and returns `false`.
-    fn message(&mut self, channel: u32, message: Json) -> bool {
+    /// Takes a message, as JSON text, that the command sent through the
+    /// channel that the page numbered `channel`, and returns whether the page
+    /// can still take the channel's messages. One that returns `false`
+    /// closes the channel, so the command's later sends fail. Messages may
+    /// come before the result and after it. The default takes none, and
+    /// returns `false`.
+    fn message(&mut self, channel: u32, message: Box<RawValue>) -> bool {
         let _ = (channel, message);
         false
     }
@@ -107,8 +115,8 @@ pub trait Reply: 'static {
     }
 }
 
-impl<F: FnMut(Result<Json, String>) + 'static> Reply for F {
-    fn result(&mut self, result: Result<Json, String>) {
+impl<F: FnMut(Result<Box<RawValue>, String>) + 'static> Reply for F {
+    fn result(&mut self, result: Result<Box<RawValue>, String>) {
         self(result);
     }
 }
@@ -267,7 +275,7 @@ impl CallQueue {
     /// numbered `channel`. When the page can no longer take it, the channel
     /// closes.
     #[cfg(hapto_editor)]
-    fn route(&self, channel: u64, message: Json) {
+    fn route(&self, channel: u64, message: Box<RawValue>) {
         let route = self
             .channels
             .borrow()
@@ -304,7 +312,7 @@ impl std::fmt::Debug for CallQueue {
 /// Records the panic of the command `command` as a fault in `faults`, and
 /// returns the error that its call fails with.
 #[cfg(hapto_editor)]
-fn panicked(command: &str, faults: &Faults) -> Result<Json, String> {
+fn panicked(command: &str, faults: &Faults) -> Encoded {
     faults.record(Fault::CommandPanic);
     Err(format!("the command {command:?} panicked"))
 }
@@ -335,7 +343,7 @@ pub(crate) fn run_calls<P: Plugin>(queue: &CallQueue, plugin: &mut P, faults: &F
 struct Caught(Task);
 
 impl Future for Caught {
-    type Output = Option<Result<Json, String>>;
+    type Output = Option<Encoded>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         match panic::catch_unwind(AssertUnwindSafe(|| self.0.as_mut().poll(cx))) {
