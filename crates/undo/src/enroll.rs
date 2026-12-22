@@ -22,8 +22,8 @@ pub(crate) type Record<'a> = dyn FnMut(u64, &str, Box<dyn Step>) + 'a;
 
 /// An enrolled plain value or list, as the tick polls it.
 pub(crate) trait Polled: fmt::Debug {
-    /// Hands each step the commits numbered before `cut` make to `record`,
-    /// oldest first. A commit stamped other than `seen` happened before a
+    /// Hands each step the changes numbered before `cut` make to `record`,
+    /// oldest first. A change stamped other than `seen` happened before a
     /// restore the history has since seen: it records nothing.
     fn poll(&mut self, seen: RestoreStamp, cut: u64, record: &mut Record<'_>);
     fn gesture_open(&self) -> bool;
@@ -36,8 +36,6 @@ pub(crate) trait Polled: fmt::Debug {
 
 struct Enrolled<T: Clone> {
     tracker: Tracker<T>,
-    /// The value the next step outside a gesture starts from.
-    baseline: T,
     name: String,
 }
 
@@ -49,73 +47,24 @@ impl<T: Clone> fmt::Debug for Enrolled<T> {
     }
 }
 
-impl<T: Clone + UndoEq + UndoSize + 'static> Enrolled<T> {
-    fn step(&self, before: T, after: T) -> Box<dyn Step> {
-        Box::new(ValueStep {
-            target: self.tracker.downgrade(),
-            before,
-            after,
-        })
-    }
-
-    /// Records the coalesced writes outside a gesture as one step from the
-    /// baseline, if they changed it. The step takes the sequence of the
-    /// newest write, when the value settled.
-    fn flush(&mut self, pending: &mut Option<(T, u64)>, record: &mut Record<'_>) {
-        if let Some((value, sequence)) = pending.take() {
-            if !self.baseline.undo_eq(&value) {
-                let step = self.step(self.baseline.clone(), value.clone());
-                record(sequence, &self.name, step);
-            }
-            self.baseline = value;
-        }
-    }
-}
-
 impl<T: Clone + UndoEq + UndoSize + 'static> Polled for Enrolled<T> {
     fn poll(&mut self, seen: RestoreStamp, cut: u64, record: &mut Record<'_>) {
-        let mut pending = None;
         for Stamped {
             stamp,
             sequence,
-            commit,
+            commit: Commit { before, after },
         } in self.tracker.take_before(cut)
         {
-            if stamp != seen {
-                // From before a restore the history has since seen: the
-                // baseline follows it and nothing records.
-                self.flush(&mut pending, record);
-                self.baseline = match commit {
-                    Commit::Set { value, .. } => value,
-                    Commit::Gesture { after, .. } => after,
+            if stamp == seen && !before.undo_eq(&after) {
+                let target = self.tracker.downgrade();
+                let step = ValueStep {
+                    target,
+                    before,
+                    after,
                 };
-                continue;
-            }
-            match commit {
-                Commit::Set {
-                    value,
-                    recorded: true,
-                } => pending = Some((value, sequence)),
-                // A restore, a replay or a write derived from one: the
-                // baseline follows it and nothing records.
-                Commit::Set {
-                    value,
-                    recorded: false,
-                } => {
-                    self.flush(&mut pending, record);
-                    self.baseline = value;
-                }
-                Commit::Gesture { before, after } => {
-                    self.flush(&mut pending, record);
-                    if !before.undo_eq(&after) {
-                        let step = self.step(before, after.clone());
-                        record(sequence, &self.name, step);
-                    }
-                    self.baseline = after;
-                }
+                record(sequence, &self.name, Box::new(step));
             }
         }
-        self.flush(&mut pending, record);
     }
 
     fn gesture_open(&self) -> bool {
@@ -241,7 +190,7 @@ impl History {
     /// # Errors
     ///
     /// Returns [`HistoryError::AlreadyEnrolled`] when the parameter is enrolled
-    /// already, before the tick or by a destructor the tick ran.
+    /// already.
     ///
     /// # Examples
     ///
@@ -270,14 +219,7 @@ impl History {
             return Err(HistoryError::AlreadyEnrolled);
         }
         self.tick();
-        let mut params = self.shared.params.borrow_mut();
-        let slot = &mut params[id.index()];
-        // Again, since the tick drops values whose destructors may run any
-        // code.
-        if slot.is_some() {
-            return Err(HistoryError::AlreadyEnrolled);
-        }
-        *slot = Some(Rc::new(()));
+        self.shared.params.borrow_mut()[id.index()] = Some(Rc::new(()));
         Ok(())
     }
 
@@ -359,10 +301,8 @@ impl History {
     {
         self.same_clock(value.clock())?;
         let tracker = value.take_tracker().ok_or(HistoryError::AlreadyEnrolled)?;
-        let baseline = value.get();
         self.shared.values.borrow_mut().push(Box::new(Enrolled {
             tracker,
-            baseline,
             name: name.to_owned(),
         }));
         Ok(())
@@ -443,7 +383,7 @@ impl History {
         let seen = self.seen();
         let cut = self.cut();
         let mut steps: Vec<(u64, String, Box<dyn Step>)> = Vec::new();
-        let dead: Vec<Box<dyn Polled>> = {
+        {
             let shared = &*self.shared;
             let params = shared.params.borrow();
             for record in shared.records.take() {
@@ -481,18 +421,15 @@ impl History {
                 };
                 steps.push((record.sequence, name, Box::new(step)));
             }
-            let mut values = shared.values.borrow_mut();
-            for enrolled in values.iter_mut() {
+            // An enrolment holds no copy of its value, so forgetting one here
+            // runs none of the plugin's code.
+            shared.values.borrow_mut().retain_mut(|enrolled| {
                 enrolled.poll(seen, cut, &mut |sequence, name, step| {
                     steps.push((sequence, name.to_owned(), step));
                 });
-            }
-            values
-                .extract_if(.., |enrolled| !enrolled.alive())
-                .collect()
-        };
-        // Dropped after the borrow ends, since a destructor may run any code.
-        drop(dead);
+                enrolled.alive()
+            });
+        }
         steps.sort_by_key(|(sequence, ..)| *sequence);
         for (_, name, step) in steps {
             // Not replaying, so recording cannot be refused.

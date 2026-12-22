@@ -3,36 +3,23 @@
 
 use std::collections::VecDeque;
 use std::marker::PhantomData;
+use std::mem;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use crate::origin::Author;
-use crate::{Origin, ParamSet, Reading, RestoreReader, Stamped, audio_thread};
+use crate::{Origin, ParamSet, Reading, RestoreReader, RestoreStamp, Stamped, audio_thread};
 
-/// A change a [`Tracker`] hands on, in the order it happened.
+/// A change that undo records, as a [`Tracker`] hands it on: the recorded
+/// writes outside a gesture that no other write came between, or a gesture
+/// with a write of its own.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq)]
-pub enum Commit<T> {
-    /// A write outside any gesture, or one inside a gesture that records
-    /// nothing. Writes between two takes coalesce, the latest winning, when
-    /// they agree on whether they record and carry the same stamp.
-    Set {
-        /// What it stored.
-        value: T,
-        /// Whether undo records it: true for a write through
-        /// [`Value::set`]; false for a derived write, a replay, or any write
-        /// made while a restore applies.
-        recorded: bool,
-    },
-    /// A gesture that closed after a recorded write inside it.
-    Gesture {
-        /// The value when it opened, or the value a restore or a replay wrote
-        /// during it.
-        before: T,
-        /// The last recorded write inside it, or derived from a user's or
-        /// the plugin's own change during it.
-        after: T,
-    },
+pub struct Commit<T> {
+    /// The value that its first write replaced.
+    pub before: T,
+    /// The value that its last write left.
+    pub after: T,
 }
 
 #[derive(Debug)]
@@ -41,12 +28,161 @@ struct State<T> {
     origin: Origin,
     /// Open gesture tokens.
     gestures: u32,
-    /// The open gesture's [`Commit::Gesture`] values so far.
-    before: Option<T>,
-    after: Option<T>,
-    /// Whether a tracker takes commits; none queue otherwise.
+    /// Whether a tracker takes the changes.
     tracked: bool,
-    commits: VecDeque<Stamped<Commit<T>>>,
+    /// The changes that no tracker has taken, oldest first. An open gesture's
+    /// is the last. It is the only one that an untracked value keeps, so that
+    /// a gesture open when a tracker starts records from its open.
+    commits: VecDeque<Pending<T>>,
+}
+
+/// A change that no tracker has taken. It keeps the value that its first write
+/// replaced, so no write clones one for undo.
+#[derive(Debug)]
+struct Pending<T> {
+    before: T,
+    after: After<T>,
+    by: By,
+}
+
+/// What makes a change, and the change's place among the others.
+#[derive(Debug, Clone, Copy)]
+enum By {
+    /// The gesture that is open. Its change gets a place at the close.
+    OpenGesture,
+    /// A gesture that closed there.
+    Gesture(Place),
+    /// Recorded writes in a row outside a gesture, the newest there.
+    Writes(Place),
+}
+
+/// The clock's counts at one moment, and the number that it gave.
+#[derive(Debug, Clone, Copy)]
+struct Place {
+    stamp: RestoreStamp,
+    sequence: u64,
+}
+
+impl Place {
+    fn now(clock: &RestoreReader) -> Self {
+        Place {
+            stamp: clock.stamp(),
+            sequence: clock.sequence(),
+        }
+    }
+}
+
+impl By {
+    fn place(self) -> Option<Place> {
+        match self {
+            By::OpenGesture => None,
+            By::Gesture(place) | By::Writes(place) => Some(place),
+        }
+    }
+}
+
+/// Where the value is that a change's last write left.
+#[derive(Debug)]
+enum After<T> {
+    /// Nowhere, and the change makes no step: its gesture has no write of its
+    /// own yet, or none since a restore.
+    Unwritten,
+    /// The next change's first write replaced it, so it is that one's
+    /// `before`. The last change's is the value held.
+    Next,
+    /// A write that is no part of a change replaced it.
+    Replaced(T),
+}
+
+/// What a write lets go of: the value that it replaced, unless a change keeps
+/// it, and the one that the open gesture's change kept. The caller drops them
+/// after the unlock, since a `T`'s `Drop` may call the value.
+type Released<T> = (Option<T>, After<T>);
+
+impl<T> State<T> {
+    /// Records that a write outside a gesture replaced `old`.
+    fn replaced(&mut self, old: T, recorded: bool, clock: &RestoreReader) -> Released<T> {
+        if !recorded {
+            return (self.settle(old), After::Unwritten);
+        }
+        let now = Place::now(clock);
+        if let Some(Pending {
+            after: After::Next,
+            by: By::Writes(newest),
+            ..
+        }) = self.commits.back_mut()
+            && newest.stamp == now.stamp
+        {
+            *newest = now;
+            return (Some(old), After::Unwritten);
+        }
+        self.commits.push_back(Pending {
+            before: old,
+            after: After::Next,
+            by: By::Writes(now),
+        });
+        (None, After::Unwritten)
+    }
+
+    /// Records that a write while a gesture is open replaced `old`. The
+    /// gesture's change starts at the first write, whoever makes it, so it
+    /// keeps the value from the gesture's open.
+    fn replaced_in_gesture(
+        &mut self,
+        old: T,
+        origin: Origin,
+        clock: &RestoreReader,
+    ) -> Released<T> {
+        // One derived from the user's or the plugin's own change is the
+        // gesture's own too, so a linked value echoing the drag back keeps the
+        // drag.
+        let own = matches!(origin, Origin::User | Origin::Program);
+        let restores = matches!(origin, Origin::Restore | Origin::Replay);
+        // Only its own write gives the gesture's change a value to end on.
+        let after = if own { After::Next } else { After::Unwritten };
+        let last = self.commits.back_mut();
+        let started = matches!(last.as_ref().map(|last| last.by), Some(By::OpenGesture));
+        match last {
+            Some(change) if started && (own || restores) => {
+                if restores {
+                    // The gesture goes on from the restored value, which its
+                    // next write replaces.
+                    change.by = By::Gesture(Place::now(clock));
+                }
+                (Some(old), mem::replace(&mut change.after, after))
+            }
+            // A host's or learned write is no part of a change that has
+            // started, and a restore starts none.
+            _ if started || restores => (self.settle(old), After::Unwritten),
+            // Nothing takes an untracked value's changes, so this one takes
+            // the place of the one that a restore ended.
+            Some(ended) if !self.tracked => {
+                ended.by = By::OpenGesture;
+                let before = mem::replace(&mut ended.before, old);
+                (Some(before), mem::replace(&mut ended.after, after))
+            }
+            _ => {
+                self.commits.push_back(Pending {
+                    before: old,
+                    after,
+                    by: By::OpenGesture,
+                });
+                (None, After::Unwritten)
+            }
+        }
+    }
+
+    /// Gives `old`, which a write that is no part of a change replaced, to the
+    /// last change if that left it, and returns it otherwise.
+    fn settle(&mut self, old: T) -> Option<T> {
+        match self.commits.back_mut() {
+            Some(last) if matches!(last.after, After::Next) => {
+                last.after = After::Replaced(old);
+                None
+            }
+            _ => Some(old),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -129,8 +265,6 @@ impl<T: Clone> Value<T> {
                     value: initial,
                     origin: Origin::Restore,
                     gestures: 0,
-                    before: None,
-                    after: None,
                     tracked: false,
                     commits: VecDeque::new(),
                 }),
@@ -186,7 +320,7 @@ impl<T: Clone> Value<T> {
     /// unless a restore is applying, so a session participant's apply needs no
     /// other setter. [`Value`] shows it.
     pub fn set(&self, value: T) {
-        self.write(value, Author::Own);
+        self.store(value, Author::Own, self.shared.lock());
     }
 
     /// Writes `value` as [`set`](Self::set) does if it differs from the value
@@ -219,7 +353,12 @@ impl<T: Clone> Value<T> {
     where
         T: PartialEq,
     {
-        self.write_if(value, Author::Own, |held, value| held != value)
+        let state = self.shared.lock();
+        let differs = state.value != value;
+        if differs {
+            self.store(value, Author::Own, state);
+        }
+        differs
     }
 
     /// Writes `value` derived from a change with `origin`, which it passes on
@@ -246,7 +385,7 @@ impl<T: Clone> Value<T> {
     /// # Ok::<(), hapto_params::DeclError>(())
     /// ```
     pub fn set_from(&self, value: T, origin: Origin) {
-        self.write(value, Author::Derived(origin));
+        self.store(value, Author::Derived(origin), self.shared.lock());
     }
 
     /// Opens a gesture, or joins the one open. Writes until the last token
@@ -254,13 +393,6 @@ impl<T: Clone> Value<T> {
     /// made it. [`ValueGesture`] shows one.
     pub fn begin(&self) -> ValueGesture<T> {
         let mut state = self.shared.lock();
-        if state.gestures == 0 {
-            // The last close took both, so these assignments drop nothing
-            // under the lock.
-            debug_assert!(state.before.is_none() && state.after.is_none());
-            state.before = Some(state.value.clone());
-            state.after = None;
-        }
         state.gestures = state.gestures.saturating_add(1);
         ValueGesture {
             value: self.clone(),
@@ -273,7 +405,7 @@ impl<T: Clone> Value<T> {
         self.shared.lock().gestures > 0
     }
 
-    /// Starts handing commits to a tracker: undo's enrollment. `None` when
+    /// Starts handing changes to a tracker: undo's enrollment. `None` when
     /// one already takes them, so a value is never recorded twice.
     #[doc(hidden)]
     pub fn take_tracker(&self) -> Option<Tracker<T>> {
@@ -282,7 +414,6 @@ impl<T: Clone> Value<T> {
             return None;
         }
         state.tracked = true;
-        state.commits.clear();
         let generation = self.shared.generation.fetch_add(1, Ordering::AcqRel) + 1;
         Some(Tracker {
             shared: Arc::downgrade(&self.shared),
@@ -302,95 +433,33 @@ impl<T: Clone> Value<T> {
         &self.shared.clock
     }
 
-    fn write(&self, value: T, author: Author) {
-        self.write_if(value, author, |_, _| true);
-    }
-
-    /// Writes `value` if `differs`, given the value held and `value`, returns
-    /// true, and returns whether it wrote it.
-    fn write_if(&self, value: T, author: Author, differs: impl FnOnce(&T, &T) -> bool) -> bool {
-        let (origin, recorded) = author.resolve(self.shared.clock.applying());
-        let stamp = self.shared.clock.stamp();
-        // What the write makes and replaces is declared before the guard, so
-        // it drops after the unlock on every path, since a `T`'s `Drop` may
-        // call this value.
-        let stored;
-        let mut rebase;
-        let old;
-        let stale;
-        let mut gesture = (None, None);
-        let mut coalesced = None;
-        let mut state = self.shared.lock();
-        if !differs(&state.value, &value) {
-            return false;
-        }
-        // Both clones come before the first change, so a panicking `Clone`
-        // changes nothing.
-        stored = value.clone();
-        rebase = matches!(origin, Origin::Restore | Origin::Replay).then(|| value.clone());
-        old = std::mem::replace(&mut state.value, stored);
+    /// Stores `value`, and unlocks `state` before it drops what that replaces,
+    /// since a `T`'s `Drop` may call this value.
+    fn store(&self, value: T, author: Author, mut state: MutexGuard<'_, State<T>>) {
+        let clock = &self.shared.clock;
+        let (origin, recorded) = author.resolve(clock.applying());
+        let old = mem::replace(&mut state.value, value);
         state.origin = origin;
-        stale = if origin == Origin::Replay {
-            // A replay writes over whatever another thread wrote since the
-            // tick began; those commits would record on top of it and drop
-            // the redo, so they go.
-            std::mem::take(&mut state.commits)
+        // A replay writes over whatever another thread wrote since the tick
+        // began. Those changes would record on top of it and drop the redo, so
+        // they go. An empty queue stays, with its room for the next write.
+        let stale = (origin == Origin::Replay && !state.commits.is_empty())
+            .then(|| mem::take(&mut state.commits));
+        let released = if state.gestures > 0 {
+            state.replaced_in_gesture(old, origin, clock)
+        } else if state.tracked {
+            state.replaced(old, recorded, clock)
         } else {
-            VecDeque::new()
+            (Some(old), After::Unwritten)
         };
-        if state.gestures > 0 && recorded {
-            gesture.1 = state.after.replace(value);
-        } else if state.gestures > 0 && matches!(origin, Origin::User | Origin::Program) {
-            // Derived from the user's or the plugin's own change: part of the
-            // gesture, its newest after-value, so a linked value echoing the
-            // drag back keeps the drag.
-            gesture.1 = state.after.replace(value);
-        } else {
-            if state.gestures > 0
-                && let Some(rebase) = rebase.take()
-            {
-                // A restore or a replay during a gesture: the gesture
-                // records from the value it wrote, and the commit
-                // below moves the baseline even if the gesture writes
-                // nothing more. Host and learned writes leave the gesture's
-                // before and after alone.
-                gesture = (state.before.replace(rebase), state.after.take());
-            }
-            if state.tracked {
-                let sequence = self.shared.clock.sequence();
-                match state.commits.back_mut() {
-                    Some(Stamped {
-                        stamp: then,
-                        sequence: at,
-                        commit:
-                            Commit::Set {
-                                value: last,
-                                recorded: was,
-                            },
-                    }) if *was == recorded && *then == stamp => {
-                        coalesced = Some(std::mem::replace(last, value));
-                        *at = sequence;
-                    }
-                    _ => state.commits.push_back(Stamped {
-                        stamp,
-                        sequence,
-                        commit: Commit::Set { value, recorded },
-                    }),
-                }
-            }
-        }
         drop(state);
         self.shared.changes.fetch_add(1, Ordering::Release);
-        drop((old, stale, gesture, coalesced));
-        true
+        drop((stale, released));
     }
 
     fn close(&self) {
         let mut state = self.shared.lock();
-        if state.gestures == 0 {
-            return;
-        }
-        state.gestures -= 1;
+        state.gestures = state.gestures.saturating_sub(1);
         if state.gestures > 0 {
             return;
         }
@@ -398,18 +467,20 @@ impl<T: Clone> Value<T> {
         // restore or any other write that landed during the gesture
         // included. Enrolling the value in undo therefore never changes how it
         // behaves.
-        let gesture = (state.before.take(), state.after.take());
-        let unrecorded = match gesture {
-            (Some(before), Some(after)) if state.tracked => {
-                state.commits.push_back(Stamped {
-                    stamp: self.shared.clock.stamp(),
-                    sequence: self.shared.clock.sequence(),
-                    commit: Commit::Gesture { before, after },
-                });
-                None
+        if state.tracked {
+            if let Some(last) = state.commits.back_mut()
+                && let By::OpenGesture = last.by
+            {
+                last.by = By::Gesture(Place::now(&self.shared.clock));
             }
-            unrecorded => Some(unrecorded),
-        };
+            return;
+        }
+        // The queue keeps its room, so the next gesture allocates nothing.
+        let unrecorded = state.commits.pop_back();
+        debug_assert!(
+            state.commits.is_empty(),
+            "an untracked value keeps one change"
+        );
         drop(state);
         // After the unlock, since a `T`'s `Drop` may call this value.
         drop(unrecorded);
@@ -454,11 +525,11 @@ impl<T: Clone> Drop for ValueGesture<T> {
     }
 }
 
-/// What undo enrolls: the commits of one [`Value`], in order.
+/// What undo enrolls: the changes of one [`Value`], in order.
 ///
 /// It holds the value weakly, so it never keeps a value alive: once the
-/// value's last handle drops, its queued commits drop with it and the tracker
-/// takes nothing more. Dropping the tracker stops the commits and makes every
+/// value's last handle drops, its pending changes drop with it and the tracker
+/// takes nothing more. Dropping the tracker stops the changes and makes every
 /// [`TrackedRef`] from it replay as nothing.
 #[doc(hidden)]
 #[derive(Debug)]
@@ -485,26 +556,53 @@ impl<T: Clone> Tracker<T> {
             .is_some_and(|shared| shared.lock().gestures > 0)
     }
 
-    /// Takes every commit since the last take, oldest first. Nothing once the
+    /// Takes every change since the last take, oldest first. Nothing once the
     /// value is gone.
     pub fn take(&self) -> Vec<Stamped<Commit<T>>> {
         self.take_before(u64::MAX)
     }
 
-    /// Takes the commits numbered before `cut`, oldest first; later ones wait
-    /// for a later take. The queue is in number order, coalescing
-    /// included, so this takes a prefix of it.
+    /// Takes the changes numbered before `cut`, oldest first; later ones wait
+    /// for a later take, and so does an open gesture's. The queue is in number
+    /// order, coalescing included, so this takes a prefix of it.
     pub fn take_before(&self, cut: u64) -> Vec<Stamped<Commit<T>>> {
         let Some(shared) = self.shared.upgrade() else {
             return Vec::new();
         };
-        let mut state = shared.lock();
-        let end = state
-            .commits
-            .iter()
-            .position(|commit| commit.sequence >= cut)
-            .unwrap_or(state.commits.len());
-        state.commits.drain(..end).collect()
+        let mut guard = shared.lock();
+        let State { value, commits, .. } = &mut *guard;
+        let end = commits
+            .partition_point(|change| change.by.place().is_some_and(|place| place.sequence < cut));
+        if end == 0 {
+            return Vec::new();
+        }
+        // A step owns both its values, so one that two of them share, or that
+        // the value still holds, is cloned. That comes before any change is
+        // taken, so a `Clone` that panics takes none.
+        for index in 0..end {
+            if matches!(commits[index].after, After::Next) {
+                let after = commits.get(index + 1).map_or(&*value, |next| &next.before);
+                let after = after.clone();
+                commits[index].after = After::Replaced(after);
+            }
+        }
+        let taken: Vec<_> = commits.drain(..end).collect();
+        drop(guard);
+        // After the unlock, since a `T`'s `Drop` may call the value.
+        taken
+            .into_iter()
+            .filter_map(|change| match (change.by.place(), change.after) {
+                (Some(Place { stamp, sequence }), After::Replaced(after)) => Some(Stamped {
+                    stamp,
+                    sequence,
+                    commit: Commit {
+                        before: change.before,
+                        after,
+                    },
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Returns a handle a recorded step keeps: it replays while this tracker
@@ -524,7 +622,11 @@ impl<T> Drop for Tracker<T> {
         };
         let mut state = shared.lock();
         state.tracked = false;
-        let stale = std::mem::take(&mut state.commits);
+        // An open gesture's stays, for a tracker that starts before it closes.
+        let closed = state
+            .commits
+            .partition_point(|change| change.by.place().is_some());
+        let stale: Vec<_> = state.commits.drain(..closed).collect();
         drop(state);
         shared.generation.fetch_add(1, Ordering::AcqRel);
         // After the unlock, since a `T`'s `Drop` may call this value.
@@ -551,7 +653,7 @@ impl<T: Clone> TrackedRef<T> {
         if shared.generation.load(Ordering::Acquire) != self.generation {
             return false;
         }
-        Value { shared }.write(value, Author::Derived(Origin::Replay));
+        Value { shared }.set_from(value, Origin::Replay);
         true
     }
 }

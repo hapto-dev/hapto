@@ -1,12 +1,13 @@
 //! The audio-thread path of hapto-params does not allocate: the host write,
 //! the learned write, the reads around them, the group check and the writes
-//! of a live value.
+//! of a live value. Off that thread, neither does a plain value's second
+//! gesture outside undo.
 
 hapto_testkit::install_alloc_gate!();
 
 use hapto_params::{
     Bool, Changes, Choice, Choices, Float, HostEvent, Kind, LiveValue, ParamDecl, ParamSet,
-    ParamSetBuilder, Range,
+    ParamSetBuilder, Range, Value,
 };
 use hapto_testkit::alloc::assert_no_allocations;
 
@@ -186,6 +187,20 @@ fn writing_a_live_value_does_not_allocate() {
             old_bins.write_with(|bins| bins.fill(peak));
         });
     }
+}
+
+#[test]
+fn a_plain_values_second_gesture_outside_undo_does_not_allocate() {
+    let set = ParamSet::from_decls([]).expect("valid");
+    let zoom = Value::new(1.0_f32, &set);
+    let drag = || {
+        let drag = zoom.begin();
+        drag.set(2.0);
+        drag.set(3.0);
+    };
+    // The first makes room for the gesture's change.
+    drag();
+    assert_no_allocations("a second gesture", drag);
 }
 
 #[test]
