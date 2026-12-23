@@ -75,9 +75,7 @@ pub(crate) fn fields(input: &DeriveInput) -> Result<Tokens, Error> {
         binds.push(quote! {
             <#ty as #field_value>::bind(&self.#name, #key, #to);
         });
-        // `cargo check` evaluates a constant of its own, and not one that only
-        // a generic function names.
-        fits.push(quote_spanned! {ty.span()=> const _: () = <#ty as #field_value>::FITS; });
+        fits.push(quote_spanned! {ty.span()=> let () = <#ty as #field_value>::FITS; });
         let make_field = quote! {::hapto_host::__private::MakeField<HaptoParamSet>};
         made.push(quote! { #name: <#ty as #make_field>::make(#set) });
         bounds.push(quote! { #ty: #make_field });
@@ -85,12 +83,16 @@ pub(crate) fn fields(input: &DeriveInput) -> Result<Tokens, Error> {
     let ident = &input.ident;
     // A type parameter hides a type of the plugin's that has its name, so each
     // has a name that no plugin's type has.
+    //
+    // `cargo check` evaluates a free constant, and not an impl's. The checks
+    // are in the impl's, because a field's type may name `Self`.
     Ok(quote! {
-        #(#fits)*
+        const _: () = <#ident as ::hapto_host::ValueFields>::FITS;
 
         #[automatically_derived]
         impl ::hapto_host::ValueFields for #ident {
             const FIELDS: &'static [::hapto_host::__private::Field] = &[#(#entries),*];
+            const FITS: () = { #(#fits)* };
 
             fn bind<HaptoBindValue>(&self, #to: &mut HaptoBindValue)
             where

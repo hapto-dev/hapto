@@ -254,6 +254,10 @@ pub trait ValueFields: 'static {
     #[doc(hidden)]
     const FIELDS: &'static [Field];
 
+    /// Fails the build for a field whose value is too large to be made.
+    #[doc(hidden)]
+    const FITS: ();
+
     /// Returns the struct with each value at its type's [`Default`], tied to
     /// `set`, which is [`Parts::set`](crate::Parts::set).
     ///

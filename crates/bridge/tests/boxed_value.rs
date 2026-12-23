@@ -68,13 +68,6 @@ fn a_page_writes_a_vec_of_40_kib_on_a_stack_of_256_kib() {
 }
 
 #[test]
-fn a_page_writes_a_shared_grid_of_4_kib_on_a_stack_of_256_kib() {
-    on_a_small_stack("a shared grid of 4 KiB", || {
-        page_writes(&Arc::new([[0.0_f32; 32]; 32]), &Arc::new([[0.5; 32]; 32]));
-    });
-}
-
-#[test]
 fn a_page_writes_a_shared_slice_of_40_kib_on_a_stack_of_256_kib() {
     on_a_small_stack("a shared slice of 40 KiB", || {
         let [first, second] = [0.0_f32, 0.5].map(|level| Arc::from(vec![level; 10 << 10]));

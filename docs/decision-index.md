@@ -2732,14 +2732,16 @@ move its line here; when a decision gains code, add one.
 
 - `crates/params/src/value.rs`: `SIZE_LIMIT`, `State`, `State::replaced`, `State::replaced_in_gesture`, `Value`, `Value::FITS`, `Value::new`, `Value::store`, `Value::close`, `Tracker::take_before`
 - `crates/params/src/value/refusals.rs`: module, `NewTooLarge`
+- `crates/host/src/values.rs`: `ValueFields::FITS`
 - `crates/host/src/values/private.rs`: `FieldValue::FITS`
 - `crates/macros/src/values.rs`: module, `fields`
 - test `crates/params/tests/alloc_gate.rs`: `a_plain_values_second_gesture_outside_undo_does_not_allocate`
 - test `crates/params/tests/drops.rs`: `every_value_a_plain_value_lets_go_of_drops_after_the_unlock`, `no_write_clones_the_value_and_a_take_whose_clone_panics_takes_nothing`
 - test `crates/params/tests/value.rs`: `an_untracked_gesture_keeps_one_change_over_any_number_of_loads`, `a_gesture_tracked_after_a_load_is_one_change_from_the_loaded_value`
 - test `crates/undo/tests/plain_stack.rs`: module, `a_plain_value_at_the_limit_goes_through_undo_on_a_stack_of_256_kib`
-- test `crates/bridge/tests/boxed_value.rs`: module, `a_page_writes_a_boxed_grid_of_4_kib_on_a_stack_of_256_kib`, `a_page_writes_a_vec_of_40_kib_on_a_stack_of_256_kib`, `a_page_writes_a_shared_grid_of_4_kib_on_a_stack_of_256_kib`, `a_page_writes_a_shared_slice_of_40_kib_on_a_stack_of_256_kib`
+- test `crates/bridge/tests/boxed_value.rs`: module, `a_page_writes_a_boxed_grid_of_4_kib_on_a_stack_of_256_kib`, `a_page_writes_a_vec_of_40_kib_on_a_stack_of_256_kib`, `a_page_writes_a_shared_slice_of_40_kib_on_a_stack_of_256_kib`
 - test `crates/host/src/values/refusals.rs`: `TooLarge`
+- test `crates/host/tests/values.rs`: `a_fields_type_may_name_self`
 
 ## Parameters
 

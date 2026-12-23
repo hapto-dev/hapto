@@ -5284,6 +5284,22 @@ in an `Arc` and 43 in a `Box`, and an edit of one element 74 ns in an `Arc` and
 56 in a `Box`. In a debug build the page's write took the same stack for both to
 within 1 KiB, at 4 KiB and at 16 KiB.
 
+The build error and the guide first named a `Box` up to about 16 KiB, from a
+measurement of arrays alone. A review the same day found that structs take
+several times as much. The page's write in a debug build on Windows, in KiB of
+the thread's stack, for tracks of steps under so many levels of struct:
+
+| Data | Array | 2 levels | 3 levels | 4 levels |
+| --- | ---: | ---: | ---: | ---: |
+| 2 KiB, inline | 45 | 82 | 115 | 148 |
+| 4 KiB, in a `Box` | 50 | 124 | 189 | 254 |
+| 8 KiB, in a `Box` | | 235 | 364 | 493 |
+| 16 KiB, in a `Box` | 209 | 443 | 700 | 958 |
+
+So the size named became 4 KiB. The review also found that the derive's check,
+then a constant of its own for each field, refused a field type that names
+`Self`, so the checks moved into one constant of the impl.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

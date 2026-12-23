@@ -231,15 +231,17 @@ impl<T> Shared<T> {
 /// The value is kept inline, and a build without optimisation copies it
 /// through the stack at each write and each step of undo. So
 /// [`new`](Self::new) doesn't compile for a `T` of more than 2 KiB. Data of a
-/// fixed size up to about 16 KiB goes in a `Box`, as a `Value<Box<T>>`, whose
+/// fixed size up to about 4 KiB goes in a `Box`, as a `Value<Box<T>>`, whose
 /// JSON is the `T`'s own. More than that, or data whose length changes, goes in
-/// a `Vec`. serde builds a boxed `T` on the stack before it moves it into the
-/// box, and fills a `Vec` one element at a time.
+/// a `Vec`, which may be a field of `T`. serde builds a boxed `T` on the stack,
+/// with more copies for each level of struct, before it moves it into the box.
+/// It fills a `Vec` one element at a time.
 ///
 /// Data that is read often and seldom edited goes in an `Arc`, which
-/// [`get`](Self::get) shares in place of copying the data. A lock inside the
-/// value, as in a `Value<Arc<Mutex<T>>>`, lets a change past the change
-/// counter, so the page doesn't show it.
+/// [`get`](Self::get) shares in place of copying the data. A change through a
+/// lock inside the value, as in a `Value<Arc<Mutex<T>>>`, is no write, so the
+/// page doesn't show it, undo doesn't record it and the project doesn't save
+/// it.
 ///
 /// `T`'s `Clone`, and its `PartialEq` in
 /// [`set_if_changed`](Self::set_if_changed), run under the value's lock, which
@@ -311,7 +313,7 @@ impl<T: Clone> Value<T> {
         size_of::<T>() <= SIZE_LIMIT,
         "a plain value of more than 2 KiB can't be made, because a build without optimisation \
          copies it through the stack at each write and each step of undo, so keep its data in a \
-         `Box`, as a `Value<Box<T>>`, or in a `Vec` if it is more than about 16 KiB or its \
+         `Box`, as a `Value<Box<T>>`, or in a `Vec` if it is more than about 4 KiB or its \
          length changes"
     );
 
