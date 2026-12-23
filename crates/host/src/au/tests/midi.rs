@@ -1,8 +1,5 @@
 //! MIDI 2.0 from the host, and MIDI-CI:
 //!
-//! - The protocol that the component reports for each value that a host sets,
-//!   latched at `Initialize`, the notifications of its changes, and the
-//!   component's own handling of the host's protocol, past AudioToolbox.
 //! - The host's event lists in each protocol on their way to the processor,
 //!   and on macOS 26.3 AudioToolbox's conversion of a MIDI 2.0 host's MIDI 1.0
 //!   and its refusals of the output callbacks.
@@ -14,22 +11,22 @@
 //!   plugin sends once, after its first render with a callback, and not
 //!   while there is none.
 //!
-//! The plugins, the hosts and the helpers here serve the MIDI out's tests in
-//! `midi/out.rs` too.
+//! The plugins, the hosts and the helpers here serve the protocol's tests in
+//! `midi/protocol.rs` and the MIDI out's in `midi/out.rs` too.
 
 mod out;
+mod protocol;
 
 use std::cell::RefCell;
 
 use hapto_ump::{Event, EventList, SysEx7, SysExJoin, Upgrade};
 use objc2_audio_toolbox::{
-    kAudioUnitErr_InvalidProperty, kAudioUnitErr_InvalidScope,
     kAudioUnitProperty_AudioUnitMIDIProtocol, kAudioUnitProperty_HostMIDIProtocol,
     kAudioUnitProperty_MIDIOutputCallbackInfo,
 };
 use objc2_core_audio_types::kAudio_UnimplementedError;
 
-use super::{Effect, GLOBAL, INPUT, Player, Refused, Synth, Table, TestHost, listen, seen};
+use super::{Effect, GLOBAL, Player, Refused, Table, TestHost, seen};
 use crate::au::data::{InData, OutData};
 use crate::au::protocol::MidiProtocol;
 use crate::au::test_host::{MidiOut, MidiOutCallback};
@@ -215,115 +212,6 @@ fn set_host_id<P: Plugin>(unit: &TestHost<P>, id: i32) {
     assert_eq!(set, Ok(()), "{id}");
 }
 
-#[test]
-fn the_component_reports_the_protocol_that_the_host_set_last_and_latches_it_at_initialize() {
-    let synth = TestHost::<Synth>::new();
-    assert_eq!(reported(&synth), MidiProtocol::Midi1, "no host protocol");
-    // A value other than MIDI 1.0 or MIDI 2.0 counts as no protocol.
-    for (id, protocol) in [
-        (1, MidiProtocol::Midi1),
-        (2, MidiProtocol::Midi2),
-        (3, MidiProtocol::Midi1),
-        (2, MidiProtocol::Midi2),
-        (0, MidiProtocol::Midi1),
-        (-1, MidiProtocol::Midi1),
-    ] {
-        set_host_id(&synth, id);
-        assert_eq!(reported(&synth), protocol, "{id}");
-    }
-
-    set_host_id(&synth, 2);
-    assert_eq!(synth.initialize(), Ok(()));
-    set_host_id(&synth, 1);
-    assert_eq!(
-        reported(&synth),
-        MidiProtocol::Midi2,
-        "latched at Initialize"
-    );
-    assert_eq!(synth.uninitialize(), Ok(()));
-    assert_eq!(reported(&synth), MidiProtocol::Midi1, "the value set last");
-    assert_eq!(synth.initialize(), Ok(()));
-    assert_eq!(reported(&synth), MidiProtocol::Midi1, "latched again");
-
-    // Past AudioToolbox, which hides this from a host, the component takes
-    // every value, while initialized too, and refuses a read.
-    let host_protocol = kAudioUnitProperty_HostMIDIProtocol;
-    assert_eq!(own_info(&synth, host_protocol, GLOBAL), Ok((4, true)));
-    assert_eq!(own_set(&synth, host_protocol, GLOBAL, &3_i32), Ok(()));
-    assert_eq!(own_set(&synth, host_protocol, GLOBAL, &2_i32), Ok(()));
-    assert_eq!(
-        own_get(&synth, host_protocol),
-        Err(kAudioUnitErr_InvalidProperty),
-        "a host only sets it"
-    );
-    // On macOS 26.3, AudioToolbox handles a host's read itself, with the
-    // value that the host set through it last.
-    assert_eq!(synth.handle().get::<i32>(host_protocol, GLOBAL, 0), Ok(1));
-    assert_eq!(
-        own_info(&synth, host_protocol, INPUT),
-        Err(kAudioUnitErr_InvalidScope)
-    );
-    assert_eq!(synth.uninitialize(), Ok(()));
-    assert_eq!(reported(&synth), MidiProtocol::Midi2);
-
-    // An effect that neither takes nor sends MIDI has neither property.
-    let effect = TestHost::<Effect>::new();
-    for property in [host_protocol, kAudioUnitProperty_AudioUnitMIDIProtocol] {
-        assert_eq!(
-            own_info(&effect, property, GLOBAL),
-            Err(kAudioUnitErr_InvalidProperty),
-            "{property}"
-        );
-    }
-}
-
-#[test]
-fn a_change_of_the_reported_protocol_notifies_its_listeners() {
-    let changes = RefCell::new(Vec::new());
-    let synth = TestHost::<Synth>::new();
-    let (host, own) = (
-        kAudioUnitProperty_HostMIDIProtocol,
-        kAudioUnitProperty_AudioUnitMIDIProtocol,
-    );
-    listen(&synth, host, &changes);
-    listen(&synth, own, &changes);
-    let heard = || -> Vec<u32> { changes.take().into_iter().map(|(id, ..)| id).collect() };
-    set_host_id(&synth, 2);
-    assert_eq!(heard(), [own, host], "both change");
-    set_host_id(&synth, 2);
-    assert_eq!(heard(), Vec::<u32>::new(), "neither changes");
-    set_host_id(&synth, 3);
-    assert_eq!(heard(), [own, host], "3 counts as no protocol");
-    set_host_id(&synth, 0);
-    assert_eq!(heard(), [host], "the reported protocol stays MIDI 1.0");
-
-    assert_eq!(synth.initialize(), Ok(()));
-    set_host_id(&synth, 2);
-    assert_eq!(heard(), [host], "latched at Initialize");
-    assert_eq!(synth.uninitialize(), Ok(()));
-    assert_eq!(heard(), [own], "the value set while initialized");
-    assert_eq!(synth.initialize(), Ok(()));
-    assert_eq!(synth.uninitialize(), Ok(()));
-    assert_eq!(heard(), Vec::<u32>::new(), "no change");
-}
-
-#[test]
-fn uninitialize_notifies_nothing_when_the_value_set_meanwhile_counts_as_the_same_protocol() {
-    let changes = RefCell::new(Vec::new());
-    let synth = TestHost::<Synth>::new();
-    listen(&synth, kAudioUnitProperty_AudioUnitMIDIProtocol, &changes);
-    let heard = || -> Vec<u32> { changes.take().into_iter().map(|(id, ..)| id).collect() };
-    // Each value is set while the one before it is latched, and each counts
-    // as MIDI 1.0: no protocol, 3, MIDI 1.0 itself and no protocol again.
-    for id in [3, 1, 0] {
-        assert_eq!(synth.initialize(), Ok(()));
-        set_host_id(&synth, id);
-        assert_eq!(synth.uninitialize(), Ok(()));
-        assert_eq!(heard(), Vec::<u32>::new(), "{id}");
-        assert_eq!(reported(&synth), MidiProtocol::Midi1, "{id}");
-    }
-}
-
 /// Opens an instance of [`Relaying`] for a host of `protocol` that sets
 /// `callbacks` through AudioToolbox, and initializes it.
 fn relaying(protocol: Option<MidiProtocol>, callbacks: &[MidiOutCallback]) -> TestHost<Relaying> {
@@ -346,6 +234,20 @@ fn a_midi_2_event_list_from_a_midi_2_host_reaches_the_processor_as_it_came() {
     assert_eq!(unit.midi_list(MidiProtocol::Midi2, &sent), Ok(()));
     assert!(unit.render(64, 2).is_ok());
     assert_eq!(packets(&read()), packets(&sent));
+}
+
+#[test]
+fn a_midi_1_event_list_sent_before_initialize_by_a_host_with_no_protocol_is_upgraded_too() {
+    let unit = TestHost::<Relaying>::new();
+    let mut sent = vec![Event::new(3, NOTE_ON_1)];
+    sent.extend(PARAMETER_1.map(|words| Event::new(5, words)));
+    // AudioToolbox on macOS 26.3 converts to MIDI 1.0 before the first
+    // `Initialize`, although the component reports MIDI 2.0 then.
+    assert_eq!(unit.midi_list(MidiProtocol::Midi1, &sent), Ok(()));
+    assert_eq!(unit.feed(), Ok(()));
+    assert_eq!(unit.initialize(), Ok(()));
+    assert!(unit.render(64, 2).is_ok());
+    assert_eq!(packets(&read()), packets(&upgraded(&sent)));
 }
 
 /// A MIDI 1.0 parameter number's address and both of its data entry bytes,
