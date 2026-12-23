@@ -230,8 +230,18 @@ impl<T> Shared<T> {
 ///
 /// The value is kept inline, and a build without optimisation copies it
 /// through the stack at each write and each step of undo. So
-/// [`new`](Self::new) doesn't compile for a `T` of more than 2 KiB, and a type
-/// with more data keeps the bulk of it in a `Vec` inside it.
+/// [`new`](Self::new) doesn't compile for a `T` of more than 2 KiB. Data of a
+/// fixed size up to about 4 KiB goes in a `Box`, as a `Value<Box<T>>`, whose
+/// JSON is the `T`'s own. More than that, or data whose length changes, goes in
+/// a `Vec`, which may be a field of `T`. serde builds a boxed `T` on the stack,
+/// with more copies for each level of struct, before it moves it into the box.
+/// It fills a `Vec` one element at a time.
+///
+/// Data that is read often and seldom edited goes in an `Arc`, which
+/// [`get`](Self::get) shares in place of copying the data. A change through a
+/// lock inside the value, as in a `Value<Arc<Mutex<T>>>`, is no write, so the
+/// page doesn't show it, undo doesn't record it and the project doesn't save
+/// it.
 ///
 /// `T`'s `Clone`, and its `PartialEq` in
 /// [`set_if_changed`](Self::set_if_changed), run under the value's lock, which
@@ -250,6 +260,29 @@ impl<T> Shared<T> {
 /// sample_path.set(String::from("snare.wav"));
 /// assert_eq!(sample_path.get(), "snare.wav");
 /// assert_eq!(sample_path.changes(), 1);
+/// # Ok::<(), hapto_params::DeclError>(())
+/// ```
+///
+/// An edit of larger data, kept in a `Box` and in an `Arc`:
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use hapto_params::{ParamSet, Value};
+///
+/// let set = ParamSet::from_decls([])?;
+///
+/// let steps = Value::new(Box::new([[0.0_f32; 32]; 32]), &set);
+/// let mut edited = steps.get(); // copies the grid
+/// edited[3][5] = 1.0;
+/// steps.set(edited); // moves the pointer
+///
+/// let curve = Value::new(Arc::<[f32]>::from(vec![0.0; 10_000]), &set);
+/// let mut edited = curve.get(); // shares the curve
+/// Arc::make_mut(&mut edited)[5] = 1.0; // copies it, then edits the copy
+/// curve.set(edited);
+///
+/// assert_eq!((steps.get()[3][5], curve.get()[5]), (1.0, 1.0));
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
 ///
@@ -273,13 +306,15 @@ impl<T> Clone for Value<T> {
 }
 
 impl<T: Clone> Value<T> {
-    /// Fails the build of [`new`](Self::new) for a `T` of more than
-    /// [`SIZE_LIMIT`].
-    const FITS: () = assert!(
+    /// Fails the build of [`new`](Self::new), and of a struct that derives
+    /// `hapto_host::ValueFields`, for a `T` of more than 2 KiB.
+    #[doc(hidden)]
+    pub const FITS: () = assert!(
         size_of::<T>() <= SIZE_LIMIT,
         "a plain value of more than 2 KiB can't be made, because a build without optimisation \
-         copies it through the stack at each write and each step of undo, so keep the bulk of \
-         its data in a `Vec` inside the type"
+         copies it through the stack at each write and each step of undo, so keep its data in a \
+         `Box`, as a `Value<Box<T>>`, or in a `Vec` if it is more than about 4 KiB or its \
+         length changes"
     );
 
     /// Creates a value holding `initial`, tied to `set` so restores and undo

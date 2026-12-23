@@ -13,8 +13,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 - **Breaking.** `Value::new` no longer compiles for a value of more than 2 KiB,
   because a build without optimisation copies a plain value through the stack
-  at each write and each step of undo. The build error says to keep the bulk of
-  the data in a `Vec` inside the type, and `cargo check` doesn't report it.
+  at each write and each step of undo. The build error says to keep the data in
+  a `Box`, or in a `Vec` if it is more than about 4 KiB or its length changes.
+  `cargo check` reports it at the field for a struct that derives
+  `ValueFields`, and doesn't for a value made on its own.
 - `History::undo`, `redo` and `jump` return `HistoryError::GestureOpen` while a
   gesture is open on any plain value of the plugin. Before, only a gesture on a
   value enrolled in the history refused them. They work again once the gesture's
@@ -600,6 +602,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- A plain value can keep its data in an `Arc`, as a `Value<Arc<T>>`, bound to a
+  page and saved with the project. `Value::get` of one copies a pointer and not
+  the data. Hapto turns on serde's `rc` feature for it, so the serde in every
+  plugin's build has the feature.
 - `hapto_params::LiveWriter::write_with` writes a live value in place. Its
   closure changes the writer's own copy of the last value written, so a closure
   that sets only some fields writes the others as they were. `write` takes its

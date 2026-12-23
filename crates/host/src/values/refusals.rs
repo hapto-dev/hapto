@@ -61,6 +61,30 @@ struct NotAValue;
 /// ```
 struct NoTypeScript;
 
+/// A plain value of more than 2 KiB, which `cargo check` reports too, because
+/// the derive names the check in a constant of its own.
+///
+/// ```compile_fail,E0080
+/// use hapto_host::ValueFields;
+/// use hapto_params::Value;
+///
+/// #[derive(ValueFields)]
+/// struct PanelValues {
+///     matrix: Value<[[f32; 32]; 32]>,
+/// }
+/// ```
+///
+/// ```
+/// use hapto_host::ValueFields;
+/// use hapto_params::Value;
+///
+/// #[derive(ValueFields)]
+/// struct PanelValues {
+///     matrix: Value<Box<[[f32; 32]; 32]>>,
+/// }
+/// ```
+struct TooLarge;
+
 /// Values named by a struct that doesn't derive `ValueFields`.
 ///
 /// ```compile_fail,E0277

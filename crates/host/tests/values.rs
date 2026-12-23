@@ -553,3 +553,19 @@ mod short_names {
         assert_eq!(keys(&of_values::B::new(set)), ["second"]);
     }
 }
+
+#[derive(ValueFields)]
+struct Grid {
+    steps: Value<[[u8; Self::STEPS]; Self::LANES]>,
+}
+
+impl Grid {
+    const LANES: usize = 4;
+    const STEPS: usize = 16;
+}
+
+#[test]
+fn a_fields_type_may_name_self() {
+    let keys: Vec<_> = Values::fields::<Grid>().keys().collect();
+    assert_eq!(keys, ["steps"]);
+}

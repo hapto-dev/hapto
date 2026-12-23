@@ -5261,6 +5261,45 @@ gesture outside undo allocated, where before none had, and now only the first
 does. It found that the property test couldn't reach D46's rule, and the test
 now writes with every origin.
 
+The build error first named only a `Vec`, because nobody had measured what a
+`Box` costs. Measured later that day, one edit that reads the value, changes one
+element and writes it back, in nanoseconds in a release build on Windows, with
+undo's tick included where undo tracks the value:
+
+| Size | Inline | In a `Box` | Inline, in undo | In a `Box`, in undo |
+| --- | ---: | ---: | ---: | ---: |
+| 4 bytes | 18 | 42 | 133 | 175 |
+| 256 bytes | 31 | 44 | 173 | 183 |
+| 1 KiB | 42 | 47 | 227 | 194 |
+| 2 KiB | 61 | 50 | 318 | 203 |
+
+So a small value is faster inline, and a `Box` is faster by the time a value
+reaches the limit.
+
+serde's `rc` feature was first left off, because the page's write of a
+`Value<Arc<T>>` still builds the `T` on the stack. A `Box`'s does the same, and
+the build error had come to name a `Box`, so on 2026-12-23 the owner turned the
+feature on. For a grid of 4 KiB in a release build on Windows, a read took 14 ns
+in an `Arc` and 43 in a `Box`, and an edit of one element 74 ns in an `Arc` and
+56 in a `Box`. In a debug build the page's write took the same stack for both to
+within 1 KiB, at 4 KiB and at 16 KiB.
+
+The build error and the guide first named a `Box` up to about 16 KiB, from a
+measurement of arrays alone. A review the same day found that structs take
+several times as much. The page's write in a debug build on Windows, in KiB of
+the thread's stack, for tracks of steps under so many levels of struct:
+
+| Data | Array | 2 levels | 3 levels | 4 levels |
+| --- | ---: | ---: | ---: | ---: |
+| 2 KiB, inline | 45 | 82 | 115 | 148 |
+| 4 KiB, in a `Box` | 50 | 124 | 189 | 254 |
+| 8 KiB, in a `Box` | | 235 | 364 | 493 |
+| 16 KiB, in a `Box` | 209 | 443 | 700 | 958 |
+
+So the size named became 4 KiB. The review also found that the derive's check,
+then a constant of its own for each field, refused a field type that names
+`Self`, so the checks moved into one constant of the impl.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
