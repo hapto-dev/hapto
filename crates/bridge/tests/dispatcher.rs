@@ -15,6 +15,7 @@ use hapto_params::{
     HostEvent, HostEventDrain, Kind, LiveValue, LiveWriter, Origin, ParamDecl, ParamId, ParamSet,
     UiParams, host_id, text,
 };
+#[cfg(debug_assertions)]
 use hapto_testkit::contract::expect_contract_panic;
 use hapto_undo::{Bound, History};
 use serde::{Deserialize, Serialize};
