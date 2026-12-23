@@ -2370,6 +2370,46 @@ followed:
   now checks the engine's own record of its release too, and a release that
   misses a slot leaks the engine.
 
+On 2026-12-22 a bounce from Logic Pro 12.2, on an M4 with macOS 26.3 and with
+Logic's MIDI 2.0 setting on, played notes at velocities of 64.00, 64.34 and
+64.72 as three identical notes, on an instrument built on Hapto. A build that
+logged the component's calls showed that Logic set MIDI 2.0 as its own protocol
+before `Initialize`, and that the component reported MIDI 2.0 from then on, but
+that the three velocities arrived at 64 each in MIDI 2.0 messages. The component
+had reported MIDI 1.0 when it was opened.
+
+Two more builds were tried in Logic. One always reported MIDI 2.0, and one
+reported it until `Initialize`. Both got the three velocities unrounded. One
+owner chose to report MIDI 2.0 until `Initialize`, which is to confirm.
+
+An audit by three reviewers the same day, one for correctness with 57
+deliberately broken versions of the code, one against Apple's headers with
+probes on the Mac, and one for docs, tests and style, found these, and the fixes
+followed:
+
+- The record blamed Logic for the rounding. A program that opened the component
+  out of process through the version 2 API, set MIDI 2.0 and then initialized it
+  got the same three velocities at 64, so AudioToolbox rounds them.
+- A MIDI 1.0 host's MIDI can now go to MIDI 2.0 and back, which the first form's
+  checks had missed. The record states what that changes. Reporting MIDI 2.0
+  only inside macOS's hosting service would avoid part of it, and is left to the
+  owners.
+- A render under way at `Uninitialize` read the protocol again after the
+  instance was marked as uninitialized, so it could send a MIDI 2.0 list to a
+  host that set no protocol. A render now reads the protocol that `Initialize`
+  latched.
+- The change at `Uninitialize` was notified before the processor was taken back,
+  so a listener that initialized the instance again left it with no processor
+  and every render refused. It is now notified last.
+- The change at `Initialize` was notified on the main thread while the calling
+  thread waited, so a listener that needed a lock of the calling thread's would
+  have waited forever. Both changes are now notified on the calling thread.
+- A host's set on one thread during an `Initialize` or an `Uninitialize` on
+  another could leave a listener with the wrong protocol. Each change and its
+  comparison now hold the instance's lock.
+- A plugin that sends MIDI and takes none notified a change of the protocol that
+  it doesn't have.
+
 ### D123. The Audio Units bundle
 
 [The decision](decisions.md#d123-the-audio-units-bundle)

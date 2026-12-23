@@ -339,9 +339,10 @@ impl<P: Plugin> TestHost<P> {
     ///
     /// # Errors
     ///
-    /// What the component refused it with, such as
-    /// `kAudioUnitErr_Initialized` for a new protocol while the instance is
-    /// initialized.
+    /// What AudioToolbox refused it with. AudioToolbox on macOS 26.3 returns no
+    /// error, even when the component refuses the value. The component reports
+    /// a protocol that is set while the instance is initialized from
+    /// `Uninitialize` on.
     pub fn set_host_protocol(&self, protocol: MidiProtocol) -> Result<(), Refused> {
         self.handle().set(
             kAudioUnitProperty_HostMIDIProtocol,
@@ -351,8 +352,11 @@ impl<P: Plugin> TestHost<P> {
         )
     }
 
-    /// Returns the protocol that the component reports, which AudioToolbox
-    /// converts the host's MIDI to.
+    /// Returns the protocol that the component reports.
+    ///
+    /// AudioToolbox on macOS 26.3 reads it at each `Initialize` and converts
+    /// the MIDI of this host to it. Before the first `Initialize` it converts
+    /// to MIDI 1.0, whatever the component reports.
     ///
     /// # Errors
     ///
