@@ -1698,15 +1698,16 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
-- An Audio Units plugin that a MIDI 2.0 host loads out of process, as Logic Pro
-  does, gets the host's 16-bit velocities, where it got them rounded to 7 bits.
+- An Audio Units plugin gets the 16-bit velocities of a MIDI 2.0 host such as
+  Logic Pro, where AudioToolbox could round them to 7 bits, above all in a host
+  that loads the plugin out of process.
   AudioToolbox reads the component's protocol before the host can set its own,
   and converts the host's MIDI to it first, and the component reported MIDI 1.0
   at that point. The component now reports MIDI 2.0 until it is initialized,
-  unless the host has set MIDI 1.0. A host that sets no protocol still gets MIDI
-  1.0 from `Initialize` on, but AudioToolbox may convert its MIDI to MIDI 2.0
-  and back on the way, so a parameter number's data entry can arrive twice,
-  first with its high byte alone. Before `initialize`,
+  unless the host has set MIDI 1.0. The MIDI of a MIDI 1.0 host still arrives as
+  MIDI 1.0, but AudioToolbox may convert it to MIDI 2.0 and back on the way, so
+  a parameter number's data entry can arrive twice, first with its high byte
+  alone. Before `initialize`,
   `hapto_host::au::TestHost::midi_protocol` now returns `Midi2` unless the test
   set `Midi1`.
 - A VST3 instrument that declares no orchestral articulations no longer crashes

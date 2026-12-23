@@ -6565,7 +6565,8 @@ as follows. Apple's headers document the conversions.
   back when that first protocol is MIDI 2.0. Its notes, controllers and pitch
   bends arrive with the values that were sent. A data entry of a parameter
   number arrives twice, first with its high byte alone, and a bank select or a
-  parameter number's address arrives with the message that uses it.
+  parameter number's address arrives with the message that uses it. A bank
+  select sent with its high byte alone gains a low byte of 0.
 - A host that fetches `AUAudioUnit`'s `scheduleMIDIEventBlock` again for each
   message, in process and with no protocol set, loses its bank selects and the
   addresses of its parameter numbers on that way, because each block converts
@@ -6692,7 +6693,7 @@ To confirm, each chosen by one owner:
   MIDI 1.0 host's MIDI by CoreMIDI's rules, so a keyboard would play
   differently in Audio Units than in every other format.
 - MIDI 2.0 reported while uninitialized only to a host that has set MIDI 2.0,
-  which left the velocities of every MIDI 2.0 host out of process at 7 bits.
+  which left the velocities of MIDI 2.0 hosts such as Logic Pro at 7 bits.
 - MIDI 2.0 reported while uninitialized only inside macOS's hosting service,
   which would spare the hosts that load the component in their own process the
   conversion there and back. The component would have to know the service by the
