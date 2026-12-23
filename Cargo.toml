@@ -49,7 +49,8 @@ hapto-testkit = { path = "crates/testkit" }
 
 # The command's and the app's errors, each with the step that failed.
 anyhow = "1.0.104"
-serde = { version = "1.0.229", features = ["derive"] }
+# `rc` lets a plain value keep its data in an `Arc`.
+serde = { version = "1.0.229", features = ["derive", "rc"] }
 # The page's request paths, which keep a file name's escapes. Already in the
 # lockfile through wry.
 percent-encoding = "2.3.2"

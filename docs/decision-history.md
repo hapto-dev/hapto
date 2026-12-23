@@ -5276,6 +5276,14 @@ undo's tick included where undo tracks the value:
 So a small value is faster inline, and a `Box` is faster by the time a value
 reaches the limit.
 
+serde's `rc` feature was first left off, because the page's write of a
+`Value<Arc<T>>` still builds the `T` on the stack. A `Box`'s does the same, and
+the build error had come to name a `Box`, so on 2026-12-23 the owner turned the
+feature on. For a grid of 4 KiB in a release build on Windows, a read took 14 ns
+in an `Arc` and 43 in a `Box`, and an edit of one element 74 ns in an `Arc` and
+56 in a `Box`. In a debug build the page's write took the same stack for both to
+within 1 KiB, at 4 KiB and at 16 KiB.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

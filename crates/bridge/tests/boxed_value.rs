@@ -1,7 +1,9 @@
 //! A page writes data of more than the 2 KiB that a plain value holds inline,
-//! kept in a `Box` or in a `Vec`, and undo takes it back, on a stack of a
-//! quarter of what the main thread of a Windows program usually has. A stack
+//! kept in a `Box`, a `Vec` or an `Arc`, and undo takes it back, on a stack of
+//! a quarter of what the main thread of a Windows program usually has. A stack
 //! overflow ends the whole process, so this test has a binary of its own.
+
+use std::sync::Arc;
 
 use hapto_bridge::{BoundValues, Dispatcher, PROTOCOL_VERSION};
 use hapto_params::{ParamSet, Value};
@@ -62,5 +64,20 @@ fn a_page_writes_a_boxed_grid_of_4_kib_on_a_stack_of_256_kib() {
 fn a_page_writes_a_vec_of_40_kib_on_a_stack_of_256_kib() {
     on_a_small_stack("a `Vec` of 40 KiB", || {
         page_writes(&vec![0.0_f32; 10 << 10], &vec![0.5; 10 << 10]);
+    });
+}
+
+#[test]
+fn a_page_writes_a_shared_grid_of_4_kib_on_a_stack_of_256_kib() {
+    on_a_small_stack("a shared grid of 4 KiB", || {
+        page_writes(&Arc::new([[0.0_f32; 32]; 32]), &Arc::new([[0.5; 32]; 32]));
+    });
+}
+
+#[test]
+fn a_page_writes_a_shared_slice_of_40_kib_on_a_stack_of_256_kib() {
+    on_a_small_stack("a shared slice of 40 KiB", || {
+        let [first, second] = [0.0_f32, 0.5].map(|level| Arc::from(vec![level; 10 << 10]));
+        page_writes::<Arc<[f32]>>(&first, &second);
     });
 }

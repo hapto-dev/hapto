@@ -236,6 +236,11 @@ impl<T> Shared<T> {
 /// a `Vec`. serde builds a boxed `T` on the stack before it moves it into the
 /// box, and fills a `Vec` one element at a time.
 ///
+/// Data that is read often and seldom edited goes in an `Arc`, which
+/// [`get`](Self::get) shares in place of copying the data. A lock inside the
+/// value, as in a `Value<Arc<Mutex<T>>>`, lets a change past the change
+/// counter, so the page doesn't show it.
+///
 /// `T`'s `Clone`, and its `PartialEq` in
 /// [`set_if_changed`](Self::set_if_changed), run under the value's lock, which
 /// is not reentrant, so one that calls the same value deadlocks. Its `Drop`
@@ -253,6 +258,29 @@ impl<T> Shared<T> {
 /// sample_path.set(String::from("snare.wav"));
 /// assert_eq!(sample_path.get(), "snare.wav");
 /// assert_eq!(sample_path.changes(), 1);
+/// # Ok::<(), hapto_params::DeclError>(())
+/// ```
+///
+/// An edit of larger data, kept in a `Box` and in an `Arc`:
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use hapto_params::{ParamSet, Value};
+///
+/// let set = ParamSet::from_decls([])?;
+///
+/// let steps = Value::new(Box::new([[0.0_f32; 32]; 32]), &set);
+/// let mut edited = steps.get(); // copies the grid
+/// edited[3][5] = 1.0;
+/// steps.set(edited); // moves the pointer
+///
+/// let curve = Value::new(Arc::<[f32]>::from(vec![0.0; 10_000]), &set);
+/// let mut edited = curve.get(); // shares the curve
+/// Arc::make_mut(&mut edited)[5] = 1.0; // copies it, then edits the copy
+/// curve.set(edited);
+///
+/// assert_eq!((steps.get()[3][5], curve.get()[5]), (1.0, 1.0));
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
 ///

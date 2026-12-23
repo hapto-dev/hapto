@@ -438,19 +438,31 @@ which only the label moved. A load is not such a change.
 | Anything else, such as a name, a selected tab or a step grid | A plain value, `Value<T>` |
 
 A plain value's own data is at most 2 KiB, because a debug build copies it
-through the stack at each write and each step of undo. What a `String`, a `Vec`
-or a `Box` points to is on the heap and doesn't count:
+through the stack at each write and each step of undo. What a `String`, a
+`Vec`, a `Box` or an `Arc` points to is on the heap and doesn't count:
 
 | The data | Its value | Example |
 | --- | --- | --- |
 | Up to 2 KiB | `Value<T>` | `Value<[[u8; 16]; 16]>` |
 | A fixed size, from 2 KiB to about 16 KiB | `Value<Box<T>>` | `Value<Box<[[f32; 32]; 32]>>` |
 | More than that, or a length that changes | `Value<Vec<T>>` | `Value<Vec<Zone>>` |
+| Read often and seldom edited, of any length | `Value<Arc<[T]>>` | `Value<Arc<[f32]>>` |
 
 A `Box` is an allocation at each write, so a small value is faster without one.
-It changes neither the saved JSON nor the page's TypeScript type. A `Vec`'s type
-says nothing about its length, so the plugin checks the length of what a page
-or a saved project gives it.
+Neither a `Box` nor an `Arc` changes the saved JSON or the page's TypeScript
+type. The type of a `Vec` or an `Arc<[T]>` says nothing about its length, so the
+plugin checks the length of what a page or a saved project gives it.
+
+`get` returns a copy of a `Box`'s data to edit. Of an `Arc` it returns the
+value's own data, read-only, and `Arc::make_mut` copies that before an edit. The
+docs of [`Value`](../crates/params/src/value.rs) show an edit of each.
+
+Two things to avoid:
+
+- A lock inside the value, as in `Value<Arc<Mutex<T>>>`. A change made through
+  it isn't a `set`, so neither the page nor undo sees it.
+- Large data in a local variable, as in `let mut grid = *steps;`. That puts it
+  on the stack, which the `Box` was there to prevent.
 
 ### Presets
 

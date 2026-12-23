@@ -602,6 +602,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- A plain value can keep its data in an `Arc`, as a `Value<Arc<T>>`, bound to a
+  page and saved with the project. `Value::get` of one copies a pointer and not
+  the data. Hapto turns on serde's `rc` feature for it, so the serde in every
+  plugin's build has the feature.
 - `hapto_params::LiveWriter::write_with` writes a live value in place. Its
   closure changes the writer's own copy of the last value written, so a closure
   that sets only some fields writes the others as they were. `write` takes its

@@ -2738,7 +2738,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/params/tests/drops.rs`: `every_value_a_plain_value_lets_go_of_drops_after_the_unlock`, `no_write_clones_the_value_and_a_take_whose_clone_panics_takes_nothing`
 - test `crates/params/tests/value.rs`: `an_untracked_gesture_keeps_one_change_over_any_number_of_loads`, `a_gesture_tracked_after_a_load_is_one_change_from_the_loaded_value`
 - test `crates/undo/tests/plain_stack.rs`: module, `a_plain_value_at_the_limit_goes_through_undo_on_a_stack_of_256_kib`
-- test `crates/bridge/tests/boxed_value.rs`: module, `a_page_writes_a_boxed_grid_of_4_kib_on_a_stack_of_256_kib`, `a_page_writes_a_vec_of_40_kib_on_a_stack_of_256_kib`
+- test `crates/bridge/tests/boxed_value.rs`: module, `a_page_writes_a_boxed_grid_of_4_kib_on_a_stack_of_256_kib`, `a_page_writes_a_vec_of_40_kib_on_a_stack_of_256_kib`, `a_page_writes_a_shared_grid_of_4_kib_on_a_stack_of_256_kib`, `a_page_writes_a_shared_slice_of_40_kib_on_a_stack_of_256_kib`
 - test `crates/host/src/values/refusals.rs`: `TooLarge`
 
 ## Parameters
