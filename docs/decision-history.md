@@ -3913,6 +3913,17 @@ queue. So the block now numbers each request that it passes and hands it to
 the main thread, and the tick sends the offer at that place as it stands. The
 choices made in the implementation are to confirm.
 
+On 2026-12-23 the engine began to send a drum map's details when they change,
+which the record had promised since 2026-12-11. For that, the responder began
+to keep what a Reply to Discovery announces, which it had ignored since the
+plugin's own Discovery was built (D24). Every known initiator with Profile
+Configuration gets the details, a plugin can't name other such details yet, and
+the wait while a user scrolls through programs stays Open for all reports
+together. No owner has confirmed the first two. At first the details of an offer
+that came sent nothing, because its Profile Added or Enabled Report was thought
+to be enough. The audit made them count as changed, because a program without
+drums and then one with another kit left an initiator with the old kit.
+
 ### D148. The dev host as a MIDI-CI initiator
 
 [The decision](decisions.md#d148-the-dev-host-as-a-midi-ci-initiator)

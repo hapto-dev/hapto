@@ -658,6 +658,16 @@ pub trait Plugin: Sized + 'static {
     /// `false`, so the inquiry gets a NAK. A reply of more than 4,096 bytes
     /// with its `F0` and `F7` goes out as a NAK too.
     ///
+    /// The [Default Drum Note Map Profile](crate::ci::profiles::drum_map)
+    /// asks a device to send its details when they change, such as after a
+    /// change of program. So while the engine knows an initiator that takes
+    /// them, it also calls this at each tick for each offer of that profile,
+    /// with the profile's target, and sends the details when they change. The
+    /// plugin needs no other code for that, but it should write what it
+    /// already holds here and allocate nothing. A panic here at a tick is a
+    /// fault, and the processor isn't passed the profiles that changed until a
+    /// tick without one.
+    ///
     /// Thread: main.
     fn profile_details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
         let _ = (offer, target, reply);

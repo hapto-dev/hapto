@@ -183,7 +183,7 @@ comments never cite an id: they state the reason in words, and
 | D144 | [Does the host hear a parameter write made on the audio thread? (H4, D1, D28, P6)](#d144-the-audio-threads-writes-and-the-host) | Yes, through H4's relay at the main thread's tick, which tells the host each burst of writes as one gesture that ends about a second after the last value. The processor's own `AudioParams::edit` is always relayed, and a learned write is relayed when the plugin sets learn's `Config::tell_host`, which is off by default. | to confirm |
 | D145 | [How does a plugin show a parameter's value as text of its own, such as "12.00 kHz" or a key's name, and read typed text back? (P17, D90, D93, D125)](#d145-a-parameters-own-text) | A float's declaration takes a format, `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's `stringFromValue` and `valueFromString`, and `format_real` and `parse_real` call them, so every host, the C interface and the page use them. The text comes before the unit, a bool and a choice keep their labels, and `hapto_params::text` has pairs for hertz, milliseconds and decibels. | to confirm |
 | D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the profile modules, and the responder, the initiator and the conformance suite for management, Profile Configuration, Property Exchange and Process Inquiry are built. | to confirm |
-| D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives an initiator's Set Profile On or Off through `Processor::profile` at the request's frame where the engine replies in-band, and any other change before `process` in the block after the tick that read it, and writes a MIDI Message Report through `Processor::report` (D156). Built through the C interface, and VST3's own signal to its host through the VST3 exporter (D154), apart from the details that a profile sends as notifications and another format's signal, such as a CLAP host's extension. | to confirm |
+| D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives an initiator's Set Profile On or Off through `Processor::profile` at the request's frame where the engine replies in-band, and any other change before `process` in the block after the tick that read it, and writes a MIDI Message Report through `Processor::report` (D156). The engine sends a drum map's details again when they change. Built through the C interface, and VST3's own signal to its host through the VST3 exporter (D154), apart from another format's signal, such as a CLAP host's extension. | to confirm |
 | D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, asks for a MIDI Message Report, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
 | D150 | [Which MIDI 2.0 registered controllers does a host send to a plugin's parameters? (D22, D130, D133)](#d150-the-registered-controllers-a-plugin-ties-to-its-parameters) | Those that the plugin declares in `PluginInfo::registered_controllers`, each a `RegisteredController` of a bank, an index and a parameter's key. The VST3 exporter lists each through `IMidiMapping2` on every channel of each of the plugin's event buses unless a profile that the plugin offers claims it (D154), before the pool's proxies, so a host that reads the list can send it to the parameter at full resolution. An RPN through the grid reaches the plugin's MIDI at 14 bits. Wherever the controller reaches the plugin's MIDI from the host, in every format, the engine moves the parameter in its block as the plugin's own sync, which the host re-reads at most about six times a second, with M2-115's bins for a stepped parameter, and takes the message out of the block. A bank or an index past 127, the null function, MPE's bipolar pressure and third dimension, an empty key, a plugin without MIDI input, a controller declared twice and two controllers on one parameter fail the build, and a key that names no parameter builds no instance. Open: no host has been checked to send a registered controller to a listed parameter. | to confirm |
 | D154 | [What does a plugin's MIDI-CI profile bring to VST3, which lists no profiles? (D24, D130, D132, D147, D150)](#d154-what-a-plugins-profiles-bring-to-vst3) | The items that the profile's specification defines and the plugin declares, listed through VST3's own interfaces only where an offer of the profile that is on reaches: the Orchestral Articulation Profile's articulations, their note-on attribute types, playing position and the mute's controllers, the Piano Profile's positions and bank 0x41, the Drawbar Organ's bank 0x40 and the Rotary Speaker's bank 0x60. An item that no offer claims lists as before, a profile with no counterpart lists nothing, and a change restarts the component once, with the flags of the lists that it moved. | to confirm |
@@ -784,16 +784,19 @@ projects the plugin's declarations (D147) onto VST3's interfaces.
     what the responder's own Discovery did, because that is its echo. A port
     may bring an echo back after a second Invalidate MUID has given the
     plugin a newer MUID.
-  - The responder ignores the Replies to Discovery that come back, with no
-    NAK and no fault.
+  - The responder sends nothing for the Replies to Discovery that come back.
+    It keeps the largest SysEx that each announces, and whether it supports
+    Profile Details, as it does from an initiator's Discovery. MIDI-CI's
+    section 4.2 says that after the two messages "either Device may take the
+    role of Initiator", so a device that only replied can send inquiries too.
 - **The Discovery at start.** When the plugin starts, the responder sends a
   Discovery from its MUID to every device, on the plugin's first group,
   because MIDI-CI's section 5.5 says that a device "should send a Discovery
   message after its power on and boot up procedure is complete". The MIDI
   2.0 Workbench's checklist item ci2.1, which it marks as required, asks for
   it. The engine sends it as it sends a new MUID's Discovery, and the
-  responder drops its echo and ignores the Replies to Discovery that come
-  back.
+  responder drops its echo and keeps what the Replies to Discovery that come
+  back announce.
   - The plugin starts, for MIDI-CI, at the first tick at which the last
     block's host passed MIDI-CI and sends the replies on, because each
     block's host says whether it carries MIDI-CI, so no earlier tick has
@@ -928,6 +931,12 @@ sends one, so each still finds the plugin. A Discovery to a new pair alone
 would need the app to tell the engine of each pair that it opens, and the
 outbox to send a message to the broadcast MUID to one port.
 
+Open: the responder never finds out that an initiator is gone. One that quits
+without an Invalidate MUID keeps its place until newer ones need it, so a drum
+map's changed details (D147) still go to it. Once 32 such initiators have each
+sent a Discovery, a device that only replied to the plugin's gets no place.
+MIDI-CI gives no time after which a device counts as gone.
+
 Open: a JUCE 8.0.12 initiator whose own Discovery crosses the plugin's
 Discovery at start still invalidates the plugin's MUID. It learns the MUID
 from the plugin's Discovery, and then takes the plugin's Reply to its own
@@ -1039,13 +1048,25 @@ To confirm, chosen in the implementation:
 - the last four MUIDs that the responder sent a Discovery from kept once
   each, so that calling `Responder::announce` again and again pushes out no
   older MUID whose echo may still come, chosen in the audit
-- the Replies to Discovery that come back ignored, without keeping the
-  largest SysEx that each announces, as the responder keeps an initiator's
-  from its Discovery. MIDI-CI's section 5.9.2 says that an initiator that
-  gets several replies with one MUID "shall send an Invalidate MUID
+- what the Replies to Discovery that come back announce kept, as the
+  responder keeps it from a Discovery. The alternative was ignoring them, so
+  a device that only replied would get no changed details (D147) and no reply
+  larger than 512 bytes.
+- the responder's 32 places for initiators given first to those that sent a
+  Discovery. When all are taken, the one that only replied longest ago makes
+  room, then the one whose Discovery came longest ago, and a Reply to
+  Discovery is dropped when every place belongs to one that sent a Discovery.
+  A Reply to Discovery also changes nothing about an initiator that sent a
+  Discovery. The alternative was one order for both, in which a port with many
+  devices that reply to the plugin's Discovery would push an initiator out.
+- no check for several Replies to Discovery with one MUID. MIDI-CI's section
+  5.9.2 says that an initiator that gets them "shall send an Invalidate MUID
   message". The responder is the initiator of every Discovery that it sends,
-  at each start too, but it keeps nothing from the replies, so it doesn't
-  check them.
+  at each start too. Two replies that announce different identities come from
+  two devices, but two that announce the same may come from one device that it
+  reaches through two outputs, because it sends output path 0 on each. The
+  alternative is an Invalidate MUID in the first case alone. The responder
+  keeps the last reply from each MUID, unless that MUID sent a Discovery.
 - an Invalidate MUID acted on whatever its source, the broadcast MUID
   included. The alternative was ignoring it, as the responder ignores every
   other message from the broadcast MUID, which keeps the subscriptions of an
@@ -9644,8 +9665,8 @@ To confirm, each chosen by one owner:
   Reports only after a Profile Inquiry
 - no NAK to a message for every device but a Discovery that can't be read,
   and a NAK in place of a reply larger than the initiator's largest SysEx
-- a peer that sent no Discovery taken to read 512 bytes, and any peer 128 at
-  least
+- a peer that sent neither a Discovery nor a Reply to Discovery taken to read
+  512 bytes, and any peer 128 at least
 - the time through `set_time`, a duration since any fixed start, which
   Property Exchange brought, in place of a clock of the responder's own
   (chosen in the implementation)
@@ -9820,10 +9841,28 @@ reports a change itself.
   from and to the broadcast MUID, tags the file for a sequencer, which
   sends its own to the receiver (M2-116).
 - **Details.** The engine answers target 0x00 from the offer, and
-  `Plugin::profile_details` answers every other target. For a profile whose
-  reply may also be a notification, such as the drum map's (M2-125), the
-  engine reads the details again at each tick and sends the reply when its
-  bytes change.
+  `Plugin::profile_details` answers every other target.
+- **Changed details.** The drum map's specification (M2-125) says that a device
+  "should also send this message as a Notification message when the data has
+  changed", and gives a change of program as an example. So the engine reads the
+  details of each drum map that the plugin offers, on or off, at each tick, and
+  sends the reply when its bytes change. The common rules for profiles (M2-102)
+  allow such a notification only where the profile's own specification does, and
+  no other published profile's does.
+  - MIDI-CI's section 3.3.3 doesn't allow the message for every device at
+    once. So it goes to the MUID of each initiator that announced Profile
+    Configuration, in a Discovery or in its reply to the plugin's own, at
+    MIDI-CI 1.2 or later, the version that added Profile Details.
+  - The first tick with such an initiator only keeps the details, because
+    nothing changed. After it, details that the plugin didn't have at the last
+    tick count as changed, those of an offer that comes included. So a program
+    without drums and then one with another kit send the kit. Details that are
+    gone send nothing, because no message says so.
+  - The engine follows an offer by its profile at any level, its group and
+    its address. So a program that plays fewer of the map's notes, and offers
+    the profile at another level, sends its details too, with the new level.
+  - Without an initiator that gets the details, the engine reads none. A tick
+    that finds them unchanged allocates nothing.
 - **Profile data.** `Plugin::profile_data` takes Profile Specific Data, with
   its profile and address checked, and may answer it.
 - **The report.** `Processor::report` writes the messages that would set
@@ -9839,22 +9878,27 @@ reports a change itself.
   resources come later, through methods that the plugin implements.
 
 Built so far: the offer, on and off, the details of target 0x00 and those
-that `Plugin::profile_details` writes, profile data, the seven resources of
-Property Exchange, ProgramList and the controller lists among them, all
-through the C interface,
+that `Plugin::profile_details` writes, a drum map's changed details, profile
+data, the seven resources of Property Exchange, ProgramList and the controller
+lists among them, all through the C interface,
 `Processor::profile` in every
 format, `Processor::report` (D156), and VST3's own signal to its host (D154).
 Not built yet:
 
-- the details that a profile sends as notifications, such as the drum map's
-  reply when a program change changes its sounds, which come with the
-  engine's rules for the profiles, in a later change
 - the signal of another format that has one, such as a CLAP host's extension
   for profiles, which has no exporter yet
 
 Open: whether the engine watches General MIDI's System On and Off for a plugin
 that offers the General MIDI 2 function block profile, which M2-118 asks to
 report.
+
+Open: whether reports wait until a user stops scrolling through programs. The
+common rules for profiles (M2-102, section 2.9) say that a device whose
+programs change its profiles "should avoid sending Profile Configuration
+messages for every program in the list which is scrolled", and suggest a short
+wait after each program. The engine reports what changed at the tick that loads
+each program. This concerns the Enabled, Disabled, Added and Removed Reports as
+well as a drum map's details, so one rule should settle them together.
 
 To confirm:
 
@@ -9877,8 +9921,36 @@ To confirm:
   the channels a profile left keeps the old state itself
 - the Reply to Discovery always announcing Profile Configuration, because a
   plugin may list profiles later
-- the details of a profile whose reply is also a notification read again at
-  each tick
+- a drum map's details read again at each tick
+- changed details sent to every known initiator that announced Profile
+  Configuration, whether or not it asked for them before, because M2-125 asks
+  for the message "without needing a prior receipt of a Profile Details Inquiry
+  message". The alternatives were only the initiators that asked, and every
+  MUID that the plugin heard from.
+- no way yet for a plugin to name other details that are sent this way,
+  because only the drum map's specification allows it. A manufacturer's own
+  profile would need a method with a default.
+- no changed details for an initiator that announced a MIDI-CI version before
+  1.2, because MIDI-CI's section 5.3 says that "Senders should avoid sending
+  messages introduced in a later Message Format Version than the Receiver
+  supports" (chosen in the implementation)
+- changed details that are larger than an initiator takes left out, with no
+  NAK, because a NAK would refuse an inquiry that it never sent (chosen in the
+  implementation)
+- details that the plugin has now and didn't have before sent, and details
+  that are gone not (chosen in the implementation)
+- the details of an offer that comes sent after its reports, even if they are
+  the ones that it had when it left (chosen in the audit). The alternative was
+  leaving them to the initiator's own inquiry. A Profile Enabled Report tells
+  each initiator that the profile is back, but an offer that comes off sends
+  no report before the first Profile Inquiry, and no report says that the kit
+  is another one.
+- no changed details for a MUID that MIDI-CI reserves, which no device may
+  have (chosen in the audit)
+- an initiator whose own inquiry comes before the tick that would find the
+  change sent the details twice, as a notification and as its reply, because
+  the responder reports what changed before each reply about profiles (chosen
+  in the implementation)
 - `Processor::report` for a MIDI Message Report, whose shape D156 lists to
   confirm
 - the three resources of Property Exchange served with no code of the

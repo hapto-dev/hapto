@@ -291,6 +291,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/ci/src/muid.rs`: `a_seed_of_zero_still_gives_new_muids`
 - `crates/ci/src/read.rs`: module, `Message::read`
 - `crates/ci/src/responder.rs`: `Responder`, `Responder::new`, `Responder::receive`, `Responder::invalidate`, `Responder::invalidated`, `Responder::discovery`, `Responder::announce`, `Responder::announce_on`, `Responder::announcement`, `ANNOUNCED`, `announced_hash`
+- `crates/ci/src/responder/peers.rs`: module, `Peers`, `Peers::remember`, `PEERS`
 - `crates/host/src/engine/midi_ci.rs`: module, `takes_part_in_midi_ci`, `CiQueues`, `CiQueues::status`, `CiQueues::clear_changes`, `CiQueues::send_replies`, `CiQueues::reply_room`, `CiMain::tick`, `To`, `Ports`, `tag`, `reply_offset`, `rest_of_reply`, `CiLists`, `before_process`
 - `crates/host/src/engine/midi_ci/outbox.rs`: `Outbox::destination`, `Outbox::heard`
 - `crates/host/src/engine/midi_ci/take.rs`: module, `Taking`, `take_ci`, `short_starts`
@@ -313,6 +314,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/cabi/test_host.rs`: `TestHost::set_midi_ci`
 - `adapters/juce/HaptoPluginProcessor.cpp`: `processBlock`
 - test `crates/ci/tests/messages.rs`: `a_muid_keeps_its_edges`
+- test `crates/ci/tests/responder_details.rs`: `a_reply_to_discovery_says_how_large_a_sysex_its_sender_takes`, `the_replies_to_its_discovery_push_no_initiator_out_that_sent_one`
 - test `crates/ci/tests/responder.rs`: `a_collision_before_the_muid_is_used_takes_a_new_one_and_replies_with_it`, `a_collision_after_the_muid_is_used_invalidates_it_and_announces_the_new_one`, `a_collision_resolves_on_the_group_of_the_discovery_that_collided`, `an_echo_and_a_message_for_another_device_get_no_reply`, `an_invalidate_muid_for_the_responder_takes_a_new_one_and_sends_a_discovery_from_it`, `a_muid_that_only_an_invalidate_muid_carried_is_still_unused`, `a_collision_with_the_muid_that_its_discovery_announced_invalidates_it`, `the_echo_of_its_own_discovery_gets_nothing_and_keeps_the_muid`, `the_replies_to_its_discovery_get_nothing`, `an_invalidate_muid_from_the_broadcast_muid_still_gives_the_responder_a_new_muid`, `an_invalidate_muid_for_the_responder_from_its_own_muid_still_gives_it_a_new_muid`, `a_late_echo_from_a_muid_that_it_has_given_up_gets_nothing`, `a_late_echo_gets_nothing_after_the_device_announces_itself_many_times`, `a_discovery_like_its_own_from_a_muid_that_it_never_sent_one_from_is_a_collision`, `a_device_that_starts_announces_its_muid_on_its_first_group_and_so_uses_it`, `two_devices_on_one_port_each_announce_once_and_reply_once_to_the_other`, `two_models_that_took_one_muid_from_the_same_bits_settle_on_two`, `a_device_that_shuts_down_invalidates_its_muid`
 - test `crates/host/src/engine/midi_ci/tests.rs`: module, `a_taken_message_keeps_its_first_packets_port_across_blocks`, `a_packet_past_the_ports_is_on_port_0`, `a_reply_comes_out_of_its_queue_with_its_destination`, `the_destinations_stop_at_their_room`, `a_message_to_the_broadcast_muid_goes_to_every_port`, `a_midi_ci_message_split_across_two_blocks_is_taken_whole`, `a_real_time_message_inside_midi_ci_stays_in_the_block_and_doesn_t_end_it`, `another_message_on_the_group_ends_midi_ci_and_the_rest_of_it_is_dropped`, `other_sysex_and_midi_ci_on_another_group_stay_in_the_block`, `a_first_packet_of_fewer_than_three_bytes_is_read_on_through_the_next`, `a_packet_that_doesn_t_fit_the_inbox_drops_the_rest_of_its_message`, `a_block_continues_while_midi_ci_waits_for_the_tick_or_its_replies_wait_for_a_block`, `a_burst_of_replies_goes_out_at_most_the_budget_a_block_and_each_reply_that_fits_in_one`, `a_reply_longer_than_the_budget_goes_out_over_blocks_and_reads_back_whole`, `a_reply_sent_over_several_blocks_keeps_its_destination_in_each`, `without_a_budget_one_block_sends_every_reply_that_waits`, `a_block_keeps_room_for_the_most_replies_that_it_sends`, `the_first_tick_after_a_block_with_midi_ci_announces_the_plugin_to_every_port_once`, `a_collision_in_the_first_block_gets_a_reply_from_a_new_muid_and_then_the_discovery`
 - test `crates/host/src/boundary/queue.rs`: `a_drain_that_stops_leaves_the_rest_in_order_and_their_slots_taken`
@@ -2311,7 +2313,14 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/profile_at_frame.rs`: module
 - test `crates/host/tests/profile_at_frame_settles.rs`: module
 - test `crates/host/tests/profile_at_frame_activation.rs`: module
-- test `crates/host/tests/standalone_midi_ci.rs`: `a_set_profile_on_from_one_port_reaches_the_processor_at_its_frame`
+- test `crates/host/tests/standalone_midi_ci.rs`: `a_set_profile_on_from_one_port_reaches_the_processor_at_its_frame`, `a_drum_map_s_changed_details_go_to_each_initiator_s_own_port`
+- `crates/ci/src/responder.rs`: `Responder::tick`, `Responder::emit_if_it_fits`
+- `crates/ci/src/responder/peers.rs`: `DETAILS_VERSION`, `Peers::with_details`
+- `crates/ci/src/responder/profiles.rs`: module, `ReadDetails`, `notification_target`, `Responder::report_details`, `Responder::details_changed`, `Responder::notify_details`
+- `crates/ci/src/responder/device.rs`: `Device::details`, `Offer::same_place_at_any_level`
+- test `crates/ci/tests/responder_details.rs`: module
+- test `crates/ci/tests/alloc_gate.rs`: `ticks_that_read_a_drum_map_s_details_do_not_allocate_while_nothing_changes`
+- test `crates/host/tests/midi_ci_details.rs`: module
 - test `examples/midi-probe/tests/midi_ci.rs`: `an_initiator_finds_the_probe_and_turns_its_profile_off_and_on`
 
 ### D148. The dev host as a MIDI-CI initiator
