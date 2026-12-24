@@ -67,6 +67,8 @@ pub(crate) use automation::Points;
 use blocks::Blocks;
 #[cfg(hapto_editor)]
 pub(crate) use editor::{EditorSlot, Opened};
+#[cfg(all(test, feature = "vst3"))]
+pub(crate) use midi_ci::CHANGES;
 #[cfg(feature = "standalone")]
 pub(crate) use midi_ci::To;
 #[cfg(hapto_au)]
@@ -109,10 +111,19 @@ use crate::{
 #[cfg(hapto_editor)]
 use crate::{EditorParts, ParentWindow};
 
-/// Returns the room of a block's MIDI in one direction: [`MAX_EVENTS`] for a
+/// The most packets that a block of a plugin's MIDI holds in one direction.
+/// Miri takes half a minute to fill [`MAX_EVENTS`], so it gets an eighth of
+/// them.
+pub(crate) const EVENTS: usize = if cfg!(miri) {
+    MAX_EVENTS / 8
+} else {
+    MAX_EVENTS
+};
+
+/// Returns the room of a block's MIDI in one direction: [`EVENTS`] for a
 /// plugin that declares MIDI there, and none for one that doesn't.
 fn events_room(declared: bool) -> usize {
-    if declared { MAX_EVENTS } else { 0 }
+    if declared { EVENTS } else { 0 }
 }
 
 /// What `tail` answers for a plugin whose output falls silent with its

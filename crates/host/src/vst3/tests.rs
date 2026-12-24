@@ -1266,13 +1266,17 @@ fn the_first_queue_for_a_parameter_wins_wherever_the_repeat_comes() {
 fn a_block_moving_every_proxy_of_learn_s_grid_still_reaches_the_plugin_s_own_queue() {
     // Learn's hidden proxies in VST3, 16 channels by 130 controllers, in
     // the id range no key's hash takes, all moved in one block and listed
-    // before the plugin's own queue.
+    // before the plugin's own queue. Under Miri, one in 16 of them, which is
+    // still more queues than the host has room for.
+    let stride = if cfg!(miri) { 16 } else { 1 };
     let grid = 16 * 130;
     let first = *hapto_params::RESERVED_HOST_IDS.start();
     assert!(hapto_params::RESERVED_HOST_IDS.contains(&(first + grid - 1)));
     let point: &[(i32, f64)] = &[(0, 0.5)];
-    let mut queues: Vec<(u32, &[(i32, f64)])> =
-        (0..grid).map(|proxy| (first + proxy, point)).collect();
+    let mut queues: Vec<(u32, &[(i32, f64)])> = (0..grid)
+        .step_by(stride)
+        .map(|proxy| (first + proxy, point))
+        .collect();
     queues.push((GAIN, &[(3, 0.0)]));
     let mut host = running(64);
     let mut left = [0.0f32; 8];

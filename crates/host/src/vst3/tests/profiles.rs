@@ -46,6 +46,7 @@ use super::super::{
     HostCall, RESTART_ARTICULATIONS, RESTART_CONTROLLERS, RESTART_NOTE_EXPRESSIONS, TestHost,
 };
 use super::Sender;
+use crate::engine::CHANGES;
 use crate::layout::Stereo;
 use crate::{
     Block, NoteController, Parts, Plugin, PluginInfo, ProcessSetup, Processor,
@@ -245,10 +246,16 @@ fn registered<P: Plugin>(host: &TestHost<P>) -> Vec<(i32, u8, (u8, u8))> {
 
 /// Returns each bus and channel, in order, where `host` lists `controller`.
 fn places<P: Plugin>(host: &TestHost<P>, controller: (u8, u8)) -> Vec<(i32, u8)> {
-    registered(host)
-        .into_iter()
+    places_in(&registered(host), controller)
+}
+
+/// Returns each bus and channel, in order, where `listed`, which
+/// [`registered`] returned, holds `controller`.
+fn places_in(listed: &[(i32, u8, (u8, u8))], controller: (u8, u8)) -> Vec<(i32, u8)> {
+    listed
+        .iter()
         .filter(|(_, _, listed)| *listed == controller)
-        .map(|(bus, channel, _)| (bus, channel))
+        .map(|(bus, channel, _)| (*bus, *channel))
         .collect()
 }
 
@@ -257,6 +264,16 @@ fn everywhere() -> Vec<(i32, u8)> {
     (0..2)
         .flat_map(|bus| (0..16).map(move |channel| (bus, channel)))
         .collect()
+}
+
+/// Returns the channels that a check of both buses reads, which are every
+/// channel, or one in 11 under Miri, which takes half a second for each.
+fn checked() -> impl Iterator<Item = (i32, i16)> {
+    let stride = if cfg!(miri) { 11 } else { 1 };
+    everywhere()
+        .into_iter()
+        .step_by(stride)
+        .map(|(bus, channel)| (bus, i16::from(channel)))
 }
 
 /// Returns VST3's table for `articulations`, by its 17 classifications.
@@ -286,10 +303,9 @@ fn title(info: &NoteExpressionTypeInfo) -> String {
 }
 
 /// Checks that `host` lists every item of its declarations, and its
-/// articulations, on every channel of both buses.
+/// articulations, on each channel that [`checked`] returns.
 fn lists_as_before<P: Plugin>(host: &TestHost<P>) {
-    for (bus, channel) in everywhere() {
-        let channel = i16::from(channel);
+    for (bus, channel) in checked() {
         assert_eq!(types(host, bus, channel), unscoped(), "{bus}, {channel}");
         assert_eq!(info(host, bus, channel), table(STRINGS), "{bus}, {channel}");
     }
@@ -325,9 +341,10 @@ fn the_orchestral_profile_lists_its_items_on_its_channel_alone() {
     here.extend(POSITIONS);
     here.extend(CORE_AND_SHORTS);
     assert_eq!(types(&host, 0, 2), six_and(&here));
-    assert_eq!(places(&host, MUTE), [(0, 2)]);
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, MUTE), [(0, 2)]);
     for tied in [LID, DRAWBAR, SPEED, FINE] {
-        assert_eq!(places(&host, tied), everywhere(), "{tied:?}");
+        assert_eq!(places_in(&listed, tied), everywhere(), "{tied:?}");
     }
     let core = host
         .expression_infos(0, 2)
@@ -428,8 +445,9 @@ fn the_piano_profile_lists_its_items_on_its_channel_alone() {
     assert_eq!(types(&host, 0, 7), six_and(&kept));
     kept.extend(POSITIONS);
     assert_eq!(types(&host, 1, 7), six_and(&kept));
-    assert_eq!(places(&host, LID), [(1, 7)]);
-    assert_eq!(places(&host, FINE), everywhere());
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, LID), [(1, 7)]);
+    assert_eq!(places_in(&listed, FINE), everywhere());
     assert_eq!(info(&host, 0, 0), table(STRINGS));
 }
 
@@ -438,18 +456,18 @@ fn a_single_channel_profile_offered_at_a_group_reaches_every_channel_of_its_bus(
     // The Piano Profile plays on one channel, so a group's offer of it is
     // read leniently.
     let host = offering(&[Offer::group(PIANO, 1, true)]);
-    for channel in 0..16 {
-        assert_eq!(types(&host, 1, channel), unscoped(), "{channel}");
-        assert_eq!(
-            types(&host, 0, channel),
-            six_and(&[BOW, MODULATION, PLAYING_POSITION]),
-            "{channel}"
-        );
-        assert_eq!(info(&host, 0, channel), table(STRINGS));
+    for (bus, channel) in checked() {
+        let listed = match bus {
+            0 => six_and(&[BOW, MODULATION, PLAYING_POSITION]),
+            _ => unscoped(),
+        };
+        assert_eq!(types(&host, bus, channel), listed, "{bus}, {channel}");
+        assert_eq!(info(&host, bus, channel), table(STRINGS));
     }
     let bus_1: Vec<_> = (0..16).map(|channel| (1, channel)).collect();
-    assert_eq!(places(&host, LID), bus_1);
-    assert_eq!(places(&host, FINE), everywhere());
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, LID), bus_1);
+    assert_eq!(places_in(&listed, FINE), everywhere());
 }
 
 #[test]
@@ -460,9 +478,10 @@ fn the_organ_s_and_the_rotary_speaker_s_controllers_list_where_each_is_on() {
     ]);
     // The organ's offer at the function block is read leniently, and
     // reaches every bus.
-    assert_eq!(places(&host, DRAWBAR), everywhere());
-    assert_eq!(places(&host, SPEED), [(1, 15)]);
-    assert_eq!(places(&host, LID), everywhere());
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, DRAWBAR), everywhere());
+    assert_eq!(places_in(&listed, SPEED), [(1, 15)]);
+    assert_eq!(places_in(&listed, LID), everywhere());
     assert_eq!(types(&host, 1, 15), unscoped());
     offer(&[
         Offer::function_block(DRAWBAR_ORGAN, false),
@@ -470,8 +489,9 @@ fn the_organ_s_and_the_rotary_speaker_s_controllers_list_where_each_is_on() {
     ]);
     host.tick();
     assert_eq!(host.calls(), [HostCall::Restart(RESTART_CONTROLLERS)]);
-    assert_eq!(places(&host, DRAWBAR), []);
-    assert_eq!(places(&host, SPEED), [(1, 15)]);
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, DRAWBAR), []);
+    assert_eq!(places_in(&listed, SPEED), [(1, 15)]);
 }
 
 #[test]
@@ -521,8 +541,9 @@ fn a_profile_turned_off_lists_nothing_and_restarts_with_the_flags_of_what_it_mov
             RESTART_ARTICULATIONS | RESTART_CONTROLLERS
         )]
     );
-    assert_eq!(places(&host, MUTE), [(0, 2)]);
-    assert_eq!(places(&host, LID), [(0, 5)]);
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, MUTE), [(0, 2)]);
+    assert_eq!(places_in(&listed, LID), [(0, 5)]);
     host.tick();
     assert_eq!(host.calls(), [], "told once");
 }
@@ -593,8 +614,7 @@ fn a_change_that_moves_no_item_restarts_nothing_and_more_channels_claim_more() {
 #[test]
 fn an_offer_on_a_group_that_the_plugin_doesn_t_take_reaches_no_bus() {
     let host = offering(&[Offer::group(ORCHESTRAL, 5, true)]);
-    for (bus, channel) in everywhere() {
-        let channel = i16::from(channel);
+    for (bus, channel) in checked() {
         assert_eq!(info(&host, bus, channel), table(Articulations::NONE));
         let mut kept = vec![BOW, MODULATION];
         kept.extend(POSITIONS);
@@ -910,37 +930,33 @@ fn a_profile_that_moves_to_another_channel_restarts_the_lists() {
 }
 
 /// Every list that a host reads: the note expressions and the articulations
-/// of each channel of both buses, and the registered controllers.
+/// of each channel that [`checked`] returns, and the registered controllers.
 type Lists = (Vec<(Vec<u32>, [[u8; 16]; 17])>, Vec<(i32, u8, (u8, u8))>);
 
 /// Returns every list that `host` shows.
 fn shown<P: Plugin>(host: &TestHost<P>) -> Lists {
-    let channels = everywhere()
-        .into_iter()
-        .map(|(bus, channel)| {
-            let channel = i16::from(channel);
-            (types(host, bus, channel), info(host, bus, channel))
-        })
+    let channels = checked()
+        .map(|(bus, channel)| (types(host, bus, channel), info(host, bus, channel)))
         .collect();
     (channels, registered(host))
 }
 
 #[test]
 fn articulations_that_a_profile_keeps_off_every_channel_restart_nothing() {
-    let host = offering(&[Offer::channel(ORCHESTRAL, 0, 2, false)]);
+    let host = offering(&[Offer::channel(ORCHESTRAL, 0, 5, false)]);
     let before = shown(&host);
     PLAYS.with_borrow_mut(|plays| *plays = EFFECTS);
     host.tick();
     assert_eq!(host.calls(), []);
     assert_eq!(shown(&host), before);
     // Where the profile is on, the host reads them again.
-    offer(&[Offer::channel(ORCHESTRAL, 0, 2, true)]);
+    offer(&[Offer::channel(ORCHESTRAL, 0, 5, true)]);
     host.tick();
     let _ = host.calls();
     PLAYS.with_borrow_mut(|plays| *plays = STRINGS);
     host.tick();
     assert_eq!(host.calls(), [HostCall::Restart(RESTART_ARTICULATIONS)]);
-    assert_eq!(info(&host, 0, 2), table(STRINGS));
+    assert_eq!(info(&host, 0, 5), table(STRINGS));
 }
 
 #[test]
@@ -951,7 +967,7 @@ fn a_change_that_doesn_t_fit_the_processor_s_queue_is_listed_at_once() {
     ]);
     // With no block to drain it, the processor's queue of changes fills
     // with MPE's, which move no item.
-    for turn in 0..300 {
+    for turn in 0..CHANGES + 4 {
         offer(&[
             Offer::channel(PIANO, 0, 3, true),
             Offer::channel(MPE, 0, 0, turn % 2 == 0),

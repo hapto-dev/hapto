@@ -261,6 +261,10 @@ fn the_declared_check_names_each_mistake_in_the_source() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "12,000 presets take minutes to interpret, and no unsafe code runs"
+)]
 fn the_declared_check_finds_a_repeat_anywhere_in_a_long_list() {
     assert_eq!(declared(Presets::new(many(4096)), true), None);
     let mut long = many(3000).to_vec();

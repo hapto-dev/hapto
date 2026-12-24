@@ -552,6 +552,7 @@ fn a_sysex_message_joined_from_its_packets_is_one_data_event_with_its_bytes() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "the exporter's own test reads as long a SysEx")]
 fn a_sysex_message_as_long_as_the_engine_takes_reaches_the_plugin_and_a_longer_one_is_counted() {
     let mut host = translation();
     let sysex = |length: usize| {

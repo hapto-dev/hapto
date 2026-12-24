@@ -9,7 +9,10 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -29,6 +32,7 @@ deps = load("check-core-deps")
 notices = load("check-notices")
 coverage = load("check-example-coverage")
 loom = load("run-loom")
+miri = load("run-miri")
 shape = load("check-shape-append-only")
 
 RECORD = """\
@@ -732,6 +736,173 @@ class RunLoom(unittest.TestCase):
         self.assertTrue(loom.matches(("hapto_a", ("queue",), "loom_x"), ran))
         self.assertFalse(loom.matches(("hapto_b", ("queue",), "loom_x"), ran))
         self.assertFalse(loom.matches(("hapto_a", ("slot",), "loom_x"), ran))
+
+
+class RunMiri(unittest.TestCase):
+    # Stands in for a test binary under the interpreter: it runs the tests
+    # that it is handed as libtest does, in JSON.
+    BINARY = """
+import json, sys, time
+failed = False
+def say(event, name, **more):
+    print(json.dumps({"type": "test", "event": event, "name": name, **more}), flush=True)
+print("warning: a line of the interpreter's own")
+for name in sys.argv[1:]:
+    say("started", name)
+    if name == "slow":
+        time.sleep(60)
+    if name == "stops":
+        print("error: Undefined Behavior: a read out of bounds", flush=True)
+        sys.exit(1)
+    if name == "fails":
+        failed = True
+        say("failed", name, stdout="left != right")
+    elif name == "ignored":
+        say("ignored", name)
+    else:
+        say("ok", name)
+    if name == "stops after":
+        print("error: Undefined Behavior: a thread read what was freed", flush=True)
+        sys.exit(1)
+sys.exit(101 if failed else 0)
+"""
+
+    def batch(self, *names: str, program: str = BINARY, budget: float = 30):
+        """What a batch of `names` left in the results, and what it printed."""
+        results = miri.Results()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            miri.run_batch([sys.executable, "-c", program], list(names), dict(os.environ), "crate", results, budget)
+        return results, out.getvalue()
+
+    def test_every_test_of_a_batch_is_counted(self):
+        results, _ = self.batch("one", "ignored", "two")
+        self.assertEqual(set(results.times), {"crate one", "crate two"})
+        self.assertEqual((results.ignored, results.failed), ({"crate ignored"}, {}))
+
+    def test_a_test_that_fails_is_reported_with_its_output(self):
+        results, out = self.batch("one", "fails", "two")
+        self.assertEqual(results.failed, {"crate fails": "the test failed"})
+        self.assertIn("left != right", out)
+        self.assertEqual(set(results.times), {"crate one", "crate two"})
+
+    def test_a_test_that_stops_the_interpreter_fails_and_the_rest_still_run(self):
+        results, out = self.batch("one", "stops", "two")
+        self.assertEqual(results.failed, {"crate stops": "the interpreter stopped"})
+        self.assertIn("Undefined Behavior", out)
+        self.assertEqual(set(results.times), {"crate one", "crate two"})
+
+    def test_a_stop_after_a_test_s_end_fails_it_and_the_rest_still_run(self):
+        # A thread that outlives its test can stop the interpreter between two
+        # tests, or after the last one.
+        for names in (["one", "stops after", "two"], ["one", "two", "stops after"]):
+            results, out = self.batch(*names)
+            why = "the interpreter stopped after this test's end (exit code 1)"
+            self.assertEqual(results.failed, {"crate stops after": why})
+            self.assertIn("a thread read what was freed", out)
+            self.assertEqual(set(results.times), {"crate one", "crate two"})
+
+    def test_a_stop_after_a_test_s_end_shows_beside_a_test_that_failed(self):
+        results, _ = self.batch("fails", "stops after")
+        self.assertEqual(sorted(results.failed), ["crate fails", "crate stops after"])
+
+    def test_a_test_over_the_budget_is_stopped_by_name_and_the_rest_still_run(self):
+        results, _ = self.batch("one", "slow", "two", budget=1)
+        self.assertEqual(list(results.failed), ["crate slow"])
+        self.assertIn("less work under Miri", results.failed["crate slow"])
+        self.assertEqual(set(results.times), {"crate one", "crate two"})
+
+    def test_a_binary_that_runs_no_test_fails_once(self):
+        results, out = self.batch("one", program="print('error: could not compile')")
+        self.assertEqual(results.failed, {"crate": "no test ran (exit code 0)"})
+        self.assertIn("could not compile", out)
+
+    def test_a_batch_that_runs_only_some_of_its_tests_fails(self):
+        program = self.BINARY.replace("sys.argv[1:]", '[name for name in sys.argv[1:] if name != "gone"]')
+        results, _ = self.batch("one", "gone", program=program)
+        self.assertEqual(results.failed, {"crate": "no test ran (exit code 0)"})
+
+    def test_an_error_of_the_script_s_own_fails_the_run_and_the_rest_still_run(self):
+        results, ran = miri.Results(), []
+
+        def act(item: int) -> None:
+            if item == 1:
+                raise RuntimeError("can't start new thread")
+            ran.append(item)
+
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            miri.each([0, 1, 2, 3], act, 2, results)
+        self.assertEqual(sorted(ran), [0, 2, 3])
+        self.assertIn("can't start new thread", results.failed["run-miri.py"])
+        self.assertIn("in act", out.getvalue())
+
+    def test_a_listed_test_that_never_ran_fails_the_run(self):
+        results, _ = self.batch("one", "ignored", "fails")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            results.account_for(["crate one", "crate ignored", "crate fails"])
+            self.assertEqual(list(results.failed), ["crate fails"])
+            results.account_for(["crate one", "crate gone"])
+        self.assertEqual(results.failed["1 of the 2 tests listed"], "they didn't run")
+        self.assertIn("crate gone", out.getvalue())
+
+    def test_stopping_the_run_ends_its_processes_and_starts_no_other(self):
+        results = miri.Results()
+        command = [sys.executable, "-c", self.BINARY]
+        environment = dict(os.environ)
+        with contextlib.redirect_stdout(io.StringIO()):
+            batch = threading.Thread(target=miri.run_batch, args=(command, ["slow", "two"], environment, "crate", results))
+            batch.start()
+            while not results.running:
+                time.sleep(0.01)
+            results.stop_all()
+            batch.join(20)
+            self.assertFalse(batch.is_alive())
+            miri.run_batch(command, ["one"], environment, "crate", results)
+        self.assertEqual((results.times, results.failed, results.running), ({}, {}, set()))
+
+    def test_batches_hold_every_test_once_and_shrink(self):
+        names = [str(number) for number in range(815)]
+        batches = miri.batches(names, 4)
+        self.assertEqual(sorted(sum(batches, [])), sorted(names))
+        sizes = [len(batch) for batch in batches]
+        self.assertEqual(sizes, sorted(sizes, reverse=True))
+        self.assertEqual((sizes[0], sizes[-1]), (102, 20))
+        # Each takes one test in eight of those left, so no batch holds a
+        # whole module.
+        self.assertEqual(batches[0][:3], ["0", "8", "16"])
+
+    def test_few_tests_go_in_one_batch(self):
+        names = [str(number) for number in range(39)]
+        self.assertEqual(miri.batches(names, 4), [names])
+        self.assertEqual(miri.batches([], 4), [])
+
+    def missed(self, source: str, lints: str = "\n[lints]\nworkspace = true\n", file: str = "crates/new/src/lib.rs") -> list[str]:
+        """The crates that no lane runs, in a repository of one with `source`
+        in `file` and the manifest's `lints`."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / file
+            path.parent.mkdir(parents=True)
+            path.write_text(source, encoding="utf-8")
+            crate = Path(directory, *Path(file).parts[: 1 if file.startswith("xtask") else 2])
+            (crate / "Cargo.toml").write_text(f'[package]\nname = "hapto-new"\n{lints}', encoding="utf-8")
+            return miri.crates_missed(Path(directory))
+
+    def test_a_crate_that_allows_unsafe_code_needs_a_lane(self):
+        self.assertEqual(self.missed("fn safe() {}\n"), [])
+        self.assertEqual(self.missed('#[allow(unsafe_code, reason = "a call")]\nfn a() {}\n'), ["hapto-new"])
+        self.assertEqual(self.missed("#[expect(\n    unsafe_code,\n)]\nfn a() {}\n"), ["hapto-new"])
+        self.assertEqual(self.missed("#[allow(dead_code, unsafe_code)]\nfn a() {}\n"), ["hapto-new"])
+        self.assertEqual(self.missed("#[allow(\n    clippy::all,\n    unsafe_code\n)]\nfn a() {}\n"), ["hapto-new"])
+
+    def test_unsafe_code_outside_a_crate_s_source_needs_a_lane_too(self):
+        source = "#![allow(unsafe_code)]\n"
+        for file in ("crates/new/tests/gate.rs", "crates/new/build.rs", "examples/new/src/lib.rs", "xtask/src/main.rs"):
+            self.assertEqual(self.missed(source, file=file), ["hapto-new"], file)
+
+    def test_a_crate_without_the_workspace_s_lints_needs_a_lane(self):
+        self.assertEqual(self.missed("fn safe() {}\n", lints=""), ["hapto-new"])
+
+    def test_every_crate_of_this_repository_that_allows_unsafe_code_has_a_lane_or_a_reason(self):
+        self.assertEqual(miri.crates_missed(), [])
 
 
 class ShapeAppendOnly(unittest.TestCase):

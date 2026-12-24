@@ -255,6 +255,7 @@ fn a_load_inside_the_restart_is_not_told_as_a_change() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "it reads the header's text, which runs no unsafe code")]
 fn the_header_defines_the_state_flag_beside_the_other_two() {
     let text = header();
     for define in [

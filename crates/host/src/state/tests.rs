@@ -38,6 +38,7 @@ fn json_numbers_are_told_from_other_tokens() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "it formats 3,570 numbers, which runs no unsafe code")]
 fn a_declared_value_takes_at_most_value_bytes() {
     // Every exponent with a spread of mantissas, both signs; the longest is
     // a value of 17 digits with four leading zeros, which the bound is.

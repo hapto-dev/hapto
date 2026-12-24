@@ -12,8 +12,8 @@ use hapto_ump::{
 use super::super::tied::Tied;
 use super::{Active, Rank, Role, ends_a_sound, fill, keep, pieces, whole_within};
 use crate::layout::{AnyLayout, Width};
-use crate::midi_sender::{MidiInbox, MidiSender};
-use crate::{Block, Event, MAX_EVENTS, Processor, Status};
+use crate::midi_sender::{MidiInbox, MidiSender, ROOM};
+use crate::{Block, Event, Processor, Status};
 
 /// What one piece handed the processor: its frames, each event's offset and
 /// tag, and the drops its list reported.
@@ -404,7 +404,7 @@ fn sent_messages_that_find_no_room_are_in_the_block_s_drops() {
     let mut audio = audio();
     let (inbox, sender) = inbox();
     // The inbox has room for all but two, and the block for six packets.
-    for _ in 0..MAX_EVENTS + 2 {
+    for _ in 0..ROOM + 2 {
         sender.send(NoteOn::new(Key::C4, 1.0));
     }
     sender.send(Message::SysEx {
@@ -417,7 +417,8 @@ fn sent_messages_that_find_no_room_are_in_the_block_s_drops() {
     let midi = audio.midi.midi();
     let dropped = midi.dropped();
     assert_eq!(midi.packets().len(), 6, "five sent, and the host's own");
-    assert_eq!(dropped.messages, 2 + MAX_EVENTS as u64 - 5);
+    let sent = ROOM as u64 + 2;
+    assert_eq!(dropped.messages + 5, sent, "all but the five");
     assert_eq!(dropped.sysex, 1);
 }
 

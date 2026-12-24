@@ -472,13 +472,15 @@ fn a_tied_controller_is_listed_as_its_parameter_is_and_stepped_as_the_engine_ste
     );
     assert_eq!(count.default_value(), step_value(5, 11));
     // A skewed range's steps would land elsewhere, so it has none, and it
-    // rests at its default's 0 to 1, the skew centre at the middle.
+    // rests at its default's 0 to 1, the skew centre at the middle. That goes
+    // through `powf`, whose last bit Rust leaves open and Miri varies.
     let cutoff = get(3);
     assert_eq!(
         (cutoff.steps(), cutoff.hint()),
         (None, Some(TypeHint::Continuous))
     );
-    assert_eq!(cutoff.default_value(), Some(0x8000_0000));
+    let rests = cutoff.default_value().expect("a default");
+    assert!(rests.abs_diff(0x8000_0000) <= 1, "{rests:#X}");
 }
 
 #[test]

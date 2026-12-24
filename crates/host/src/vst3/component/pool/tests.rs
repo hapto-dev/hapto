@@ -267,6 +267,7 @@ fn a_mapping_on_one_group_ignores_its_controller_on_another_and_lets_that_slot_g
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the pool, which is safe code")]
 fn a_full_pool_binds_a_new_mapping_only_once_the_host_has_read_the_list() {
     let pool = Pool::new(1);
     let mapped: Vec<_> = (0..POOL as u16)
@@ -322,6 +323,7 @@ fn a_controller_reported_while_armed_is_kept_by_a_mapping_on_any_channel() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the pool, which is safe code")]
 fn a_full_pool_counts_once_until_it_has_room() {
     let pool = Pool::new(1);
     let mapped: Vec<_> = (0..POOL as u16)
@@ -347,6 +349,7 @@ fn a_full_pool_counts_once_until_it_has_room() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the pool, which is safe code")]
 fn a_full_pool_gives_a_controller_kept_for_armed_learn_to_the_one_reported_next() {
     let pool = Pool::new(1);
     let armed = Sources::with(&[], &[], true);
@@ -363,6 +366,7 @@ fn a_full_pool_gives_a_controller_kept_for_armed_learn_to_the_one_reported_next(
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the pool, which is safe code")]
 fn a_full_pool_takes_a_slot_that_no_mapping_keeps_before_one_kept_for_armed_learn() {
     let pool = Pool::new(1);
     let mapped: Vec<_> = (0..POOL as u16)

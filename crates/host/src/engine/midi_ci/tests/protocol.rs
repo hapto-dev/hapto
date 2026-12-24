@@ -191,6 +191,9 @@ struct Side {
     told: Told,
     changes: Vec<Timed>,
     to: Vec<To>,
+    /// The block's MIDI in and out, emptied at each block.
+    midi: EventList,
+    out: EventList,
 }
 
 impl Side {
@@ -204,19 +207,21 @@ impl Side {
             told: Told::new(offers),
             changes: Vec::with_capacity(CHANGES),
             to: Vec::with_capacity(ROOM),
+            midi: EventList::with_capacity(64),
+            out: EventList::with_capacity(ROOM),
         }
     }
 
     /// The start of a block: the changes, then the take of `events`.
     fn take(&mut self, queues: &CiQueues, events: &[Event]) {
-        let mut list = EventList::with_capacity(64);
+        self.midi.clear();
         for &event in events {
-            list.push(event);
+            self.midi.push(event);
         }
         let found = self.told.found();
         queues.start(
             true,
-            &mut list,
+            &mut self.midi,
             &[],
             &mut self.taking,
             found,
@@ -227,14 +232,14 @@ impl Side {
     /// The rest of the block. Returns what reached `processor` before
     /// `process` and what reached it at the requests' frames.
     fn rest(&mut self, queues: &CiQueues, processor: &mut Log) -> (Vec<Offer>, Vec<Offer>) {
-        let mut out = EventList::with_capacity(ROOM);
+        self.out.clear();
         let lists = CiLists {
             to: &mut self.to,
             changes: &mut self.changes,
             reports: None,
             told: &mut self.told,
         };
-        before_process(queues, true, processor, &mut out, lists);
+        before_process(queues, true, processor, &mut self.out, lists);
         let before = processor.took();
         self.told.pass_until(u32::MAX, processor);
         (before, processor.took())
@@ -423,11 +428,12 @@ struct Run {
     /// For the current processor, the block of the last request that it
     /// took at its frame for each place.
     at: Vec<(Offer, usize)>,
-    log: Vec<String>,
+    /// What each step did, if the run keeps a log.
+    log: Option<Vec<String>>,
 }
 
 impl Run {
-    fn new(policy: Policy) -> Run {
+    fn new(policy: Policy, logs: bool) -> Run {
         let queues = queues(true);
         let plugin = Lists::new(vec![piano(true), mpe(false, 1)], policy);
         let main = CiMain::new(
@@ -455,7 +461,15 @@ impl Run {
             delivered: Vec::new(),
             taken: Vec::new(),
             at: Vec::new(),
-            log: Vec::new(),
+            log: logs.then(Vec::new),
+        }
+    }
+
+    /// Adds `line` to the log, if the run keeps one.
+    fn note(&mut self, line: impl FnOnce(&Self) -> String) {
+        if self.log.is_some() {
+            let line = line(self);
+            self.log.get_or_insert_default().push(line);
         }
     }
 
@@ -504,10 +518,7 @@ impl Run {
             read: self.taken.clone(),
             offers: self.plugin.offers.clone(),
         });
-        self.log.push(format!(
-            "Tick {number} {push:?}: plugin {:?}",
-            self.plugin.offers
-        ));
+        self.note(|run| format!("Tick {number} {push:?}: plugin {:?}", run.plugin.offers));
     }
 
     fn take(&mut self, k: usize, ask: Ask) {
@@ -559,8 +570,7 @@ impl Run {
             self.at.retain(|(place, _)| !same_place(place, offer));
             self.at.push((*offer, k));
         }
-        self.log
-            .push(format!("Rest({k}): before {before:?} at {at:?}"));
+        self.note(|_| format!("Rest({k}): before {before:?} at {at:?}"));
         Ok(())
     }
 
@@ -576,8 +586,7 @@ impl Run {
                     offers: self.plugin.offers.clone(),
                 };
                 self.built = Some((side, view));
-                self.log
-                    .push(format!("Build: plugin {:?}", self.plugin.offers));
+                self.note(|run| format!("Build: plugin {:?}", run.plugin.offers));
             }
             Step::Install => {
                 assert!(self.held.is_empty(), "no tick runs during an activation");
@@ -588,7 +597,7 @@ impl Run {
                 self.view = view;
                 self.processor = Log::default();
                 self.at.clear();
-                self.log.push("Install".into());
+                self.note(|_| "Install".into());
             }
         }
         Ok(())
@@ -596,9 +605,22 @@ impl Run {
 }
 
 /// Runs `steps` with `asks`, one for each block, and then two quiet ticks
-/// each followed by a block. Returns an error that names what went wrong.
+/// each followed by a block. Returns an error that names what went wrong and
+/// holds the run's log.
 fn run(steps: &[Step], asks: &[Ask], policy: Policy) -> Result<(), String> {
-    let mut run = Run::new(policy);
+    let mut run = Run::new(policy, false);
+    follow_steps(&mut run, steps, asks).map_err(|error| {
+        // A run does the same each time, so only one that fails runs again
+        // to write its log, which takes about as long as the rest of it.
+        let mut run = Run::new(policy, true);
+        let _ = follow_steps(&mut run, steps, asks);
+        format!("{error}\n{}", run.log.unwrap_or_default().join("\n"))
+    })
+}
+
+/// Takes `run` through `steps` and the quiet ticks after them, as [`run`]
+/// says.
+fn follow_steps(run: &mut Run, steps: &[Step], asks: &[Ask]) -> Result<(), String> {
     let quiet = [
         Step::Tick(Push::Now),
         Step::Take(9),
@@ -608,18 +630,13 @@ fn run(steps: &[Step], asks: &[Ask], policy: Policy) -> Result<(), String> {
         Step::Rest(9),
     ];
     for &step in steps.iter().chain(&quiet) {
-        if let Err(error) = run.step(step, asks) {
-            return Err(format!("{error}\n{}", run.log.join("\n")));
-        }
+        run.step(step, asks)?;
     }
     let wrong = run.view.differs(&run.plugin.offers);
     if wrong.is_empty() {
         Ok(())
     } else {
-        Err(format!(
-            "the processor and the plugin disagree: {wrong:?}\n{}",
-            run.log.join("\n")
-        ))
+        Err(format!("the processor and the plugin disagree: {wrong:?}"))
     }
 }
 
@@ -686,12 +703,18 @@ fn with_activations(steps: &[Step]) -> Vec<Vec<Step>> {
 }
 
 /// Runs each schedule with each policy and each request in each block, and
-/// returns how many runs there were.
+/// returns how many runs there were. Miri takes seconds for each, so it runs
+/// two of them, each with another schedule.
 fn run_all(schedules: &[Vec<Step>], blocks: usize) -> usize {
-    let mut runs = 0;
+    let mut runs = 0_usize;
     let mut failures = Vec::new();
     let mut asks = vec![Ask::None; blocks];
     let combinations = ASKS.len().pow(u32::try_from(blocks).expect("few"));
+    let stride = if cfg!(miri) {
+        POLICIES.len() * combinations * schedules.len() / 2 + schedules.len() / 2
+    } else {
+        1
+    };
     for policy in POLICIES {
         for combination in 0..combinations {
             let mut rest = combination;
@@ -701,6 +724,9 @@ fn run_all(schedules: &[Vec<Step>], blocks: usize) -> usize {
             }
             for steps in schedules {
                 runs += 1;
+                if !(runs - 1).is_multiple_of(stride) {
+                    continue;
+                }
                 if let Err(error) = run(steps, &asks, policy) {
                     failures.push(format!("{policy:?} {asks:?} {steps:?}\n{error}"));
                 }
@@ -756,8 +782,8 @@ fn every_order_with_an_activation_between_blocks_ends_with_the_new_processor_in_
     assert!(runs > if FULL { 10_000 } else { 1_000 }, "{runs}");
 }
 
-/// Returns 256 offers, off, each a profile of its own at a place of its
-/// own, which fill a new processor's list of what it was told.
+/// Returns [`CHANGES`] offers, off, each a profile of its own at a place of
+/// its own, which fill a new processor's list of what it was told.
 fn many() -> Vec<Offer> {
     (0..16_u8)
         .flat_map(|number| {
@@ -765,6 +791,7 @@ fn many() -> Vec<Offer> {
                 Offer::channel(ProfileId::standard(0x40, number, 1, 1), 0, channel, false)
             })
         })
+        .take(CHANGES)
         .collect()
 }
 
@@ -869,6 +896,7 @@ fn follow(view: &mut bool, offers: &[Offer]) {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the queues, which are safe code")]
 fn requests_past_the_room_of_the_tick_s_queue_and_the_inbox_end_in_step() {
     let queues = queues(true);
     let mut plugin = Lists::new(vec![piano(true), mpe(false, 1)], Policy::Grant);
@@ -882,8 +910,8 @@ fn requests_past_the_room_of_the_tick_s_queue_and_the_inbox_end_in_step() {
     let mut processor = Log::default();
     let mut view = true;
     let mut at_frames = 0;
-    // 400 blocks with no tick: the numbers fill their queue at 256, and
-    // the inbox, at three packets a request, at 341.
+    // 400 blocks with no tick: the numbers fill their queue at `CHANGES`,
+    // and the inbox, at three packets a request, at 341.
     for round in 0..400 {
         let took = side.play(&queues, &mut processor, &piano_v1(muid, round % 2 == 1));
         at_frames += took.len();
@@ -902,6 +930,7 @@ fn requests_past_the_room_of_the_tick_s_queue_and_the_inbox_end_in_step() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the queues, which are safe code")]
 fn a_changes_queue_full_for_many_ticks_ends_in_step() {
     let queues = queues(true);
     let mut plugin = Lists::new(vec![piano(true), mpe(false, 1)], Policy::Refuse);
@@ -914,14 +943,16 @@ fn a_changes_queue_full_for_many_ticks_ends_in_step() {
     let mut side = Side::new(&plugin);
     let mut processor = Log::default();
     let mut view = true;
-    // A request at its frame, which the plugin refuses, then 600 ticks with
-    // no block, in each of which the plugin turns MPE over and the piano
-    // over every third.
+    // A request at its frame, which the plugin refuses, then ticks with no
+    // block, more than the queue has room for the changes of, in each of
+    // which the plugin turns MPE over and the piano over every third. The
+    // changes that the queue has room for end with MPE off, and the plugin
+    // ends with it on, so a change that is lost shows.
     let took = side.play(&queues, &mut processor, &piano_v1(muid, false));
     follow(&mut view, &took);
     assert!(!view);
     let mut mpe_view = false;
-    for round in 0..600 {
+    for round in 0..=3 * CHANGES {
         plugin.offers[1].on = !plugin.offers[1].on;
         if round % 3 == 0 {
             plugin.offers[0].on = !plugin.offers[0].on;

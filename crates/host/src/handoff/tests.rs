@@ -524,8 +524,8 @@ fn a_handoff_is_refused_on_the_audio_thread() {
 /// the hand-off's orderings are too weak.
 #[test]
 fn every_value_is_freed_once_while_two_threads_hand_them_over() {
-    const ACTIVATIONS: u32 = 50;
     // Miri runs each far more slowly.
+    const ACTIVATIONS: u32 = if cfg!(miri) { 20 } else { 50 };
     const SENDS: u32 = if cfg!(miri) { 4 } else { 2_000 };
     let (handoffs, handoff, freed) = handoff();
     let mut number = 0;

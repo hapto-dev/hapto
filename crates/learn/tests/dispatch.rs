@@ -714,6 +714,10 @@ fn a_bad_source_or_unknown_target_is_refused_and_changes_nothing() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "4,096 mappings, each a new table, take an hour to interpret"
+)]
 fn the_table_at_the_ceiling_still_finds_every_mapping() {
     // The worst case at the default ceiling of 4,096 mappings: every
     // mapping on its own source, spread over every kind and every way of
@@ -1039,7 +1043,10 @@ fn every_fourteen_bit_nrpn_value_reads_centre_anchored_fine_or_coarse() {
     let mapping = Mapping::new(Source::any(Control::Nrpn(300))).as_coarse();
     coarse.learn.map(coarse.ids[0], mapping).expect("legal");
     let address = nrpn_address(300);
-    for value in 0..=16383_u16 {
+    // From 0 to 16,383 in steps of 127 under Miri, so both bytes take each
+    // of their values.
+    let stride = if cfg!(miri) { 127 } else { 1 };
+    for value in (0..=16383_u16).step_by(stride) {
         let (high, low) = ((value >> 7) as u8, (value & 0x7F) as u8);
         let mut sent = address.to_vec();
         sent.extend([cc(6, high), cc(38, low)]);

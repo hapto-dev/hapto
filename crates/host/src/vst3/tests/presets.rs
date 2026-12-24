@@ -14,9 +14,9 @@
 
 use std::cell::RefCell;
 
-use ::vst3::Steinberg::kResultFalse;
+use ::vst3::Steinberg::{kResultFalse, kResultOk};
 
-use super::super::{BusEvent, HostCall, RESTART_VALUES, TestHost};
+use super::super::{BusEvent, HostCall, ParamInfo, RESTART_VALUES, TestHost};
 use super::{Probe, ShapedProcessor, Table};
 use crate::midi::Program;
 use crate::{
@@ -133,22 +133,35 @@ fn gain<P: Plugin>(host: &TestHost<P>) -> f64 {
 
 /// Returns the program parameter's id.
 fn program_id<P: Plugin>(host: &TestHost<P>) -> u32 {
-    host.parameters()
-        .iter()
+    program(host).id
+}
+
+/// Returns the program parameter. The host lists it after the 2,080 hidden
+/// proxies, so this looks from the end.
+fn program<P: Plugin>(host: &TestHost<P>) -> ParamInfo {
+    (0..host.parameter_count())
+        .rev()
+        .filter_map(|index| host.parameter(index))
         .find(|info| info.is_program_change)
         .expect("a program parameter")
-        .id
+}
+
+#[test]
+fn the_info_of_each_kind_of_parameter_is_filled_without_a_read() {
+    let host = TestHost::<Three>::new();
+    // The plugin's own first, a controller's proxy, the pool's last of 128
+    // proxies, and the program parameter.
+    let program = host.parameter_count() - 1;
+    for index in [0, program - 129, program - 1, program] {
+        assert_eq!(host.parameter_answer(index), kResultOk, "{index}");
+    }
 }
 
 #[test]
 fn the_program_list_holds_the_factory_presets_and_its_parameter_is_a_list_of_them() {
     let host = TestHost::<Three>::new();
     assert_eq!(host.programs(), ["Init", "Loud", "Quiet"]);
-    let info = host
-        .parameters()
-        .into_iter()
-        .find(|info| info.is_program_change)
-        .expect("a program parameter");
+    let info = program(&host);
     assert_eq!((info.title.as_str(), info.step_count), ("Program", 2));
     assert!(info.is_list && !info.can_automate && !info.is_hidden);
     assert_eq!(info.id, 0x7FFF_FFFF);
@@ -216,6 +229,7 @@ fn a_hosts_load_restores_the_program_that_its_block_names() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "it reads a folder, which the interpreter refuses")]
 fn a_preset_that_the_page_loads_moves_the_program_and_a_users_keeps_it() {
     let host = TestHost::<Three>::new();
     let library = library();
@@ -256,6 +270,7 @@ fn a_fresh_instance_loads_the_first_program_that_the_host_chooses() {
 /// While a user's preset is current, the host still shows the factory
 /// preset loaded last, and choosing it loads it.
 #[test]
+#[cfg_attr(miri, ignore = "it reads a folder, which the interpreter refuses")]
 fn after_a_users_preset_the_program_that_the_host_shows_loads() {
     let host = TestHost::<Three>::new();
     let library = library();
@@ -305,6 +320,7 @@ fn a_block_from_an_older_list_shows_the_preset_that_it_names_at_its_new_place() 
 /// with a user's preset current replaces nothing. The user's next choice
 /// loads.
 #[test]
+#[cfg_attr(miri, ignore = "it reads a folder, which the interpreter refuses")]
 fn the_first_program_after_a_hosts_load_loads_nothing() {
     let host = TestHost::<Three>::new();
     let first = library();
@@ -332,6 +348,7 @@ fn the_first_program_after_a_hosts_load_loads_nothing() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "it reads a folder, which the interpreter refuses")]
 fn a_preset_that_the_page_loads_or_saves_tells_the_host_its_project_changed() {
     let host = TestHost::<Three>::new();
     host.tick();
@@ -443,20 +460,21 @@ fn only_a_plugin_whose_programs_are_their_places_routes_program_change_to_its_li
 
 #[test]
 fn a_plugin_with_fewer_than_two_presets_has_no_program_list() {
-    for (programs, listed) in [
-        (
-            TestHost::<One>::new().programs(),
-            TestHost::<One>::new().parameters(),
-        ),
-        (
-            TestHost::<Plain>::new().programs(),
-            TestHost::<Plain>::new().parameters(),
-        ),
-    ] {
-        assert!(programs.is_empty());
-        assert_eq!(listed.len(), 3, "the plugin's own parameters alone");
+    fn check<P: Plugin>() -> TestHost<P> {
+        let host = TestHost::<P>::new();
+        assert!(host.programs().is_empty());
+        // The plugin's own three, then the proxies. A program parameter
+        // would come after them.
+        let count = host.parameter_count();
+        assert_eq!(count, 3 + 16 * 130 + 128);
+        assert!(host.parameter(count - 1).expect("listed").is_hidden);
+        host
     }
-    let host = TestHost::<One>::new();
-    assert!(host.parameters().iter().all(|info| !info.is_program_change));
-    assert!(host.select_program(0).is_err());
+    check::<Plain>();
+    let one = check::<One>();
+    // Choosing one looks through all 2,211 parameters for the program's,
+    // which Miri takes a minute for.
+    if !cfg!(miri) {
+        assert!(one.select_program(0).is_err());
+    }
 }

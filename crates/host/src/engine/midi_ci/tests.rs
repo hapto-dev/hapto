@@ -586,6 +586,7 @@ fn whole(events: &[Event]) -> Vec<Vec<u8>> {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the queue, which is safe code")]
 fn a_burst_of_replies_goes_out_at_most_the_budget_a_block_and_each_reply_that_fits_in_one() {
     let replies: Vec<Vec<u8>> = (1..=30).map(discovery_reply).collect();
     let all: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
@@ -674,6 +675,7 @@ fn a_reply_sent_over_several_blocks_keeps_its_destination_in_each() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the queue, which is safe code")]
 fn without_a_budget_one_block_sends_every_reply_that_waits() {
     let data = [0x11; 1000];
     let long = reply(
@@ -844,6 +846,7 @@ fn a_message_goes_to_the_port_that_its_destination_last_came_in_on() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the queue, which is safe code")]
 fn replies_past_the_queue_s_room_wait_in_order_and_a_block_continues_until_they_go_out() {
     let queues = queues(true);
     let mut outbox = Outbox::default();
@@ -878,6 +881,7 @@ fn replies_past_the_queue_s_room_wait_in_order_and_a_block_continues_until_they_
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the outbox, which is safe code")]
 fn a_reply_past_the_outbox_s_room_is_dropped_and_not_waited_for() {
     let queues = queues(true);
     let mut outbox = Outbox::default();
@@ -920,6 +924,7 @@ fn chunk(request: u8, count: u16, number: u16) -> Vec<u8> {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the outbox, which is safe code")]
 fn a_reply_in_chunks_without_room_to_wait_whole_is_dropped_whole() {
     let queues = queues(true);
     let mut outbox = Outbox::default();

@@ -26,6 +26,7 @@ cargo xtask wrap --markdown          # pull request: the prose lines of the repo
 RUSTFLAGS="-Zsanitizer=realtime --cfg hapto_rtsan" cargo +nightly test ... --target x86_64-unknown-linux-gnu   # nightly workflow: see Real-time sanitizer
 cargo test --manifest-path fuzz/Cargo.toml --lib   # nightly workflow: the fuzz crate's unit test
 python3 scripts/run-loom.py          # pull request: the loom models, counted
+python3 scripts/run-miri.py host     # nightly workflow; `core` too, and each with --tree-borrows: see Miri
 cargo test -p hapto-example-eq --release --test matrix --test overflow   # pull request: the gate matrix
 HAPTO_SOAK_SECONDS=60 cargo test -p hapto-example-eq --release --test matrix -- --ignored soak --nocapture   # nightly workflow (30 minutes) and weekly workflow (3 hours)
 cargo +nightly fuzz run saved_block  # nightly workflow, ten minutes per target; in fuzz/, needs a nightly compiler
@@ -164,7 +165,7 @@ takes a minute or two and one hung for 23 minutes.
 | `page`: the scope's page | The example scope's page installs, type-checks against the package and the scope's generated bindings, passes its tests on the fake WebView, and builds. |
 | `JUCE adapter` (macOS, started by hand) | The example EQ builds through the adapter as VST3 and AU, at the JUCE commit `bench/` pins, and both the Rust library and the plugin binaries hold arm64 and x86_64. It does not load the plugin. |
 | `JUCE adapter` (Windows, started by hand) | The example EQ's VST3 build through the adapter passes the Steinberg validator, built from the VST3 SDK at the pinned commit, as the native `plugin validators` lane passes Hapto's own. Open: no lane runs MIDI through the adapter's own code, its SysEx split and join among it; the C interface's tests stand in for the plugin's side, and the MIDI probe built through the adapter checks it in a real host by hand. |
-| Nightly: `miri` | `hapto-host`'s tests, on Linux and on Windows, the core crates' unit tests and some integration tests find no undefined behaviour under Stacked Borrows and Tree Borrows (see [Miri](#miri)). |
+| Nightly: `miri` | `hapto-host`'s tests, on Linux and on Windows, and the tests of `hapto-params` and `hapto-learn` that run `unsafe` code find no undefined behaviour under Stacked Borrows and Tree Borrows, and none takes longer than its budget (see [Miri](#miri)). |
 | Nightly: `rtsan` (Linux) | A canary that allocates inside a marked call aborts, and the allocation gates and the gate matrix pass under RealtimeSanitizer. See [Real-time sanitizer](#real-time-sanitizer). |
 | Nightly: `fuzz` | Each of seven `cargo-fuzz` targets ran ten minutes with no crash, no panic and no broken fixpoint (see [Fuzzing](#fuzzing)). |
 | Nightly: `release-tests` (Windows, macOS, Linux) | The tests on optimised code pass when built with the release profile as it ships, with fat LTO and one codegen unit: the `rust` job's Test (release) on Windows and macOS, and the `linux` job's Test on Linux, but for the ALSA sequencer's tests, which need a VM. The setup that they need is shared with `ci.yml` through `.github/actions/macos-audio-output` and `.github/actions/linux-lane`. |
@@ -173,8 +174,8 @@ takes a minute or two and one hung for 23 minutes.
 
 A plugin crate builds the VST3 module by default, which links the host
 crate. So a plugin crate added to the workspace joins the `--exclude` lists of
-the steps that leave the host crate out: the core-alone build and the cross
-check in `ci.yml`, and the miri run in `nightly.yml`.
+the steps that leave the host crate out, the core-alone build and the cross
+check in `ci.yml`.
 
 The rules below each close a class of failure that reaches a release. Their
 tools live in `crates/testkit`, except the boundary record, which lives with the
@@ -719,51 +720,76 @@ lane runs the models alone (the `loom_` prefix). `loom` is pulled in only under
 
 ### Miri
 
-`miri` checks the `unsafe` code at the boundary: the exporters' tests, the
-standalone exporter's among them, drive host objects written in Rust, and the
-system timer and the denormal flush stand down under `cfg(miri)`. The host
-crate's tests pass under both of Rust's aliasing models:
+`miri` interprets a test and reports undefined behaviour in the `unsafe` code
+that it runs. `scripts/run-miri.py` runs two lanes, each under both of Rust's
+aliasing models, Stacked Borrows and Tree Borrows:
 
 ```sh
-MIRIFLAGS="-Zmiri-ignore-leaks" cargo +nightly miri test -p hapto-host --features vst3,cabi,standalone,test-host --lib
-MIRIFLAGS="-Zmiri-ignore-leaks -Zmiri-tree-borrows" cargo +nightly miri test -p hapto-host --features vst3,cabi,standalone,test-host --lib
+python3 scripts/run-miri.py host                  # NIGHTLY names the toolchain
+python3 scripts/run-miri.py host --tree-borrows
+python3 scripts/run-miri.py core
+python3 scripts/run-miri.py core --tree-borrows
 ```
+
+- **`host`** runs `hapto-host`'s own tests, in which the exporters, the
+  standalone exporter among them, drive host objects written in Rust. The
+  system timer and the denormal flush stand down under `cfg(miri)`. The nightly
+  workflow runs it on Linux and again on Windows, because the VST3 view attaches
+  to an X11 window on one and an `HWND` on the other.
+- **`core`** runs `hapto-params`' unit tests and its tests of live values, which
+  run its one `unsafe` block, and `hapto-learn`'s capture, dispatch, saved and
+  targets tests. Both crates hand values between threads through
+  `triple_buffer`, whose atomics aren't loom's, so an ordering too weak for it
+  shows as a data race. The host lane checks a plugin's handoff in the same way
+  (`crates/host/src/handoff/tests.rs`).
+
+Only code that runs `unsafe` code can have undefined behaviour, and the
+workspace's lints deny `unsafe_code` but where a line allows it. So the lanes
+leave out the crates that have none, and `hapto-learn`'s unit tests, which hand
+nothing between threads. They also leave out three crates that have some,
+because Miri can't run it: `hapto-midi-devices` and `hapto-standalone` call
+system libraries, and `hapto-webview` reads a macOS view. The script holds that
+list. It fails when a crate that allows unsafe code, or that doesn't take the
+workspace's lints, is in neither the list nor a lane, and a pull request's run
+of `scripts/test-checks.py` makes the same check.
+
+**Time.** Miri runs on one core, hundreds of times slower than a debug build, so
+the script runs a batch of tests on each core. It stops a test that takes more
+than 60 seconds, fails it by name and goes on with the others. The run lists its
+slowest tests at the end. A test that takes too long needs less work, not a
+larger budget or a longer timeout, because every later test adds to the lane:
+
+- Look first at what the test does around the code that it tests. Most of the
+  slow tests spent their time in text that they formatted for every event, in a
+  log that only a failure shows, or in reading a plugin's 2,080 hidden
+  parameters to find one.
+- A test that fills a room, or repeats a step many times, takes a smaller room
+  or fewer steps under `cfg!(miri)`. The room for a block's events holds 256
+  there in place of 2,048, and the channel staging's model test runs 82 of the
+  86,730 ways a host can hand its buffers.
+- A test that runs no `unsafe` code, such as one that reads the C header's text,
+  is ignored under Miri. So is one that only repeats the `unsafe` code of a
+  shorter test, such as one that fills a block's room with 1,800 notes, and one
+  that needs a real timer, window or folder. Its
+  `#[cfg_attr(miri, ignore = "...")]` gives the reason.
+- A test that does less must still fail for the fault that it is there to catch.
+  Plant that fault and run the test, under Miri and in an ordinary run.
+
+A test that stops the interpreter, through undefined behaviour or a call that
+Miri doesn't support, ends its process. The script reports it as failed and runs
+the tests that the process had left. A thread that outlives its test can stop
+the interpreter after the test's end. The script then reports the test that
+ended last.
 
 `-Zmiri-ignore-leaks` is needed because some tests leak an instance on purpose.
 A release or destroy on another thread, or from a host callback inside a tick,
-must leak what a tick may still reach. Nine tests are ignored on Linux and on
-Windows. Seven need a real timer, one reads 64 MiB of stream, which is too slow
-to interpret, and one makes real windows. On Windows, miri also skips the
-three tests that pop up the system's menu, because every run without
-`--ignored` skips them. The channel staging's model test, which tries 86,730
-ways a host can hand its buffers, runs every 863rd of them, about a hundred,
-under miri.
+must leak what a tick may still reach. The `core` lane also has
+`-Zmiri-disable-isolation`, because its property tests read their folder, and
+four property cases.
 
-Miri also checks a plugin's handoff, which rests on `triple_buffer`, whose
-atomics aren't loom's. The test that hands values over on two threads
-(`crates/host/src/handoff/tests.rs`) runs on the real crate, and an ordering too
-weak for it shows as a data race.
-
-The nightly workflow runs this under both models, on Linux and again on Windows,
-because the VST3 view attaches to an X11 window on one and an `HWND` on the
-other. On Linux it also runs the core crates' unit tests, the UMP crate's
-integration tests, `hapto-learn`'s capture, dispatch, saved and targets tests
-and `hapto-params`' live value tests, with `-Zmiri-disable-isolation` and four
-property cases. Learn's four take about 20 seconds under either model on
-Windows. Its ceiling test maps 4,096 sources, did not finish in 25 minutes and
-is skipped. Learn's allocation gate is not run (it hits the allocator fault
-described below on Windows, and Linux has not run it yet). The live value tests
-take a few seconds. One runs a writer, a tick and a reader on three threads,
-with 100 writes through the heap buffers, and checks that no read is torn or
-older than the one before. The test that no peak is lost, with 100,000 writes,
-didn't finish in 3 minutes and is skipped, so Miri checks the hand-off under
-load only as far as those 100 writes. The tests also run `hapto-params`' one
-`unsafe` block, which copies a live value into a new allocation
-(`live/heap.rs`), with a value of 1 MiB, and that file's unit tests run with
-the core crates'. Among the core crates' unit tests, the parameters' check that
-no two of 65,536 small groups share an identity is ignored under miri: it takes
-minutes in the interpreter. The other integration tests are left out:
-`hapto-undo`'s do not finish in an hour under the interpreter.
+Miri picks the last bit of a floating-point function such as `powf` at random,
+because Rust doesn't promise it. A test that compares such a result exactly
+passes on one run and fails on another.
 
 No allocation gate runs under miri, so the counting allocator itself is not
 checked for undefined behaviour. Open: whether the gates pass under miri on
@@ -840,6 +866,9 @@ not in the format they parse:
 - `run-loom.py` fails when it finds no model, when a model lacks the `loom_`
   prefix its filter needs, when a model lies where the lane does not run it,
   and when a model in the source did not run;
+- `run-miri.py` fails when a crate that allows unsafe code has no lane and no
+  reason to be left out, when a binary of a lane lists no test, and when a test
+  that it listed didn't run;
 - `check-comment-tags.py` and `check-decision-index.py` fail when the decision
   record yields no ids, and the index when it has no heading;
   `check-comment-tags.py` also when no tracked Rust file reaches the Rust

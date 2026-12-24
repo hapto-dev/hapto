@@ -374,10 +374,18 @@ fn a_controller_on_a_later_bus_comes_through_its_group_s_own_proxy() {
         Some(0),
         "the fourth group's proxy uses no room and loses nothing"
     );
-    // Each group's proxies are on its own bus in the list of MIDI 1.0
-    // controllers.
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "lists 6,240 proxies, as the learn tests list one group's"
+)]
+fn each_group_s_proxies_are_on_its_own_bus_in_the_list_of_midi_1_0_controllers() {
+    let host = playing::<Grouped<Quiet>>();
     let buses = host.midi1_buses(BusDirections_::kInput);
     assert_eq!(buses.len(), (3 * GRID) as usize);
+    let second = SECOND_GRID + 7;
     assert!(buses.contains(&(second, 1)), "{:?}", &buses[..4]);
 }
 
@@ -518,9 +526,13 @@ fn each_group_s_proxies_are_listed_after_the_pool() {
 fn the_plugin_s_own_automation_lands_after_every_group_s_proxies() {
     let mut host = playing::<Grouped<Quiet>>();
     // A host that moves every proxy of the three groups, and the pool's,
-    // before the plugin's own parameter.
+    // before the plugin's own parameter. Miri takes one in 60 of them, so
+    // only an ordinary run has more than the plugin reads without counting
+    // the proxies.
+    let stride = if cfg!(miri) { 60 } else { 1 };
     let point: &[(i32, f64)] = &[(0, 0.5)];
     let mut queues: Vec<(u32, &[(i32, f64)])> = (0..3 * GRID + POOL)
+        .step_by(stride)
         .map(|proxy| (FIRST_PROXY + proxy, point))
         .collect();
     queues.push((GAIN, &[(3, 0.0)]));

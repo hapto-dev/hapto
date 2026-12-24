@@ -173,20 +173,18 @@ fn every_way_a_host_hands_its_buffers_meets_the_model() {
     // From a pool of five views, each slot of the host's lists is one of
     // them or null, with up to one slot more than the plugin has on each
     // side. So buffers come separate, in place, crossed, shared, missing,
-    // extra and overlapping. Under miri, a sample of the cases, too many to
-    // interpret.
-    let stride = if cfg!(miri) { 863 } else { 1 };
-    let mut case = 0usize;
+    // extra and overlapping. Miri, which is too slow for them all, takes
+    // about four of each number of slots.
+    let mut cases = 0usize;
     for (inputs, outputs) in [(0, 1), (1, 1), (1, 2), (2, 1), (2, 2)] {
         let mut channels = Channels::new(inputs, outputs, FOUR);
         for input_slots in [inputs, inputs + 1] {
             for output_slots in [outputs, outputs + 1] {
                 let slots = input_slots + output_slots;
-                for choice in 0..(POOL + 1).pow(slots as u32) {
-                    case += 1;
-                    if !case.is_multiple_of(stride) {
-                        continue;
-                    }
+                let choices = (POOL + 1).pow(slots as u32);
+                let stride = if cfg!(miri) { 3 * choices / 11 } else { 1 };
+                cases += choices;
+                for choice in (0..choices).step_by(stride) {
                     let pick = |slot: usize| {
                         Some(choice / (POOL + 1).pow(slot as u32) % (POOL + 1))
                             .filter(|&buffer| buffer < POOL)
@@ -203,7 +201,7 @@ fn every_way_a_host_hands_its_buffers_meets_the_model() {
             }
         }
     }
-    assert_eq!(case, 86_730, "every arrangement");
+    assert_eq!(cases, 86_730, "every arrangement");
 }
 
 /// Runs one call over the pool, the host's lists naming a view of it or

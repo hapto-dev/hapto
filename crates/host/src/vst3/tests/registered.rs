@@ -179,10 +179,10 @@ fn each_registered_controller_is_listed_on_every_channel_of_every_group_with_its
     assert_eq!(host.midi2_registered(INPUT), expected);
     // Each is tied to one of the plugin's own parameters, which the host
     // automates.
-    let automated: Vec<u32> = host
-        .parameters()
-        .iter()
-        .filter(|info| info.can_automate && !info.is_hidden)
+    let automated: Vec<u32> = (0..host.parameter_count())
+        .filter_map(|index| host.parameter(index))
+        .take_while(|info| !info.is_hidden)
+        .filter(|info| info.can_automate)
         .map(|info| info.id)
         .collect();
     assert_eq!(
