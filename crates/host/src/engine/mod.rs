@@ -71,9 +71,11 @@ pub(crate) use editor::{EditorSlot, Opened};
 pub(crate) use midi_ci::CHANGES;
 #[cfg(feature = "standalone")]
 pub(crate) use midi_ci::To;
-#[cfg(hapto_au)]
+#[cfg(any(hapto_au, feature = "vst3"))]
 pub(crate) use midi_ci::takes_part_in_midi_ci;
 use midi_ci::{CiMain, CiQueues};
+#[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
+pub(crate) use midi_ci::{REPLY_BYTES, ROOM as REPLY_ROOM};
 #[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
 pub(crate) use process::Arrivals;
 #[cfg(any(hapto_hosted, feature = "standalone"))]
@@ -672,7 +674,20 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// reported as [`faults`](crate::faults) says, so the shell's guard
     /// refuses the instance.
     pub(crate) fn new(host: Option<H>) -> Box<Self> {
-        Self::build(host, MainThread::bound)
+        Self::build(host, H::ANSWERS_MIDI_CI, MainThread::bound)
+    }
+
+    /// Creates the plugin as [`new`](Self::new) does, but able to reply to
+    /// MIDI-CI in-band, whatever its shell's
+    /// [`ANSWERS_MIDI_CI`](HostLink::ANSWERS_MIDI_CI) says. The VST3 test
+    /// host's `Options::midi_ci_in_band` asks for it.
+    ///
+    /// # Panics
+    ///
+    /// As [`new`](Self::new).
+    #[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
+    pub(crate) fn new_in_band(host: Option<H>) -> Box<Self> {
+        Self::build(host, true, MainThread::bound)
     }
 
     /// Creates the plugin on the calling thread, linked to `host`, and binds it
@@ -695,7 +710,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         P: Send,
         H: Send,
     {
-        Self::build(host, |main| {
+        Self::build(host, H::ANSWERS_MIDI_CI, |main| {
             let on_thread = main.on_thread.as_ref();
             if on_thread.is_some_and(|on_thread| on_thread.driver.has_work()) {
                 report_unticked_parts(P::INFO.name);
@@ -731,8 +746,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         })
     }
 
+    /// Creates the plugin, linked to `host` and bound to a thread as `bind`
+    /// says. `answers_midi_ci` is whether it may reply to MIDI-CI in-band.
     fn build(
         host: Option<H>,
+        answers_midi_ci: bool,
         bind: impl FnOnce(Main<P, H>) -> MainThread<Main<P, H>>,
     ) -> Box<Self> {
         let (params, parts) = Parts::for_plugin::<P>().unwrap_or_else(|error| refuse::<P>(&error));
@@ -763,8 +781,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let mut played = played_room::<P, H>();
         read_articulations(&plugin, &mut played);
         let reports = host.as_ref().is_none_or(HostLink::reports_midi);
-        let ci =
-            CiQueues::of::<P>(H::ANSWERS_MIDI_CI, reports, H::MIDI_CI_REPLY_BUDGET).map(Arc::new);
+        let ci = CiQueues::of::<P>(answers_midi_ci, reports, H::MIDI_CI_REPLY_BUDGET).map(Arc::new);
         let ci_main = ci
             .as_deref()
             .map(|queues| CiMain::new(&plugin, queues, &set));
@@ -1291,9 +1308,15 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// sends what the plugin writes on to the port that the MIDI came from.
     /// The C interface sets it as its caller says with each block, the
     /// standalone exporter as the app says with each block, and the Audio
-    /// Units exporter while its host has set a MIDI output callback.
+    /// Units exporter while its host has set a MIDI output callback. The VST3
+    /// exporter sets it only for a test host that asks for it.
     /// Thread: audio.
-    #[cfg(any(feature = "cabi", feature = "standalone", hapto_au))]
+    #[cfg(any(
+        feature = "cabi",
+        feature = "standalone",
+        hapto_au,
+        all(feature = "vst3", any(test, feature = "test-host"))
+    ))]
     pub(crate) fn set_midi_ci(&self, on: bool) {
         if let Some(ci) = self.ci.as_deref() {
             ci.set_in_band(on);
@@ -1309,11 +1332,15 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         process::out_room(events_room(P::INFO.midi_output), self.ci.as_deref())
     }
 
-    /// Sets whether this block's host takes only MIDI 1.0 out, as the C
-    /// interface's caller says with each block, so a MIDI Message Report is
-    /// sized and closed for the protocol that the host sends on. Thread:
-    /// audio.
-    #[cfg(feature = "cabi")]
+    /// Sets whether this block's host takes only MIDI 1.0 out, so a MIDI
+    /// Message Report is sized and closed for the protocol that the host
+    /// sends on. The C interface's caller says so with each block, and it
+    /// always holds in VST3, whose events carry a controller as MIDI 1.0.
+    /// Thread: audio.
+    #[cfg(any(
+        feature = "cabi",
+        all(feature = "vst3", any(test, feature = "test-host"))
+    ))]
     pub(crate) fn set_midi_1_out(&self, midi_1: bool) {
         if let Some(ci) = self.ci.as_deref() {
             let protocol = if midi_1 {

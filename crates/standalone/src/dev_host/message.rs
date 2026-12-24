@@ -62,6 +62,9 @@ pub(crate) enum Message {
     Rescan,
     /// A request from the MIDI-CI tab.
     Ci(CiRequest),
+    /// Let the plugin reply to MIDI-CI itself in VST3, or with `false`, let
+    /// the dev host reply for it again.
+    InBand(bool),
 }
 
 impl Message {
@@ -79,7 +82,8 @@ impl Message {
     /// address and the profile as the `profile` request does, and `{"kind":
     /// "ci", "do": "resources"}`, `{"kind": "ci", "do": "get", "resource":
     /// "DeviceInfo"}` or `{"kind": "ci", "do": "subscribe", "resource":
-    /// "ChannelList"}`. `None` for anything else.
+    /// "ChannelList"}`, and `{"kind": "ci", "do": "inBand", "on": true}`.
+    /// `None` for anything else.
     pub(crate) fn read(text: &str) -> Option<Message> {
         let value: Json = serde_json::from_str(text).ok()?;
         match value["kind"].as_str()? {
@@ -104,6 +108,7 @@ impl Message {
                 on: value["on"].as_bool()?,
             }),
             "rescan" => Some(Message::Rescan),
+            "ci" if value["do"] == "inBand" => Some(Message::InBand(value["on"].as_bool()?)),
             "ci" => ci_request(&value).map(Message::Ci),
             _ => None,
         }

@@ -3995,6 +3995,15 @@ this one alone was chosen in the implementation and is to confirm.
 On 2026-12-23 the tab began to reply to both, because its initiator replies to
 every device's Discovery (D146). It still lists nothing from them.
 
+On 2026-12-24 the dev host began to play the DAW in VST3, and the tab gained
+the switch for in-band answering there, both of which had waited for the
+exporter to list what a plugin's profiles bring (D154). Until then the tab
+said in VST3 that the host handles MIDI-CI, and sent nothing. The record had
+planned that the DAW would answer the computer's MIDI devices. That still
+waits for the dev host to send each reply to the output paired with its
+input, so the DAW replies to the tab alone. The choices made in the
+implementation are to confirm.
+
 ### D150. The registered controllers a plugin ties to its parameters
 
 [The decision](decisions.md#d150-the-registered-controllers-a-plugin-ties-to-its-parameters)

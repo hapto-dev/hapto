@@ -2,15 +2,25 @@
 //! that sends MIDI-CI to the plugin that the dev host plays, as a device
 //! would, and reads the replies.
 //!
-//! The tab sends each message through the [`Injection`] into the plugin's
-//! next block, and reads the replies from the SysEx that the plugin sent on
-//! its first group, which the blocks put in a ring of the tab's own. One
-//! exchange runs at a time. It ends once a block has taken the message, the
-//! plugin's tick has run after that block, and two more blocks have played,
-//! so its end depends on blocks, not on a timeout. An exchange waits as long
-//! as blocks take, because its message stays queued for the next block. If
-//! no block plays for about two seconds, the tab notes in its log that it
-//! waits for one.
+//! Through the C interface the plugin replies itself. In VST3 the host
+//! handles MIDI-CI for its plugins, so the dev host plays the DAW ([`daw`]).
+//! It reads what the plugin lists through VST3's interfaces, shows it, and
+//! replies to the tab from it, without a block. It reads the lists again when
+//! the plugin restarts its component for them, and reports each profile that
+//! they turned on or off. A switch lets the plugin reply itself in VST3 too,
+//! for experiments, because no other VST3 host lets it. The switch is off in
+//! each run until the author turns it on, and it starts the tab over, with
+//! its log kept.
+//!
+//! Where the plugin replies itself, the tab sends each message through the
+//! [`Injection`] into the plugin's next block, and reads the replies from the
+//! SysEx that the plugin sent on its first group, which the blocks put in a
+//! ring of the tab's own. One exchange runs at a time. It ends once a block
+//! has taken the message, the plugin's tick has run after that block, and two
+//! more blocks have played, so its end depends on blocks, not on a timeout.
+//! An exchange waits as long as blocks take, because its message stays queued
+//! for the next block. If no block plays for about two seconds, the tab notes
+//! in its log that it waits for one.
 //!
 //! The tab also replies to the Discovery that the plugin sends when it starts
 //! and after an Invalidate MUID. It doesn't list the plugin from that
@@ -26,9 +36,11 @@
 //! each message of the report between its beginning and its end, which
 //! reach the tab through the same ring as the plugin's SysEx.
 //!
-//! The plugin replies in-band only through the C interface, so in VST3 the
-//! tab shows why it sends nothing, as it does for a plugin that names no
-//! identity or takes no MIDI.
+//! The tab sends nothing to a plugin that takes no MIDI, or through the C
+//! interface to one that names no identity, and shows why. In VST3 the DAW
+//! replies for a plugin without an identity too, because it can read the
+//! plugin's lists. The suite doesn't run while the DAW replies, because it
+//! would check the dev host.
 //!
 //! The tab browses the plugin's Property Exchange resources
 //! ([`property`]). An exchange whose reply comes in chunks lasts until its
@@ -36,6 +48,7 @@
 //! its ticks, so the exchange waits for each next chunk for a few ticks in
 //! which blocks played, however many blocks play between ticks.
 
+mod daw;
 mod property;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -46,6 +59,8 @@ use std::hash::{BuildHasher, Hasher};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
+use daw::Daw;
+pub(crate) use daw::Lists;
 use property::Properties;
 
 use hapto_host::Plugin;
@@ -55,7 +70,7 @@ use hapto_host::ci::{
     ProfileId, ReportKinds, nak, report,
 };
 use hapto_host::midi::Decoder;
-use hapto_ump::{Event, SysEx7, SysExJoin};
+use hapto_ump::{ChannelMessage, Event, EventList, SysEx7, SysExJoin, Upgrade};
 use serde_json::{Value as Json, json};
 
 use super::format::Format;
@@ -216,8 +231,7 @@ struct Exchange {
     quiet_ticks: u32,
     /// The blocks played at the last read.
     read_blocks: u64,
-    /// Whether its message asks for a reply. The tab's Reply to Discovery,
-    /// its reply to a device's Subscription message and its NAK ask for none.
+    /// Whether its message asks for a reply, as [`asks`] says.
     asks: bool,
 }
 
@@ -278,8 +292,14 @@ impl Port for SuitePort {
 /// The MIDI-CI tab's state, on the main thread.
 #[derive(Debug)]
 pub(crate) struct MidiCi {
-    /// Why the tab sends nothing, or `None` when it can reach the plugin.
+    /// Why the tab sends nothing, or `None` when it can reach the plugin or
+    /// the DAW.
     why: Option<&'static str>,
+    /// The DAW that the dev host plays, in VST3 for a plugin that takes MIDI.
+    /// It replies to the tab unless `in_band` is set.
+    daw: Option<Daw>,
+    /// Whether the switch has the plugin reply itself in VST3.
+    in_band: bool,
     /// The identity that the plugin names.
     identity: Option<Identity>,
     initiator: Initiator,
@@ -297,9 +317,9 @@ pub(crate) struct MidiCi {
     results: Option<Results>,
     /// Whether a Discover follows the suite, which takes the plugin's MUID.
     rediscover: bool,
-    /// The messages of the MIDI Message Report under way so far, from its
+    /// The packets of the MIDI Message Report under way so far, from its
     /// beginning, or `None` while none is.
-    reported: Option<usize>,
+    reported: Option<Vec<Event>>,
     /// The blocks played at the last tick, and the ticks since that count
     /// last moved.
     blocks: u64,
@@ -321,34 +341,62 @@ const NO_IDENTITY: &str = "The plugin names no MIDI-CI identity, so it takes no 
 /// Why the tab is idle for a plugin that takes no MIDI.
 const NO_MIDI: &str = "The plugin takes no MIDI, so it takes no part in MIDI-CI.";
 
-/// Why the tab is idle in VST3.
-const VST3: &str = "In VST3 the host handles MIDI-CI for the plugin, from what the plugin \
-                    states through VST3's interfaces, which the dev host doesn't read yet. In \
-                    the C interface the plugin replies itself, and the tab sends it MIDI-CI.";
+/// What the log says after the DAW reported a profile that the tab asked it to
+/// turn on or off.
+const NO_CALL: &str = "VST3 gives a host no call that turns a plugin's profile on or off, so the \
+                       plugin's lists stay as they were.";
+
+/// Returns an initiator for the tab, under a new MUID.
+fn initiator() -> Initiator {
+    let me = Discovery {
+        identity: TAB_IDENTITY,
+        categories: Categories::PROFILES | Categories::PROPERTY_EXCHANGE,
+        max_sysex: MAX_SYSEX,
+        output_path: 0,
+    };
+    // The tab's own Discovery is one that MIDI-CI allows.
+    let Ok(initiator) = Initiator::new(me, random()) else {
+        unreachable!("an initiator that announces profiles and takes 4,096 bytes");
+    };
+    initiator
+}
+
+/// Returns whether a message, without its `F0`, asks for a reply. The tab's
+/// Reply to Discovery, its reply to a device's Subscription message and its
+/// NAK ask for none.
+fn asks(bytes: &[u8]) -> bool {
+    !matches!(bytes.get(3), Some(0x39 | 0x71 | 0x7D | 0x7F))
+}
+
+/// Returns whether an upgraded message of a report is MIDI 1.0's bank select,
+/// which a report holds only ahead of its program change.
+fn is_bank_of_a_program(event: &Event) -> bool {
+    event.origin == hapto_ump::Origin::Midi1
+        && matches!(
+            event.channel_voice().map(|voice| voice.message),
+            Some(ChannelMessage::ControlChange {
+                controller: 0 | 32,
+                ..
+            })
+        )
+}
 
 impl MidiCi {
-    /// Returns the tab of plugin `P` in `format`.
-    pub(crate) fn new<P: Plugin>(format: Format) -> MidiCi {
-        let why = match (P::MIDI_CI, P::INFO.midi_input, format) {
-            (None, _, _) => Some(NO_IDENTITY),
-            (_, false, _) => Some(NO_MIDI),
-            (_, _, Format::Vst3) => Some(VST3),
+    /// Returns the tab of `hosted`, which hosts plugin `P`, with the
+    /// plugin's lists read in VST3.
+    pub(crate) fn new<P: Plugin>(hosted: &dyn Hosted) -> MidiCi {
+        let why = match hosted.format() {
+            Format::Cabi if P::MIDI_CI.is_none() => Some(NO_IDENTITY),
+            _ if !P::INFO.midi_input => Some(NO_MIDI),
             _ => None,
         };
-        let me = Discovery {
-            identity: TAB_IDENTITY,
-            categories: Categories::PROFILES | Categories::PROPERTY_EXCHANGE,
-            max_sysex: MAX_SYSEX,
-            output_path: 0,
-        };
-        // The tab's own Discovery is one that MIDI-CI allows.
-        let Ok(initiator) = Initiator::new(me, random()) else {
-            unreachable!("an initiator that announces profiles and takes 4,096 bytes");
-        };
+        let lists = why.is_none().then(|| hosted.lists()).flatten();
         MidiCi {
             why,
+            daw: lists.map(Daw::new),
+            in_band: false,
             identity: P::MIDI_CI,
-            initiator,
+            initiator: initiator(),
             join: SysExJoin::with_room(MAX_SYSEX as usize),
             waiting: VecDeque::new(),
             current: None,
@@ -385,11 +433,52 @@ impl MidiCi {
         self.initiator.discovered().last()
     }
 
+    /// Returns whether the DAW replies to the tab, rather than the plugin.
+    fn daw_replies(&self) -> bool {
+        self.daw.is_some() && !self.in_band
+    }
+
+    /// Lets the plugin that `hosted` holds reply to MIDI-CI itself in VST3,
+    /// or the DAW again, as the page's switch asks, and returns whether that
+    /// changed anything. The plugin takes it at its next start, so the caller
+    /// starts one that processes again.
+    ///
+    /// The tab starts over, because it now talks to another device, and keeps
+    /// its log. It ignores the switch in the C interface, for a plugin that
+    /// names no identity, and whenever it would ignore a request.
+    pub(crate) fn reply_in_band(&mut self, on: bool, hosted: &dyn Hosted) -> bool {
+        let can = self.daw.is_some() && self.identity.is_some();
+        if !can || on == self.in_band || self.suite.is_some() || self.busy() {
+            return false;
+        }
+        self.in_band = on;
+        hosted.set_in_band(on);
+        self.initiator = initiator();
+        self.join = SysExJoin::with_room(MAX_SYSEX as usize);
+        self.listing = None;
+        self.profiles.clear();
+        self.details = None;
+        self.results = None;
+        self.rediscover = false;
+        self.reported = None;
+        self.properties = Properties::default();
+        self.note(if on {
+            "The plugin replies to MIDI-CI itself now, which no other VST3 host lets it do."
+        } else {
+            "The dev host replies for the plugin again, from what the plugin lists."
+        });
+        true
+    }
+
     /// Takes a request from the page. It ignores one while the tab can't
     /// reach the plugin, has an exchange under way or waiting, or runs the
-    /// suite, so a second click before the page catches up does nothing.
+    /// suite, so a second click before the page catches up does nothing. It
+    /// ignores the suite while the DAW replies.
     pub(crate) fn request(&mut self, request: CiRequest) {
         if self.why.is_some() || self.suite.is_some() || self.busy() {
+            return;
+        }
+        if self.daw_replies() && request == CiRequest::Suite {
             return;
         }
         // The stall is counted from the request, so one that comes after
@@ -535,15 +624,83 @@ impl MidiCi {
     }
 
     /// Runs the plugin's tick between the tab's marks before and after it,
-    /// then reads what the plugin sent, as the dev host's tick does.
+    /// then reads what the plugin sent, as the dev host's tick does. While
+    /// the DAW replies, it hands the DAW the tab's messages instead.
     ///
     /// Thread: main.
     pub(crate) fn tick(&mut self, hosted: &dyn Hosted, injection: &Injection) {
-        self.before_tick(injection);
-        hosted.tick();
-        self.after_tick(injection);
-        self.read(injection);
+        if self.daw_replies() {
+            hosted.tick();
+            // The plugin's own SysEx, which the DAW doesn't read.
+            self.missed = injection.read(|_| {});
+            self.follow_lists(hosted);
+            self.ask_daw();
+        } else {
+            self.before_tick(injection);
+            hosted.tick();
+            self.after_tick(injection);
+            self.read(injection);
+            self.follow_lists(hosted);
+        }
         self.time_out();
+    }
+
+    /// Hands the DAW the plugin's lists if the plugin asked for them to be
+    /// read again and they changed. The tab gets the DAW's reports of the
+    /// profiles that they turned on or off, unless the plugin replies itself.
+    fn follow_lists(&mut self, hosted: &dyn Hosted) {
+        let Some(daw) = &mut self.daw else {
+            return;
+        };
+        let Some(lists) = hosted.lists().filter(|lists| lists != daw.lists()) else {
+            return;
+        };
+        let mut reports = Vec::new();
+        daw.read_again(lists, &mut |group, bytes| {
+            reports.push((group, bytes.to_vec()));
+        });
+        self.version += 1;
+        if self.in_band {
+            return;
+        }
+        self.note("The plugin restarted its component, so the dev host read its lists again.");
+        for (group, bytes) in reports {
+            self.received(group, &bytes);
+        }
+    }
+
+    /// Hands the DAW each message that waits, and takes its replies. The
+    /// messages that the replies lead to wait for the next tick.
+    fn ask_daw(&mut self) {
+        for request in std::mem::take(&mut self.waiting) {
+            let Some(daw) = &mut self.daw else {
+                return;
+            };
+            let mut replies = Vec::new();
+            daw.receive(request.group, &request.bytes, &mut |group, bytes| {
+                replies.push((group, bytes.to_vec()));
+            });
+            let mut turned = false;
+            if let Ok(message) = Message::read(request.group, &request.bytes) {
+                self.push_line(Some(true), describe(&message));
+                turned = matches!(
+                    message.body,
+                    Body::SetProfileOn { .. } | Body::SetProfileOff { .. }
+                );
+            }
+            if replies.is_empty() && asks(&request.bytes) {
+                self.note("No reply.");
+            }
+            for (group, bytes) in replies {
+                let reply = Message::read(group, &bytes).map(|reply| reply.body);
+                turned &= !matches!(reply, Ok(Body::Nak(_)));
+                self.received(group, &bytes);
+            }
+            if turned {
+                self.note(NO_CALL);
+            }
+            self.version += 1;
+        }
     }
 
     /// Ends each request of Property Exchange whose reply hasn't come in
@@ -619,7 +776,10 @@ impl MidiCi {
         for words in packets {
             let event = Event::new(0, words);
             if event.sysex7().is_none() {
-                self.reported_message(&event);
+                // The plugin sends no other packet to the tab.
+                if let Some(reported) = &mut self.reported {
+                    reported.push(event);
+                }
                 continue;
             }
             let joined = self.join.push(&event);
@@ -648,25 +808,34 @@ impl MidiCi {
         }
     }
 
-    /// Logs a message of the MIDI Message Report under way, which isn't
-    /// MIDI-CI's own. The plugin sends no other packet to the tab.
-    fn reported_message(&mut self, event: &Event) {
-        let Some(count) = self.reported.as_mut() else {
-            return;
-        };
-        *count += 1;
+    /// Logs each message of the MIDI Message Report that just ended, and
+    /// returns how many it held. The packets are the plugin's own, which are
+    /// MIDI 1.0 for a controller in VST3, where a registered controller takes
+    /// several. So they are upgraded together, as a receiver reads them.
+    fn log_report(&mut self, packets: &[Event]) -> usize {
+        // An upgrade makes at most one message of a packet.
+        let mut messages = EventList::with_capacity(packets.len());
+        Upgrade::new().block(packets, &mut messages);
         let mut decoder = Decoder::new();
-        let lines: Vec<String> = decoder
-            .decode(event)
-            .map(|message| message.to_string())
-            .collect();
-        let text = if lines.is_empty() {
-            format!("packet {:08X}", event.words[0])
-        } else {
-            lines.join(", ")
-        };
-        self.push_line(Some(false), format!("In the report: {text}"));
-        self.version += 1;
+        let mut count = 0;
+        for event in messages.as_slice() {
+            // The bank of the program change after it, which carries it here.
+            if is_bank_of_a_program(event) {
+                continue;
+            }
+            count += 1;
+            let lines: Vec<String> = decoder
+                .decode(event)
+                .map(|message| message.to_string())
+                .collect();
+            let text = if lines.is_empty() {
+                format!("packet {:08X}", event.words[0])
+            } else {
+                lines.join(", ")
+            };
+            self.push_line(Some(false), format!("In the report: {text}"));
+        }
+        count
     }
 
     /// Follows a stall of about two seconds with no block: the suite stops,
@@ -727,7 +896,7 @@ impl MidiCi {
             chunks_follow: false,
             quiet_ticks: 0,
             read_blocks: injection.blocks(),
-            asks: !matches!(request.bytes.get(3), Some(0x39 | 0x71 | 0x7D | 0x7F)),
+            asks: asks(&request.bytes),
         });
         self.version += 1;
     }
@@ -779,7 +948,14 @@ impl MidiCi {
         let Some(message) = message else {
             return;
         };
+        let ends = matches!(message.body, Body::ReportEnd | Body::Nak(_));
+        let reported = if ends { self.reported.take() } else { None };
+        let count = reported.map(|packets| self.log_report(&packets));
         self.push_line(Some(false), describe(&message));
+        if let Some(count) = count {
+            let s = if count == 1 { "" } else { "s" };
+            self.note(&format!("The report held {count} message{s}."));
+        }
         self.apply(&message);
         for (group, bytes) in sent {
             self.waiting.push_back(Request {
@@ -883,13 +1059,7 @@ impl MidiCi {
             Body::ProfileRemoved { profile } => {
                 self.profiles.retain(|row| !row.is(group, address, profile));
             }
-            Body::ReportReply(_) => self.reported = Some(0),
-            Body::ReportEnd | Body::Nak(_) => {
-                if let Some(count) = self.reported.take() {
-                    let s = if count == 1 { "" } else { "s" };
-                    self.note(&format!("The report held {count} message{s}."));
-                }
-            }
+            Body::ReportReply(_) => self.reported = Some(Vec::new()),
             Body::DetailsReply {
                 profile,
                 target,
@@ -920,7 +1090,16 @@ impl MidiCi {
     /// Asks for the details at target 0x00 of each profile at a channel
     /// whose most channels the tab doesn't know yet, so Turn on can ask for
     /// as many as a multi-channel profile plays on.
+    ///
+    /// The DAW gets no such inquiry, because it lists each profile at each of
+    /// its channels by itself, up to 256 of them for each profile.
     fn ask_counts(&mut self) {
+        if self.daw_replies() {
+            for row in &mut self.profiles {
+                (row.channels, row.most) = (Some(1), Some(1));
+            }
+            return;
+        }
         let unknown: Vec<Row> = self
             .profiles
             .iter()
@@ -1065,6 +1244,12 @@ impl MidiCi {
     pub(crate) fn json(&self) -> Json {
         json!({
             "why": self.why,
+            "daw": self.daw_replies(),
+            "inBand": self.daw.as_ref().map(|_| json!({
+                "on": self.in_band,
+                "can": self.identity.is_some(),
+            })),
+            "lists": self.daw.as_ref().map(|daw| daw.lists().json()),
             "identity": self.identity.as_ref().map(identity_json),
             "busy": self.busy(),
             "suite": self.suite.as_ref().map(|suite| suite.exchanges),

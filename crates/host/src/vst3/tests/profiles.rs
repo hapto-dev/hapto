@@ -18,6 +18,9 @@
 //!   keeps off every channel restart nothing.
 //! - A change that doesn't fit the processor's queue is listed at once.
 //! - An item lists where any offer of its profile that is on reaches.
+//! - The test host's public readers name what each item stands for in
+//!   MIDI 2.0: a registered per-note controller, a classification's
+//!   attribute type, or a registered controller with its parameter.
 //! - Off the main thread, a list that depends on the offers is refused,
 //!   whole. A host that counted a list before a change can't read the new
 //!   one with the old count, nor an index past the new count. A host that
@@ -435,6 +438,49 @@ fn each_attribute_type_lists_with_its_classification_s_title() {
     ]
     .map(|(id, title)| (id, title.to_owned()));
     assert_eq!(listed, expected);
+}
+
+#[test]
+fn the_test_host_s_readers_name_what_each_item_stands_for() {
+    let host = offering(&[Offer::channel(ORCHESTRAL, 1, 2, true)]);
+    assert_eq!((host.event_inputs(), host.event_outputs()), (2, 0));
+    let listed = host.listed_note_expressions(1, 2);
+    let kinds: Vec<u32> = listed.iter().map(|expression| expression.kind).collect();
+    assert_eq!(kinds, types(&host, 1, 2));
+    let named = |kind: u32| {
+        let found = listed.iter().find(|expression| expression.kind == kind);
+        let found = found.expect("listed").clone();
+        (found.title, found.registered, found.articulation)
+    };
+    // VST3's own, and an assignable per-note controller.
+    assert_eq!(named(0), ("Volume".to_owned(), None, None));
+    assert_eq!(named(BOW), ("Bow Pressure".to_owned(), None, None));
+    assert_eq!(
+        named(PLAYING_POSITION),
+        ("Playing Position".to_owned(), Some(12), None)
+    );
+    assert_eq!(
+        named(CORE_AND_SHORTS[0]),
+        (
+            "Core Sounds - Sustains and Strikes".to_owned(),
+            None,
+            Some(Classification::CORE)
+        )
+    );
+    assert_eq!(host.listed_note_expressions(2, 0), [], "no third bus");
+    let mapped = host.midi2_controllers();
+    let mute: Vec<_> = mapped
+        .iter()
+        .filter(|mapped| (mapped.bank, mapped.index) == MUTE)
+        .collect();
+    let [mute] = mute[..] else {
+        panic!("one place: {mute:?}");
+    };
+    assert_eq!((mute.bus, mute.channel, mute.registered), (1, 2, true));
+    let parameter = (0..host.parameter_count())
+        .filter_map(|index| host.parameter(index))
+        .find(|parameter| parameter.id == mute.id);
+    assert_eq!(parameter.expect("its parameter").title, "mute");
 }
 
 #[test]

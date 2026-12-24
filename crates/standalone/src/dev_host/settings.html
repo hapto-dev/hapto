@@ -156,6 +156,8 @@
   }
   .switch[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
   .switch[aria-checked="true"]::before { transform: translateX(14px); background: var(--accent); }
+  .switch:disabled { border-style: dashed; cursor: default; }
+  .switch:disabled::before { background: var(--faint); }
 
   .plans { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
   .plan {
@@ -182,12 +184,17 @@
   table { width: 100%; border-collapse: collapse; }
   .params { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
   .params table { min-width: 640px; }
+  #ci-lists.params { max-height: 340px; overflow-y: auto; }
   .params th {
     padding: 9px 14px; background: var(--panel); color: var(--muted); font-size: 11.5px;
     font-weight: 600; text-align: left;
   }
   .params td { padding: 12px 14px; border-top: 1px solid var(--line); vertical-align: middle; }
   .params td.mono { white-space: nowrap; }
+  .params tbody th {
+    padding: 12px 14px; border-top: 1px solid var(--line); background: none; color: var(--fg);
+    font-size: inherit; font-weight: 400; vertical-align: middle;
+  }
   .params input { width: 100%; accent-color: var(--accent); }
   .params .name { display: flex; flex-direction: column; gap: 2px; }
   .params .name span { font-size: 11.5px; color: var(--muted); font-family: var(--mono); }
@@ -400,7 +407,19 @@
         </div>
       </div>
       <div id="ci-why"></div>
+      <div class="devices" id="ci-in-band" hidden>
+        <div class="device">
+          <button type="button" class="switch" role="switch" aria-checked="false" id="ci-in-band-switch" aria-labelledby="ci-in-band-name" aria-describedby="ci-in-band-text" disabled></button>
+          <div class="name">
+            <b id="ci-in-band-name">Let the plugin reply itself</b>
+            <span id="ci-in-band-text"></span>
+          </div>
+        </div>
+      </div>
       <div class="facts" id="ci-facts"></div>
+      <h3 id="ci-lists-title" hidden>What a VST3 host reads</h3>
+      <div class="help" id="ci-lists-help" hidden>A VST3 host can tell the plugin's MIDI-CI profiles only from these items. A profile that is off lists none, so it looks like one that the plugin lacks. The items of a profile that the plugin doesn't offer list on every channel, so that profile looks on there. MPE, the Default Control Change Mapping, the Default Drum Note Map and General MIDI 2 have no items in VST3.</div>
+      <div id="ci-lists" role="region" tabindex="0" aria-labelledby="ci-lists-title" hidden></div>
       <h3>Profiles</h3>
       <div id="ci-profiles"></div>
       <div class="facts" id="ci-details" hidden></div>
@@ -950,6 +969,8 @@
     $("ci-suite").addEventListener("click", () => post({ kind: "ci", do: "suite" }));
     $("ci-resources").addEventListener("click", () => post({ kind: "ci", do: "resources" }));
     $("ci-report").addEventListener("click", () => post({ kind: "ci", do: "report" }));
+    // The switch turns once the dev host has turned it.
+    $("ci-in-band-switch").addEventListener("click", () => post({ kind: "ci", do: "inBand", on: !ci.inBand.on }));
   }
 
   function showCi(next) {
@@ -966,18 +987,27 @@
       why.replaceChildren(ci.why);
     } else {
       why.className = "help";
-      why.replaceChildren(
-        "Through the C interface the plugin replies to MIDI-CI itself. The tab sends each message "
-        + "into the plugin's next block, as a device's message would arrive. A device's MIDI-CI "
-        + "reaches the plugin too, but its replies go to no MIDI output until the dev host sends "
-        + "each one to the output paired with its input, so no reply goes to a port that didn't ask.");
+      why.replaceChildren(ci.daw
+        ? "In VST3 the host replies to MIDI-CI for its plugins, so the dev host plays the DAW. It "
+          + "reads what the plugin lists through VST3's interfaces and replies to this tab from that, "
+          + "under a MUID and an identity of its own. It takes a profile to be on where the plugin "
+          + "lists an item of it, and reads the lists again when the plugin restarts its component. "
+          + "The computer's MIDI devices get no reply."
+        : (ci.inBand === null
+          ? "Through the C interface the plugin replies to MIDI-CI itself. "
+          : "The plugin replies to MIDI-CI itself, in the SysEx of its VST3 event buses. ")
+          + "The tab sends each message into the plugin's next block, as a device's message would "
+          + "arrive. A device's MIDI-CI reaches the plugin too, but its replies go to no MIDI output "
+          + "until the dev host sends each one to the output paired with its input, so no reply goes "
+          + "to a port that didn't ask.");
     }
+    showCiSwitch();
     const facts = [];
     const identity = (id) => `manufacturer ${id.manufacturer}, family ${id.family}, model ${id.model}, `
       + `revision ${id.revision}`;
-    facts.push("Identity", ci.identity ? identity(ci.identity) : "none named");
+    facts.push(ci.daw ? "Plugin's identity" : "Identity", ci.identity ? identity(ci.identity) : "none named");
     if (ci.found) {
-      facts.push("Found", `MUID ${ci.found.muid}: ${identity(ci.found.identity)}`);
+      facts.push(ci.daw ? "Found the DAW" : "Found", `MUID ${ci.found.muid}: ${identity(ci.found.identity)}`);
       facts.push("Largest SysEx", plural(ci.found.maxSysex, "byte", "bytes"));
       facts.push("Profiles", ci.found.profiles ? "announced" : "not announced");
       facts.push("Property Exchange", ci.properties.announced ? "announced" : "not announced");
@@ -986,6 +1016,7 @@
     }
     $("ci-facts").replaceChildren(...facts.map((text, index) =>
       make("span", { class: index % 2 ? "mono" : "", text })));
+    showCiLists();
     showCiProfiles();
     showCiDetails();
     showCiResources();
@@ -1000,18 +1031,59 @@
 
   // The buttons are on only while the tab can reach the plugin, has no
   // exchange under way or waiting, isn't running the suite, and the plugin
-  // processes. Report is on only for a plugin that announces Process
-  // Inquiry.
+  // processes, which the DAW that the dev host plays doesn't need. The suite
+  // is off while that DAW replies, and Report is on only for a plugin that
+  // announces Process Inquiry. A row can come before Discover, from a report
+  // of the DAW's, and its buttons wait for Discover, which finds the MUID that
+  // they send to.
   function ciButtons() {
-    const idle = ci.why === null && !ci.busy && ci.suite === null && state.audio.processing;
+    const free = ci.why === null && !ci.busy && ci.suite === null;
+    const idle = free && (state.audio.processing || ci.daw);
+    $("ci-in-band-switch").disabled = !free || ci.inBand === null || !ci.inBand.can;
     $("ci-discover").disabled = !idle;
     $("ci-inquire").disabled = !idle || ci.found === null;
-    $("ci-suite").disabled = !idle;
+    $("ci-suite").disabled = !idle || ci.daw;
     $("ci-report").disabled = !idle || ci.found === null || !ci.found.report;
     $("ci-resources").disabled = !idle || !ci.properties.announced;
     for (const button of document.querySelectorAll("#ci-profiles button, #ci-resource-list button")) {
-      button.disabled = !idle;
+      button.disabled = !idle || ci.found === null;
     }
+  }
+
+  // The switch that lets the plugin reply itself in VST3.
+  function showCiSwitch() {
+    const inBand = ci.inBand;
+    $("ci-in-band").hidden = inBand === null;
+    if (inBand === null) return;
+    $("ci-in-band-switch").setAttribute("aria-checked", String(inBand.on));
+    $("ci-in-band-text").textContent = inBand.can
+      ? "For experiments only, because no other VST3 host lets it. A change starts this tab over and restarts a plugin that is processing."
+      : "The plugin names no MIDI-CI identity, so it can't reply. A midi-ci key in its manifest's "
+        + "[package.metadata.hapto] table names one.";
+  }
+
+  // What the dev host read of the plugin through VST3's interfaces, each
+  // item with the interface that lists it, where, and the profile that it's
+  // a sign of.
+  function showCiLists() {
+    const box = $("ci-lists");
+    for (const id of ["ci-lists-title", "ci-lists-help", "ci-lists"]) $(id).hidden = ci.lists === null;
+    if (ci.lists === null) return;
+    if (ci.lists.length === 0) {
+      box.className = "empty";
+      box.replaceChildren("The plugin lists nothing.");
+      return;
+    }
+    box.className = "params";
+    const head = make("tr", {}, ["Item", "Interface", "Where", "Profile"].map((text) =>
+      make("th", { scope: "col", text })));
+    const rows = ci.lists.map((item) => make("tr", {}, [
+      make("th", { scope: "row", text: item.name }),
+      make("td", { class: "mono", text: item.through }),
+      make("td", { text: item.where }),
+      make("td", { text: item.profile ?? "none" }),
+    ]));
+    box.replaceChildren(make("table", {}, [make("thead", {}, [head]), make("tbody", {}, rows)]));
   }
 
   // The resources that the plugin's ResourceList lists, each with a button
@@ -1022,9 +1094,11 @@
     const properties = ci.properties;
     if (properties.resources.length === 0) {
       box.className = "empty";
-      box.replaceChildren(properties.announced
-        ? "The plugin lists no resources."
-        : "Discover the plugin to list its Property Exchange resources.");
+      box.replaceChildren(ci.daw
+        ? "The dev host serves no Property Exchange as the DAW."
+        : properties.announced
+          ? "The plugin lists no resources."
+          : "Discover the plugin to list its Property Exchange resources.");
     } else {
       box.className = "params";
       const head = make("tr", {}, [
@@ -1068,7 +1142,9 @@
     const box = $("ci-profiles");
     if (ci.profiles.length === 0) {
       box.className = "empty";
-      box.replaceChildren(ci.found ? "The plugin lists no profiles." : "Discover the plugin to list its profiles.");
+      box.replaceChildren(!ci.found
+        ? "Discover the plugin to list its profiles."
+        : ci.daw ? "The plugin's lists show no profile." : "The plugin lists no profiles.");
       return;
     }
     box.className = "params";
@@ -1119,6 +1195,12 @@
     if (ci.suite !== null) {
       box.className = "callout plain";
       box.replaceChildren(`Running: ${plural(ci.suite, "exchange", "exchanges")} so far.`);
+      return;
+    }
+    if (ci.daw) {
+      box.className = "empty";
+      box.replaceChildren("The conformance suite checks a plugin's own replies, and the dev host replies "
+        + (ci.inBand.can ? "here. Let the plugin reply itself to run it." : "here."));
       return;
     }
     if (ci.results === null) {

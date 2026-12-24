@@ -131,7 +131,8 @@ impl HostMidi {
     /// proxy for a channel's controller on its first event bus `proxy`
     /// returns, as a host asks `IMidiMapping`. Channels run from 0 to 15,
     /// and controllers from 0 to 129, as VST3 numbers them. `tied` holds
-    /// the registered controllers that the plugin ties to its parameters.
+    /// the registered controllers that the plugin ties to its parameters, and
+    /// `sent` is the most packets that the plugin sends in a block.
     ///
     /// Thread: main.
     pub(super) fn new(
@@ -139,6 +140,7 @@ impl HostMidi {
         declared: &'static [NoteController],
         proxy: impl Fn(i16, i16) -> Option<u32>,
         tied: &[RegisteredController],
+        sent: usize,
     ) -> HostMidi {
         let mut registered: Vec<(u8, u8, u32)> = tied
             .iter()
@@ -165,7 +167,7 @@ impl HostMidi {
             values: Vec::with_capacity(POINTS),
             queues: Vec::with_capacity(QUEUES),
             order: 0,
-            sent: Arrivals::with_room(EVENTS, groups),
+            sent: Arrivals::with_room_for_any(sent, groups),
             sent_notes: Notes::new(),
             dropped: 0,
         }

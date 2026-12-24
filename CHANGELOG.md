@@ -624,6 +624,27 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- In VST3 the dev host plays the DAW in MIDI-CI, because a VST3 host replies to
+  MIDI-CI for its plugins. It reads the plugin's articulations, note
+  expressions and MIDI 2.0 controllers through VST3's interfaces, and its
+  MIDI-CI tab shows each one with the profile that defines it. Discover, a
+  Profile Inquiry and a profile's details work there, answered from those
+  lists, and the dev host reads them again when the plugin restarts its
+  component. Set Profile On and Off change nothing, because VST3 has no call
+  for them. A switch in the tab lets the plugin reply to MIDI-CI itself in
+  VST3, for experiments only, because no other VST3 host lets it. The tab
+  then does all that it does in the C interface. The switch is off each time
+  the dev host starts. The Activity tab now names the lists that a VST3
+  plugin asks its host to read again.
+- The VST3 test host lets a plugin reply to MIDI-CI in-band when
+  `vst3::Options::midi_ci_in_band` asks for it, and
+  `TestHost::set_midi_ci_in_band` turns that off and on between activations.
+  No VST3 host asks for it, so what the exporter does in one is unchanged.
+  Code that names every field of `vst3::Options` now names it too.
+  `listed_note_expressions` and `midi2_controllers` return the note
+  expressions and the MIDI 2.0 controllers that a host reads, as the new
+  `NoteExpression` and `MappedController`, and `event_inputs` and
+  `event_outputs` count the event buses.
 - A plain value can keep its data in an `Arc`, as a `Value<Arc<T>>`, bound to a
   page and saved with the project. `Value::get` of one copies a pointer and not
   the data. Hapto turns on serde's `rc` feature for it, so the serde in every

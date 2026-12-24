@@ -204,6 +204,11 @@ fn the_midi_ci_tab_s_requests_are_read() {
         }))
     );
     assert_eq!(ci(r#""do":"get""#), None, "a Get names its resource");
+    for on in [true, false] {
+        let read = ci(&format!(r#""do":"inBand","on":{on}"#));
+        assert_eq!(read, Some(Message::InBand(on)));
+    }
+    assert_eq!(ci(r#""do":"inBand""#), None, "the switch says which way");
     assert_eq!(ci(r#""do":"report""#), Some(Message::Ci(CiRequest::Report)));
     let piano = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
     assert_eq!(

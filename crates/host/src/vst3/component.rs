@@ -26,6 +26,8 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
+#[cfg(any(test, feature = "test-host"))]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -71,7 +73,7 @@ use crate::boundary::{AudioSlot, guard};
 use crate::engine::timer::Source;
 use crate::engine::{
     Engine, HostLink, MAX_SKIPPED_QUEUES, MidiIn, Outcome, Points, Release, Restart, Setup,
-    TAIL_INFINITE, TAIL_NONE,
+    TAIL_INFINITE, TAIL_NONE, takes_part_in_midi_ci,
 };
 use crate::faults::{Fault, Faults, report_line};
 use crate::layout::Width;
@@ -111,7 +113,8 @@ impl HostLink for Handler {
     /// through its other interfaces instead.
     const READS_PROFILES: bool = true;
     /// A VST3 host handles MIDI-CI for its plugins, which state what they
-    /// support through VST3's interfaces instead.
+    /// support through VST3's interfaces instead. Only a test host may ask
+    /// for a component that replies itself ([`Component::wrap_in_band`]).
     const ANSWERS_MIDI_CI: bool = false;
 
     fn tell(&self, set: &ParamSet, event: HostEvent) {
@@ -250,6 +253,10 @@ pub(crate) struct Component<P: Plugin> {
     /// bus, the inputs' and then the outputs'. Each starts active, as its
     /// flags say.
     active: [AtomicU16; 2],
+    /// Whether the plugin replies to MIDI-CI in-band now, or `None` for a
+    /// component that never does, as every host but the test host makes.
+    #[cfg(any(test, feature = "test-host"))]
+    in_band: Option<AtomicBool>,
 }
 
 /// The event buses that a block reads or writes in one direction, one bit
@@ -306,28 +313,93 @@ impl<P: Plugin> Component<P> {
     /// A plugin that declares a bus the exporter cannot arrange fails to
     /// build here, as in [`export_vst3!`](crate::export_vst3).
     pub(crate) fn wrap(clock: Clock) -> ComWrapper<Self> {
+        Self::wrap_as(clock, false)
+    }
+
+    /// Makes a component as [`wrap`](Self::wrap) does, but one whose plugin
+    /// replies to MIDI-CI itself, in the SysEx of its event buses, until
+    /// [`set_in_band`](Self::set_in_band) turns that off. No VST3 host asks
+    /// for that, so only the test host makes one.
+    ///
+    /// A plugin that sends no MIDI then has an event output bus for its first
+    /// group, which carries the replies.
+    #[cfg(any(test, feature = "test-host"))]
+    pub(crate) fn wrap_in_band(clock: Clock) -> ComWrapper<Self> {
+        Self::wrap_as(clock, true)
+    }
+
+    fn wrap_as(clock: Clock, in_band: bool) -> ComWrapper<Self> {
         const { super::check_layouts(widths::<P>()) };
+        // A plugin that takes no part in MIDI-CI has no replies to send.
+        let in_band = in_band && takes_part_in_midi_ci::<P>();
         let component = ComWrapper::new(Component {
             engine: OnceLock::new(),
             clock,
             this: OnceLock::new(),
             notes: AudioSlot::new(midi::Notes::new()),
-            midi_out: AudioSlot::new(midi_out::Out::new(if P::INFO.midi_output {
-                P::INFO.midi_groups
-            } else {
-                0
-            })),
+            midi_out: AudioSlot::new(midi_out::Out::new(groups_out::<P>(in_band), in_band)),
             pool: Arc::new(pool::Pool::new(if P::INFO.midi_input {
                 P::INFO.midi_groups
             } else {
                 0
             })),
             active: [AtomicU16::new(u16::MAX), AtomicU16::new(u16::MAX)],
+            #[cfg(any(test, feature = "test-host"))]
+            in_band: in_band.then(|| AtomicBool::new(true)),
         });
         if let Some(this) = component.as_com_ref::<IEditController>() {
             let _ = component.this.set(this.as_ptr() as usize);
         }
         component
+    }
+
+    /// Sets whether the plugin of a component that
+    /// [`wrap_in_band`](Self::wrap_in_band) made replies to MIDI-CI in-band,
+    /// and returns whether the component is one. A host sets it while the
+    /// component is inactive, because it can change the event output buses.
+    #[cfg(any(test, feature = "test-host"))]
+    pub(crate) fn set_in_band(&self, on: bool) -> bool {
+        match &self.in_band {
+            Some(in_band) => {
+                in_band.store(on, Ordering::Relaxed);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Returns whether [`wrap_in_band`](Self::wrap_in_band) made the
+    /// component, so its plugin can reply to MIDI-CI in-band.
+    #[cfg(any(test, feature = "test-host"))]
+    pub(crate) fn may_reply(&self) -> bool {
+        self.in_band.is_some()
+    }
+
+    /// Returns whether the plugin replies to MIDI-CI in-band now, or `None`
+    /// for a component that never does.
+    fn in_band(&self) -> Option<bool> {
+        #[cfg(any(test, feature = "test-host"))]
+        {
+            let in_band = self.in_band.as_ref();
+            in_band.map(|in_band| in_band.load(Ordering::Relaxed))
+        }
+        #[cfg(not(any(test, feature = "test-host")))]
+        None
+    }
+
+    /// Returns how many of the plugin's groups have an event output bus.
+    fn groups_out(&self) -> u8 {
+        groups_out::<P>(self.in_band() == Some(true))
+    }
+
+    /// Makes the engine, whose plugin may reply to MIDI-CI in-band only in a
+    /// component that [`wrap_in_band`](Self::wrap_in_band) made.
+    fn new_engine(&self) -> Box<Engine<P, Handler>> {
+        #[cfg(any(test, feature = "test-host"))]
+        if self.in_band.is_some() {
+            return Engine::new_in_band(None);
+        }
+        Engine::new(None)
     }
 
     /// A reference to this component, as its own `IEditController`.
@@ -494,6 +566,11 @@ impl<P: Plugin> Component<P> {
             .len()
             .saturating_add(hidden)
             .saturating_add(MAX_SKIPPED_QUEUES);
+        #[cfg(any(test, feature = "test-host"))]
+        if let Some(in_band) = self.in_band() {
+            engine.set_midi_ci(in_band);
+            engine.set_midi_1_out(true);
+        }
         let in_buses = self.event_buses(BusDirections_::kInput as BusDirection);
         let out_buses = self.event_buses(BusDirections_::kOutput as BusDirection);
         let mut notes = self.notes.try_hold();
@@ -527,8 +604,9 @@ impl<P: Plugin> Component<P> {
         let frames = usize::try_from(data.numSamples).unwrap_or(0);
         let output_events = data.outputEvents;
         let mut sending = self.midi_out.try_hold();
+        let sends = self.groups_out() > 0;
         let sent = |packets: &[crate::Event]| {
-            if !P::INFO.midi_output {
+            if !sends {
                 return;
             }
             // SAFETY: the SDK makes `outputEvents` null or the host's
@@ -582,7 +660,11 @@ impl<P: Plugin> Component<P> {
     /// Returns the event buses in `direction` that a block reads or writes,
     /// those of the plugin's groups that the host has active.
     fn event_buses(&self, direction: BusDirection) -> Buses {
-        let declared = Buses::of(P::INFO.midi_groups);
+        let declared = Buses::of(if direction == BusDirections_::kInput as BusDirection {
+            P::INFO.midi_groups
+        } else {
+            self.groups_out()
+        });
         let active = self
             .active(direction)
             .map_or(0, |active| active.load(Ordering::Relaxed));
@@ -666,7 +748,7 @@ impl<P: Plugin> IPluginBaseTrait for Component<P> {
             let mut built = false;
             let owned = self.engine.get_or_init(|| {
                 built = true;
-                Owned(NonNull::from(Box::leak(Engine::new(None))))
+                Owned(NonNull::from(Box::leak(self.new_engine())))
             });
             // SAFETY: as in `engine`: the box is live while `&self` is.
             let engine = unsafe { owned.0.as_ref() };
@@ -714,22 +796,18 @@ impl<P: Plugin> IComponentTrait for Component<P> {
     /// Counts an audio output bus, and an audio input bus for a plugin with
     /// inputs. For a plugin that takes MIDI it counts an event input bus
     /// for each of its groups, and for one that sends MIDI an event output
-    /// bus for each.
+    /// bus for each. One that sends none has one while it replies to MIDI-CI
+    /// in-band.
     unsafe fn getBusCount(&self, media: MediaType, direction: BusDirection) -> int32 {
         let input = direction == BusDirections_::kInput as BusDirection;
         if media == MediaTypes_::kAudio as MediaType {
             int32::from(!input || has_input::<P>())
         } else if media == MediaTypes_::kEvent as MediaType {
-            let midi = if input {
-                P::INFO.midi_input
-            } else {
-                P::INFO.midi_output
-            };
-            if midi {
-                int32::from(P::INFO.midi_groups)
-            } else {
-                0
-            }
+            int32::from(match (input, P::INFO.midi_input) {
+                (true, true) => P::INFO.midi_groups,
+                (true, false) => 0,
+                (false, _) => self.groups_out(),
+            })
         } else {
             0
         }
@@ -1022,6 +1100,19 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
 
 impl<P: Plugin> IProcessContextRequirementsTrait for Component<P> {
     unsafe fn getProcessContextRequirements(&self) -> uint32 {
+        0
+    }
+}
+
+/// Returns how many of plugin `P`'s groups have an event output bus: each of
+/// them for a plugin that sends MIDI, and otherwise the first alone while the
+/// plugin replies to MIDI-CI `in_band`.
+const fn groups_out<P: Plugin>(in_band: bool) -> u8 {
+    if P::INFO.midi_output {
+        P::INFO.midi_groups
+    } else if in_band {
+        1
+    } else {
         0
     }
 }

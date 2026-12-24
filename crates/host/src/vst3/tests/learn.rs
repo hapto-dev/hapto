@@ -14,7 +14,7 @@ use hapto_learn::{Config, Control, Learn, Mapping, Remap, Source, Takes};
 use hapto_params::{FloatDecl, ParamId, RESERVED_HOST_IDS, host_id};
 use hapto_ump::scale::unit_to_32;
 
-use super::super::{HostCall, TestHost};
+use super::super::{HostCall, MappedController, TestHost};
 use super::{Sender, Table, play, playing};
 use crate::layout::Stereo;
 use crate::{
@@ -212,6 +212,15 @@ fn a_controller_reported_while_learn_is_armed_gets_a_proxy_and_is_learned() {
     host.tick();
     assert!(remapped(&host), "the host reads the lists again");
     assert_eq!(listed(&host), [(pool(0), 2, 128 + 5)]);
+    let mapped = MappedController {
+        bus: 0,
+        channel: 2,
+        registered: false,
+        bank: 1,
+        index: 5,
+        id: pool(0),
+    };
+    assert_eq!(host.midi2_controllers(), [mapped]);
 
     // The host sends the controller through its proxy, as MIDI 2.0 at full
     // width at the point's frame, and learn captures it.

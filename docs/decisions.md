@@ -184,7 +184,7 @@ comments never cite an id: they state the reason in words, and
 | D145 | [How does a plugin show a parameter's value as text of its own, such as "12.00 kHz" or a key's name, and read typed text back? (P17, D90, D93, D125)](#d145-a-parameters-own-text) | A float's declaration takes a format, `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's `stringFromValue` and `valueFromString`, and `format_real` and `parse_real` call them, so every host, the C interface and the page use them. The text comes before the unit, a bool and a choice keep their labels, and `hapto_params::text` has pairs for hertz, milliseconds and decibels. | to confirm |
 | D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the profile modules, and the responder, the initiator and the conformance suite for management, Profile Configuration, Property Exchange and Process Inquiry are built. | to confirm |
 | D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives an initiator's Set Profile On or Off through `Processor::profile` at the request's frame where the engine replies in-band, and any other change before `process` in the block after the tick that read it, and writes a MIDI Message Report through `Processor::report` (D156). Built through the C interface, and VST3's own signal to its host through the VST3 exporter (D154), apart from the details that a profile sends as notifications and another format's signal, such as a CLAP host's extension. | to confirm |
-| D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, asks for a MIDI Message Report, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
+| D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, asks for a MIDI Message Report, runs the conformance suite and logs each transaction. In VST3 the dev host plays the DAW, which replies to the tab from the lists that the plugin gives a VST3 host. A switch there turns on the plugin's in-band answering, for experiments. Built, apart from details decoded by the profile modules' types, a Set of a resource, and replies on a device's paired output. | to confirm |
 | D150 | [Which MIDI 2.0 registered controllers does a host send to a plugin's parameters? (D22, D130, D133)](#d150-the-registered-controllers-a-plugin-ties-to-its-parameters) | Those that the plugin declares in `PluginInfo::registered_controllers`, each a `RegisteredController` of a bank, an index and a parameter's key. The VST3 exporter lists each through `IMidiMapping2` on every channel of each of the plugin's event buses unless a profile that the plugin offers claims it (D154), before the pool's proxies, so a host that reads the list can send it to the parameter at full resolution. An RPN through the grid reaches the plugin's MIDI at 14 bits. Wherever the controller reaches the plugin's MIDI from the host, in every format, the engine moves the parameter in its block as the plugin's own sync, which the host re-reads at most about six times a second, with M2-115's bins for a stepped parameter, and takes the message out of the block. A bank or an index past 127, the null function, MPE's bipolar pressure and third dimension, an empty key, a plugin without MIDI input, a controller declared twice and two controllers on one parameter fail the build, and a key that names no parameter builds no instance. Open: no host has been checked to send a registered controller to a listed parameter. | to confirm |
 | D154 | [What does a plugin's MIDI-CI profile bring to VST3, which lists no profiles? (D24, D130, D132, D147, D150)](#d154-what-a-plugins-profiles-bring-to-vst3) | The items that the profile's specification defines and the plugin declares, listed through VST3's own interfaces only where an offer of the profile that is on reaches: the Orchestral Articulation Profile's articulations, their note-on attribute types, playing position and the mute's controllers, the Piano Profile's positions and bank 0x41, the Drawbar Organ's bank 0x40 and the Rotary Speaker's bank 0x60. An item that no offer claims lists as before, a profile with no counterpart lists nothing, and a change restarts the component once, with the flags of the lists that it moved. | to confirm |
 | D155 | [Which controllers can a plugin keep working beside the user's learned mappings, as a profile requires? (D142, D143, D147)](#d155-controllers-that-learn-shares) | Those that `Plugin::shared_controllers` names, by group and channel, which the engine reads at creation and at each tick, so the list follows a profile as it turns on and off. A shared message moves its target and stays in the block, a remap whose own controller is shared plays from both controllers, and a shared message that plays a remap on another controller is followed by a copy as that remap, so a shared controller taught to a pedal plays both. Learn captures and maps a shared message as it does any other, and the list is empty by default. | to confirm |
@@ -775,7 +775,8 @@ projects the plugin's declarations (D147) onto VST3's interfaces.
     0, and the engine sends it wherever a message to the broadcast MUID goes.
     The app sends it to every paired output that the filter passes, and the
     C interface and Audio Units send it in-band, as they send a reply. VST3
-    sends none, because its exporter replies to nothing in-band.
+    sends none, because its exporter replies to nothing in-band, except under
+    the dev host's switch (D148).
   - The Discovery uses the new MUID, so a later collision with it is resolved
     with an Invalidate MUID, MIDI-CI's option B.
   - The responder ignores a Discovery from its own MUID, or from one of the
@@ -859,6 +860,7 @@ JUCE adapter does as Audio Units, and through the standalone app, which pairs
 each input with its output, both with MIDI Message Reports (D156), and through
 Hapto's Audio Units exporter, while its host has set a MIDI output callback,
 without them. The dev host sets the flag too, for its MIDI-CI tab (D148), and
+turns in-band replies on in VST3 while the tab's switch asks for them. It
 sends none of the plugin's MIDI-CI to the computer's devices. So the tab reads
 every reply, and a device that asks the plugin gets none, though the plugin
 acts on what the device sent. Not built yet:
@@ -9945,10 +9947,34 @@ device or a DAW? (D24, D135, D146) Not applicable.
   devices with one MUID. A full Profile Inquiry drops the profiles at a place
   that no longer replies, and reads each profile's channels at target 0x00,
   so Turn on asks a multi-channel profile for the most that it can use.
-- **VST3.** The dev host plays the DAW. It reads what the plugin declares
-  through `IInfo`, note expressions and `IMidiMapping2`, shows what a host
-  would see, and answers the computer's MIDI devices from that. A switch turns
-  on the plugin's in-band answering, for experiments only (D24).
+- **VST3.** A VST3 host replies to MIDI-CI for its plugins (D24), so the dev
+  host plays the DAW. It reads the plugin's articulations through `IInfo`, its
+  note expressions and `IMidiMapping2`'s list of controllers, on every channel
+  of every event input bus, and shows each item with the interface that lists
+  it, its channels and the profile that defines it (D154). A `hapto-ci`
+  responder of the dev host's own replies to the tab from those lists, under a
+  MUID and an identity of its own. The plugin's processor never sees those
+  messages.
+  - The DAW takes a profile to be on at each channel where the plugin lists
+    one of the profile's items, because VST3 gives a host no other sign. So a
+    profile that is off looks like one that the plugin lacks. The items of a
+    profile that the plugin doesn't offer list on every channel, so that
+    profile looks on there. The tab says both.
+  - VST3 gives a host no call that turns a plugin's profile on or off, so a Set
+    Profile On or Off changes nothing. The DAW replies with the profile's state
+    as it was, and the tab's log says why.
+  - When the plugin restarts its component with a flag that asks for one of
+    those lists again, the DAW reads them all again. It then reports each
+    profile that turned on or off, as a device does.
+- **In-band answering in VST3.** A switch in the tab lets the plugin reply
+  itself, in the SysEx of its event buses, for experiments only (D24). It is
+  off each time the dev host starts, and the session doesn't keep it. It is
+  there for a plugin that has a MIDI-CI identity and takes MIDI. A change
+  activates the plugin again and gives the tab a new MUID and an empty list
+  of devices, because the plugin and the DAW are two different devices. A
+  plugin that sends no MIDI has one event output bus while the switch is on,
+  which carries the replies. The VST3 exporter has no such option. Only its
+  test host, which the dev host runs the plugin in, can turn it on.
 - **What the tab shows.** The plugin's identity, MUID, categories and largest
   SysEx, its profiles at each address with buttons to turn them on and off,
   each details reply decoded by `hapto-ci`'s profile types, its Property
@@ -9956,12 +9982,13 @@ device or a DAW? (D24, D135, D146) Not applicable.
 - **The report.** Report, on for a plugin that announces Process Inquiry,
   asks for a full MIDI Message Report of every kind at the function block
   (D156). The log shows each message of the report between its beginning and
-  its end, decoded, and how many it held. For a plugin that replies in-band,
-  the report's channel messages go to the tab with the plugin's MIDI-CI, and
-  none of them to the devices, from the report's beginning to its end or the
-  end of its block, because the engine sends a report whole in one block. A
-  beginning that the processor's own SysEx sends then keeps no later block's
-  MIDI off the devices.
+  its end, decoded, and how many it held. In VST3 the packets are MIDI 1.0,
+  so the tab upgrades the report before it decodes it. For a plugin that
+  replies in-band, the report's channel messages go to the tab with the
+  plugin's MIDI-CI, and none of them to the devices, from the report's
+  beginning to its end or the end of its block, because the engine sends a
+  report whole in one block. A beginning that the processor's own SysEx sends
+  then keeps no later block's MIDI off the devices.
 - **Conformance.** A button runs `hapto-ci`'s suite against the live plugin
   from a thread of its own, which waits for each exchange while the main
   thread ticks. Each exchange carries a number, so a reply never reaches the
@@ -9986,10 +10013,10 @@ latest link to that resource in data that it got, so a Get of ProgramList works
 once the tab has got ChannelList. An exchange whose
 reply comes in chunks lasts until its last chunk, waiting for each next chunk
 for four ticks in which blocks played, because the plugin sends one chunk a
-tick. In VST3 the tab shows that the host handles MIDI-CI. Not built yet:
+tick. In VST3 the dev host plays the DAW for the tab, and the switch lets the
+plugin reply itself, with which the tab does all that it does in the C
+interface. Not built yet:
 
-- playing the DAW in VST3 from the plugin's declarations through VST3's
-  interfaces (D154), and the switch for in-band answering
 - each details reply decoded by the types of `hapto-ci`'s profile modules
   (D146)
 - a Set of a resource, and a request's encoding
@@ -9997,17 +10024,17 @@ tick. In VST3 the tab shows that the host handles MIDI-CI. Not built yet:
   `limit` gets the whole list
 - a reply to a device on its paired output, as the app sends one. Until
   then the dev host sends none of the plugin's MIDI-CI to the devices, so
-  D24's condition holds, and an outside initiator gets no reply.
+  D24's condition holds, and an outside initiator gets no reply. That goes
+  for the DAW in VST3 too, which replies to the tab alone.
 
 To confirm, each chosen by one owner:
 
 - the dev host's tab as the initiator, with the conformance suite run from it
-- the dev host playing the DAW in VST3, from the plugin's declarations
+- the dev host playing the DAW in VST3, from what the plugin lists
 - in-band answering in VST3 as the dev host's switch, not a plugin's option
 - the tab sending its messages to the plugin that the dev host plays, through
   a queue into its blocks, not to a second instance
 - the suite run against that plugin from a thread of its own
-- the VST3 tab showing what it can't do yet, until the declarations are read
 - none of the plugin's MIDI-CI going to the devices until the dev host sends
   each reply to the output paired with its input, as the app does
 - Report asking for a full report of every kind at the function block, with
@@ -10031,6 +10058,26 @@ To confirm, chosen in the implementation:
   alternative was a field on the page for the `resId`. CtrlMapList's comes
   from the first `ctrlMapId` in the latest controller list, so the tab
   browses one map at a time.
+- the DAW's identity as the dev host's own, because a VST3 host can't read the
+  one that the plugin names for MIDI-CI. The tab shows the plugin's identity
+  beside it.
+- a profile read as on at each channel that lists one of its items, and the
+  DAW replying for any plugin that is hosted as VST3, one without a MIDI-CI
+  identity included, as a DAW would
+- the DAW replying at once, without a block, so also while the plugin is
+  stopped
+- no conformance suite, no Report and no Property Exchange while the DAW
+  replies, because the suite and the report would check the dev host rather
+  than the plugin, and VST3 has no interface for a resource
+- the switch off at each start of the dev host, and a change of it starting
+  the tab over
+- the table of each profile's items as the dev host's own, apart from the
+  exporter's (D154), with a test that both agree, because the DAW's part is
+  to read a plugin as a host with no knowledge of Hapto would
+- the plugin made able to reply in-band from the start, with its replies off,
+  so a turn of the switch keeps the instance and its state. The alternative
+  was an instance made as every other VST3 host makes it until the first turn
+  of the switch, which would then lose the plugin's state or have to copy it.
 
 **Alternatives.** An author could test with an outside initiator alone, such
 as JUCE's CapabilityInquiryDemo, which needs a loopback port and shows nothing
@@ -10477,9 +10524,9 @@ To confirm, each chosen by one owner:
 
 Open:
 
-- No VST3 host has been found that reads a plugin's lists as a sign of its
-  profiles, or that replies to MIDI-CI for a plugin from them, so none of
-  this has been checked by hand.
+- No VST3 host but the dev host (D148) has been found that reads a plugin's
+  lists as a sign of its profiles, or that replies to MIDI-CI for a plugin
+  from them, so none of this has been checked by hand in another host.
 - MPE's counterpart, VST3's physical UI mapping, isn't built. MPE is a
   multi-channel profile, so the mapping would need the offer's count of
   channels.
@@ -10736,7 +10783,8 @@ the engine replies, orders the messages and sends the report whole.
   program's bank select before its program, and each registered or
   assignable controller as its four control changes.
   `MidiReport::send_packet` drops a MIDI 1.0 packet, because the engine
-  reads the report in MIDI 2.0.
+  reads the report in MIDI 2.0. The dev host's switch in VST3 (D148) reports
+  for MIDI 1.0 too, because VST3's events carry a controller as MIDI 1.0.
 - **Where it goes.** Every packet of a report carries the port that asked, as
   a reply does (D24). In the standalone app it goes to the output that pairs
   with that input, and to none of the outputs of the plugin's own MIDI,
@@ -10744,9 +10792,10 @@ the engine replies, orders the messages and sends the report whole.
   do anything. The dev host sends a report's channel messages to its MIDI-CI
   tab with the plugin's MIDI-CI, and none of them to the devices.
 - **Formats.** The C interface and the standalone app send reports, and the
-  dev host asks for one. VST3 has no in-band MIDI-CI (D24). Hapto's own Audio
-  Units exporter replies in-band (D24) but keeps reports off, as the JUCE
-  adapter does as Audio Units, below.
+  dev host asks for one. VST3 has no in-band MIDI-CI (D24), except in the dev
+  host with its switch on (D148), where the tab's Report works too. Hapto's
+  own Audio Units exporter replies in-band (D24) but keeps reports off, as the
+  JUCE adapter does as Audio Units, below.
 - **Reports off.** A caller of the C interface that can't show that its MIDI
   out reaches the port that asked turns reports off with
   `HAPTO_HOST_NO_MIDI_REPORT`, a flag of `HaptoHost`'s `flags`, which
@@ -11190,7 +11239,8 @@ select one of its programs in every plugin, with an identity or without.
     left to the check of its defaults.
 - **Formats.** The C interface and the standalone app serve the resources, and
   so would the JUCE adapter's Audio Units builds, through the C interface.
-  VST3 serves none (D24), and the Audio Units exporter serves them once it
+  VST3 serves none (D24), except to the dev host's tab with its switch on
+  (D148), and the Audio Units exporter serves them once it
   replies in-band. Program Change selects a program in every format whose
   host passes MIDI. A plugin without an identity links none of it, because the
   engine's tick returns first on a constant.
