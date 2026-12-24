@@ -61,7 +61,7 @@ struct NotAValue;
 /// ```
 struct NoTypeScript;
 
-/// A plain value of more than 2 KiB, which `cargo check` reports too, because
+/// A plain value of more than 8 KiB, which `cargo check` reports too, because
 /// the derive names the check in a constant of its own.
 ///
 /// ```compile_fail,E0080
@@ -70,7 +70,7 @@ struct NoTypeScript;
 ///
 /// #[derive(ValueFields)]
 /// struct PanelValues {
-///     matrix: Value<[[f32; 32]; 32]>,
+///     matrix: Value<[[[f32; 32]; 32]; 4]>,
 /// }
 /// ```
 ///
@@ -80,7 +80,7 @@ struct NoTypeScript;
 ///
 /// #[derive(ValueFields)]
 /// struct PanelValues {
-///     matrix: Value<Box<[[f32; 32]; 32]>>,
+///     matrix: Value<Vec<[[f32; 32]; 32]>>,
 /// }
 /// ```
 struct TooLarge;

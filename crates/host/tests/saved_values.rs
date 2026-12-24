@@ -1,7 +1,8 @@
 //! A plain value saved with the session through `Parts::saved_value`:
 //! captured at the tick, loaded back or defaulted to what a new instance
 //! starts with, refused under a taken key, and captured once for a load, and
-//! again for a write another apply makes after it.
+//! again for a write another apply makes after it. A value at the size limit
+//! loads on the stack of a Windows program's main thread.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -132,6 +133,62 @@ fn a_saved_value_loads_into_a_second_instance() {
     second_driver.tick();
     assert_eq!(reopened.get(), moved);
     assert_eq!(second.saved().save(), block);
+}
+
+/// A value at the limit of 8 KiB: four structs that each hold all of it, and
+/// that each add copies as serde reads it.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Song {
+    part: Part,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Part {
+    pattern: Pattern,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Pattern {
+    grid: Grid,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Grid {
+    steps: [[[f32; 4]; 32]; 16],
+}
+
+const _: () = assert!(size_of::<Song>() == 8 << 10);
+
+/// An overflow ends the whole test binary, and the message names the thread.
+#[test]
+fn a_saved_value_at_the_limit_loads_on_a_stack_of_1_mib() {
+    let load = || {
+        let mut first = parts();
+        let song = first
+            .saved_value("song", Song::default())
+            .expect("a free key");
+        let mut moved = Song::default();
+        moved.part.pattern.grid.steps[3][5] = [0.5; 4];
+        song.set(moved.clone());
+        first.sync();
+        let block = first.saved().save();
+
+        let mut second = parts();
+        let driver = Driver::of(&second);
+        let reopened = second
+            .saved_value("song", Song::default())
+            .expect("a free key");
+        second.saved().load(&block).expect("a saved block");
+        driver.tick();
+        assert!(reopened.get() == moved, "the load");
+    };
+    std::thread::Builder::new()
+        .name("a saved song of 8 KiB".into())
+        .stack_size(1 << 20)
+        .spawn(load)
+        .expect("a thread")
+        .join()
+        .expect("the load on a thread of its own");
 }
 
 #[test]

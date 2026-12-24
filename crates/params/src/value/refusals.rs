@@ -1,4 +1,4 @@
-//! The call that doesn't compile for a plain value of more than 2 KiB, as a
+//! The call that doesn't compile for a plain value of more than 8 KiB, as a
 //! doc test.
 //!
 //! The `compile_fail` example sits beside a twin that compiles. A
@@ -15,13 +15,13 @@
 
 #![allow(dead_code, reason = "an item that exists only to carry doc tests")]
 
-/// A value of more than 2 KiB passed to `Value::new`.
+/// A value of more than 8 KiB passed to `Value::new`.
 ///
 /// ```compile_fail,E0080
 /// use hapto_params::{ParamSet, Value};
 ///
 /// let set = ParamSet::from_decls([])?;
-/// let samples = Value::new([0_u8; (2 << 10) + 1], &set);
+/// let samples = Value::new([0_u8; (8 << 10) + 1], &set);
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
 ///
@@ -29,7 +29,7 @@
 /// use hapto_params::{ParamSet, Value};
 ///
 /// let set = ParamSet::from_decls([])?;
-/// let samples = Value::new([0_u8; 2 << 10], &set);
+/// let samples = Value::new([0_u8; 8 << 10], &set);
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
 struct NewTooLarge;

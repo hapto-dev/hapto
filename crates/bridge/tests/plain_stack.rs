@@ -1,24 +1,51 @@
-//! A page writes data of more than the 2 KiB that a plain value holds inline,
-//! kept in a `Box`, a `Vec` or an `Arc`, and undo takes it back, on a stack of
-//! a quarter of what the main thread of a Windows program usually has. A stack
-//! overflow ends the whole process, so this test has a binary of its own.
+//! A page writes a plain value of 8 KiB, the largest that `Value::new` makes,
+//! and undo takes it back, on the stack that the main thread of a Windows
+//! program usually has. Longer data in a `Vec` or an `Arc` takes a quarter of
+//! that. A stack overflow ends the whole process, so this test has a binary of
+//! its own.
 
 use std::sync::Arc;
 
 use hapto_bridge::{BoundValues, Dispatcher, PROTOCOL_VERSION};
 use hapto_params::{ParamSet, Value};
-use hapto_undo::{Bound, History, UndoEq, UndoSize};
-use serde::Serialize;
+use hapto_undo::{Bound, History, UndoEq, UndoSize, undo_by_eq};
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-/// Runs `step` on a thread named `name` with a stack of 256 KiB, which ends
+/// A value at the limit: four structs that each hold all of it, and that each
+/// add copies as serde reads it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Song {
+    part: Part,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Part {
+    pattern: Pattern,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Pattern {
+    grid: Grid,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Grid {
+    steps: [[[i32; 4]; 32]; 16],
+}
+
+undo_by_eq!(Song);
+
+const _: () = assert!(size_of::<Song>() == 8 << 10);
+
+/// Runs `step` on a thread named `name` with a stack of `kib` KiB, which ends
 /// the test binary with that name if it overflows.
-fn on_a_small_stack(name: &str, step: impl FnOnce() + Send) {
+fn on_a_stack(kib: usize, name: &str, step: impl FnOnce() + Send) {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name(name.into())
-            .stack_size(256 << 10)
+            .stack_size(kib << 10)
             .spawn_scoped(scope, step)
             .expect("a thread")
             .join()
@@ -54,22 +81,24 @@ where
 }
 
 #[test]
-fn a_page_writes_a_boxed_grid_of_4_kib_on_a_stack_of_256_kib() {
-    on_a_small_stack("a boxed grid of 4 KiB", || {
-        page_writes(&Box::new([[0.0_f32; 32]; 32]), &Box::new([[0.5; 32]; 32]));
+fn a_page_writes_a_value_at_the_limit_on_a_stack_of_1_mib() {
+    on_a_stack(1 << 10, "a song of 8 KiB", || {
+        let mut second = Song::default();
+        second.part.pattern.grid.steps[3][5] = [1, 2, 3, 4];
+        page_writes(&Song::default(), &second);
     });
 }
 
 #[test]
 fn a_page_writes_a_vec_of_40_kib_on_a_stack_of_256_kib() {
-    on_a_small_stack("a `Vec` of 40 KiB", || {
+    on_a_stack(256, "a `Vec` of 40 KiB", || {
         page_writes(&vec![0.0_f32; 10 << 10], &vec![0.5; 10 << 10]);
     });
 }
 
 #[test]
 fn a_page_writes_a_shared_slice_of_40_kib_on_a_stack_of_256_kib() {
-    on_a_small_stack("a shared slice of 40 KiB", || {
+    on_a_stack(256, "a shared slice of 40 KiB", || {
         let [first, second] = [0.0_f32, 0.5].map(|level| Arc::from(vec![level; 10 << 10]));
         page_writes::<Arc<[f32]>>(&first, &second);
     });

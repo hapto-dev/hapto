@@ -11,10 +11,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
-- **Breaking.** `Value::new` no longer compiles for a value of more than 2 KiB,
+- **Breaking.** `Value::new` no longer compiles for a value of more than 8 KiB,
   because a build without optimisation copies a plain value through the stack
-  at each write and each step of undo. The build error says to keep the data in
-  a `Box`, or in a `Vec` if it is more than about 4 KiB or its length changes.
+  at each write and each step of undo. The build error says to keep its longest
+  array in a `Vec`.
   `cargo check` reports it at the field for a struct that derives
   `ValueFields`, and doesn't for a value made on its own.
 - `History::undo`, `redo` and `jump` return `HistoryError::GestureOpen` while a
@@ -196,9 +196,13 @@ Nothing is released yet. Not built: the CLAP exporter.
   no data itself, for a device in the same process.
 - A crate that `cargo hapto init` writes turns on Clippy's
   `large_stack_frames` and `large_stack_arrays`, at the limits in its new
-  `clippy.toml`, 64 KiB for a function's frame and 16 KiB for an array on the
+  `clippy.toml`, 80 KiB for a function's frame and 16 KiB for an array on the
   stack. A host may give its threads little stack, and a debug build keeps
   each copy of a value in the frame that makes it.
+- A crate that `cargo hapto init` writes sets `opt-level = 1` in its dev
+  profile, which removes most of the copies that a debug build makes of a
+  value on the stack. In a crate made before, add it to the manifest, or a
+  page's write of a large plain value can overflow the stack.
 - `cargo hapto init` writes a test that makes the plugin's instance through
   the C interface, with `hapto_host::cabi_test_host!`. A `Send` plugin that
   the C interface would refuse then fails its own tests from the start, where

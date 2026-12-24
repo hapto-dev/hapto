@@ -1,12 +1,13 @@
-//! A plain value of 2 KiB, the largest that `Value::new` makes, fits a stack
-//! of 256 KiB on every path that undo takes it through. A stack overflow ends
-//! the whole process, so this test has a binary of its own.
+//! A plain value of 8 KiB, the largest that `Value::new` makes, fits a stack
+//! of 512 KiB on every path that undo takes it through, half of what the main
+//! thread of a Windows program usually has. A stack overflow ends the whole
+//! process, so this test has a binary of its own.
 
 use hapto_params::{ParamSet, Value};
 use hapto_undo::{Bound, History};
 
 /// A value at the limit.
-type Large = [u8; 2 << 10];
+type Large = [u8; 8 << 10];
 
 /// Returns a value whose bytes are all `byte`, from a frame of its own. A
 /// build without optimisation keeps a slot for every large temporary that a
@@ -14,16 +15,16 @@ type Large = [u8; 2 << 10];
 /// one for each value that it writes.
 #[inline(never)]
 fn large(byte: u8) -> Large {
-    [byte; 2 << 10]
+    [byte; 8 << 10]
 }
 
-/// Runs `step` on a thread named `name` with a stack of 256 KiB, which ends
+/// Runs `step` on a thread named `name` with a stack of 512 KiB, which ends
 /// the test binary with that name if it overflows.
 fn on_a_small_stack(name: &str, step: impl FnOnce() + Send) {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name(name.into())
-            .stack_size(256 << 10)
+            .stack_size(512 << 10)
             .spawn_scoped(scope, step)
             .expect("a thread")
             .join()
@@ -32,8 +33,8 @@ fn on_a_small_stack(name: &str, step: impl FnOnce() + Send) {
 }
 
 #[test]
-fn a_plain_value_at_the_limit_goes_through_undo_on_a_stack_of_256_kib() {
-    on_a_small_stack("a plain value of 2 KiB", || {
+fn a_plain_value_at_the_limit_goes_through_undo_on_a_stack_of_512_kib() {
+    on_a_small_stack("a plain value of 8 KiB", || {
         let set = ParamSet::from_decls([]).expect("valid");
         let ui = set.take_ui().expect("the first UI handle");
         let history = History::new(&ui, Bound::default()).expect("the first history");

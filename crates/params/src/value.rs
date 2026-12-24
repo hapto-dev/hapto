@@ -14,10 +14,11 @@ use crate::{Origin, ParamSet, Reading, RestoreReader, RestoreStamp, Stamped, aud
 
 /// The size in bytes of the largest plain value. In a build without
 /// optimisation, a write or a step of undo takes up to about 40 times the
-/// value's size of the thread's stack. That is 80 KiB at this limit, and would
-/// be about 610 KiB at 16 KiB, where the main thread of a Windows program
-/// usually has 1 MiB.
-const SIZE_LIMIT: usize = 2 << 10;
+/// value's size of the thread's stack, which is 320 KiB at this limit. serde
+/// takes more to read a value that a page writes or a project holds, up to
+/// about 700 KiB for structs four levels deep. The main thread of a Windows
+/// program usually has 1 MiB.
+const SIZE_LIMIT: usize = 8 << 10;
 
 /// A change that undo records, as a [`Tracker`] hands it on: the recorded
 /// writes outside a gesture that no other write came between, or a gesture
@@ -230,12 +231,11 @@ impl<T> Shared<T> {
 ///
 /// The value is kept inline, and a build without optimisation copies it
 /// through the stack at each write and each step of undo. So
-/// [`new`](Self::new) doesn't compile for a `T` of more than 2 KiB. Data of a
-/// fixed size up to about 4 KiB goes in a `Box`, as a `Value<Box<T>>`, whose
-/// JSON is the `T`'s own. More than that, or data whose length changes, goes in
-/// a `Vec`, which may be a field of `T`. serde builds a boxed `T` on the stack,
-/// with more copies for each level of struct, before it moves it into the box.
-/// It fills a `Vec` one element at a time.
+/// [`new`](Self::new) doesn't compile for a `T` of more than 8 KiB. Longer data
+/// goes in a `Vec`, which may be a field of `T`. serde fills a `Vec` one
+/// element at a time, and builds each element on the stack, so keep an element
+/// under 8 KiB too. Longer data in a `Box` compiles, but serde builds all of it
+/// on the stack first, so a page's write of it can overflow the stack.
 ///
 /// Data that is read often and seldom edited goes in an `Arc`, which
 /// [`get`](Self::get) shares in place of copying the data. A change through a
@@ -263,7 +263,7 @@ impl<T> Shared<T> {
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
 ///
-/// An edit of larger data, kept in a `Box` and in an `Arc`:
+/// An edit of data in an `Arc`:
 ///
 /// ```
 /// use std::sync::Arc;
@@ -271,18 +271,11 @@ impl<T> Shared<T> {
 /// use hapto_params::{ParamSet, Value};
 ///
 /// let set = ParamSet::from_decls([])?;
-///
-/// let steps = Value::new(Box::new([[0.0_f32; 32]; 32]), &set);
-/// let mut edited = steps.get(); // copies the grid
-/// edited[3][5] = 1.0;
-/// steps.set(edited); // moves the pointer
-///
 /// let curve = Value::new(Arc::<[f32]>::from(vec![0.0; 10_000]), &set);
 /// let mut edited = curve.get(); // shares the curve
 /// Arc::make_mut(&mut edited)[5] = 1.0; // copies it, then edits the copy
 /// curve.set(edited);
-///
-/// assert_eq!((steps.get()[3][5], curve.get()[5]), (1.0, 1.0));
+/// assert_eq!(curve.get()[5], 1.0);
 /// # Ok::<(), hapto_params::DeclError>(())
 /// ```
 ///
@@ -307,20 +300,19 @@ impl<T> Clone for Value<T> {
 
 impl<T: Clone> Value<T> {
     /// Fails the build of [`new`](Self::new), and of a struct that derives
-    /// `hapto_host::ValueFields`, for a `T` of more than 2 KiB.
+    /// `hapto_host::ValueFields`, for a `T` of more than 8 KiB.
     #[doc(hidden)]
     pub const FITS: () = assert!(
         size_of::<T>() <= SIZE_LIMIT,
-        "a plain value of more than 2 KiB can't be made, because a build without optimisation \
-         copies it through the stack at each write and each step of undo, so keep its data in a \
-         `Box`, as a `Value<Box<T>>`, or in a `Vec` if it is more than about 4 KiB or its \
-         length changes"
+        "a plain value of more than 8 KiB can't be made, because a build without optimisation \
+         copies it through the stack at each write and each step of undo, so keep its longest \
+         array in a `Vec`"
     );
 
     /// Creates a value holding `initial`, tied to `set` so restores and undo
     /// see it. [`Value`] shows one made and written.
     ///
-    /// It doesn't compile for a `T` of more than 2 KiB, as [`Value`] says.
+    /// It doesn't compile for a `T` of more than 8 KiB, as [`Value`] says.
     pub fn new(initial: T, set: &ParamSet) -> Self {
         let () = Self::FITS;
         let clock = set.clock().reader();
