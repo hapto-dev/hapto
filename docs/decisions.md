@@ -9536,7 +9536,12 @@ controller's firmware can use it as a plugin does.
 - **The initiator.** It sends discoveries, profile inquiries, Set Profile On
   and Off, details inquiries and Property Exchange requests, keeps the devices
   that reply to its Discovery, and invalidates a MUID that two of them share.
-  The dev host (D148) and tests use it.
+  It replies to a device's Discovery with what its own Discovery announces and
+  the output path that it received, because MIDI-CI's section 5.6 says that a
+  device that receives a Discovery "shall become a Responder and send this
+  Reply to Discovery message", and that the reply "is mandatory for all MIDI-CI
+  Devices". It returns the Discovery to its caller too. The dev host (D148) and
+  tests use it.
 - **Allocation.** The responder, the initiator and the suite keep lists, so
   they sit behind an `alloc` feature, on by default. The message layer builds
   without it, for a device's firmware without an allocator.
@@ -9612,12 +9617,18 @@ Open: the conformance suite has run against this crate's responder and
 against JUCE 8.0.12's `juce_midi_ci` in the same process, but not yet over a
 MIDI port.
 
-Open: the initiator returns a device's Discovery and sends no Reply to
-Discovery, though MIDI-CI's section 5.6 says that a device that receives a
-Discovery "shall become a Responder and send this Reply to Discovery
-message", and that the reply "is mandatory for all MIDI-CI Devices". Plugins
-send a Discovery when they start and after an Invalidate MUID (D24), and the
-dev host's tab (D148) and `cargo hapto` stay silent when they get one.
+Open: the initiator ignores every Discovery from its own MUID as an echo of
+its own. MIDI-CI's section 5.9.1 says that a Responder that receives a Discovery
+from its own MUID "shall select one of two options to resolve the collision",
+as this crate's responder does. A responder with the initiator's MUID resolves
+the collision at the initiator's next Discovery, but two initiators that share
+a MUID don't detect it.
+
+Open: a JUCE 8.0.12 device whose Discovery crosses the initiator's invalidates
+the initiator's MUID, as it does a plugin's (D24), because it takes the Reply
+to Discovery for a second device's. The initiator then takes a new MUID and
+forgets its devices, and the two find each other again at the initiator's next
+Discovery.
 
 Open: a device with several function blocks needs a responder for each,
 because MIDI-CI gives each its own MUID, and nothing joins them yet.
@@ -9752,6 +9763,21 @@ To confirm, each chosen by one owner:
 - the initiator returning a device's Discovery and listing nothing from it,
   so a caller sends a Discovery of its own to list the device under its new
   MUID (chosen in the implementation)
+- the largest SysEx that a device's Discovery announces not kept by the
+  initiator, though the responder keeps an initiator's to limit its replies.
+  The initiator's reply has 33 bytes, which every device takes. Its Property
+  Exchange requests take the size from the device's Reply to Discovery, or 512
+  bytes for a device that it hasn't listed, which MIDI-CI asks of every device
+  with Property Exchange (chosen in the implementation).
+- no history in the initiator of the MUIDs that it sent a Discovery from,
+  though the responder keeps the last four. Two initiators on one port each
+  send one reply to the other's Discovery, and the exchange ends there, because
+  a Reply to Discovery gets no reply. If the echo of a Discovery comes back
+  after the initiator has taken a new MUID, the initiator sends one reply to
+  its old MUID, which no device has (chosen in the implementation).
+- the initiator's Reply to Discovery naming no function block. The alternative
+  was a function block that the initiator's caller configures, as the
+  responder's does (chosen in the implementation).
 - a Discovery from the new MUID after the Invalidate MUID that resolves a
   collision (D24, chosen in the implementation)
 - no check of the Discovery that a device sends when it starts. Over a port,
@@ -9911,7 +9937,9 @@ device or a DAW? (D24, D135, D146) Not applicable.
   run after that block, and two more blocks have played, so its end depends
   on blocks, not on a timeout. An exchange waits as long as blocks take. If
   no block plays for about two seconds, the tab notes in its log that it
-  waits for one.
+  waits for one. The tab replies to each Discovery that the plugin sends (D24)
+  with a Reply to Discovery (D146), in an exchange of its own, even while the
+  suite runs.
 - **One request at a time.** The tab ignores a request while one is under
   way or waiting, so a second Discover can't make the plugin look like two
   devices with one MUID. A full Profile Inquiry drops the profiles at a place
@@ -9991,11 +10019,11 @@ To confirm, chosen in the implementation:
 - the tab's Property Exchange: a Get of each resource, a subscription that gets
   the resource again at each notify and that a second Discover of the same
   MUID keeps, and an exchange that lasts for its chunks, counted in ticks
-- a plugin's Discovery logged and left alone, both the one that it sends
-  when it starts and the one after an Invalidate MUID. The tab finds the
-  plugin at the next Discover, under its new MUID after an Invalidate MUID,
-  as it does after the suite. The alternative was a Discover of the tab's own
-  whenever the plugin announces itself.
+- a plugin's Discovery logged and replied to, both the one that it sends when
+  it starts and the one after an Invalidate MUID, without listing the plugin
+  from it. The tab finds the plugin at the next Discover, under its new MUID
+  after an Invalidate MUID, as it does after the suite. The alternative was a
+  Discover of the tab's own whenever the plugin announces itself.
 - the `resId` of a resource taken from the first link to it in the latest
   data that linked to it, and kept with the subscriptions across a second
   Discover of the same MUID (D157, the second changed by the audit, which

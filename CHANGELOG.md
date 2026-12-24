@@ -106,6 +106,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   `requireResId`, `canPaginate`, `canGet` or `canSet` at the resource's default,
   or overrides one of them. Its subscription check takes JSONSchema and State as
   resources that need a `resId`, as their specifications set.
+- `hapto_ci::Initiator` replies to a device's Discovery with a Reply to
+  Discovery, as MIDI-CI section 5.6 requires of every device, and still returns
+  the Discovery to its caller. The reply goes to the closure that
+  `Initiator::receive` takes, so a caller whose closure does nothing sends no
+  reply. The dev host's MIDI-CI tab replies to the Discovery that the plugin
+  sends when it starts and after an Invalidate MUID.
 - A plugin that replies to MIDI-CI sends a Discovery from its MUID to every
   device when it starts, as MIDI-CI section 5.5 asks. It sends it at the
   first tick at which the last block's host passed MIDI-CI, after the

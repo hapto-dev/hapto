@@ -12,6 +12,10 @@
 //! no block plays for about two seconds, the tab notes in its log that it
 //! waits for one.
 //!
+//! The tab also replies to the Discovery that the plugin sends when it starts
+//! and after an Invalidate MUID. It doesn't list the plugin from that
+//! Discovery, so it finds the plugin at the next Discover.
+//!
 //! The conformance suite runs on a thread of its own through the same
 //! exchanges, because it waits for each reply, and the replies come from the
 //! main thread's ticks. Each exchange carries a number, so a reply never
@@ -212,8 +216,8 @@ struct Exchange {
     quiet_ticks: u32,
     /// The blocks played at the last read.
     read_blocks: u64,
-    /// Whether its message asks for a reply. The tab's own reply to a
-    /// device's Subscription message, and its NAK, ask for none.
+    /// Whether its message asks for a reply. The tab's Reply to Discovery,
+    /// its reply to a device's Subscription message and its NAK ask for none.
     asks: bool,
 }
 
@@ -723,7 +727,7 @@ impl MidiCi {
             chunks_follow: false,
             quiet_ticks: 0,
             read_blocks: injection.blocks(),
-            asks: !matches!(request.bytes.get(3), Some(0x39 | 0x7D | 0x7F)),
+            asks: !matches!(request.bytes.get(3), Some(0x39 | 0x71 | 0x7D | 0x7F)),
         });
         self.version += 1;
     }
