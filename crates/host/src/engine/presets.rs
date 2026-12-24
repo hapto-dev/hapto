@@ -4,25 +4,34 @@
 
 #[cfg(feature = "vst3")]
 use std::sync::atomic::AtomicBool;
-use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 
 use hapto_ci::BankPc;
+use hapto_learn::LearnAudio;
 use hapto_midi::{Message, Midi};
+use hapto_ump::{ChannelMessage, Origin};
 
 use super::{Engine, HostLink, Main};
 use crate::Plugin;
 use crate::presets::{PresetError, PresetRef, load_factory};
 
 /// No program asked for.
-const NONE: u32 = u32::MAX;
+const NONE: u64 = u64::MAX;
+
+/// The bits of a request that hold its bank and its program.
+const PROGRAM_BITS: u32 = 21;
 
 /// The engine's state of the plugin's programs.
 #[derive(Debug)]
 pub(super) struct Programs {
     /// The bank and the program that MIDI Program Change asked for last, as
-    /// `bank << 7 | program`, until the next tick selects it. The audio
+    /// `bank << 7 | program` in the low [`PROGRAM_BITS`], until the next tick
+    /// selects it. Above them is [`Selected::learned_after`]. The audio
     /// thread writes it, and nothing waits.
-    requested: AtomicU32,
+    requested: AtomicU64,
+    /// [`Selected::tied_after`] of that request. A block writes it before the
+    /// request.
+    tied_after: AtomicU64,
     /// The bank that each group's channel selected last, at `group * 16 +
     /// channel`, which a Program Change that names no bank stays in. Only
     /// the audio thread reads and writes it.
@@ -40,13 +49,30 @@ pub(super) struct Programs {
 impl Default for Programs {
     fn default() -> Self {
         Programs {
-            requested: AtomicU32::new(NONE),
+            requested: AtomicU64::new(NONE),
+            tied_after: AtomicU64::new(0),
             banks: std::array::from_fn(|_| AtomicU16::new(0)),
             #[cfg(feature = "vst3")]
             adopt: AtomicBool::new(false),
             host_loads: AtomicU64::new(0),
         }
     }
+}
+
+/// What the program that MIDI Program Change asked for did at a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Selected {
+    /// Whether a factory preset loaded.
+    pub(super) loaded: bool,
+    /// Which of the Program Changes that the route of tied controllers read
+    /// asked for it, counted from 1
+    /// ([`Tied::program_changes`](super::tied::Tied::program_changes)). It's
+    /// 0 when the plugin ties none or sent the Program Change to itself,
+    /// which the route doesn't read.
+    pub(super) tied_after: u64,
+    /// The same for the Program Changes that learn read
+    /// ([`LearnAudio::program_changes`]), and 0 when learn is off.
+    pub(super) learned_after: u64,
 }
 
 /// What a host's choice of a program did.
@@ -165,8 +191,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// Asks the next tick to select the program of each Program Change in
     /// `midi`, the last one winning. A message that names a bank selects it
     /// for its group and channel, and one that names none stays in the bank
-    /// selected there last, or bank 0. Thread: audio. It allocates nothing.
-    pub(super) fn request_programs(&self, midi: Midi<'_>) {
+    /// selected there last, or bank 0. `learn` is learn's audio side, which
+    /// has read the block. Thread: audio. It allocates nothing.
+    pub(super) fn request_programs(&self, midi: Midi<'_>, learn: Option<&LearnAudio>) {
+        let mut last = None;
         for message in midi.messages() {
             let Message::Program {
                 group,
@@ -191,9 +219,30 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 }
                 None => selected.load(Ordering::Relaxed),
             };
-            let requested = u32::from(bank & 0x3FFF) << 7 | u32::from(program.wire() & 0x7F);
-            self.programs.requested.store(requested, Ordering::Release);
+            last = Some(u64::from(bank & 0x3FFF) << 7 | u64::from(program.wire() & 0x7F));
         }
+        let Some(requested) = last else {
+            return;
+        };
+        let changes = midi.packets().filter(|packet| {
+            let message = packet.channel_voice().map(|voice| voice.message);
+            matches!(message, Some(ChannelMessage::ProgramChange { .. }))
+        });
+        let from_plugin = changes
+            .last()
+            .is_none_or(|packet| packet.origin == Origin::Plugin);
+        let (tied_after, learned_after) = if from_plugin {
+            (0, 0)
+        } else {
+            let learned_after = learn.map_or(0, LearnAudio::program_changes);
+            (self.tied.program_changes(), learned_after)
+        };
+        self.programs
+            .tied_after
+            .store(tied_after, Ordering::Relaxed);
+        self.programs
+            .requested
+            .store(learned_after << PROGRAM_BITS | requested, Ordering::Release);
     }
 
     /// Selects the program that MIDI Program Change asked for, if any: it
@@ -203,13 +252,22 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// is a fault, and selects nothing. Thread: main, inside the plugin's
     /// borrow.
     ///
+    /// Just before the load, which hides who wrote each parameter last, the
+    /// controllers whose parameters something else has written since are
+    /// forgotten, so [`write_again`](Self::write_again) leaves those alone.
+    ///
     /// Returns `None` when no Program Change asked for a program since the
-    /// last call, and otherwise whether a preset loaded.
-    pub(super) fn select_requested(&self, plugin: &mut P) -> Option<bool> {
+    /// last call.
+    pub(super) fn select_requested(&self, main: &Main<P, H>, plugin: &mut P) -> Option<Selected> {
         let requested = self.programs.requested.swap(NONE, Ordering::Acquire);
-        let bank = u16::try_from(requested >> 7).unwrap_or(u16::MAX);
-        let program = u8::try_from(requested & 0x7F).unwrap_or(0);
-        let bank_pc = BankPc::new(bank, program).filter(|_| requested != NONE)?;
+        if requested == NONE {
+            return None;
+        }
+        // A block may have asked again since the swap, and then this is the
+        // newer request's, whose preset loads at the next tick.
+        let tied_after = self.programs.tied_after.load(Ordering::Relaxed);
+        // Both fit once masked, so `new` always returns one.
+        let bank_pc = BankPc::new((requested >> 7 & 0x3FFF) as u16, (requested & 0x7F) as u8)?;
         let factory = self.saved.marks().current_factory(&P::PRESETS);
         let mut load = None;
         let _panicked = self.faults.caught(|| {
@@ -219,7 +277,37 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 load = plugin.select_program(place);
             }
         });
-        Some(load.is_some_and(|index| self.load_factory(index)))
+        Some(Selected {
+            loaded: load.is_some_and(|index| {
+                self.tied.forget_replaced(&self.set);
+                if let Some(on_thread) = &main.on_thread {
+                    on_thread.driver.learn_before();
+                }
+                self.load_factory(index)
+            }),
+            tied_after,
+            learned_after: requested >> PROGRAM_BITS,
+        })
+    }
+
+    /// Writes again what a tied or a learned controller wrote after the
+    /// Program Change that `selected` a preset, so the later message wins.
+    /// Thread: main.
+    ///
+    /// The caller has applied the preset's sections, and has run none of the
+    /// plugin's code since, because a command or a closure that writes the
+    /// same parameter in this tick is newer than the controller. It passes
+    /// the request that this tick took, because a block may have played
+    /// another Program Change since.
+    pub(super) fn write_again(&self, main: &Main<P, H>, selected: Option<Selected>) {
+        let Some(selected) = selected.filter(|selected| selected.loaded) else {
+            return;
+        };
+        self.tied.after_program(&self.host, selected.tied_after);
+        // After the tied controllers', as learn's comes in a block.
+        if let Some(on_thread) = &main.on_thread {
+            on_thread.driver.learn_after(selected.learned_after);
+        }
     }
 
     /// Returns whether the instance named a preset since the last call, so

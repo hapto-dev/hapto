@@ -14,6 +14,9 @@
     )
 )]
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use hapto_params::{AudioParams, audio_thread};
 use hapto_ump::{Event, EventList};
 
@@ -56,6 +59,9 @@ pub struct LearnAudio {
     params: AudioParams,
     reader: Reader,
     stager: Stager,
+    /// How many Program Changes learn has read. Each audio side of one learn
+    /// counts on from the one that it replaced.
+    program_changes: Arc<AtomicU64>,
     /// [`Config::exclusive`](crate::Config::exclusive).
     exclusive: bool,
 }
@@ -71,12 +77,14 @@ impl LearnAudio {
         params: AudioParams,
         reader: Reader,
         stager: Stager,
+        program_changes: Arc<AtomicU64>,
         exclusive: bool,
     ) -> Self {
         LearnAudio {
             params,
             reader,
             stager,
+            program_changes,
             exclusive,
         }
     }
@@ -145,12 +153,18 @@ impl LearnAudio {
             // finds the mapping, and an exclusive learn removes the
             // controller from every block.
             let table = self.reader.read();
+            let mut program_changes = self.program_changes.load(Ordering::Relaxed);
             for event in events.as_slice() {
                 let Some(message) = parse::parse(event) else {
+                    if parse::is_program_change(event) {
+                        program_changes = program_changes.wrapping_add(1);
+                        self.program_changes
+                            .store(program_changes, Ordering::Relaxed);
+                    }
                     continue;
                 };
                 offers.offer(&message);
-                table.dispatch(&message, |route, value| match route {
+                table.dispatch(&message, program_changes, |route, value| match route {
                     Route::Param(target) => self.params.learned_write(*target, value),
                     Route::Told(target) => self.params.learned_edit(*target, value),
                     Route::Staged(staging) => staging.stage(value),
@@ -194,6 +208,16 @@ impl LearnAudio {
                 rewrite(events, copies, |event| rules.verdict(event));
             }
         });
+    }
+
+    /// Returns how many Program Changes learn has read, in every block since
+    /// learn was made. The one read last is then the Program Change that
+    /// [`Learn::write_again_after`](crate::Learn::write_again_after) takes.
+    ///
+    /// Thread: audio.
+    #[doc(hidden)]
+    pub fn program_changes(&self) -> u64 {
+        self.program_changes.load(Ordering::Relaxed)
     }
 
     /// Moves to the newest table the UI side published, as

@@ -1203,10 +1203,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 self.set.tick_live(playing);
                 // Before the parts' tick, which applies the sections of a
                 // preset that the program loads.
-                let selected = self.select_requested(&mut plugin);
+                let selected = self.select_requested(main, &mut plugin);
                 match &main.on_thread {
                     Some(on_thread) => {
                         on_thread.driver.tick_parts();
+                        self.write_again(main, selected);
                         // The calls run the closures that the plugin's
                         // handles sent, after them.
                         #[cfg(hapto_editor)]
@@ -1219,16 +1220,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                     // values to free, and its handles still send closures.
                     None => {
                         self.mailbox.handoffs().tick();
+                        self.write_again(main, selected);
                         self.run_posted(&mut *plugin);
                     }
-                }
-                // After the parts' tick has applied the preset that a
-                // Program Change loaded, so a tied controller that followed
-                // the Program Change keeps its value. Only at the tick that
-                // took the Program Change, which a block may have played
-                // after the select read nothing.
-                if let Some(loaded) = selected {
-                    self.tied.after_program(&self.host, loaded);
                 }
                 plugin.idle();
                 // After the plugin's idle too, which may declare.

@@ -848,7 +848,9 @@ pub trait Plugin: Sized + 'static {
     /// preset at `place`, which the default `programs` lists there. Without
     /// Program Change it returns `None`. A plugin that overrides `programs`
     /// overrides this too. It selects the program itself and returns `None`,
-    /// or returns the place of a factory preset to load.
+    /// or returns the place of a factory preset to load. Only after the load
+    /// of a factory preset does a controller that followed the Program Change
+    /// get its value back.
     ///
     /// Thread: main.
     fn select_program(&mut self, place: usize) -> Option<usize> {

@@ -275,6 +275,14 @@ impl Presets {
     /// needs two or more presets, each at its program's place in bank 0;
     /// otherwise Program Change reaches a VST3 plugin on its event inputs
     /// alone.
+    ///
+    /// The preset loads at the next tick. If a learned controller, or a
+    /// [registered controller](crate::RegisteredController) that the plugin
+    /// ties to a parameter, follows the Program Change in the host's MIDI, its
+    /// value stays when the preset loads. One that came before the Program
+    /// Change gives way to the preset. If the user or the host has moved the
+    /// parameter since the controller, the controller's value doesn't come
+    /// back.
     #[must_use]
     pub const fn with_program_change(self) -> Presets {
         Presets {

@@ -4744,6 +4744,25 @@ loads each preset into a fresh instance, but it uses one, and that VST3 has
 no Program Change event, but a legacy controller event carries one. Both are
 corrected.
 
+The write of a learned controller after a Program Change was added on
+2026-12-24, from the queue's card. The route of tied controllers already kept
+the later message's value (D150), and learn's didn't. A test through the
+engine showed the preset's value replacing the controller's for a listed
+parameter, one that the host hears learn move, one made at run time, and a
+target that learn writes on the main thread. Its points on the To confirm list
+are the implementer's choices.
+
+An audit the same day found that the write brought the controller's value back
+over newer ones: the user's edit or the host's automation of a parameter that
+the preset keeps, a tied controller in a later block, and what a command wrote,
+or the preset that it loaded, in the tick of the load. The write now comes
+before the commands, and learn first forgets each value that something else has
+replaced. A first idea was to compare the parameter's change count with the one
+at the controller's write, but the load of an earlier Program Change moves that
+count too. The route of tied controllers had both faults since it was written,
+and one more: a block that moved the controller during the write could end at
+its older value. It now keeps its values as learn does (`LastWrite`).
+
 ### D161. A plugin's own files
 
 [The decision](decisions.md#d161-a-plugins-own-files)

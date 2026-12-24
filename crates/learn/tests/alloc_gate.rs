@@ -1,6 +1,7 @@
 //! Learn's audio entry neither allocates nor frees, including the
-//! first block after a publish, when it takes a new table, a block whose
-//! shared controllers it copies, and a block with no room for some copies.
+//! first block after a publish, when it takes a new table, a block with a
+//! Program Change, a block whose shared controllers it copies, and a block
+//! with no room for some copies.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -91,6 +92,10 @@ fn events() -> EventList {
             velocity: 0,
         }));
     }
+    sent.push(midi2(ChannelMessage::ProgramChange {
+        program: 5,
+        bank: None,
+    }));
     sent.push(midi2(ChannelMessage::ControlChange {
         controller: 2,
         value: u32::MAX,

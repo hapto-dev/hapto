@@ -9,9 +9,11 @@ use std::cell::{Cell, RefCell};
 use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
 use hapto_host::layout::{Stereo, Width};
 use hapto_host::{
-    AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    AuCodes, Block, Category, Parts, Plugin, PluginInfo, Preset, Presets, ProcessSetup, Processor,
+    RegisteredController, Status,
 };
 use hapto_midi::{Dropped, Group, Message};
+use hapto_params::{Declarer, FloatDecl, Params};
 use hapto_ump::SysEx7;
 
 /// MIDI thru, which sends on every packet as it came.
@@ -1167,4 +1169,68 @@ fn midi_1_thru_comes_back_changed_where_the_upgrade_and_downgrade_say() {
             (6, 0x20C0_0700),
         ]
     );
+}
+
+#[derive(Clone)]
+struct Level;
+
+impl Params for Level {
+    fn declare(p: &mut Declarer) -> Self {
+        p.add(FloatDecl::new("level", "Level", 0.0..=1.0, 0.5));
+        Level
+    }
+}
+
+/// An instrument that ties the registered controller 0x3D 0x00 to its level,
+/// which its one preset sets too. It drops its parts, so its instance may be
+/// bound to no thread.
+struct Tying;
+
+impl Plugin for Tying {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Tying",
+        id: "dev.hapto.tying",
+        vst3_class_id: [9; 16],
+        au_codes: AuCodes {
+            subtype: *b"tyng",
+            manufacturer: *b"Hapt",
+        },
+        registered_controllers: &[RegisteredController::new(0x3D, 0, "level")],
+        ..Thru::INFO
+    };
+    const PRESETS: Presets = Presets::new(&[Preset::new(
+        "Low",
+        r#"{"haptoStateVersion":1,"parameters":{"level":0.25}}"#,
+    )])
+    .with_program_change();
+    type Params = Level;
+    type Processor = ThruProcessor;
+
+    fn new(_: Level, _parts: Parts) -> Self {
+        Tying
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> ThruProcessor {
+        ThruProcessor
+    }
+}
+
+/// An instance that the caller may drive from any thread has no parts to tick,
+/// and its Program Change gives way to a later controller all the same.
+#[test]
+fn a_tied_controller_after_a_program_change_keeps_its_value_on_any_thread() {
+    let program = packet(0, 0x40C0_0000);
+    let controller = HaptoPacket {
+        frame: 1,
+        words: [0x4020_3D00, 0xFFFF_FFFF, 0, 0],
+    };
+    for host in [TestHost::<Tying>::new(), TestHost::created_elsewhere()] {
+        assert_eq!(host.activate(48_000.0, 16, Width::STEREO), Ok(()));
+        let _ = play(&host, &[program, controller], 8, false);
+        host.idle();
+        assert_eq!(host.get(0), 1.0, "the controller's");
+        let _ = play(&host, &[controller, packet(2, 0x40C0_0000)], 8, false);
+        host.idle();
+        assert_eq!(host.get(0), 0.25, "the preset's");
+    }
 }

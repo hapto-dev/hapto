@@ -19,7 +19,8 @@
 //!
 //! A tied controller that follows a Program Change keeps its value when the
 //! preset that the Program Change asks for loads at the next tick
-//! ([`Tied::after_program`]), so the later message wins.
+//! ([`Tied::after_program`]), so the later message wins. A write that is newer
+//! than the controller stands ([`Tied::forget_replaced`]).
 //!
 //! A controller that a profile claims moves its parameter only on the
 //! channels where an offer of that profile is on, which the main thread
@@ -28,10 +29,11 @@
 //! [tied]: crate::PluginInfo::registered_controllers
 //! [`RegisteredController`]: crate::RegisteredController
 
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
 use hapto_ci::Offer;
-use hapto_params::{AudioParams, Kind, ParamId, ParamSet};
+use hapto_learn::LastWrite;
+use hapto_params::{AudioParams, Kind, Origin, ParamId, ParamSet};
 use hapto_ump::{ChannelMessage, EventList};
 
 use crate::Plugin;
@@ -60,12 +62,9 @@ struct Route {
     /// the lowest, for each UMP group. The main thread writes them and the
     /// audio thread reads them, each on its own.
     channels: [AtomicU16; 16],
-    /// The value of its last message, which the tick writes again after the
-    /// preset that a Program Change asked for loads, while `pending` is set.
-    /// A Program Change clears `pending`, so only a message after it
-    /// counts.
-    after_program: AtomicU32,
-    pending: AtomicBool,
+    /// The 32 bits of its last message, which the tick writes again after
+    /// the preset that a Program Change before it asked for loads.
+    last: LastWrite,
 }
 
 impl Route {
@@ -79,8 +78,7 @@ impl Route {
             kind,
             steps: listed_steps(&kind),
             channels: std::array::from_fn(|_| AtomicU16::new(EVERY_CHANNEL)),
-            after_program: AtomicU32::new(0),
-            pending: AtomicBool::new(false),
+            last: LastWrite::default(),
         }
     }
 
@@ -115,9 +113,9 @@ impl Route {
 #[derive(Debug)]
 pub(super) struct Tied {
     routes: Box<[Route]>,
-    /// Set from a block that holds a Program Change until the tick that
-    /// loads its preset.
-    program: AtomicBool,
+    /// How many Program Changes the route has read. Only the audio thread
+    /// reads and writes it.
+    program_changes: AtomicU64,
     /// Set when a block moved a parameter, until the tick reads it.
     moved: AtomicBool,
     /// The main thread's count of ticks, from [`RESCAN_TICKS`] so that a
@@ -140,7 +138,7 @@ impl Tied {
     fn with(routes: Box<[Route]>) -> Tied {
         Tied {
             routes,
-            program: AtomicBool::new(false),
+            program_changes: AtomicU64::new(0),
             moved: AtomicBool::new(false),
             ticks: AtomicU64::new(RESCAN_TICKS),
             told_at: AtomicU64::new(0),
@@ -168,14 +166,14 @@ impl Tied {
     /// a parameter that several messages reach ends at the last, and takes
     /// each such message out of `events`.
     ///
-    /// Each message is kept for [`after_program`](Self::after_program), and
-    /// a Program Change forgets those before it. Thread: audio. It allocates
+    /// Each message is kept for [`after_program`](Self::after_program), with
+    /// how many Program Changes came before it. Thread: audio. It allocates
     /// nothing.
     pub(super) fn apply(&self, events: &mut EventList, params: &AudioParams) {
         if self.routes.is_empty() {
             return;
         }
-        let mut program = false;
+        let mut program_changes = self.program_changes.load(Ordering::Relaxed);
         let mut moved = false;
         events.retain(|event| {
             let Some(voice) = event.channel_voice() else {
@@ -183,11 +181,7 @@ impl Tied {
             };
             match voice.message {
                 ChannelMessage::ProgramChange { .. } => {
-                    // Only what follows it counts.
-                    for route in &*self.routes {
-                        route.pending.store(false, Ordering::Relaxed);
-                    }
-                    program = true;
+                    program_changes = program_changes.wrapping_add(1);
                     true
                 }
                 ChannelMessage::RegisteredController { bank, index, value } => {
@@ -197,9 +191,9 @@ impl Tied {
                             && route.index == index
                             && route.applies_on(voice.group, voice.channel)
                         {
-                            moved |= params.sync_untold(route.id, route.value(value));
-                            route.after_program.store(value, Ordering::Relaxed);
-                            route.pending.store(true, Ordering::Release);
+                            route.last.keep(f64::from(value), program_changes, || {
+                                moved |= params.sync_untold(route.id, route.value(value));
+                            });
                             taken = true;
                         }
                     }
@@ -208,34 +202,53 @@ impl Tied {
                 _ => true,
             }
         });
-        if program {
-            self.program.store(true, Ordering::Release);
-        }
+        self.program_changes
+            .store(program_changes, Ordering::Relaxed);
         if moved {
             self.moved.store(true, Ordering::Release);
         }
     }
 
-    /// Writes again each tied parameter that a controller moved after a
-    /// Program Change, once the preset that the Program Change asked for has
-    /// `loaded`, so the later message wins, and forgets them either way.
+    /// Returns how many Program Changes the route has read, which is 0 for a
+    /// plugin that ties no controller. Thread: audio.
+    pub(super) fn program_changes(&self) -> u64 {
+        self.program_changes.load(Ordering::Relaxed)
+    }
+
+    /// Forgets the last message of each controller whose parameter in `set`
+    /// something else has written since, such as the user or the host's
+    /// automation, so [`after_program`](Self::after_program) doesn't bring an
+    /// older value back. Thread: main, just before the preset loads, because
+    /// the load hides who wrote last.
+    pub(super) fn forget_replaced(&self, set: &ParamSet) {
+        for route in &*self.routes {
+            let decl = set.decl(route.id);
+            route.last.forget_if(|bits| {
+                decl.edit_value(route.value(bits as u32)) != Some(set.value(route.id))
+            });
+        }
+    }
+
+    /// Writes again each tied parameter that a controller moved after the
+    /// `program_change`th Program Change that the route read, once its preset
+    /// has loaded, so the later message wins. With 0, for a Program Change
+    /// that the route didn't read, it does nothing. A parameter that the
+    /// host's automation has written since the load is left alone.
     ///
     /// Thread: main, at the tick that takes the Program Change's request,
-    /// after the preset loads. The block sets what this reads before it
-    /// asks for the program, so the tick that reads the request reads them
-    /// too.
-    pub(super) fn after_program(&self, params: &AudioParams, loaded: bool) {
-        if !self.program.swap(false, Ordering::AcqRel) {
+    /// after the preset's sections have applied.
+    pub(super) fn after_program(&self, params: &AudioParams, program_change: u64) {
+        if program_change == 0 {
             return;
         }
         for route in &*self.routes {
-            let bits = route.after_program.load(Ordering::Relaxed);
-            if route.pending.swap(false, Ordering::Acquire)
-                && loaded
-                && params.sync_untold(route.id, route.value(bits))
-            {
-                self.moved.store(true, Ordering::Release);
-            }
+            route.last.write_again(program_change, |bits| {
+                if params.read(route.id).origin != Origin::Host
+                    && params.sync_untold(route.id, route.value(bits as u32))
+                {
+                    self.moved.store(true, Ordering::Release);
+                }
+            });
         }
     }
 

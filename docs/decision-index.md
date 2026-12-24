@@ -2597,11 +2597,14 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/presets/mark.rs`: `SECTION`, `Mark`, `Mark::read`, `Mark::section`, `Marks`, `Marks::assign`, `Marks::name`, `Marks::modify`
 - `crates/host/src/state/preset.rs`: `SavedState::load_preset`, `keep`, `keep_learned`, `set_entry`
 - `crates/host/src/state.rs`: `SavedState::read`, `SavedState::upgraded`, `SavedState::assign`, `SavedState::write`, `put_preset_section`
-- `crates/host/src/parts.rs`: `Parts::presets`, `Ticked::tick`, `Ticked::capture_pending`, `Driver::presets`
+- `crates/host/src/parts.rs`: `Parts::presets`, `Ticked::tick`, `Ticked::capture_pending`, `Driver::presets`, `Driver::learn_after`
 - `crates/host/src/editor.rs`: `EditorParts::presets`
 - `crates/session/src/session.rs`: `Session::changes_except`, `Claim::changes`, `State::end`
 - `crates/session/src/ui.rs`: `SessionUi::capture_held_up`, `SessionUi::take_failed_apply`
-- `crates/host/src/engine/presets.rs`: module, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::select_program`, `Engine::load_factory`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
+- `crates/host/src/engine/presets.rs`: module, `Programs`, `Selected`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::select_program`, `Engine::load_factory`, `Engine::request_programs`, `Engine::select_requested`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
+- `crates/learn/src/last_write.rs`: module, `LastWrite`, `LastWrite::keep`, `LastWrite::write_again`
+- `crates/learn/src/audio.rs`: `LearnAudio::program_changes`
+- `crates/learn/src/mappings.rs`: `Learn::write_again_after`, `Custom::write_again`
 - `crates/host/src/engine/mod.rs`: `Restart::preset`, `Engine::tell_host`, `Engine::tick`
 - `crates/host/src/engine/process.rs`: `Engine::play`
 - `crates/host/src/faults.rs`: `Faults::report_refused_preset`
@@ -2629,6 +2632,9 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/preset_files.rs`: module
 - test `crates/host/src/presets/tests.rs`: module
 - test `crates/host/tests/program_change.rs`: module
+- test `crates/host/tests/learned_program_change.rs`: module
+- test `crates/learn/tests/program_change.rs`: module
+- test `crates/learn/src/last_write.rs`: `only_a_value_that_follows_the_program_change_is_written_again`, `a_value_that_comes_during_the_write_is_written_after_it`, `loom_writing_again_never_leaves_an_older_value_in_the_target`
 - test `crates/host/tests/alloc_gate.rs`: `a_block_with_a_program_change_does_not_allocate`, `an_idle_tick_with_a_preset_loaded_does_not_allocate`
 - test `crates/host/src/vst3/tests/presets.rs`: module
 - test `crates/host/src/au/tests/presets.rs`: module

@@ -1698,6 +1698,16 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- A learned controller that follows a MIDI Program Change keeps its value when
+  the preset that the Program Change asks for loads at the next tick, so the
+  later message wins, as it already did for a registered controller that a
+  plugin ties to a parameter. The preset's value replaced it before. This
+  holds for a listed parameter, one made at run time and a target registered
+  with `Learn::register`. A controller that came before the Program Change
+  still gives way to the preset. A write that is newer than the controller,
+  such as the user's edit, the host's automation or a command's, stands. A
+  registered controller that a plugin ties to a parameter could replace such a
+  write before.
 - A VST3 instrument that declares no orchestral articulations no longer crashes
   Cubase 16.0.10 as it is added to an instrument track. Cubase asks such a
   plugin for its table of articulations and crashes when the table is empty,

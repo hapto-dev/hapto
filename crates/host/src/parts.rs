@@ -1185,6 +1185,24 @@ impl Driver {
         self.mailbox.handoffs().tick();
     }
 
+    /// Has learn forget the value of each learned controller whose parameter
+    /// something else has written since, just before the preset of a Program
+    /// Change loads.
+    pub(crate) fn learn_before(&self) {
+        self.ticked.with_learn(Learn::forget_replaced);
+    }
+
+    /// Writes again what a learned controller wrote after the
+    /// `program_change`th Program Change that learn read, once its preset has
+    /// loaded and [`tick_parts`](Self::tick_parts) has applied it. With 0,
+    /// for a Program Change that learn didn't read, it does nothing.
+    pub(crate) fn learn_after(&self, program_change: u64) {
+        if program_change > 0 {
+            self.ticked
+                .with_learn(|learn| learn.write_again_after(program_change));
+        }
+    }
+
     /// Returns the plugin's presets, which the engine loads a host's
     /// choice from.
     pub(crate) fn presets(&self) -> &PresetLibrary {

@@ -6,11 +6,13 @@ mod session;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
-use hapto_params::{ParamRef, ParamSet};
+use hapto_params::{Origin, ParamDecl, ParamRef, ParamSet, Reading};
 use hapto_session::{Registration, Section};
 
 use crate::capture::{Arm, Learned, Policy, Slots, Stager, Takes};
+use crate::last_write::LastWrite;
 use crate::remap::Fates;
 use crate::saved::{self, decode, encode};
 use crate::snapshot::{Publisher, snapshot};
@@ -391,6 +393,23 @@ impl Custom {
         }
     }
 
+    /// Hands the target its last value again if that follows the
+    /// `program_change`th Program Change, as [`tick`](Self::tick) hands it a
+    /// new one. An unmapped target gets nothing.
+    fn write_again(&mut self, last: &LastWrite, program_change: u64) {
+        let Some(staging) = &self.staging else {
+            return;
+        };
+        let mut staged = false;
+        last.write_again(program_change, |value| {
+            staging.stage(value);
+            staged = true;
+        });
+        if staged {
+            self.tick();
+        }
+    }
+
     /// Closes the open burst, once, whether or not the target is mapped.
     fn close(&mut self) {
         if self.burst.take().is_some() {
@@ -467,6 +486,13 @@ pub struct Learn {
     /// one go at the first poll after the plugin has, so its cost is these,
     /// never how many parameters the plugin made.
     run_time: BTreeMap<RunTimeId, ParamRef>,
+    /// What learn wrote last to each target that it has mapped. A target
+    /// keeps its entry when it's unmapped, because a load clears every mapping
+    /// and maps the targets again.
+    last_writes: BTreeMap<TargetId, Arc<LastWrite>>,
+    /// The count that the audio side keeps
+    /// ([`LearnAudio::program_changes`]).
+    program_changes: Arc<AtomicU64>,
     /// The session registration that saves the section, once attached.
     registration: Option<Registration>,
     publisher: Publisher,
@@ -491,10 +517,12 @@ impl Learn {
         remaps::check(&config.remaps);
         let (publisher, reader) = snapshot();
         let slots = Arc::new(Slots::default());
+        let program_changes = Arc::default();
         let audio = LearnAudio::new(
             set.audio(),
             reader,
             Stager::new(Arc::clone(&slots), policy(&config)),
+            Arc::clone(&program_changes),
             config.exclusive,
         );
         let learn = Learn {
@@ -505,6 +533,8 @@ impl Learn {
             next_custom: 0,
             held: BTreeMap::new(),
             run_time: BTreeMap::new(),
+            last_writes: BTreeMap::new(),
+            program_changes,
             registration: None,
             publisher,
             revision: 0,
@@ -631,7 +661,9 @@ impl Learn {
         self.publisher = publisher;
         self.publish();
         let stager = Stager::new(Arc::clone(self.arm.slots()), policy(&self.config));
-        LearnAudio::new(self.set.audio(), reader, stager, self.config.exclusive)
+        let program_changes = Arc::clone(&self.program_changes);
+        let exclusive = self.config.exclusive;
+        LearnAudio::new(self.set.audio(), reader, stager, program_changes, exclusive)
     }
 
     /// Registers a target learn writes on the UI thread, under `key`, its
@@ -711,6 +743,7 @@ impl Learn {
             return false;
         };
         let target = TargetId::Custom(id);
+        self.last_writes.remove(&target);
         // Mapped or not, an arm on it ends.
         self.edited(target);
         // The table is settled before the target's own code runs, so a
@@ -870,6 +903,94 @@ impl Learn {
         learned
     }
 
+    /// Writes again the value that a controller gave each target after the
+    /// `program_change`th Program Change that learn read
+    /// ([`LearnAudio::program_changes`]), for a caller whose Program Change
+    /// has just loaded a preset over those values. So the later message wins.
+    ///
+    /// Each target is written as the block wrote it. A target that learn
+    /// writes on the UI thread is written now, not at the next
+    /// [`poll`](Self::poll), unless the user holds it. A parameter is left
+    /// alone if [`forget_replaced`](Self::forget_replaced) found a newer
+    /// write, or if the host's automation has written it since the load.
+    ///
+    /// Call it after the preset's sections have applied, because one of them
+    /// may be the state behind a target of learn's, and before anything else
+    /// that may write a target.
+    ///
+    /// Thread: UI.
+    #[doc(hidden)]
+    pub fn write_again_after(&mut self, program_change: u64) {
+        let params = self.set.audio();
+        for (&target, last) in &self.last_writes {
+            match target {
+                TargetId::Param(id) => last.write_again(program_change, |value| {
+                    // The host's writes alone are newer. The user can't edit
+                    // between, on this thread, and what the plugin wrote may
+                    // be from the preset's sections.
+                    if params.read(id).origin == Origin::Host {
+                        return;
+                    }
+                    if self.config.tell_host {
+                        params.learned_edit(id, value);
+                    } else {
+                        params.learned_write(id, value);
+                    }
+                }),
+                TargetId::RunTime(id) => {
+                    // The host can't automate it.
+                    if let Some(param) = self.run_time.get(&id) {
+                        last.write_again(program_change, |value| {
+                            param.learned_write(value);
+                        });
+                    }
+                }
+                TargetId::Custom(id) => {
+                    if let Some(custom) = self.customs.get_mut(&id) {
+                        custom.write_again(last, program_change);
+                    }
+                }
+                // The plugin reads its controller in the block, so learn
+                // writes nothing for it.
+                TargetId::Remap(_) => {}
+            }
+        }
+    }
+
+    /// Forgets the last value that a controller gave each parameter that
+    /// something else has written since, such as the user, the host's
+    /// automation or another load, so
+    /// [`write_again_after`](Self::write_again_after) doesn't bring an older
+    /// value back. Call it just before a Program Change's preset loads,
+    /// because the load hides who wrote last.
+    ///
+    /// Learn can't tell who wrote a target of the plugin's own last. Such a
+    /// target takes a controller's value at the poll in any case, after what
+    /// the user did since the block.
+    ///
+    /// Thread: UI.
+    #[doc(hidden)]
+    pub fn forget_replaced(&mut self) {
+        // The same value from another writer is as good as the controller's.
+        // Learn itself writes nothing over it while it tells the host.
+        let replaced = |decl: &ParamDecl, reading: Reading<f32>, value| {
+            reading.origin != Origin::Learn && decl.learned_value(value) != Some(reading.value)
+        };
+        for (target, last) in &self.last_writes {
+            match target {
+                TargetId::Param(id) => {
+                    last.forget_if(|value| replaced(self.set.decl(*id), self.set.read(*id), value));
+                }
+                TargetId::RunTime(id) => {
+                    if let Some(param) = self.run_time.get(id) {
+                        last.forget_if(|value| replaced(param.decl(), param.read(), value));
+                    }
+                }
+                TargetId::Custom(_) | TargetId::Remap(_) => {}
+            }
+        }
+    }
+
     /// The target `target` names, keeping a parameter made at run time it
     /// hands over, so the table can route to its store. One another instance
     /// made is not kept, so learn does not know it.
@@ -905,6 +1026,7 @@ impl Learn {
             }
             unmapped |= self.mappings.remove(&target).is_some();
             self.run_time.remove(&id);
+            self.last_writes.remove(&target);
         }
         if unmapped {
             // The tables published before still route to the stores let go
@@ -987,6 +1109,9 @@ impl Learn {
             && let Some(custom) = self.customs.get_mut(&id)
         {
             custom.staging = Some(Arc::new(Staging::default()));
+        }
+        if !matches!(target, TargetId::Remap(_)) {
+            self.last_writes.entry(target).or_default();
         }
         self.take_from_others(target, mapping.source);
         self.mappings.insert(target, mapping)
@@ -1188,7 +1313,7 @@ impl Learn {
 
     fn publish(&mut self) {
         self.revision += 1;
-        let customs = &self.customs;
+        let (customs, last_writes) = (&self.customs, &self.last_writes);
         let routes = self.mappings.iter().filter_map(|(target, mapping)| {
             let route = match target {
                 TargetId::Param(id) if self.config.tell_host => Route::Told(*id),
@@ -1208,7 +1333,9 @@ impl Learn {
                     ))
                 }
             };
-            Some((route, mapping))
+            let last = last_writes.get(target);
+            let last = Arc::clone(last.expect("a mapped target has an entry"));
+            Some((route, last, mapping))
         });
         let mappings = self
             .mappings
@@ -1235,5 +1362,40 @@ impl Drop for Learn {
         for custom in self.customs.values_mut() {
             custom.close();
         }
+    }
+}
+
+#[cfg(all(test, not(loom)))]
+mod tests {
+    use hapto_params::{Declarer, FloatDecl, ParamSet};
+
+    use super::*;
+
+    struct Nothing;
+
+    impl Target for Nothing {
+        fn begin(&mut self) {}
+        fn apply(&mut self, _: f64) {}
+        fn end(&mut self) {}
+    }
+
+    /// A plugin may make and drop targets as long as it runs.
+    #[test]
+    fn learn_keeps_no_last_value_of_a_target_that_is_gone() {
+        let set = ParamSet::from_decls([]).expect("valid");
+        let (mut learn, _audio) = Learn::new(&set, Config::default());
+        let mapping = |controller| Mapping::new(Source::any(Control::Cc(controller)));
+
+        let custom = learn.register("zoom", Box::new(Nothing)).expect("free");
+        learn.map(custom, mapping(20)).expect("legal");
+        let decl = FloatDecl::new("drive", "Drive", 0.0..=1.0, 0.5);
+        let (drive, _) = Declarer::run_time_one(&set, Box::new(|_| None), decl);
+        learn.map(&drive, mapping(21)).expect("legal");
+        assert_eq!(learn.last_writes.len(), 2);
+
+        assert!(learn.detach(custom));
+        drop(drive);
+        assert!(learn.poll().is_none());
+        assert_eq!(learn.last_writes.len(), 0);
     }
 }
