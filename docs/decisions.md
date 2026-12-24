@@ -8200,7 +8200,8 @@ a plugin's notes? (D59, D116) Not checked against C++.
   position (12) and the piano profile's key, hammer and damper positions (13
   to 15). It rests where `per_note_default` says: balance, pan, playing
   position and sound controllers 71 to 78 at the centre, volume and
-  expression at full, and the others at 0. An assignable controller is the
+  expression at full, and the others at 0, apart from the pitch (3), which
+  rests at its note's own and has no default. An assignable controller is the
   plugin's own, under the plugin's title, and rests at 0. `with_default` sets
   another rest for either kind. Each reaches the plugin as
   `Message::NoteControl` or `Message::NoteAssignable`.
@@ -11017,7 +11018,15 @@ select one of its programs in every plugin, with an identity or without.
   it (D154), and removes it while the profile is offered and on nowhere.
   `Plugin::controllers` then gets the list to change, and by default leaves
   it so. `ListedController::add_to` adds a controller there in the words
-  that `CONTROLLERS` uses.
+  that `CONTROLLERS` uses. A controller of `CONTROLLERS` has a default, 0 or
+  pitch bend's centre, unless `with_default` gives another or
+  `without_default` leaves it out. Without one, its entries have no
+  `default`, which M2-117 doesn't require. That suits a controller with no
+  one value to reset to, such as the Piano Profile's highest note with a
+  damper, which is the piano's own until a message sets another. A tied
+  controller always arrives with a default, and so does each per-note
+  controller but MIDI 2.0's pitch (3), which rests at its note's own pitch.
+  `ControllerBuilder::without_default` removes a default at run time.
 - **Selection.** On the audio thread the engine reads each Program Change on
   any group and channel, in the bank that bank select chose last on that
   channel, or bank 0, and keeps the last, without allocating. At the next
@@ -11484,6 +11493,39 @@ To confirm, each chosen by one owner on 2026-12-17 for ResourceList's defaults:
   by the audit). The suite now also reads JSONSchema and State as resources that
   need a `resId`. Before, it read only ProgramList and the controller lists that
   way.
+
+To confirm, each chosen by one owner on 2026-12-24 for a controller without a
+default:
+
+- every constructor of `ListedController` still giving a default, which
+  `without_default` leaves out, so the lists of a plugin that doesn't call it
+  stay as they were. A plugin that names control changes 10 and 11 and calls
+  neither method then tells a DAW that pan rests hard left and that expression
+  rests at silence. The alternatives were:
+  - no default until `with_default` gives one, which would take the `default` of
+    0 out of the lists of every plugin that relies on it
+  - the value that MIDI gives a control change that it defines, as
+    `per_note_default` does for the per-note controllers, which would change
+    the `default` of those that MIDI doesn't rest at 0
+- `ListedController::default` returning an `Option`, as `ControllerEntry`'s
+  getters do, which breaks code that reads it as an `f32`. The alternative was
+  an `f32` that is 0 for a controller without a default, beside a method that
+  says whether it has one, and a caller could then take that 0 for a default.
+- `ControllerBuilder::without_default` for the run-time list too, because a tied
+  controller has its parameter's default and a per-note controller has its own,
+  and a plugin's declarations can't leave either out. The alternatives were:
+  - no such method, so that a plugin would drop the entry and push it again,
+    with its labels, its path and the channels that a profile's claim left it
+  - `default_value` taking anything that converts into an `Option`, so that
+    `None` removes the default, which would hide a removal in a call whose name
+    says that it gives a value
+- no `without_default` on `NoteController`, because VST3's note expression,
+  which the same declaration makes, always has a default. A plugin removes the
+  default from the controller lists alone, at run time.
+- MIDI 2.0's per-note pitch (3) listed without a default, which had been 0, the
+  pitch of note 0. It rests at its note's own pitch, as `per_note_default` says
+  with `None`, and VST3 lists no expression for it that needs a default, because
+  VST3's own tuning stands for it (D130).
 
 **Alternatives.** A full or partial update would save the initiator a Get, but
 M2-103 asks that each fit one chunk and defines a full update of a list two
