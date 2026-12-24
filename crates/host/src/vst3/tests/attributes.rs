@@ -6,6 +6,7 @@
 use hapto_midi::{Message, NoteId};
 use hapto_ump::Attribute;
 
+use super::super::component::midi::NOTES;
 use super::super::{BusEvent, TestHost};
 use super::{Sender, note_on, play, playing};
 use crate::layout::Stereo;
@@ -374,17 +375,19 @@ fn a_note_on_at_velocity_0_ends_its_note_with_the_host_s_note_off_attribute() {
 #[test]
 fn attributes_past_the_256_that_a_block_keeps_are_dropped_and_counted() {
     let mut host = playing::<Sender<Quiet, false>>();
-    let mut events: Vec<_> = (0..=256).map(|id| int(id, ON + 0x10, 1)).collect();
+    // 256 attributes, or fewer under Miri, and one more.
+    let past = NOTES as i32;
+    let mut events: Vec<_> = (0..=past).map(|id| int(id, ON + 0x10, 1)).collect();
     // A note that the block already keeps takes its last attribute.
     events.push(int(0, ON + 0x11, 2));
     events.push(note_on(4, 60, 1.0, 0.0, 0));
-    events.push(note_on(4, 61, 1.0, 0.0, 256));
+    events.push(note_on(4, 61, 1.0, 0.0, past));
     play(&mut host, &events, &[]);
     assert_eq!(
         heard(&host),
         [
             Heard::On(NoteId::hosts(0), orchestral(1, 2)),
-            Heard::On(NoteId::hosts(256), None),
+            Heard::On(NoteId::hosts(past.unsigned_abs()), None),
         ]
     );
     assert_eq!(dropped(&host), Some(1));

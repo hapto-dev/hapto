@@ -2354,13 +2354,15 @@ impl IComponentHandler3Trait for Recorder {
     }
 }
 
-/// The most queues that one block holds without allocating.
-const QUEUES: usize = 256;
+/// The most queues that one block holds without allocating. Every host makes
+/// them all, so it makes fewer under Miri.
+const QUEUES: usize = if cfg!(miri) { 16 } else { 256 };
 /// The most points that one block's queues hold between them without
 /// allocating. [`AudioSide::process_midi`] puts each MIDI controller's values
 /// on a queue, so a fast sweep puts many points on one queue, and MPE puts
-/// points on many queues at once.
-const POINTS: usize = 4096;
+/// points on many queues at once. Fewer under Miri, which takes seconds to
+/// fill them.
+const POINTS: usize = if cfg!(miri) { 512 } else { 4096 };
 
 /// A block's points, which its queues share.
 type Pool = Rc<RefCell<Vec<(i32, f64)>>>;
@@ -2846,7 +2848,7 @@ impl<'a> BusEvent<'a> {
 
 /// The most events one block's list holds without allocating, which is as
 /// many as the engine takes in a block and as many as it sends.
-const EVENTS: usize = crate::MAX_EVENTS;
+const EVENTS: usize = crate::engine::EVENTS;
 
 /// A block's events on the event bus.
 struct Events {

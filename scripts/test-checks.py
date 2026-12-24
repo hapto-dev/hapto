@@ -859,12 +859,21 @@ sys.exit(101 if failed else 0)
             miri.run_batch(command, ["one"], environment, "crate", results)
         self.assertEqual((results.times, results.failed, results.running), ({}, {}, set()))
 
-    def test_batches_hold_every_test_once(self):
-        names = [str(number) for number in range(45)]
-        batches = miri.batches(names, 20)
+    def test_batches_hold_every_test_once_and_shrink(self):
+        names = [str(number) for number in range(815)]
+        batches = miri.batches(names, 4)
         self.assertEqual(sorted(sum(batches, [])), sorted(names))
-        self.assertEqual([len(batch) for batch in batches], [15, 15, 15])
-        self.assertEqual(miri.batches([]), [])
+        sizes = [len(batch) for batch in batches]
+        self.assertEqual(sizes, sorted(sizes, reverse=True))
+        self.assertEqual((sizes[0], sizes[-1]), (102, 20))
+        # Each takes one test in eight of those left, so no batch holds a
+        # whole module.
+        self.assertEqual(batches[0][:3], ["0", "8", "16"])
+
+    def test_few_tests_go_in_one_batch(self):
+        names = [str(number) for number in range(39)]
+        self.assertEqual(miri.batches(names, 4), [names])
+        self.assertEqual(miri.batches([], 4), [])
 
     def missed(self, source: str, lints: str = "\n[lints]\nworkspace = true\n", file: str = "crates/new/src/lib.rs") -> list[str]:
         """The crates that no lane runs, in a repository of one with `source`

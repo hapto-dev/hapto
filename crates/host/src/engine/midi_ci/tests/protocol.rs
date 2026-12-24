@@ -703,12 +703,18 @@ fn with_activations(steps: &[Step]) -> Vec<Vec<Step>> {
 }
 
 /// Runs each schedule with each policy and each request in each block, and
-/// returns how many runs there were. Under Miri, runs one in 997 of them.
+/// returns how many runs there were. Miri takes seconds for each, so it runs
+/// two of them, each with another schedule.
 fn run_all(schedules: &[Vec<Step>], blocks: usize) -> usize {
-    let mut runs = 0;
+    let mut runs = 0_usize;
     let mut failures = Vec::new();
     let mut asks = vec![Ask::None; blocks];
     let combinations = ASKS.len().pow(u32::try_from(blocks).expect("few"));
+    let stride = if cfg!(miri) {
+        POLICIES.len() * combinations * schedules.len() / 2 + schedules.len() / 2
+    } else {
+        1
+    };
     for policy in POLICIES {
         for combination in 0..combinations {
             let mut rest = combination;
@@ -718,7 +724,7 @@ fn run_all(schedules: &[Vec<Step>], blocks: usize) -> usize {
             }
             for steps in schedules {
                 runs += 1;
-                if cfg!(miri) && runs % 997 != 1 {
+                if !(runs - 1).is_multiple_of(stride) {
                     continue;
                 }
                 if let Err(error) = run(steps, &asks, policy) {
@@ -890,6 +896,7 @@ fn follow(view: &mut bool, offers: &[Offer]) {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the queues, which are safe code")]
 fn requests_past_the_room_of_the_tick_s_queue_and_the_inbox_end_in_step() {
     let queues = queues(true);
     let mut plugin = Lists::new(vec![piano(true), mpe(false, 1)], Policy::Grant);
@@ -904,10 +911,8 @@ fn requests_past_the_room_of_the_tick_s_queue_and_the_inbox_end_in_step() {
     let mut view = true;
     let mut at_frames = 0;
     // 400 blocks with no tick: the numbers fill their queue at `CHANGES`,
-    // and the inbox, at three packets a request, at 341. Miri, which takes
-    // seconds for each ten blocks, fills the numbers' queue alone.
-    let blocks = if cfg!(miri) { 99 } else { 400 };
-    for round in 0..blocks {
+    // and the inbox, at three packets a request, at 341.
+    for round in 0..400 {
         let took = side.play(&queues, &mut processor, &piano_v1(muid, round % 2 == 1));
         at_frames += took.len();
         follow(&mut view, &took);
@@ -920,11 +925,12 @@ fn requests_past_the_room_of_the_tick_s_queue_and_the_inbox_end_in_step() {
     }
     assert_eq!(view, plugin.offers[0].on, "the processor and the plugin");
     // The plugin read the first 341, the last of which, request 341, turns
-    // the piano off, as the last of 99 does.
+    // the piano off.
     assert!(!plugin.offers[0].on);
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills the queues, which are safe code")]
 fn a_changes_queue_full_for_many_ticks_ends_in_step() {
     let queues = queues(true);
     let mut plugin = Lists::new(vec![piano(true), mpe(false, 1)], Policy::Refuse);

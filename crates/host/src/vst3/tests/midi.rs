@@ -9,8 +9,13 @@ use hapto_ump::scale::up_7_to_32;
 use super::super::component::midi::NOTES;
 use super::super::{BusEvent, TestHost};
 use super::{Sender, note_on, play, playing};
+use crate::engine::EVENTS;
 use crate::layout::Stereo;
 use crate::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+
+/// How many packets that end no sound a block holds, 1,792, which is its room
+/// of 2,048 less the eighth kept for what ends one. Miri's room is smaller.
+const OPEN: usize = EVENTS - EVENTS / 8;
 
 /// A plugin that takes MIDI and does nothing with it, so a test reads what
 /// the block decoded.
@@ -681,7 +686,9 @@ fn a_plugin_that_takes_no_midi_maps_no_controller_and_lists_no_proxy() {
 fn a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_room() {
     let mut host = running();
     let volume = host.midi_mapping(0, 7).expect("mapped");
-    let points: Vec<(i32, f64)> = (0..3000).map(|point| (point % 16, 0.5)).collect();
+    let points: Vec<(i32, f64)> = (0..2 * EVENTS as i32)
+        .map(|point| (point % 16, 0.5))
+        .collect();
     play(
         &mut host,
         &[note_on(0, 60, 1.0, 0.0, 1)],
@@ -696,10 +703,13 @@ fn a_host_claiming_more_than_the_block_has_room_for_is_read_as_far_as_there_is_r
             (midi.len(), midi.dropped().messages, note)
         })
         .expect("active");
-    // The block holds 1,792 packets that end no sound, its room less the
-    // part kept for what does, with room left for the note, and the
-    // controllers' other points are counted as dropped.
-    assert_eq!((count, dropped, note), (1792, 3000 - 1791, true));
+    // The block leaves room for the note, and counts the controller's other
+    // points as dropped.
+    let taken = OPEN - 1;
+    assert_eq!(
+        (count, dropped, note),
+        (OPEN, (2 * EVENTS - taken) as u64, true)
+    );
 }
 
 #[test]
@@ -709,9 +719,10 @@ fn past_the_room_each_controller_s_last_point_arrives_and_a_pedal_is_released() 
         host.midi_mapping(0, 1).expect("mapped"),
         host.midi_mapping(0, 64).expect("mapped"),
     );
-    // 2,100 points of the mod wheel, more than a block's room, the last at
-    // 100, then the sustain pedal's release in a later queue.
-    let mut points: Vec<(i32, f64)> = (0..2_099).map(|point| (point * 14 / 2_099, 0.5)).collect();
+    // One point of the mod wheel more than a block's room, the last at 100,
+    // then the sustain pedal's release in a later queue.
+    let room = EVENTS as i32;
+    let mut points: Vec<(i32, f64)> = (0..room).map(|point| (point * 14 / room, 0.5)).collect();
     points.push((14, 100.0 / 127.0));
     play(&mut host, &[], &[(wheel, &points), (sustain, &[(15, 0.0)])]);
     let (count, last) = host
@@ -719,13 +730,13 @@ fn past_the_room_each_controller_s_last_point_arrives_and_a_pedal_is_released() 
         .heard(|midi| {
             let last: Vec<_> = midi
                 .iter()
-                .skip(1_790)
+                .skip(OPEN - 2)
                 .map(|(frame, message)| (frame, message.to_string()))
                 .collect();
             (midi.len(), last)
         })
         .expect("active");
-    assert_eq!(count, 1_792, "the room for what ends no sound");
+    assert_eq!(count, OPEN, "the room for what ends no sound");
     assert_eq!(
         last,
         [
@@ -782,14 +793,14 @@ fn a_host_whose_reads_fail_is_read_no_further_than_the_block_has_room() {
             i32::MAX,
         )
         .expect("played");
-    assert_eq!(reads, 1792, "a failed read uses up the room too");
+    assert_eq!(reads, OPEN, "a failed read uses up the room too");
     let (count, dropped) = host
         .component()
         .heard(|midi| (midi.len(), midi.dropped().messages))
         .expect("active");
     assert_eq!(
         (count, dropped),
-        (1, u64::from(i32::MAX.unsigned_abs()) - 1792)
+        (1, u64::from(i32::MAX.unsigned_abs()) - OPEN as u64)
     );
 }
 
@@ -1064,10 +1075,14 @@ fn a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives() {
 #[test]
 fn a_synth_s_bank_dump_arrives_and_the_longest_sysex_does_too() {
     let mut host = running();
-    // A DX7's bank of 32 voices is 4,104 bytes between F0 and F7. Miri reads
-    // the longest alone.
-    let lengths = [4_104, hapto_midi::SYSEX_BYTES];
-    for length in lengths.into_iter().skip(usize::from(cfg!(miri))) {
+    // A DX7's bank of 32 voices is 4,104 bytes between F0 and F7. Miri's
+    // room for a block holds neither.
+    let lengths = if cfg!(miri) {
+        [500, 1_000]
+    } else {
+        [4_104, hapto_midi::SYSEX_BYTES]
+    };
+    for length in lengths {
         let dump = sysex_of(length);
         let events = [BusEvent::SysEx {
             offset: 0,
@@ -1141,18 +1156,18 @@ fn a_pedal_released_in_a_flush_reaches_the_next_block_at_its_first_frame() {
 fn with_midi_kept_from_a_flush_the_controllers_still_leave_a_note_off_its_room() {
     let mut host = running();
     let volume = host.midi_mapping(0, 7).expect("mapped");
-    let kept: Vec<(i32, f64)> = vec![(0, 0.5); 2_000];
+    let kept: Vec<(i32, f64)> = vec![(0, 0.5); EVENTS];
     assert_eq!(host.flush(&[], &[(volume, &kept)]), Ok(()));
     let later: Vec<(i32, f64)> = vec![(1, 0.25); 100];
     play(&mut host, &[note_off(5, 60, -1)], &[(volume, &later)]);
-    // The kept points fill the 1,792 packets that end no sound, so 208 of
+    // The kept points fill the room for what ends no sound, so the rest of
     // them and the later 100 are dropped, and the note-off takes the part
     // kept for what ends a sound.
     let (_, notes, dropped) = sysex_and_notes(&host);
     assert_eq!(
         (notes, dropped.messages),
-        (1, 208 + 100),
-        "the room's 2,048 shared"
+        (1, (EVENTS - OPEN) as u64 + 100),
+        "the two blocks share one room"
     );
 }
 
@@ -1217,15 +1232,15 @@ fn a_flush_lands_its_parameter_at_once_and_its_pedal_at_the_next_block() {
 fn a_flush_with_more_than_the_room_holds_counts_the_rest_in_the_next_block() {
     let mut host = running();
     let volume = host.midi_mapping(0, 7).expect("mapped");
-    let points: Vec<(i32, f64)> = (0..2_000).map(|point| (point % 16, 0.5)).collect();
+    let points: Vec<(i32, f64)> = (0..EVENTS as i32).map(|point| (point % 16, 0.5)).collect();
     assert_eq!(host.flush(&[], &[(volume, &points)]), Ok(()));
     play(&mut host, &[], &[]);
-    // The room's 1,792 for what ends no sound, the queue's last point among
-    // them, and the points before it that did not fit.
+    // The room for what ends no sound, the queue's last point among them,
+    // and the points before it that did not fit.
     let heard = host
         .component()
         .heard(|midi| (midi.len(), midi.dropped().messages));
-    assert_eq!(heard, Some((1_792, 2_000 - 1_792)));
+    assert_eq!(heard, Some((OPEN, (EVENTS - OPEN) as u64)));
 }
 
 #[test]

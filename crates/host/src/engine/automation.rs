@@ -49,7 +49,9 @@ const POINTS_PER_PARAMETER: usize = 8;
 /// group that the plugin takes, and the pool of MIDI 2.0 controllers, and
 /// adds them to the bound through [`Points::pass_over_hidden`]. A block
 /// that moves every proxy therefore still reaches the plugin's own queues.
-pub(crate) const MAX_SKIPPED_QUEUES: usize = 4096;
+///
+/// Fewer under Miri, which takes half a minute to walk them all.
+pub(crate) const MAX_SKIPPED_QUEUES: usize = if cfg!(miri) { 256 } else { 4096 };
 
 /// One host write at a sample position in the block.
 #[derive(Debug, Clone, Copy, PartialEq)]

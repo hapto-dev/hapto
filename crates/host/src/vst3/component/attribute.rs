@@ -35,10 +35,11 @@ use ::vst3::Steinberg::int32;
 use hapto_ump::{Attribute, scale};
 
 use super::super::events::{EXPRESSION, INT_EXPRESSION};
+use super::midi::NOTES;
 
 /// How many attributes a block's notes can take, note-ons' and note-offs'
 /// together, which is as many as the notes that the decoder keeps.
-const ROOM: usize = hapto_midi::NOTES;
+const ROOM: usize = NOTES;
 
 /// Which of a note's events an attribute belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

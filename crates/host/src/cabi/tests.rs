@@ -1081,6 +1081,7 @@ fn the_juce_settings_name_the_plugin() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "it reads the header's text, which runs no unsafe code")]
 fn the_header_spells_each_type_as_c_does() {
     use super::abi::CType;
     assert_eq!(
@@ -1227,7 +1228,7 @@ fn an_instrument_plays_with_no_input_or_a_narrower_one() {
     assert_eq!(host.activate(48_000.0, 8, Width::new(0, 2)), Ok(()));
     let setup = probe(|state| state.setups[0]);
     assert_eq!(setup.layout, Width::new(0, 2));
-    assert_eq!(setup.max_events, 2048, "it takes MIDI");
+    assert_eq!(setup.max_events, crate::engine::EVENTS, "it takes MIDI");
     host.set(GAIN, 0.75);
     let (mut left, mut right) = ([9.0f32; 8], [9.0f32; 8]);
     host.process(&[], &mut [&mut left, &mut right], 8);

@@ -39,9 +39,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 # The longest that one test may take, in seconds.
 BUDGET = 60
-# How many tests one process runs. A process takes about two seconds to start,
-# and large batches leave cores idle at the end of the run.
-BATCH = 20
+# The fewest tests that one process runs while more than that are left. Miri
+# checks the whole test crate again each time that a process starts, which takes
+# 10 to 20 seconds on GitHub's machines.
+SMALLEST_BATCH = 20
 # How many of the slowest tests the run lists at its end.
 SLOWEST = 10
 
@@ -93,11 +94,18 @@ def crates_missed(root: pathlib.Path = ROOT) -> list[str]:
     return missed
 
 
-def batches(names: list[str], size: int = BATCH) -> list[list[str]]:
-    """`names` in batches of at most `size`. Neighbours go to different
-    batches, because slow tests are often in one module."""
-    count = -(-len(names) // size)
-    return [names[first::count] for first in range(count)]
+def batches(names: list[str], jobs: int) -> list[list[str]]:
+    """`names` in batches for `jobs` processes at a time. The first ones are
+    large, so that few processes start, and later ones are smaller, so that the
+    last processes end at about the same time. Each batch takes its tests at
+    even steps through those left, because slow tests are often in one
+    module."""
+    left, found = list(names), []
+    while left:
+        step = max(1, min(2 * jobs, len(left) // SMALLEST_BATCH))
+        found.append(left[::step])
+        del left[::step]
+    return found
 
 
 def stop(process: subprocess.Popen) -> None:
@@ -331,7 +339,7 @@ def main() -> int:
         if not names:
             results.fail(label(suite), "it lists no test", run.stdout + run.stderr)
         listed.extend(f"{label(suite)} {name}" for name in names)
-        found.extend((suite, batch) for batch in batches(names))
+        found.extend((suite, batch) for batch in batches(names, options.jobs))
 
     each(suites, list_tests, options.jobs, results)
     print(f"listed the tests of {len(suites)} binaries in {time.monotonic() - started:.0f} seconds", flush=True)

@@ -764,8 +764,9 @@ larger budget or a longer timeout, because every later test adds to the lane:
   log that only a failure shows, or in reading a plugin's 2,080 hidden
   parameters to find one.
 - A test that fills a room, or repeats a step many times, takes a smaller room
-  or fewer steps under `cfg!(miri)`. The channel staging's model test runs one
-  in 863 of the 86,730 ways a host can hand its buffers.
+  or fewer steps under `cfg!(miri)`. The room for a block's events holds 256
+  there in place of 2,048, and the channel staging's model test runs 82 of the
+  86,730 ways a host can hand its buffers.
 - A test that runs no `unsafe` code, such as one that reads the C header's text,
   is ignored under Miri. So is one that only repeats the `unsafe` code of a
   shorter test, such as one that fills a block's room with 1,800 notes, and one

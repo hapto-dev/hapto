@@ -246,10 +246,16 @@ fn registered<P: Plugin>(host: &TestHost<P>) -> Vec<(i32, u8, (u8, u8))> {
 
 /// Returns each bus and channel, in order, where `host` lists `controller`.
 fn places<P: Plugin>(host: &TestHost<P>, controller: (u8, u8)) -> Vec<(i32, u8)> {
-    registered(host)
-        .into_iter()
+    places_in(&registered(host), controller)
+}
+
+/// Returns each bus and channel, in order, where `listed`, which
+/// [`registered`] returned, holds `controller`.
+fn places_in(listed: &[(i32, u8, (u8, u8))], controller: (u8, u8)) -> Vec<(i32, u8)> {
+    listed
+        .iter()
         .filter(|(_, _, listed)| *listed == controller)
-        .map(|(bus, channel, _)| (bus, channel))
+        .map(|(bus, channel, _)| (*bus, *channel))
         .collect()
 }
 
@@ -261,9 +267,9 @@ fn everywhere() -> Vec<(i32, u8)> {
 }
 
 /// Returns the channels that a check of both buses reads, which are every
-/// channel, or one in five under Miri, which takes half a second for each.
+/// channel, or one in 11 under Miri, which takes half a second for each.
 fn checked() -> impl Iterator<Item = (i32, i16)> {
-    let stride = if cfg!(miri) { 5 } else { 1 };
+    let stride = if cfg!(miri) { 11 } else { 1 };
     everywhere()
         .into_iter()
         .step_by(stride)
@@ -335,9 +341,10 @@ fn the_orchestral_profile_lists_its_items_on_its_channel_alone() {
     here.extend(POSITIONS);
     here.extend(CORE_AND_SHORTS);
     assert_eq!(types(&host, 0, 2), six_and(&here));
-    assert_eq!(places(&host, MUTE), [(0, 2)]);
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, MUTE), [(0, 2)]);
     for tied in [LID, DRAWBAR, SPEED, FINE] {
-        assert_eq!(places(&host, tied), everywhere(), "{tied:?}");
+        assert_eq!(places_in(&listed, tied), everywhere(), "{tied:?}");
     }
     let core = host
         .expression_infos(0, 2)
@@ -438,8 +445,9 @@ fn the_piano_profile_lists_its_items_on_its_channel_alone() {
     assert_eq!(types(&host, 0, 7), six_and(&kept));
     kept.extend(POSITIONS);
     assert_eq!(types(&host, 1, 7), six_and(&kept));
-    assert_eq!(places(&host, LID), [(1, 7)]);
-    assert_eq!(places(&host, FINE), everywhere());
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, LID), [(1, 7)]);
+    assert_eq!(places_in(&listed, FINE), everywhere());
     assert_eq!(info(&host, 0, 0), table(STRINGS));
 }
 
@@ -457,8 +465,9 @@ fn a_single_channel_profile_offered_at_a_group_reaches_every_channel_of_its_bus(
         assert_eq!(info(&host, bus, channel), table(STRINGS));
     }
     let bus_1: Vec<_> = (0..16).map(|channel| (1, channel)).collect();
-    assert_eq!(places(&host, LID), bus_1);
-    assert_eq!(places(&host, FINE), everywhere());
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, LID), bus_1);
+    assert_eq!(places_in(&listed, FINE), everywhere());
 }
 
 #[test]
@@ -469,9 +478,10 @@ fn the_organ_s_and_the_rotary_speaker_s_controllers_list_where_each_is_on() {
     ]);
     // The organ's offer at the function block is read leniently, and
     // reaches every bus.
-    assert_eq!(places(&host, DRAWBAR), everywhere());
-    assert_eq!(places(&host, SPEED), [(1, 15)]);
-    assert_eq!(places(&host, LID), everywhere());
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, DRAWBAR), everywhere());
+    assert_eq!(places_in(&listed, SPEED), [(1, 15)]);
+    assert_eq!(places_in(&listed, LID), everywhere());
     assert_eq!(types(&host, 1, 15), unscoped());
     offer(&[
         Offer::function_block(DRAWBAR_ORGAN, false),
@@ -479,8 +489,9 @@ fn the_organ_s_and_the_rotary_speaker_s_controllers_list_where_each_is_on() {
     ]);
     host.tick();
     assert_eq!(host.calls(), [HostCall::Restart(RESTART_CONTROLLERS)]);
-    assert_eq!(places(&host, DRAWBAR), []);
-    assert_eq!(places(&host, SPEED), [(1, 15)]);
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, DRAWBAR), []);
+    assert_eq!(places_in(&listed, SPEED), [(1, 15)]);
 }
 
 #[test]
@@ -530,8 +541,9 @@ fn a_profile_turned_off_lists_nothing_and_restarts_with_the_flags_of_what_it_mov
             RESTART_ARTICULATIONS | RESTART_CONTROLLERS
         )]
     );
-    assert_eq!(places(&host, MUTE), [(0, 2)]);
-    assert_eq!(places(&host, LID), [(0, 5)]);
+    let listed = registered(&host);
+    assert_eq!(places_in(&listed, MUTE), [(0, 2)]);
+    assert_eq!(places_in(&listed, LID), [(0, 5)]);
     host.tick();
     assert_eq!(host.calls(), [], "told once");
 }

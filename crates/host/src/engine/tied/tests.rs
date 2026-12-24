@@ -354,6 +354,7 @@ fn a_skewed_or_uneven_range_or_one_of_too_many_steps_has_no_steps() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "it checks arithmetic, which is safe code")]
 fn a_midi_1_0_sender_reaches_every_step_up_to_the_most() {
     // A sender that puts each step in the middle of its share of 14 bits,
     // as MIDI 2.0's bit scaling sends a stepped value, which the block
