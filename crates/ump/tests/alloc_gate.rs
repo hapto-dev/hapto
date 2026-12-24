@@ -5,6 +5,8 @@
 //! - A block upgraded from MIDI 1.0 and downgraded back.
 //! - A device's byte stream read into packets and written back.
 
+#![cfg_attr(hapto_rtsan, feature(sanitize))]
+
 hapto_testkit::install_alloc_gate!();
 
 use hapto_testkit::alloc::assert_no_allocations;
@@ -266,6 +268,14 @@ fn upgrading_and_downgrading_a_block_does_not_allocate() {
     assert_eq!(lost, 4 * 7 * PLACES.len() as u32);
 }
 
+/// Reads as the audio thread may, so that the real-time sanitizer checks the
+/// reader too. The reader itself carries no mark, because it also runs off
+/// the audio thread, where what it calls may allocate.
+#[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+fn read_on_the_audio_thread(stream: &mut ByteStream, bytes: &[u8], send: impl FnMut([u32; 4])) {
+    stream.read(bytes, send);
+}
+
 #[test]
 fn reading_a_byte_stream_and_writing_it_back_does_not_allocate() {
     // Running status, a clock inside a note, a system common message, a SysEx
@@ -281,7 +291,7 @@ fn reading_a_byte_stream_and_writing_it_back_does_not_allocate() {
             bytes = ByteStream::new(3);
             let (mut packets, mut written) = (0, 0);
             for chunk in stream.chunks(4) {
-                bytes.read(chunk, |words| {
+                read_on_the_audio_thread(&mut bytes, chunk, |words| {
                     packets += 1;
                     written += Bytes::of(words).map_or(0, |bytes| bytes.len());
                 });

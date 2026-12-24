@@ -1,13 +1,15 @@
 //! The audio-thread path of hapto-params does not allocate: the host write,
-//! the learned write, the reads around them, the group check and the writes
-//! of a live value. Off that thread, neither does a plain value's second
-//! gesture outside undo.
+//! the learned write, the reads around them, the group check, the drain of
+//! what the host hears and the writes of a live value. Off that thread,
+//! neither does a plain value's second gesture outside undo.
+
+#![cfg_attr(hapto_rtsan, feature(sanitize))]
 
 hapto_testkit::install_alloc_gate!();
 
 use hapto_params::{
-    Bool, Changes, Choice, Choices, Float, HostEvent, Kind, LiveValue, ParamDecl, ParamSet,
-    ParamSetBuilder, Range, Value,
+    Bool, Changes, Choice, Choices, Float, HostEvent, HostEventDrain, Kind, LiveValue, ParamDecl,
+    ParamSet, ParamSetBuilder, Range, Value,
 };
 use hapto_testkit::alloc::assert_no_allocations;
 
@@ -112,10 +114,20 @@ fn typed_reads_and_the_group_check_do_not_allocate() {
     });
 }
 
+/// Drains as the audio thread may, so that the real-time sanitizer checks
+/// the drain too. The drain itself carries no mark, because the engine's
+/// tick also calls it on the main thread, where telling the host may
+/// allocate.
+#[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+fn drain_on_the_audio_thread(host: &mut HostEventDrain, emit: impl FnMut(HostEvent)) {
+    host.drain(emit);
+}
+
 #[test]
 fn draining_host_events_does_not_allocate() {
-    // CLAP drains on the audio thread. The UI writes happen outside the
-    // gate, since the UI thread may allocate; the drains happen inside.
+    // CLAP lets a plugin drain on the audio thread, though Hapto has no CLAP
+    // exporter yet. The UI writes happen outside the gate, because the UI
+    // thread may allocate, and the drains happen inside it.
     let mut builder = ParamSetBuilder::new();
     for key in ["a", "b", "c", "d"] {
         builder
@@ -141,12 +153,14 @@ fn draining_host_events_does_not_allocate() {
             gesture.write(100.0 + f32::from(round));
         }
         assert_no_allocations("a drain with open gestures", || {
-            host.drain(|event| count += u32::from(matches!(event, HostEvent::Value { .. })));
+            drain_on_the_audio_thread(&mut host, |event| {
+                count += u32::from(matches!(event, HostEvent::Value { .. }));
+            });
         });
         drop(gestures);
         assert_no_allocations("a drain that closes them, then an idle drain", || {
-            host.drain(|_| count += 1);
-            host.drain(|_| count += 1);
+            drain_on_the_audio_thread(&mut host, |_| count += 1);
+            drain_on_the_audio_thread(&mut host, |_| count += 1);
         });
     }
     std::hint::black_box(count);
@@ -205,8 +219,8 @@ fn a_plain_values_second_gesture_outside_undo_does_not_allocate() {
 
 #[test]
 fn relayed_edits_and_the_drains_that_tell_them_do_not_allocate() {
-    // The audio thread edits; the main thread's drain tells the host, ages
-    // the bursts at quiet ticks and ends them, all inside the gate.
+    // The audio thread edits. The drain tells the host, and the main thread's
+    // tick ages the bursts and ends them, all inside the gate.
     let set = ParamSet::from_decls(
         ["a", "b", "c", "d"]
             .map(|key| ParamDecl::new(key, key, Kind::continuous(0.0, 100.0, 1.0, None), 0.0)),
@@ -225,9 +239,11 @@ fn relayed_edits_and_the_drains_that_tell_them_do_not_allocate() {
             }
         });
         assert_no_allocations("a drain that tells them, then quiet ticks", || {
-            host.drain(|event| count += u32::from(matches!(event, HostEvent::Value { .. })));
+            drain_on_the_audio_thread(&mut host, |event| {
+                count += u32::from(matches!(event, HostEvent::Value { .. }));
+            });
             for _ in 0..=hapto_params::RELAY_IDLE_TICKS {
-                host.drain(|_| count += 1);
+                drain_on_the_audio_thread(&mut host, |_| count += 1);
                 host.tick(|_| count += 1);
             }
         });

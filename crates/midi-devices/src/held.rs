@@ -255,8 +255,7 @@ impl Held {
     /// stays held, so the next release goes on in the same order where this
     /// one stopped.
     ///
-    /// Thread: any. Allocates nothing.
-    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    /// Thread: any. Allocates nothing itself, but `send` may.
     pub(crate) fn release(&mut self, most: usize, mut send: impl FnMut(Ending)) {
         let mut left = most;
         for (group, held) in (0..16_u8).zip(&mut self.groups) {

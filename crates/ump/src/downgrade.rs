@@ -88,7 +88,7 @@ impl Downgrade {
     /// becomes, and returns how many MIDI 1.0 can't carry. That is 0, or 1
     /// for a dropped packet or a note's attribute.
     ///
-    /// Thread: audio. Allocates nothing.
+    /// Thread: any. Allocates nothing itself, but `send` may.
     ///
     /// # Examples
     ///
@@ -105,7 +105,6 @@ impl Downgrade {
     /// let lost = Downgrade::translate(&Event::new(0, [0; 4]), |_| unreachable!());
     /// assert_eq!(lost, 1);
     /// ```
-    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn translate(event: &Event, mut send: impl FnMut(Event)) -> u32 {
         let Some(ChannelVoice {
             group,

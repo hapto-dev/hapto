@@ -192,8 +192,7 @@ impl SysEx7 {
     /// Up to six bytes, including none, make one complete packet, and more
     /// make a start, continues and an end. Each byte is masked to 7 bits.
     ///
-    /// Thread: any. Allocates nothing.
-    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    /// Thread: any. Allocates nothing itself, but `send` may.
     pub fn packets(group: u8, data: &[u8], mut send: impl FnMut([u32; 4])) {
         let count = Self::count(data.len());
         let mut chunks = data.chunks(Self::MAX_DATA);
