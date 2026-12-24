@@ -112,9 +112,14 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d11-a-drags-close-and-a-restore-that-landed-during-it)
 
-- `crates/params/src/ui.rs`: `UiState::close`
+- `crates/params/src/host_events.rs`: module, `HostQueue::value`, `HostQueue::drop_replaced`, `HostEventDrain::drain`, `HostEventDrain::drain_edits`
+- `crates/params/src/program.rs`: `Load::restore`
+- `crates/params/src/ui.rs`: `UiState::write`, `UiState::close`
 - `crates/params/src/value.rs`: `Value::close`
 - `crates/undo/src/enroll.rs`: module
+- test `crates/params/tests/loads.rs`: module, `an_edit_that_a_load_replaced_before_the_tick_is_not_told`, `a_drag_that_a_load_lands_in_keeps_its_bracket_and_loses_only_its_waiting_value`, `an_edit_after_the_load_is_told_at_the_same_tick`, `an_edit_that_the_load_leaves_in_place_is_told`, `a_load_that_lands_inside_the_host_s_begin_takes_the_value_back`, `a_load_inside_the_begin_of_a_relayed_burst_takes_the_value_back`, `a_gesture_that_a_load_lands_in_still_ends_the_burst_that_it_met`, `an_edit_that_automation_and_then_a_load_replaced_is_not_told`, `a_click_that_a_load_replaced_leaves_a_relayed_burst_one_gesture`, `an_edit_racing_a_load_on_another_thread_is_told_only_if_it_came_last`, `a_host_ends_every_tick_with_the_store_s_values`
+- test `crates/params/src/host_events.rs`: `loom_a_click_racing_a_load_is_told_only_if_it_came_last`, `loom_the_plugin_s_edit_racing_a_load_is_told_only_if_it_came_last`, `loom_a_load_racing_a_drain_leaves_whole_gestures`
+- test `crates/host/src/engine/tests/loaded.rs`: module, `a_click_that_the_host_s_load_replaced_is_not_told`, `a_click_that_a_preset_replaced_is_not_told_and_the_host_reads_the_values_again`, `a_replay_that_a_load_replaced_is_not_told`, `a_click_that_a_load_on_another_thread_replaced_is_not_told`, `a_drag_across_a_load_is_one_gesture_without_the_replaced_value`, `an_edit_after_the_load_is_told_at_the_same_tick`, `a_click_on_a_parameter_that_a_preset_leaves_as_it_is_is_told`, `a_click_that_a_midi_program_change_replaced_is_not_told`
 - test `crates/params/tests/writes.rs`: module, `the_close_writes_nothing_so_a_host_write_during_the_drag_stands`
 - test `crates/undo/tests/enroll.rs`: module, `a_gesture_is_one_step_and_a_host_write_during_it_never_joins`
 - test `crates/undo/tests/restore.rs`: `a_parameter_drag_across_a_restore_keeps_its_before_and_the_restore_stands`
@@ -496,6 +501,7 @@ move its line here; when a decision gains code, add one.
 - `crates/params/src/clock.rs`: `RestoreClock`, `RestoreWriter::hold_loads`, `RestoreReader::hold_loads`
 - `crates/params/src/lib.rs`: module
 - `crates/params/src/program.rs`: `Load`, `Load::restore`
+- `crates/params/src/ui.rs`: `UiState::write`
 - `crates/undo/src/history.rs`: `Step::writes_parameters`, `History::undo`, `History::replay`
 - `crates/undo/src/lib.rs`: module
 - test `crates/undo/src/enroll.rs`: `a_parameter_step_holds_loads_off_and_a_value_step_does_not`

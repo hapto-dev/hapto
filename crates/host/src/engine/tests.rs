@@ -787,6 +787,7 @@ macro_rules! through_every_shell {
 mod before_activation;
 mod handoff;
 mod live_values;
+mod loaded;
 mod relay;
 mod sent_midi;
 mod text;

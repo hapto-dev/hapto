@@ -357,9 +357,9 @@ thread until its guard drops. These assert the mark is absent:
 
 - every call that locks (`Value`, `List`, a `LiveValue`'s `get`, `with`,
   `writer` and tick, `Session`, `Load::restore`, the load hold that undo
-  replays take, a `PluginHandle`'s sends, a `Handoff`'s calls, and a
-  `Channel`'s sends, its `is_closed` until its page is gone and its last
-  clone's drop);
+  replays take, an edit of a listed parameter, a `PluginHandle`'s sends, a
+  `Handoff`'s calls, and a `Channel`'s sends, its `is_closed` until its page is
+  gone and its last clone's drop);
 - a `MidiSender`'s send, which allocates;
 - `ParamDecl::format_real` and `parse_real`, which allocate and may run a
   declaration's format or parse;
@@ -639,6 +639,11 @@ Two tools cover what real threads cannot make happen on demand:
     leaves the ring empty; two writers lose no parameter in a ring of two; and a
     drain made while the audio thread edits leaves the ring in step with the
     flags (`crates/params/src/host_events.rs`);
+  - the same queue under a load on another thread: a load racing a user's click
+    or the plugin's own edit leaves it to the drain only if the parameter still
+    holds it, and a load racing a drain leaves whole gestures, with nothing of
+    the edit in a drain that starts after the load
+    (`crates/params/src/host_events.rs`);
   - the parameters' count-then-value read: a read never has a count newer than
     its value (`crates/params/src/set/tests.rs`);
   - the parameters' store under two writers: a user's write on the UI thread
@@ -700,11 +705,13 @@ Two tools cover what real threads cannot make happen on demand:
   own thread read while a spawned one pushed ran in one interleaving only, so
   it raced nothing.
 
-  A model fails when the ordering that publishes its data is weakened, with one
-  exception: the queue's `dirty` flag. Its release and acquire are needed under
-  the memory model, but loom's read-modify-writes always read the newest store,
-  so the model cannot see them. They rest on the argument written at
-  `HostQueue::mark_dirty` (`crates/params/src/host_events.rs`).
+  A model fails when the ordering that publishes its data is weakened. Loom's
+  read-modify-writes always read the newest store, so a model sees a missing
+  release or acquire only where the other side reads with a plain load. The
+  drain of the parameters' host event queue reads each parameter's flags with
+  one before it takes them, so the first model fails when the release or the
+  acquire of the queue's `dirty` mark is missing
+  (`crates/params/src/host_events.rs`).
 
 The `loom models` lane runs `RUSTFLAGS="--cfg loom" cargo test -p hapto-params
 -p hapto-learn -p hapto-host -p hapto-midi-devices --release --locked --lib

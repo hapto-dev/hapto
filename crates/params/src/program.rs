@@ -138,6 +138,13 @@ impl Load {
     /// before it stores, so the replay's write never lands after it and the
     /// replay stops before its next one.
     ///
+    /// An edit whose value still waits for the host's drain
+    /// ([`HostEventDrain::drain`](crate::HostEventDrain::drain)) is dropped if
+    /// this replaces it with another value, because the host would otherwise
+    /// be told a value that the parameter no longer has. The drain says what
+    /// the host still hears of its gesture. The caller tells the host that a
+    /// load moved the values.
+    ///
     /// Thread: any but audio.
     ///
     /// # Panics
@@ -169,6 +176,9 @@ impl Load {
         // Under the hold a replay step checks the count under, so the step
         // either wrote before this or sees the count moved and writes nothing.
         self.clock.stored();
+        // Before the store, so a drain on another thread never takes a value
+        // that this has already replaced.
+        self.set.host().drop_replaced(id, value);
         self.set.store(id, value, Origin::Restore);
     }
 

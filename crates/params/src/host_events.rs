@@ -3,9 +3,15 @@
 //! tells the host as bursts.
 //!
 //! Each parameter has one atomic word of flags and one value cell, so the
-//! queue holds at most one entry per parameter, never fills, and never drops
-//! a begin or an end. Neither side locks or allocates, so CLAP can drain it on
-//! the audio thread and VST3 on the UI thread.
+//! queue holds at most one entry per parameter, never fills, and never leaves
+//! the host with a begin and no end. The drain neither locks nor allocates, so
+//! CLAP can drain it on the audio thread and VST3 on the UI thread.
+//!
+//! A load drops the value that it replaces, so a drain that comes after the
+//! load never tells the host a value that the load has overwritten. An edit's
+//! store and its entry here, and a load's drop and its store, each happen
+//! under the `RestoreClock`'s lock, so one of the two comes wholly before the
+//! other.
 //!
 //! A write from the audio thread that the host hears, a relayed write, keeps
 //! the change count that it published, and sets a flag in the parameter's
@@ -109,11 +115,36 @@ impl HostQueue {
         self.mark_dirty();
     }
 
-    /// `value` is the snapped value, in real units.
+    /// `value` is the snapped value, in real units. The caller holds off
+    /// loads, as [`drop_replaced`](Self::drop_replaced) says.
     pub(crate) fn value(&self, id: ParamId, value: f32) {
         cell(&self.values, id).store(value.to_bits(), Ordering::Relaxed);
         cell(&self.flags, id).fetch_or(VALUE, Ordering::Release);
         self.mark_dirty();
+    }
+
+    /// Drops the value that waits for the drain, and the begin that waits with
+    /// it, if a load is about to replace the value with another, `loaded`.
+    /// The drain still hands out a begin for a gesture that is open when it
+    /// runs or that writes again, and an end for each begin that it has handed
+    /// out.
+    ///
+    /// The caller holds off other loads and edits
+    /// ([`RestoreReader::hold_loads`](crate::RestoreReader::hold_loads)) from
+    /// this call until it has stored `loaded`. So the value that waits here is
+    /// older than the load, and an edit made after the load waits as usual.
+    pub(crate) fn drop_replaced(&self, id: ParamId, loaded: f32) {
+        // All relaxed. An edit writes the cell and its flag under the same
+        // lock, and a drain that has read the load's change count, which the
+        // caller publishes with a release after this, finds the value dropped.
+        let flags = cell(&self.flags, id);
+        if flags.load(Ordering::Relaxed) & VALUE == 0 {
+            return;
+        }
+        let waiting = f32::from_bits(cell(&self.values, id).load(Ordering::Relaxed));
+        if waiting != loaded {
+            flags.fetch_and(!(OPENED | VALUE), Ordering::Relaxed);
+        }
     }
 
     /// The host hears an end after the gesture's last value.
@@ -130,8 +161,7 @@ impl HostQueue {
     /// before the mark happen before the drain's reads of them. A drain that
     /// clears the mark therefore sees every flag behind it. Without them its
     /// read of a flag could come first in that flag's order, and the event
-    /// would wait until a later write marks the queue again. Loom cannot see
-    /// this: its read-modify-writes always read the newest value.
+    /// would wait until a later write marks the queue again.
     fn mark_dirty(&self) {
         self.dirty.swap(true, Ordering::Release);
     }
@@ -354,6 +384,13 @@ impl HostEventDrain {
     /// is open on the parameter, or of the rest of one when a gesture opens,
     /// and the gesture's own end ends the bracket.
     ///
+    /// The host never hears an edit's value that a load has replaced
+    /// ([`Load::restore`](crate::Load::restore)), unless the load is on another
+    /// thread and this has already taken the value. It hears nothing of a
+    /// gesture that wrote only such values since the last drain and has closed,
+    /// or only its end if it has heard the begin. An edit made after the load
+    /// is handed out as any other.
+    ///
     /// If `emit` panics, the edits' events it has not yet returned from stay
     /// queued: the next drain hands them out, so the host still hears a
     /// balanced bracket. [`HostEventDrain`] shows it called.
@@ -433,35 +470,39 @@ impl HostEventDrain {
         for (index, ((host_open, relayed), (flag, stored))) in
             open_and_relayed.zip(cells).enumerate()
         {
-            let flags = flag.fetch_and(OPEN | RELAY | TELLING, Ordering::AcqRel);
-            let (open, opened, value) = (
-                (flags & OPEN) != 0,
-                (flags & OPENED) != 0,
-                (flags & VALUE) != 0,
-            );
-            unwind.index = index;
-            unwind.unemitted = flags & (OPENED | VALUE);
             let id = ParamId::from_index(index);
+            unwind.index = index;
+            if !*host_open {
+                // Relaxed, because the take below acquires what it hands out.
+                // A flag set after this load marks the queue again, so the
+                // next drain finds it.
+                if flag.load(Ordering::Relaxed) & (OPEN | OPENED | VALUE) == 0 {
+                    continue;
+                }
+                emit(HostEvent::Begin(id));
+                *host_open = true;
+            }
+            // Taken only once the host has heard the begin, because a load may
+            // drop the value until then, even from inside that call.
+            let flags = flag.fetch_and(OPEN | RELAY | TELLING, Ordering::AcqRel);
             // A gesture that opens stops the host hearing a relayed burst,
-            // and the gesture's own end ends the bracket.
-            if relayed.burst == Burst::Telling && (opened || open) {
+            // and the gesture's own end ends the bracket. A value alone is a
+            // gesture's too, whose opening a load dropped with the value
+            // before it.
+            if relayed.burst == Burst::Telling && flags & (OPEN | OPENED | VALUE) != 0 {
                 relayed.burst = Burst::Skipped;
                 flag.fetch_and(!TELLING, Ordering::AcqRel);
             }
-            if !*host_open && (opened || open || value) {
-                emit(HostEvent::Begin(id));
-                *host_open = true;
-                unwind.unemitted &= !OPENED;
-            }
-            if value {
+            if flags & VALUE != 0 {
+                unwind.unemitted = VALUE;
                 let real = f32::from_bits(stored.load(Ordering::Relaxed));
                 emit(HostEvent::Value {
                     id,
                     normalized: self.set.decl(id).kind.normalize(real),
                 });
-                unwind.unemitted &= !VALUE;
+                unwind.unemitted = 0;
             }
-            if *host_open && !open && relayed.burst != Burst::Telling {
+            if flags & OPEN == 0 && relayed.burst != Burst::Telling {
                 emit(HostEvent::End(id));
                 *host_open = false;
             }
@@ -506,7 +547,9 @@ impl HostEventDrain {
                 }
                 self.bursts.push(id);
             }
-            if relayed.burst == Burst::Telling {
+            // Looked at again, because a load may replace the value from inside
+            // the host's begin.
+            if relayed.burst == Burst::Telling && self.set.read(id).changes == changes {
                 emit(HostEvent::Value {
                     id,
                     normalized: self.set.decl(id).kind.normalize(value),
@@ -719,6 +762,73 @@ mod loom_models {
             drain.drain(|event| events.push(event));
             assert_eq!(last(&events, 0), Some(0.9), "{events:?}");
             drain.finish(|_| {});
+        });
+    }
+
+    /// The user clicks a parameter on the UI thread while a load writes it on
+    /// another. Whatever the interleaving, the drain after both tells the
+    /// click if the parameter holds it, and nothing of it if the load came
+    /// last.
+    #[test]
+    fn loom_a_click_racing_a_load_is_told_only_if_it_came_last() {
+        loom::model(|| an_edit_races_a_load(|ui, p| ui.write(p, 5.0)));
+    }
+
+    /// The same for the plugin's own edit.
+    #[test]
+    fn loom_the_plugin_s_edit_racing_a_load_is_told_only_if_it_came_last() {
+        loom::model(|| an_edit_races_a_load(|ui, p| ui.edit().write(p, 5.0)));
+    }
+
+    /// Runs `edit`, which writes 5, while a load on another thread writes 3.
+    fn an_edit_races_a_load(edit: fn(&crate::UiParams, ParamId) -> bool) {
+        let set = set_of(&["p"]);
+        let p = ParamId::from_index(0);
+        let ui = set.take_ui().expect("the first UI handle");
+        let mut drain = set.take_host_event_drain().expect("the first drain");
+        let program = set.program();
+        let thread = loom::thread::spawn(move || program.load().restore(p, 3.0));
+        assert!(edit(&ui, p));
+        thread.join().expect("the loading thread");
+        let mut events = Vec::new();
+        drain.drain(|event| events.push(event));
+        let edited = (set.value(p) == 5.0).then_some(0.5);
+        assert_eq!(last(&events, 0), edited, "{events:?}");
+        drain.finish(|event| panic!("a gesture left open: {event:?}"));
+    }
+
+    /// A load on another thread replaces an edit while the main thread
+    /// drains, and the user edits again after it. Whatever the interleaving,
+    /// the host hears whole gestures and the later edit last, and a drain that
+    /// starts after the load tells nothing of the first edit.
+    #[test]
+    fn loom_a_load_racing_a_drain_leaves_whole_gestures() {
+        loom::model(|| {
+            let set = set_of(&["p"]);
+            let p = ParamId::from_index(0);
+            let ui = set.take_ui().expect("the first UI handle");
+            let mut drain = set.take_host_event_drain().expect("the first drain");
+            assert!(ui.write(p, 5.0));
+            let program = set.program();
+            let thread = loom::thread::spawn(move || program.load().restore(p, 3.0));
+            // The edit is the first change, and the load the second.
+            let loaded = set.read(p).changes == 2;
+            let mut events = Vec::new();
+            drain.drain(|event| events.push(event));
+            if loaded {
+                assert_eq!(events, [], "the load came before the drain");
+            }
+            thread.join().expect("the loading thread");
+            assert!(ui.write(p, 7.0));
+            drain.drain(|event| events.push(event));
+            let mut open = false;
+            for event in &events {
+                let begins = matches!(event, HostEvent::Begin(_));
+                assert_ne!(open, begins, "{events:?}");
+                open = !matches!(event, HostEvent::End(_));
+            }
+            assert_eq!(last(&events, 0), Some(0.7), "{events:?}");
+            drain.finish(|event| panic!("a gesture left open: {event:?}"));
         });
     }
 

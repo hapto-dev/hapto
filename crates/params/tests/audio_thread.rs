@@ -52,6 +52,7 @@ fn every_checked_call_is_silent_off_the_audio_thread() {
     drop(set.clock().reader().hold_loads());
     set.program().load().restore(id, 1.0);
     let ui = set.take_ui().expect("the first UI handle");
+    assert!(ui.write(id, 0.0));
     drop(ui);
     let drain = set.take_host_event_drain().expect("the first drain");
     drop(drain);
@@ -170,6 +171,17 @@ mod debug_checks {
         let reader = set.clock().reader();
         let _audio = audio_thread::enter();
         let _held = reader.hold_loads();
+    }
+
+    /// It takes the lock that a load's writes hold.
+    #[test]
+    #[should_panic(expected = "holding off loads must not run on the audio thread")]
+    fn an_edit_of_a_listed_parameter_is_refused_on_the_audio_thread() {
+        let set = set();
+        let id = set.id("p").expect("declared");
+        let ui = set.take_ui().expect("the first UI handle");
+        let _audio = audio_thread::enter();
+        ui.write(id, 1.0);
     }
 
     #[test]

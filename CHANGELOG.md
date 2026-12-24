@@ -1750,3 +1750,13 @@ Nothing is released yet. Not built: the CLAP exporter.
   the data folder of a plugin whose id only starts like a temporary folder's
   name, such as `hapto-webview-demo`, which it did even while that plugin's
   page was open.
+- The host is no longer told a value that a load has replaced. When a host's
+  state, a preset or a MIDI Program Change wrote a parameter after the user's
+  click and before the next tick, that tick told the host the clicked value. The
+  host then showed that value and could record it as automation, and a host that
+  sends each told value back to the plugin could overwrite the loaded one with
+  it. `Load::restore` now drops the value that waits, so the host hears nothing
+  of a click that a load replaced. A drag that the load lands in is still one
+  gesture with one end, and an edit after the load is told as any other. So is
+  a click whose value the load doesn't change, as when a preset leaves the
+  parameter as it is.
