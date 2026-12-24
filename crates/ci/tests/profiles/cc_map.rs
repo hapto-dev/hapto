@@ -1,7 +1,7 @@
 //! The Default Control Change Mapping Profile: the reset values of its
-//! Appendix A.
+//! Appendix A, and the controllers that the appendix gives a function.
 
-use hapto_ci::profiles::cc_map::{RESET, Reset};
+use hapto_ci::profiles::cc_map::{RESET, Reset, is_defined};
 
 #[test]
 fn the_reset_values_are_appendix_a_s_last_column() {
@@ -61,4 +61,31 @@ fn the_appendix_sets_26_values_keeps_35_and_leaves_67_to_the_device() {
             .iter()
             .all(|&reset| reset == Reset::DoNotSet)
     );
+}
+
+#[test]
+fn the_appendix_gives_a_function_to_73_controllers() {
+    let undefined: Vec<u8> = (0..128).filter(|&number| !is_defined(number)).collect();
+    let mut expected = vec![3, 9, 14, 15];
+    expected.extend(20..=31);
+    // The low bytes of the controllers above.
+    let low_bytes: Vec<u8> = expected.iter().map(|number| number + 32).collect();
+    expected.extend(low_bytes);
+    expected.extend([85, 86, 87, 89, 90]);
+    expected.extend(102..=119);
+    assert_eq!(undefined, expected);
+    assert_eq!(undefined.len(), 128 - 73);
+    // The device sets the reset value of each controller that is undefined, and
+    // of the general purpose controllers, which the appendix names.
+    let general = [16, 17, 18, 19, 48, 49, 50, 51, 80, 81, 82, 83];
+    for number in 0..128_u8 {
+        let own = RESET[usize::from(number)] == Reset::DeviceSpecific;
+        let named = general.contains(&number);
+        assert_eq!(own, named || !is_defined(number), "control change {number}");
+    }
+}
+
+#[test]
+fn a_number_past_127_is_no_control_change_so_it_is_not_defined() {
+    assert!((128..=u8::MAX).all(|number| !is_defined(number)));
 }

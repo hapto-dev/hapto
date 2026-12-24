@@ -1,6 +1,8 @@
 //! Learn's audio entry neither allocates nor frees, including the
 //! first block after a publish, when it takes a new table, a block whose
 //! shared controllers it copies, and a block with no room for some copies.
+//! Nor does the read of the reassigned controllers, which a plugin may make at
+//! each tick.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -452,4 +454,26 @@ fn dispatch_to_parameters_made_at_run_time_neither_allocates_nor_frees() {
     assert_no_allocations("the block after a publish that let some go", || {
         block(&mut audio);
     });
+}
+
+#[test]
+fn reading_the_reassigned_controllers_does_not_allocate() {
+    const SUSTAIN: Remap = Remap::new("sustain", 64);
+    let set = set();
+    let mut config = Config::default();
+    config.remaps = vec![SUSTAIN];
+    let (mut learn, _audio) = Learn::new(&set, config);
+    for (index, id) in set.ids().enumerate() {
+        learn.map(id, Mapping::new(source(index))).expect("legal");
+    }
+    let pedal = Mapping::new(Source::any(Control::Cc(80)));
+    learn.map(SUSTAIN, pedal).expect("legal");
+    let read = || learn.reassigned_controllers(Group::FIRST, Channel::number(2));
+    let mut found = 0;
+    assert_no_allocations("reading the controllers", || found = read().count());
+    assert!(
+        read().any(|(_, controller)| controller == 64),
+        "the remap's own"
+    );
+    assert!(found > 2, "the gate read real mappings");
 }

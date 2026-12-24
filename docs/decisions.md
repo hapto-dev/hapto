@@ -9826,6 +9826,22 @@ reports a change itself.
   bytes change.
 - **Profile data.** `Plugin::profile_data` takes Profile Specific Data, with
   its profile and address checked, and may answer it.
+- **A reassigned controller.** The Default Control Change Mapping Profile
+  requires a Profile Disabled Report once a device's control changes don't match
+  its map any more (M2-113, section 2.6), as when the user maps one with learn.
+  `Learn::reassigned_controllers` returns the control changes on a channel that
+  the user's mappings, remaps (D143) included, give another function, each with
+  the target that does it. `cc_map::is_defined` returns whether the profile's
+  Appendix A defines a controller, as it does 73 of them. The plugin lists the
+  profile as off while a controller that it defines is reassigned, and the
+  engine sends the report at the tick that reads the list. The plugin decides,
+  so nothing changes for one that calls neither.
+  - The engine reads `Plugin::shared_controllers` (D155) after it has answered
+    a request, so that the list follows the profile in the same tick. A plugin
+    that shares a remap's own controller while this profile is on therefore
+    hands learn the new list in `Plugin::set_profile`. Otherwise the controller
+    still counts as reassigned, and the reply to a Set Profile On is a Profile
+    Disabled Report.
 - **The report.** `Processor::report` writes the messages that would set
   another device to the processor's state, for a MIDI Message Report, and
   the engine sends the report's beginning and end around them (D156).
@@ -9884,6 +9900,31 @@ To confirm:
 - the three resources of Property Exchange served with no code of the
   plugin's own, and its later resources through methods of `Plugin` (chosen
   in the implementation)
+- a plugin that turns the Default Control Change Mapping Profile off by itself,
+  with `Learn::reassigned_controllers` and `cc_map::is_defined`, in place of an
+  engine that turns the offer off, which would decide for every plugin
+- a learned controller counted as reassigned even while the plugin still reads
+  it too, as it does unless learn is exclusive or a remap plays it. The profile
+  doesn't say whether a second function counts, so some mappings turn it off
+  that it may allow.
+- a Set Profile On refused while the user has reassigned a controller, as the
+  example of `Plugin::profiles` does, so the user's mappings stay. The profile
+  says that a device that receives the message "shall assign the routing of all
+  Control Change messages" to its own map (M2-113, section 2.3), so the
+  alternative, which follows it, is to unmap each target that
+  `Learn::reassigned_controllers` returns. The example keeps the request, which
+  applies once the user forgets the controllers (chosen in the implementation).
+- the general purpose controllers (16 to 19, their low bytes from 48 to 51, and
+  80 to 83) and sound controller 10 (79) counted as defined, because the
+  appendix names them, though it gives them no fixed function (chosen in the
+  implementation)
+- a remap's own controller that the plugin shares not counted as reassigned, and
+  one that plays its own remap through a curve counted (chosen in the
+  implementation)
+- a controller counted whatever its target does. A plugin whose target has the
+  function that the profile gives the controller, such as a cutoff on 74, can
+  leave that target out, because `Learn::reassigned_controllers` returns it
+  (chosen in the audit).
 
 **Alternatives.** A fixed list in `PluginInfo` can't follow an instrument whose
 patches change its profiles. A message of Hapto's in `block.midi` would be
