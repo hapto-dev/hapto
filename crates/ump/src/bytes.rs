@@ -90,8 +90,7 @@ impl ByteStream {
 
     /// Reads `bytes` and calls `send` with each packet once it is complete.
     ///
-    /// Thread: any. Allocates nothing.
-    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    /// Thread: any. Allocates nothing itself, but `send` may.
     pub fn read(&mut self, bytes: &[u8], mut send: impl FnMut([u32; 4])) {
         for &byte in bytes {
             self.byte(byte, &mut send);

@@ -373,9 +373,8 @@ audio path. This proves only what the tests execute. It cannot see a lock on a
 path no test reaches, a lock taken inside a dependency, or a system call. In a
 release build there is no mark and no check:
 `crates/params/tests/audio_thread.rs` pins both, and `rust`: Test (release)
-runs it there. No CI lane has yet checked system calls mechanically; the
-nightly `rtsan` lane is written to (see [Real-time
-sanitizer](#real-time-sanitizer)).
+runs it there. The nightly `rtsan` lane checks the system calls on the paths
+that its tests run (see [Real-time sanitizer](#real-time-sanitizer)).
 
 The audio-path modules also refuse some clippy restriction lints, by `deny`
 attributes on the module or the function. The lints are `indexing_slicing`,
@@ -442,12 +441,16 @@ What the pinned nightly (`nightly-2026-11-04`, rustc 1.101.0-nightly) supports:
   sets `cfg(sanitize = "realtime")`. A Windows target refuses it as not
   supported. On Windows the lane is therefore only compiled, for the Linux
   target: add it with `rustup target add`, then run the lane's commands as
-  `cargo check`, which links nothing.
+  `cargo check`, which links nothing. The allocation gates' command also needs
+  a pkg-config that finds alsa-lib for that target.
 - A function is marked with `#[sanitize(realtime = "nonblocking")]`. The other
-  values are `"blocking"` (a function that is allowed to block, called from a
-  nonblocking one) and `"caller"` (take the caller's). The attribute needs
-  `#![feature(sanitize)]` and is unstable (tracking issue 39699), so a stable
-  build must never see it.
+  values are `"blocking"`, for a function that a nonblocking one must not call,
+  and `"caller"`, which takes the caller's and is the default. The attribute
+  needs `#![feature(sanitize)]` and is unstable (tracking issue 39699), so a
+  stable build must never see it.
+- No value exempts a call. For that, the sanitizer's runtime has
+  `__rtsan_disable` and `__rtsan_enable`, which stop its reports on the calling
+  thread and start them again.
 
 What the lane does: `nightly.yml`'s `rtsan` job builds for
 `x86_64-unknown-linux-gnu` with
@@ -471,11 +474,11 @@ audio thread's entry points. These carry it, in `hapto-host`:
   (`crates/host/src/engine/process.rs`), which every exporter's process goes
   through;
 - the C interface's `process`, `get`, `set` and `reset`
-  (`crates/host/src/cabi/mod.rs`) and the VST3 exporter's `process` and
-  `setProcessing` (`crates/host/src/vst3/component.rs`): the calls that carry
-  the audio-thread mark. The lane's allocation gates play the example EQ and
-  gain through the VST3 exporter's test host, so the exporter's marks run
-  under the sanitizer too;
+  (`crates/host/src/cabi/mod.rs`), the reads and writes of a block's MIDI below
+  its `process` (`crates/host/src/cabi/midi.rs`) and the VST3 exporter's
+  `process` and `setProcessing` (`crates/host/src/vst3/component.rs`). The
+  lane's allocation gates play the example EQ and gain through the VST3
+  exporter's test host, so the exporter's marks run under the sanitizer too;
 - the Audio Units exporter's `render` (`crates/host/src/au/render.rs`), which
   builds on macOS alone, so its mark is never run under the sanitizer;
 - a handoff's receiver (`crates/host/src/handoff.rs`), which a plugin's
@@ -483,26 +486,41 @@ audio thread's entry points. These carry it, in `hapto-host`:
 - the take of MIDI-CI from a block, `take_ci`
   (`crates/host/src/engine/midi_ci/take.rs`), which the engine calls before
   learn reads the block;
+- the take of the MIDI that the plugin sent outside a block, `take`
+  (`crates/host/src/midi_sender.rs`);
 - the MIDI Message Reports that a block sends, `send_reports`
   (`crates/host/src/engine/midi_ci/report.rs`), which calls the processor's
   `report`.
 
 The parameter store's audio-side reads and writes (`crates/params/src/set.rs`,
-`host_events.rs`), a live value's writes (`live.rs`), learn's audio side
-(`crates/learn/src/audio.rs`), the UMP
-crate's event list and readers (`crates/ump/src/lib.rs`, `packets.rs`,
-`voice.rs`), the MIDI crate's decoder and block lists
-(`crates/midi/src/decoder.rs`, `midi.rs`), its spans, voices and note tracker
-(`spans.rs`, `voices/poly.rs`, `voices/tracker.rs`) and the devices crate's
-clock, rings, reader, writer and output signal
-(`crates/midi-devices/src/clock.rs`, `ring.rs`, `inputs.rs`, `outputs.rs`,
-`windows_backend/signal.rs`, `alsa/signal.rs`, `none.rs`) carry marks of their
-own. The lane runs every crate's allocation gate, so the gates of the
-parameters, learn, UMP, MIDI and devices crates check those marks under the
-sanitizer too, as well as through the exporters. The plugin's processor runs
-below the exporters' marks in the lane's tests. A processor's `process` is a
-trait method, so a plugin would mark its own impl, as the example EQ's block
-could.
+`param.rs`, `changes.rs`), a live value's writes (`live.rs`), learn's audio side
+(`crates/learn/src/audio.rs`), the UMP crate's event list, readers and
+conversions (`crates/ump/src/lib.rs`, `packets.rs`, `voice.rs`, `midi1.rs`,
+`bytes.rs`, `sysex.rs`, `upgrade.rs`, `downgrade.rs`), the MIDI crate's decoder
+and block lists (`crates/midi/src/decoder.rs`, `midi.rs`), its spans, voices and
+note tracker (`spans.rs`, `voices/poly.rs`, `voices/tracker.rs`) and the devices
+crate's clock, rings, held notes, reader, writer and output signal
+(`crates/midi-devices/src/clock.rs`, `ring.rs`, `held.rs`, `inputs.rs`,
+`outputs.rs`, `windows_backend/signal.rs`, `alsa/signal.rs`,
+`coremidi/signal.rs`, `none.rs`) carry marks of their own. The lane runs every
+crate's allocation gate, so the gates of the parameters, learn, UMP, MIDI and
+devices crates check those marks under the sanitizer too, as well as through the
+exporters. The plugin's processor runs below the exporters' marks in the lane's
+tests. A processor's `process` is a trait method, so a plugin would mark its own
+impl, as the example EQ's block could.
+
+A function that takes a closure carries no mark if it also runs off the audio
+thread, because the sanitizer checks the closure too, and there the closure may
+allocate or block. These are `SysEx7::packets`, `Downgrade::translate`,
+`ByteStream::read`, `HostEventDrain::drain` and the devices crate's
+`Held::release`. In a block, the packets, the downgrade and the release run
+inside a marked call, such as `MidiOut::send`. No block in the lane's tests
+reads a byte stream or drains, so the gates of the UMP and parameters crates
+call those two from marked functions of their own.
+
+On Linux the devices crate wakes an output's thread from the audio thread with
+a `write` to a non-blocking eventfd. The sanitizer reports every `write`, so
+`alsa/signal.rs` turns its reports off for that one call.
 
 A panic on the audio path allocates its payload, and std's hook writes it to
 stderr, inside a marked call, so the sanitizer reports it. It happens only

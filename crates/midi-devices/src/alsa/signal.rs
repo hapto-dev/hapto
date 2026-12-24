@@ -3,6 +3,14 @@
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
+// The real-time sanitizer's own calls, which stop its reports on the calling
+// thread and start them again.
+#[cfg(hapto_rtsan)]
+unsafe extern "C" {
+    fn __rtsan_disable();
+    fn __rtsan_enable();
+}
+
 /// A signal that one thread sets and another waits on.
 ///
 /// The audio thread sets an output's signal when a block hands the output
@@ -34,9 +42,22 @@ impl Signal {
     pub(crate) fn set(&self) {
         if let Some(fd) = &self.0 {
             let one: u64 = 1;
+            // The real-time sanitizer reports every `write`, even one to a
+            // non-blocking eventfd, so its reports are off during the call.
+            //
+            // SAFETY: the call takes nothing, and the one below pairs with it.
+            #[cfg(hapto_rtsan)]
+            unsafe {
+                __rtsan_disable();
+            }
             // SAFETY: eight bytes from a live value, to the eventfd this
             // signal owns.
             unsafe { libc::write(fd.as_raw_fd(), (&raw const one).cast(), 8) };
+            // SAFETY: as above, and nothing between the two can panic.
+            #[cfg(hapto_rtsan)]
+            unsafe {
+                __rtsan_enable();
+            }
         }
     }
 

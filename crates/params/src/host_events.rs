@@ -341,8 +341,9 @@ impl HostEventDrain {
     }
 
     /// Hands every event since the last drain to `emit`, per parameter in
-    /// order: a begin, the latest value, an end. Wait-free and
-    /// allocation-free, so it may run on the audio thread.
+    /// order: a begin, the latest value, an end. It is wait-free and allocates
+    /// nothing itself, so it may run on the audio thread if `emit` neither
+    /// blocks nor allocates.
     ///
     /// It hands out the relayed writes too
     /// ([`AudioParams::edit`](crate::AudioParams::edit)): each burst of them
@@ -356,7 +357,6 @@ impl HostEventDrain {
     /// If `emit` panics, the edits' events it has not yet returned from stay
     /// queued: the next drain hands them out, so the host still hears a
     /// balanced bracket. [`HostEventDrain`] shows it called.
-    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn drain(&mut self, mut emit: impl FnMut(HostEvent)) {
         self.drain_edits(&mut emit);
         self.drain_relayed(&mut emit);
