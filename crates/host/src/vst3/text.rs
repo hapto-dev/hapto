@@ -21,17 +21,16 @@ pub(crate) fn copy_utf16(text: &str, into: &mut [u16]) {
     let Some(room) = into.len().checked_sub(1) else {
         return;
     };
-    let mut written = 0;
-    for character in text.chars() {
-        let mut units = [0u16; 2];
-        let units = character.encode_utf16(&mut units);
-        if written + units.len() > room {
-            break;
-        }
-        into[written..written + units.len()].copy_from_slice(units);
-        written += units.len();
+    let mut end = 0;
+    for (slot, unit) in into[..room].iter_mut().zip(text.encode_utf16()) {
+        *slot = unit;
+        end += 1;
     }
-    into[written] = 0;
+    // The first half of a character whose second half didn't fit.
+    if end > 0 && (0xD800..0xDC00).contains(&into[end - 1]) {
+        end -= 1;
+    }
+    into[end] = 0;
 }
 
 /// Reads a NUL-terminated UTF-16 string of at most `max` units, replacing

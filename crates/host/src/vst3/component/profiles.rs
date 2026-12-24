@@ -97,6 +97,15 @@ impl<'a> Told<'a> {
         reached
     }
 
+    /// Returns whether every item lists where it does for `other`, because
+    /// both hold the same articulations and the same offers of the profiles
+    /// that claim items.
+    fn same_lists(self, other: Told<'_>) -> bool {
+        let claiming = |offer: &&Offer| claims(std::slice::from_ref(*offer));
+        let theirs = other.offers.iter().filter(claiming);
+        self.played == other.played && self.offers.iter().filter(claiming).eq(theirs)
+    }
+
     /// Returns the articulations that the plugin played on `channel` of
     /// `group`, or `None` for a group past those that were read.
     pub(super) fn played(self, group: Group, channel: Channel) -> Option<Articulations> {
@@ -145,6 +154,9 @@ pub(super) fn claims(offers: &[Offer]) -> bool {
 pub(super) fn changed<P: Plugin>(before: Told<'_>, now: Told<'_>) -> Restart {
     let declared = P::INFO.note_controllers;
     let mut restart = Restart::default();
+    if before.same_lists(now) {
+        return restart;
+    }
     for (group, channel) in event_channels::<P>() {
         let was = listed_on(declared, before, group, channel);
         restart.note_expressions |= !was.eq(listed_on(declared, now, group, channel));

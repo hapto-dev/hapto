@@ -2702,7 +2702,7 @@ move its line here; when a decision gains code, add one.
 - `crates/bridge/src/dispatcher.rs`: `Bound::read`
 - `crates/host/src/values/private.rs`: `MakeField::make`
 - `Cargo.toml`: `unsafe_code`
-- `.github/workflows/nightly.yml`: `--test large_values`
+- `scripts/run-miri.py`: `LANES`
 - `xtask/src/frames.rs`: module, `TARGET`, `CODE_FLAGS`, `OBJECT_FLAGS`, `LOCALS`, `Frame`, `Guard`, `Watched`, `Exception`, `Checked`, `GUARDS`, `EXCEPTIONS`, `frames`, `owner`, `check`, `named`, `tally`, `unused`, `run`, `nightly`, `is_nightly`, `build`, `holds`, `holds_crate`, `matches`
 - `xtask/src/frames/elf.rs`: module, `stack_sizes`, `sections`, `symbols`, `slice_at`
 - `xtask/src/main.rs`: `frames`

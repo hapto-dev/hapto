@@ -190,7 +190,9 @@ fn the_grid_is_listed_through_imidimapping2_as_through_imidimapping() {
     assert_eq!(grid.len(), GRID as usize);
     assert_eq!(grid[0], (first(), 0, 0));
     assert_eq!(grid[GRID as usize - 1], (first() + GRID - 1, 15, 129));
-    for (id, channel, controller) in grid {
+    // One in seven under Miri, which takes a second for each hundred.
+    let stride = if cfg!(miri) { 7 } else { 1 };
+    for (id, channel, controller) in grid.into_iter().step_by(stride) {
         assert_eq!(host.midi_mapping(i16::from(channel), controller), Some(id));
     }
     assert_eq!(listed(&host), []);
@@ -448,6 +450,10 @@ fn an_nrpn_learned_through_the_grid_gets_a_proxy_too() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "129 mappings, each a new table, take minutes to interpret"
+)]
 fn mappings_past_the_pool_s_room_count_one_fault_until_it_has_room() {
     let host = learner();
     // Parameters made at run time, one mapped to each controller.

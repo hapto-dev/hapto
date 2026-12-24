@@ -383,6 +383,10 @@ impl GridProxy {
     }
 }
 
+/// The most notes that [`Notes`] holds. Fewer under Miri, which takes minutes
+/// to fill it, because each note is compared with every other.
+pub(in crate::vst3) const NOTES: usize = if cfg!(miri) { 32 } else { hapto_midi::NOTES };
+
 /// The notes that the host gave ids, with their place and tuning, for
 /// the note expressions that give only an id.
 ///
@@ -448,7 +452,7 @@ impl Notes {
     /// Allocates its room.
     pub(crate) fn new() -> Self {
         Notes {
-            entries: Vec::with_capacity(hapto_midi::NOTES),
+            entries: Vec::with_capacity(NOTES),
             offs: 0,
         }
     }
@@ -462,7 +466,7 @@ impl Notes {
     pub(super) fn start(&mut self, note: Named) {
         self.entries
             .retain(|entry| (entry.note.place.group, entry.note.id) != (note.place.group, note.id));
-        if self.entries.len() >= hapto_midi::NOTES {
+        if self.entries.len() >= NOTES {
             let ended = self
                 .entries
                 .iter()

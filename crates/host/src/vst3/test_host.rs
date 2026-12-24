@@ -5,6 +5,8 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::marker::PhantomData;
+#[cfg(test)]
+use std::mem::MaybeUninit;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -213,6 +215,23 @@ pub struct ParamInfo {
     /// Whether it selects a program of the plugin's program list, as the
     /// program parameter of a plugin with factory presets does.
     pub is_program_change: bool,
+}
+
+impl ParamInfo {
+    fn new(info: &ParameterInfo) -> Self {
+        ParamInfo {
+            id: info.id,
+            title: wide(&info.title),
+            units: wide(&info.units),
+            step_count: info.stepCount,
+            default_normalized: info.defaultNormalizedValue,
+            can_automate: info.flags & ParameterFlags_::kCanAutomate != 0,
+            is_list: info.flags & ParameterFlags_::kIsList != 0,
+            is_bypass: info.flags & ParameterFlags_::kIsBypass != 0,
+            is_hidden: info.flags & ParameterFlags_::kIsHidden != 0,
+            is_program_change: info.flags & ParameterFlags_::kIsProgramChange != 0,
+        }
+    }
 }
 
 /// How a [`TestHost`] makes its instance.
@@ -538,8 +557,9 @@ impl<P: Plugin> TestHost<P> {
     /// [`parameter_count`](Self::parameter_count) counts.
     pub fn parameters(&self) -> Vec<ParamInfo> {
         (0..self.parameter_count())
-            .filter_map(|index| self.parameter(index))
-            .filter(|info| !info.is_hidden)
+            .filter_map(|index| self.listed(index))
+            .filter(|info| info.flags & ParameterFlags_::kIsHidden == 0)
+            .map(|info| ParamInfo::new(&info))
             .collect()
     }
 
@@ -553,27 +573,33 @@ impl<P: Plugin> TestHost<P> {
 
     /// Returns the parameter the host lists at `index`.
     pub fn parameter(&self, index: usize) -> Option<ParamInfo> {
+        self.listed(index).map(|info| ParamInfo::new(&info))
+    }
+
+    /// Returns what the plugin fills in for the parameter at `index`, whose
+    /// texts [`ParamInfo::new`] reads.
+    fn listed(&self, index: usize) -> Option<ParameterInfo> {
         // SAFETY: all zeros is a valid info, which the call overwrites.
         let mut info: ParameterInfo = unsafe { std::mem::zeroed() };
         let index = int32::try_from(index).ok()?;
         // SAFETY: the component is alive while this host holds its
         // interfaces, and `info` is valid for writing one `ParameterInfo`
         // during the call.
-        if unsafe { self.controller.getParameterInfo(index, &mut info) } != kResultOk {
-            return None;
-        }
-        Some(ParamInfo {
-            id: info.id,
-            title: wide(&info.title),
-            units: wide(&info.units),
-            step_count: info.stepCount,
-            default_normalized: info.defaultNormalizedValue,
-            can_automate: info.flags & ParameterFlags_::kCanAutomate != 0,
-            is_list: info.flags & ParameterFlags_::kIsList != 0,
-            is_bypass: info.flags & ParameterFlags_::kIsBypass != 0,
-            is_hidden: info.flags & ParameterFlags_::kIsHidden != 0,
-            is_program_change: info.flags & ParameterFlags_::kIsProgramChange != 0,
-        })
+        let result = unsafe { self.controller.getParameterInfo(index, &mut info) };
+        (result == kResultOk).then_some(info)
+    }
+
+    /// Returns the plugin's answer when the host asks for the info of the
+    /// parameter at `index`. The room that it passes holds nothing yet, as a
+    /// C++ host's may, so Miri reports a plugin that reads it.
+    #[cfg(test)]
+    pub(crate) fn parameter_answer(&self, index: usize) -> tresult {
+        let mut info = MaybeUninit::<ParameterInfo>::uninit();
+        let index = int32::try_from(index).expect("an index");
+        // SAFETY: the component is alive while this host holds its
+        // interfaces, and `info` is valid for writing one `ParameterInfo`
+        // during the call.
+        unsafe { self.controller.getParameterInfo(index, info.as_mut_ptr()) }
     }
 
     /// Returns the names of the programs in the root unit's program list, as
@@ -653,9 +679,9 @@ impl<P: Plugin> TestHost<P> {
     fn program_parameter(&self) -> Option<(u32, i32)> {
         (0..self.parameter_count())
             .rev()
-            .filter_map(|index| self.parameter(index))
-            .find(|info| info.is_program_change)
-            .map(|info| (info.id, info.step_count))
+            .filter_map(|index| self.listed(index))
+            .find(|info| info.flags & ParameterFlags_::kIsProgramChange != 0)
+            .map(|info| (info.id, info.stepCount))
     }
 
     /// Returns the unit that `getUnitByBus` gives the event input `bus`,
@@ -1323,12 +1349,7 @@ impl<P: Plugin> TestHost<P> {
     /// `bus`, as [`midi_mapping`](Self::midi_mapping) does for the first.
     pub(crate) fn midi_mapping_on(&self, bus: i32, channel: i16, controller: i16) -> Option<u32> {
         let mapping = self.controller.cast::<IMidiMapping>()?;
-        let mut id = 0;
-        // SAFETY: the component is alive while this host holds its
-        // interfaces, and `id` is valid for writing one id during the call.
-        let found =
-            unsafe { mapping.getMidiControllerAssignment(bus, channel, controller, &mut id) };
-        (found == kResultTrue).then_some(id)
+        assignment(&mapping, bus, channel, controller)
     }
 
     /// Returns the name and type of each event bus in `direction`, as a host
@@ -1441,7 +1462,8 @@ impl<P: Plugin> TestHost<P> {
 
     /// Returns the plugin's answer when the host asks for the info of note
     /// expression `index` on `bus` and `channel`, with room for the info or,
-    /// without `room`, a null pointer.
+    /// without `room`, a null pointer. The room holds nothing yet, as a C++
+    /// host's may, so Miri reports a plugin that reads it.
     #[cfg(test)]
     pub(crate) fn note_expression_answer(
         &self,
@@ -1453,10 +1475,9 @@ impl<P: Plugin> TestHost<P> {
         let Some(expressions) = self.controller.cast::<INoteExpressionController>() else {
             return kNoInterface;
         };
-        // SAFETY: all zeros is a valid info, which the call may overwrite.
-        let mut info: NoteExpressionTypeInfo = unsafe { std::mem::zeroed() };
+        let mut info = MaybeUninit::<NoteExpressionTypeInfo>::uninit();
         let pointer = if room {
-            &raw mut info
+            info.as_mut_ptr()
         } else {
             std::ptr::null_mut()
         };
@@ -1536,12 +1557,13 @@ impl<P: Plugin> TestHost<P> {
     /// Returns a side of this host for its audio thread, which processes
     /// blocks on a thread of its own while this one goes on.
     pub fn audio_side(&self) -> AudioSide<'_> {
+        let mapping = self.controller.cast::<IMidiMapping>();
         AudioSide {
             blocks: Blocks::new(self.plugin.clone(), self.processor.clone()),
             midi: HostMidi::new(
                 P::INFO.midi_groups,
                 P::INFO.note_controllers,
-                |channel, controller| self.midi_mapping(channel, controller),
+                |channel, controller| assignment(mapping.as_ref()?, 0, channel, controller),
                 P::INFO.registered_controllers,
             ),
             host: PhantomData,
@@ -2069,6 +2091,21 @@ fn arrangement(channels: usize) -> SpeakerArrangement {
         2 => SpeakerArr::kStereo,
         _ => SpeakerArr::k51,
     }
+}
+
+/// Returns the id of the parameter that `mapping` gives `controller` on
+/// `channel` of event bus `bus`.
+fn assignment(
+    mapping: &ComPtr<IMidiMapping>,
+    bus: i32,
+    channel: i16,
+    controller: i16,
+) -> Option<u32> {
+    let mut id = 0;
+    // SAFETY: `mapping` holds a reference to the component, which keeps it
+    // alive, and `id` is valid for writing one id during the call.
+    let found = unsafe { mapping.getMidiControllerAssignment(bus, channel, controller, &mut id) };
+    (found == kResultTrue).then_some(id)
 }
 
 fn wide(text: &[u16]) -> String {

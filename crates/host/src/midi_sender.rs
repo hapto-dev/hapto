@@ -27,8 +27,15 @@ use crate::boundary::queue::{Queue, Timed};
 use crate::{Event, MAX_EVENTS};
 
 /// How many packets wait at most, which is as many as a block takes. A loom
-/// model fills the queue, so it has room for two.
-const ROOM: usize = if cfg!(loom) { 2 } else { MAX_EVENTS };
+/// model fills the queue, so it has room for two, and Miri takes a minute to
+/// fill the whole room.
+pub(crate) const ROOM: usize = if cfg!(loom) {
+    2
+} else if cfg!(miri) {
+    64
+} else {
+    MAX_EVENTS
+};
 
 /// How many ticks the host may run no block for before the next block drops
 /// the note-ons that wait, which is half a second.
@@ -331,7 +338,7 @@ mod tests {
     #[test]
     fn a_message_that_finds_no_room_is_lost_whole_and_counted_once() {
         let (inbox, sender) = inbox();
-        for _ in 0..MAX_EVENTS - 3 {
+        for _ in 0..ROOM - 3 {
             sender.send(NoteOn::new(Key::C4, 1.0));
         }
         sender.send(SYSEX);
@@ -342,7 +349,7 @@ mod tests {
         let notes = events
             .iter()
             .filter(|event| event.channel_voice().is_some());
-        assert_eq!((events.len(), notes.count()), (MAX_EVENTS, MAX_EVENTS));
+        assert_eq!((events.len(), notes.count()), (ROOM, ROOM));
         let expected = Lost {
             messages: 2,
             sysex: 1,
@@ -354,7 +361,7 @@ mod tests {
     #[test]
     fn what_found_no_room_before_an_activation_is_not_counted_after_it() {
         let (inbox, sender) = inbox();
-        for _ in 0..=MAX_EVENTS {
+        for _ in 0..=ROOM {
             sender.send(NoteOn::new(Key::C4, 1.0));
         }
         inbox.clear();

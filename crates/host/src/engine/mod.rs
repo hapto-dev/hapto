@@ -67,6 +67,8 @@ pub(crate) use automation::Points;
 use blocks::Blocks;
 #[cfg(hapto_editor)]
 pub(crate) use editor::{EditorSlot, Opened};
+#[cfg(all(test, feature = "vst3"))]
+pub(crate) use midi_ci::CHANGES;
 #[cfg(feature = "standalone")]
 pub(crate) use midi_ci::To;
 #[cfg(hapto_au)]

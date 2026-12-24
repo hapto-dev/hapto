@@ -6,6 +6,7 @@ use hapto_midi::{Centred, Message, NoteId, controller};
 use hapto_ump::Origin;
 use hapto_ump::scale::up_7_to_32;
 
+use super::super::component::midi::NOTES;
 use super::super::{BusEvent, TestHost};
 use super::{Sender, note_on, play, playing};
 use crate::layout::Stereo;
@@ -713,10 +714,20 @@ fn past_the_room_each_controller_s_last_point_arrives_and_a_pedal_is_released() 
     let mut points: Vec<(i32, f64)> = (0..2_099).map(|point| (point * 14 / 2_099, 0.5)).collect();
     points.push((14, 100.0 / 127.0));
     play(&mut host, &[], &[(wheel, &points), (sustain, &[(15, 0.0)])]);
-    let heard = heard(&host);
-    assert_eq!(heard.len(), 1_792, "the room for what ends no sound");
+    let (count, last) = host
+        .component()
+        .heard(|midi| {
+            let last: Vec<_> = midi
+                .iter()
+                .skip(1_790)
+                .map(|(frame, message)| (frame, message.to_string()))
+                .collect();
+            (midi.len(), last)
+        })
+        .expect("active");
+    assert_eq!(count, 1_792, "the room for what ends no sound");
     assert_eq!(
-        &heard[1_790..],
+        last,
         [
             (
                 14,
@@ -731,6 +742,7 @@ fn past_the_room_each_controller_s_last_point_arrives_and_a_pedal_is_released() 
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills a block's room, whose limit is safe code")]
 fn a_pedal_s_release_arrives_when_the_host_s_notes_claim_the_whole_room() {
     let mut host = running();
     let sustain = host.midi_mapping(0, 64).expect("mapped");
@@ -889,8 +901,8 @@ fn a_chord_held_under_many_later_notes_keeps_its_ids() {
         ],
         &[],
     );
-    // 300 fast notes, each on and off, more than the exporter keeps.
-    let run: Vec<BusEvent<'_>> = (0..300)
+    // Fast notes, each on and off, more than the exporter keeps.
+    let run: Vec<BusEvent<'_>> = (0..NOTES as i32 + 44)
         .flat_map(|index| {
             let id = 100 + index;
             [note_on(1, 72, 1.0, 0.0, id), note_off(2, 72, id)]
@@ -904,7 +916,7 @@ fn a_chord_held_under_many_later_notes_keeps_its_ids() {
 #[test]
 fn past_the_exporter_s_room_the_oldest_sounding_note_gives_its_place_up() {
     let mut host = running();
-    let notes: Vec<BusEvent<'_>> = (0..257)
+    let notes: Vec<BusEvent<'_>> = (0..=NOTES as i32)
         .map(|id| note_on(0, (id % 128) as i16, 1.0, 0.0, id))
         .collect();
     play(&mut host, &notes, &[]);
@@ -987,7 +999,7 @@ fn a_stale_note_off_ends_the_key_s_sounding_note_in_the_exporter_s_table_too() {
     );
     // Sounding notes that fill the table, and one that ends after the stale
     // note-off.
-    let mut fill: Vec<BusEvent<'_>> = (0..252)
+    let mut fill: Vec<BusEvent<'_>> = (0..NOTES as i32 - 4)
         .map(|index| note_on(0, 70, 1.0, 0.0, 1_000 + index))
         .collect();
     fill.extend([note_on(1, 64, 1.0, 0.0, 2_000), note_off(2, 64, 2_000)]);
@@ -1003,8 +1015,11 @@ fn a_stale_note_off_ends_the_key_s_sounding_note_in_the_exporter_s_table_too() {
 
 /// Returns a SysEx of `length` data bytes, framed by F0 and F7.
 fn sysex_of(length: usize) -> Vec<u8> {
-    let data = (0..length).map(|index| (index % 128) as u8);
-    [0xF0].into_iter().chain(data).chain([0xF7]).collect()
+    // Copied in runs, because Miri takes minutes to write a mebibyte one
+    // byte at a time.
+    let run: [u8; 128] = std::array::from_fn(|index| index as u8);
+    let data = run.repeat(length.div_ceil(run.len()));
+    [&[0xF0], &data[..length], &[0xF7]].concat()
 }
 
 /// Returns the lengths of the last block's SysEx and how many notes it
@@ -1049,8 +1064,10 @@ fn a_sysex_too_long_is_dropped_whole_and_the_note_off_after_it_arrives() {
 #[test]
 fn a_synth_s_bank_dump_arrives_and_the_longest_sysex_does_too() {
     let mut host = running();
-    // A DX7's bank of 32 voices is 4,104 bytes between F0 and F7.
-    for length in [4_104, hapto_midi::SYSEX_BYTES] {
+    // A DX7's bank of 32 voices is 4,104 bytes between F0 and F7. Miri reads
+    // the longest alone.
+    let lengths = [4_104, hapto_midi::SYSEX_BYTES];
+    for length in lengths.into_iter().skip(usize::from(cfg!(miri))) {
         let dump = sysex_of(length);
         let events = [BusEvent::SysEx {
             offset: 0,
@@ -1073,6 +1090,7 @@ fn a_synth_s_bank_dump_arrives_and_the_longest_sysex_does_too() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fills a block's room, whose limit is safe code")]
 fn a_sysex_that_leaves_no_room_for_the_events_after_it_is_dropped_and_they_arrive() {
     let mut host = running();
     let dump = sysex_of(4_104);
@@ -1199,13 +1217,15 @@ fn a_flush_lands_its_parameter_at_once_and_its_pedal_at_the_next_block() {
 fn a_flush_with_more_than_the_room_holds_counts_the_rest_in_the_next_block() {
     let mut host = running();
     let volume = host.midi_mapping(0, 7).expect("mapped");
-    let points: Vec<(i32, f64)> = (0..3_000).map(|point| (point % 16, 0.5)).collect();
+    let points: Vec<(i32, f64)> = (0..2_000).map(|point| (point % 16, 0.5)).collect();
     assert_eq!(host.flush(&[], &[(volume, &points)]), Ok(()));
     play(&mut host, &[], &[]);
     // The room's 1,792 for what ends no sound, the queue's last point among
     // them, and the points before it that did not fit.
-    let (messages, dropped) = heard_with_drops(&host);
-    assert_eq!((messages.len(), dropped), (1_792, 3_000 - 1_792));
+    let heard = host
+        .component()
+        .heard(|midi| (midi.len(), midi.dropped().messages));
+    assert_eq!(heard, Some((1_792, 2_000 - 1_792)));
 }
 
 #[test]

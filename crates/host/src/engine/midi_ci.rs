@@ -105,8 +105,9 @@ pub(super) use told::Told;
 /// keeps this much room for the replies when its shell sets no budget.
 pub(super) const ROOM: usize = 1024;
 
-/// The changes that wait for the next block.
-pub(super) const CHANGES: usize = 256;
+/// The changes that wait for the next block. Fewer under Miri, which takes
+/// minutes to compare 256 offers with each other.
+pub(crate) const CHANGES: usize = if cfg!(miri) { 16 } else { 256 };
 
 /// The largest SysEx that the responder announces and the largest reply
 /// that it sends, with its `F0` and `F7`, which [`ROOM`]'s packets carry

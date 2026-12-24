@@ -858,6 +858,7 @@ fn null_pointers_are_answered_not_followed() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "it reads the header's text, which runs no unsafe code")]
 fn the_header_declares_every_struct_and_asserts_its_layout() {
     let text = header();
     assert!(text.starts_with("// hapto.h"));
@@ -906,6 +907,7 @@ fn the_header_declares_every_struct_and_asserts_its_layout() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "it reads the header's text, which runs no unsafe code")]
 fn the_header_s_wait_is_the_loan_wait_s_own() {
     // The header states the wait in words a C user can read, so no duration
     // it names may drift from the constant the engine waits for, however it

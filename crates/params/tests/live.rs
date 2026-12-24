@@ -615,7 +615,7 @@ fn a_value_read_after_the_change_count_is_at_least_as_new_as_the_count() {
 
 #[test]
 fn no_peak_is_lost_while_another_thread_ticks() {
-    const WRITES: usize = 100_000;
+    const WRITES: usize = if cfg!(miri) { 200 } else { 100_000 };
     /// What write `index` writes: a spike now and then, over a low level.
     fn peak(index: usize) -> f32 {
         let spike = index.is_multiple_of(7) || index.is_multiple_of(11);

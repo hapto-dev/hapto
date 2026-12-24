@@ -283,12 +283,13 @@ mod tests {
 
     #[test]
     fn producers_on_many_threads_lose_nothing_that_fits() {
+        const EACH: u32 = if cfg!(miri) { 50 } else { 500 };
         let queue: Queue = Queue::new();
         std::thread::scope(|scope| {
             for thread in 0..4 {
                 let queue = &queue;
                 scope.spawn(move || {
-                    for offset in 0..500 {
+                    for offset in 0..EACH {
                         queue.push(packet(thread * 1000 + offset));
                     }
                 });
@@ -298,7 +299,7 @@ mod tests {
         assert_eq!(queue.drain(|packet| offsets.push(packet.offset)), 0);
         offsets.sort_unstable();
         let mut expected: Vec<u32> = (0..4)
-            .flat_map(|thread| (0..500).map(move |offset| thread * 1000 + offset))
+            .flat_map(|thread| (0..EACH).map(move |offset| thread * 1000 + offset))
             .collect();
         expected.sort_unstable();
         assert_eq!(offsets, expected);
