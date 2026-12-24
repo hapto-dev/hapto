@@ -12,7 +12,8 @@ publish = false
 # and list the crate in that workspace's `members`. Then move the two keys of
 # the crate's `clippy.toml` into the workspace's `clippy.toml` and delete the
 # crate's own, because Clippy reads only the nearest one, so the crate's would
-# hide the workspace's settings.
+# hide the workspace's settings. Move the profiles below too, because Cargo
+# reads them only from the workspace's manifest.
 [workspace]
 
 # Who the plugin is, to every host: `hapto_host::manifest_info!` reads it,
@@ -73,6 +74,13 @@ unsafe_code = "deny"
 [lints.clippy]
 large_stack_frames = "warn"
 large_stack_arrays = "warn"
+
+# A build without optimisation copies a value for each struct that wraps it
+# and each call that passes it on, so a large one can overflow the stack of
+# the host's main thread. This level removes most of the copies. A debugger
+# shows fewer locals with it.
+[profile.dev]
+opt-level = 1
 
 [profile.release]
 lto = "fat"

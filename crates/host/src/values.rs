@@ -169,7 +169,7 @@ impl std::fmt::Debug for Values {
 ///
 /// - A [`Value<T>`](hapto_params::Value), which the page reads and writes as
 ///   JSON. Its `T` implements `Clone`, `Serialize`, `DeserializeOwned` and
-///   `ts_rs::TS`, and is at most 2 KiB. `cargo check` reports a larger one at
+///   `ts_rs::TS`, and is at most 8 KiB. `cargo check` reports a larger one at
 ///   its field, and [`Value`](hapto_params::Value) says where the data goes
 ///   instead.
 /// - A [`LiveValue<T>`](hapto_params::LiveValue), such as a level, which the

@@ -4,5 +4,5 @@ doc-valid-idents = ["WebView", "WebView2", "WebKitGTK", "WKWebView", "WebKit", "
 # The limits of the stack lints that a crate from `cargo hapto init` turns on,
 # as its own `clippy.toml` sets them. Of Hapto's crates, only the example
 # scope turns the lints on.
-stack-size-threshold = 65536
+stack-size-threshold = 81920
 array-size-threshold = 16384

@@ -440,32 +440,41 @@ which only the label moved. A load is not such a change.
 The processor can't read a plain value. What it plays from, such as the notes of
 that grid, goes to it through a [`Handoff`](../crates/host/src/handoff.rs).
 
-A plain value's own data is at most 2 KiB, because a debug build copies it
-through the stack at each write and each step of undo. What a `String`, a
-`Vec`, a `Box` or an `Arc` points to is on the heap and doesn't count:
+A plain value's own data is at most 8 KiB, because a debug build copies it
+through the stack at each write and each step of undo. What a `String`, a `Vec`
+or an `Arc` points to is on the heap and doesn't count:
 
 | The data | Its value | Example |
 | --- | --- | --- |
-| Up to 2 KiB | `Value<T>` | `Value<[[u8; 16]; 16]>` |
-| A fixed size, from 2 KiB to about 4 KiB | `Value<Box<T>>` | `Value<Box<[[f32; 32]; 32]>>` |
+| Up to 8 KiB | `Value<T>` | `Value<[[f32; 32]; 32]>` |
 | More than that, or a length that changes | `Value<Vec<T>>` | `Value<Vec<f32>>` |
 | Read often and seldom edited, of any length | `Value<Arc<[T]>>` | `Value<Arc<[f32]>>` |
 
-A `Box` is an allocation at each write, so a small value is faster without one.
-A larger `Box` compiles too. But serde builds what goes in it on the stack
-first, with more copies for each level of struct, so in a debug build a page's
-write of one can overflow the stack. It fills a `Vec` one element at a time. So
-a large struct needs no `Box` if its long list is a `Vec`, as in `tracks:
-Vec<Track>` in place of `tracks: [Track; 32]`. An array of more than 32 elements
-is a `Vec` in any case, because serde has no support for one.
+A large struct keeps its longest list in a `Vec`, as in `tracks: Vec<Track>` in
+place of `tracks: [Track; 32]`. An array of more than 32 elements is a `Vec` in
+any case, because serde has no support for one. serde builds each element of a
+`Vec` on the stack, so keep one under 8 KiB too. It builds all that goes in a
+`Box` there, so a large `Box` compiles, but a page's write of it can overflow
+the stack. In a crate that `cargo hapto init` writes, Clippy warns of a struct
+of more than about 8 KiB that derives `Deserialize`.
 
-Neither a `Box` nor an `Arc` changes the saved JSON or the page's TypeScript
-type. The type of a `Vec` or an `Arc<[T]>` says nothing about its length, so the
-plugin checks the length of what a page or a saved project gives it.
+Each level of struct adds copies in a debug build. `opt-level = 1` in the dev
+profile removes most of them, and a crate that `cargo hapto init` writes sets
+it. Set it in any other crate or workspace too: without it, 8 KiB of data inside
+more than about five structs can overflow the main thread on Windows.
 
-`get` returns a copy of a `Box`'s data to edit. Of an `Arc` it returns the
-value's own data, read-only, and `Arc::make_mut` copies that before an edit. The
-docs of [`Value`](../crates/params/src/value.rs) show an edit of each.
+Undo keeps the value from before an edit and the one after it, so one step of an
+8 KiB value books about 16 KiB. Two such steps fill the default bound, and undo
+then keeps its last 30 steps. A plugin that enrolls a value of a few KiB raises
+the bound with [`Bound::with_max_units`](../crates/undo/src/lib.rs).
+
+An `Arc` changes neither the saved JSON nor the page's TypeScript type. The type
+of a `Vec` or an `Arc<[T]>` says nothing about its length, so the plugin checks
+the length of what a page or a saved project gives it.
+
+`get` returns a copy of the data to edit. Of an `Arc` it returns the value's own
+data, read-only, and `Arc::make_mut` copies that before an edit, as the docs of
+[`Value`](../crates/params/src/value.rs) show.
 
 ### Presets
 

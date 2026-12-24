@@ -2735,12 +2735,16 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/values.rs`: `ValueFields::FITS`
 - `crates/host/src/values/private.rs`: `FieldValue::FITS`
 - `crates/macros/src/values.rs`: module, `fields`
+- `crates/cli/template/Cargo.toml.tmpl`: `[profile.dev]`
+- `crates/cli/template/clippy.toml.tmpl`: `stack-size-threshold`
+- test `crates/cli/src/init/tests.rs`: `a_new_crate_s_debug_build_is_optimised_a_little`, `DEEP_VALUE`, `deep_value`, `a_new_effect_loads_the_deepest_plain_value_at_the_limit`
 - test `crates/params/tests/alloc_gate.rs`: `a_plain_values_second_gesture_outside_undo_does_not_allocate`
 - test `crates/params/tests/drops.rs`: `every_value_a_plain_value_lets_go_of_drops_after_the_unlock`, `no_write_clones_the_value_and_a_take_whose_clone_panics_takes_nothing`
 - test `crates/params/tests/value.rs`: `an_untracked_gesture_keeps_one_change_over_any_number_of_loads`, `a_gesture_tracked_after_a_load_is_one_change_from_the_loaded_value`
-- test `crates/undo/tests/plain_stack.rs`: module, `a_plain_value_at_the_limit_goes_through_undo_on_a_stack_of_256_kib`
-- test `crates/bridge/tests/boxed_value.rs`: module, `a_page_writes_a_boxed_grid_of_4_kib_on_a_stack_of_256_kib`, `a_page_writes_a_vec_of_40_kib_on_a_stack_of_256_kib`, `a_page_writes_a_shared_slice_of_40_kib_on_a_stack_of_256_kib`
+- test `crates/undo/tests/plain_stack.rs`: module, `a_plain_value_at_the_limit_goes_through_undo_on_a_stack_of_512_kib`
+- test `crates/bridge/tests/plain_stack.rs`: module, `a_page_writes_a_value_at_the_limit_on_a_stack_of_1_mib`, `a_page_writes_a_vec_of_40_kib_on_a_stack_of_256_kib`, `a_page_writes_a_shared_slice_of_40_kib_on_a_stack_of_256_kib`
 - test `crates/host/src/values/refusals.rs`: `TooLarge`
+- test `crates/host/tests/saved_values.rs`: `Song`, `a_saved_value_at_the_limit_loads_on_a_stack_of_1_mib`
 - test `crates/host/tests/values.rs`: `a_fields_type_may_name_self`
 
 ## Parameters

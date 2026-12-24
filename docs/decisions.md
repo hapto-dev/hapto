@@ -197,7 +197,7 @@ comments never cite an id: they state the reason in words, and
 | D162 | [What does one `cargo hapto build` make, and how does a plugin's standalone app ship? (D109, D123, D161)](#d162-the-app-that-ships) | The manifest declares what the crate ships, and the command line narrows one run. The crate's default features declare its plugin formats, as before, and `standalone = true` in `[package.metadata.hapto]` declares that its app ships. A plain build lays out all of it under `target/bundle/`: the app as a folder that holds the program with the plugin's resources beside it on Windows and Linux, and as a signed app bundle on macOS. `--format` narrows a run to `vst3`, `au` or `standalone`, and refuses `standalone` or `au` for a crate that has none. | to confirm |
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
 | D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Guard tests run each path with a large value on a small stack, and CI checks the stack frames of the functions that those tests instantiate. Where a plain value is kept is [a separate decision](#d165-where-a-plain-value-is-kept). | to confirm |
-| D165 | [Where does Hapto keep a plain value, so that a large one doesn't overflow the stack? (D139, D164)](#d165-where-a-plain-value-is-kept) | Inline, and `Value::new` doesn't compile for a value of more than 2 KiB, with a build error that says to keep the bulk of the data in a `Vec` inside the type. Undo's commits keep the values that the writes replace, so no write clones the value. serde's `rc` feature stays off. | to confirm |
+| D165 | [Where does Hapto keep a plain value, so that a large one doesn't overflow the stack? (D139, D164)](#d165-where-a-plain-value-is-kept) | Inline, and `Value::new` doesn't compile for a value of more than 8 KiB, with a build error that says to keep its longest array in a `Vec`. Undo's commits keep the values that the writes replace, so no write clones the value. serde's `rc` feature is on. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -12968,7 +12968,7 @@ JUCE author expects a large value to work.
   `from_ref` from a static and written with `write_with`, so CI builds a large
   value into a plugin on each system and tests it through the VST3 exporter and
   the C interface, and the dev host shows one. `cargo hapto init` turns on
-  Clippy's `large_stack_frames` and `large_stack_arrays` in a new crate, at 64
+  Clippy's `large_stack_frames` and `large_stack_arrays` in a new crate, at 80
   KiB and 16 KiB, for the plugin's own concrete code, and the template lane
   runs Clippy on each new crate. The scope turns them on too, at the same
   limits.
@@ -13069,7 +13069,7 @@ To confirm, each chosen in the implementation:
 - the example as a scope with no parameters, a trace of 8,192 samples and a
   page that gets 512 points, in place of a spectrum analyser, which needs an
   FFT
-- the template's limits, 64 KiB for a frame and 16 KiB for an array, in a
+- the template's limits, 80 KiB for a frame and 16 KiB for an array, in a
   `clippy.toml` of its own, and Clippy in the template lane
 - the scope held to the same lints at the same limits, through an attribute in
   its code and the limits in the workspace's `clippy.toml`, and its resting
@@ -13151,7 +13151,7 @@ spectrum analyser, which needs an FFT, where the scope needs none.
 one doesn't overflow the stack of the thread that writes it or undoes it? (D139,
 D164) Not checked against the C++ Seam.
 
-**Rust.** Inline, under a limit of 2 KiB.
+**Rust.** Inline, under a limit of 8 KiB.
 
 - **The value.** `Value<T>` keeps its `T` in the state behind its lock. A write
   moves the new value in and the old one out, and clones neither.
@@ -13161,26 +13161,36 @@ D164) Not checked against the C++ Seam.
   that undo doesn't track queues no commit but an open gesture's, so a gesture
   that is open when undo enrolls the value records from the value before the
   drag (D2).
-- **The limit.** `Value::new` doesn't compile for a `T` of more than 2,048
-  bytes. The build error says to keep the data in a `Box`, or in a `Vec` if it
-  is more than about 4 KiB or its length changes. serde builds a boxed value on
-  the stack before it moves it into the box, and each level of struct that
-  derives `Deserialize` adds copies. So in a build without optimisation the
-  page's write of a boxed array takes about 48 KiB of the stack for 4 KiB of
-  data and 209 KiB for 16 KiB, and that of structs four levels deep 254 and 958
-  KiB. With its tracks in a `Vec`, such a struct takes 33 KiB, for 16 KiB of
-  data and for 256 KiB. The compiler finds
-  the error as it builds `Value::new` for the type, so `cargo build` and `cargo
-  test` report it and `cargo check` doesn't. The `ValueFields` derive writes a
-  constant that names the same check for each field, so for a field `cargo
-  check` reports it too, at the field.
-- **The stack.** Measured on Windows, no call on a value at the limit takes more
-  than 80 KiB of a thread's stack in a build without optimisation, which is
-  about 40 times the value's size, and 20 KiB in an optimised one. The page's
-  write of one, which serde reads first, takes 45 KiB for an array and 148 KiB
-  for structs four levels deep, in a build without optimisation. A value of 16
-  KiB, the live value's limit, would take about 610 KiB, where the main thread
-  of a Windows program usually has 1 MiB.
+- **The limit.** `Value::new` doesn't compile for a `T` of more than 8,192
+  bytes. The build error says to keep its longest array in a `Vec`, which serde
+  fills one element at a time. So structs four levels deep that keep their
+  tracks in a `Vec` take 33 KiB of the stack in a build without optimisation,
+  for 16 KiB of data and for 256 KiB. The compiler finds the error as it builds
+  `Value::new` for the type, so `cargo build` and `cargo test` report it and
+  `cargo check` doesn't. The `ValueFields` derive writes a constant that names
+  the same check for each field, so for a field `cargo check` reports it too,
+  at the field.
+- **The stack.** The main thread of a Windows program usually has 1 MiB.
+  Measured on Windows, no call on a value at the limit takes more than 316 KiB
+  of it in a build without optimisation, which is about 40 times the value's
+  size, and 97 KiB in an optimised one. The page's write takes more, because
+  serde reads the value first, and each struct that holds the whole value and
+  derives `Deserialize` adds about 130 KiB. In a build without optimisation it
+  takes 169 KiB for an array, 686 KiB inside four structs and 815 KiB inside
+  five. Six take 944 KiB, which leaves no room for a host, and seven overflow.
+  A project load takes up to about 50 KiB more. In an optimised build seven
+  structs take 166 KiB, and at `opt-level = 1` they leave more than half of the
+  1 MiB. A limit of 16 KiB would take up to 1,380 KiB inside four.
+- **A new crate.** `cargo hapto init` sets `opt-level = 1` in the crate's dev
+  profile, so its debug build holds a value at the limit inside seven structs.
+  Clippy's limit for a frame there is 80 KiB, because a derived `Deserialize`
+  takes about nine times its struct's size. At 64 KiB it warned from about 7
+  KiB, inside the limit. At 80 KiB it warns from about 9 KiB, so it also finds a
+  large struct that a `Vec` or a `Box` hides from the limit.
+- **A `Box`.** It compiles at any size, and the build error doesn't name it.
+  serde builds the data on the stack before it moves it into the box, so a
+  boxed value of 8 KiB takes 493 KiB for structs four levels deep and one of
+  16 KiB 958.
 - **serde's `rc` feature.** On, so a `Value<Arc<T>>` binds to the page and
   saves with the project. `get` of one copies a pointer and not the data, which
   suits data that is read often. serde builds a sized `T` on the stack first, as
@@ -13191,20 +13201,23 @@ D164) Not checked against the C++ Seam.
 
 Tests show that no write clones the value, that a gesture outside undo keeps one
 commit over any number of restores, and that a second one allocates nothing.
-Another runs a value of 2 KiB, enrolled in undo, through its writes, a gesture
+Another runs a value of 8 KiB, enrolled in undo, through its writes, a gesture
 with a restore in it, `set_if_changed`, a read, undo, redo and a whole restore
-on a thread of 256 KiB, in a binary of its own, because a stack overflow ends
-the process. In a third, a page writes a value of 4 KiB in a `Box`, and one of
-40 KiB in a `Vec` and in an `Arc<[T]>`, on such a thread, and undo and redo take
-each back and forth. Doc tests show
-that `Value::new` fails to build for one byte more than the limit and builds at
-the limit, and that a struct that derives `ValueFields` fails to build with a
-field over the limit and builds with the same field boxed.
+on a thread of 512 KiB, in a binary of its own, because a stack overflow ends
+the process. In a third, a page writes a value of 8 KiB inside four structs on a
+thread of 1 MiB, and one of 40 KiB in a `Vec` and in an `Arc<[T]>` on a thread
+of 256 KiB, and undo and redo take each back and forth. In a fourth, a project
+that holds such a value of 8 KiB loads on a thread of 1 MiB. A test of the
+template does that in a new crate for a value inside seven structs, with
+Clippy's warnings denied. Doc tests show that `Value::new` fails to build for
+one byte more than the limit and builds at the limit, and that a struct that
+derives `ValueFields` fails to build with a field over the limit and builds with
+the same data in a `Vec`.
 
 To confirm, chosen by one owner:
 
 - the `T` kept inline, and commits that hold the `T` by value, with no `Arc`
-- the limit of 2 KiB, checked as the build makes `Value::new`
+- the limit of 8 KiB, checked as the build makes `Value::new`
 - D2 kept for a plain value as for a parameter
 - serde's `rc` feature turned on
 
@@ -13218,25 +13231,37 @@ To confirm, each chosen in the implementation:
   of the live value's, with its doc tests in a module of their own,
   `value/refusals.rs`
 - that constant public and hidden from the docs, so that the derive can name it
-- a `Box` named up to about 4 KiB, which the limit doesn't enforce
+- `opt-level = 1` in a new crate's dev profile
 - the tests' sizes
 
 Open:
 
-- A plain value whose type is a `Box<T>` or an `Arc<T>` passes the limit
-  whatever the `T`'s size, and nothing refuses one of more than 4 KiB.
+- A plain value whose type is a `Box<T>`, an `Arc<T>` or a `Vec<T>` passes the
+  limit whatever the `T`'s size, and nothing refuses one that can overflow the
+  stack. A `Vec` of elements of 40 KiB does in a build without optimisation.
+  Clippy warns of such an element, but only in a crate with the two lints.
+- A plugin in a workspace of its author's gets no dev profile from
+  `cargo hapto init`, because Cargo reads one only from the workspace's
+  manifest. The template and the guide say to set it there.
 - A list's commits also hold its elements by value, and a list has no limit of
   its own.
 
 **Alternatives.** Every value could have been kept in an `Arc`, with undo's
 commits holding `Arc`s. That takes less stack and a value of any size, but every
-write of every plain value would pay an allocation, a `u32`'s included. Undo's
-record could have moved into a box that the enrolment makes, but every tracked
-write would still clone the value and would reach the record through the box.
-Undo could have gone on keeping a copy of each value, which changes the least
-code. But that copy had to follow every write that undo doesn't record, and it
-missed a host's write during a gesture (D46). With no limit, a gesture on a
-value of 42,520 bytes took 1,582 KiB of stack in a debug build. A trait that
+write of every plain value would pay an allocation, a `u32`'s included. Only a
+value of more than 2 KiB could have been kept in one, which the compiler can
+decide from its size. That makes an edit of 8 KiB with its undo step about 1
+microsecond faster and halves the memory of the step. But the page's write takes
+the same stack, so the limit stays the same, for 180 lines of code more. A
+derive could have built a value of any size in place on the heap. That took
+about 550 lines, `unsafe` code in the plugin's crate and calls of its own for a
+large value, and waits for a plugin that needs more than 8 KiB in a fixed shape.
+Undo's record could have moved into a box that the enrolment makes, but every
+tracked write would still clone the value and would reach the record through the
+box. Undo could have gone on keeping a copy of each value, which changes the
+least code. But that copy had to follow every write that undo doesn't record,
+and it missed a host's write during a gesture (D46). With no limit, a gesture on
+a value of 42,520 bytes took 1,582 KiB of stack in a debug build. A trait that
 lets a type give undo a form of its own, such as a key into a store in place of
 a copy, waits for a type that needs it.
 

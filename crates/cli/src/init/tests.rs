@@ -383,12 +383,26 @@ fn a_new_crate_warns_of_a_large_frame_or_array_on_the_stack() {
         assert!(manifest.contains(lints), "{template:?}: {manifest}");
         let limits = text("clippy.toml");
         assert!(
-            limits.contains("\nstack-size-threshold = 65536\n"),
+            limits.contains("\nstack-size-threshold = 81920\n"),
             "{limits}"
         );
         assert!(
             limits.contains("\narray-size-threshold = 16384\n"),
             "{limits}"
+        );
+    }
+}
+
+/// Without it, a debug build of a new crate overflows the stack with a plain
+/// value that Hapto allows, as
+/// `a_new_effect_loads_the_deepest_plain_value_at_the_limit` shows.
+#[test]
+fn a_new_crate_s_debug_build_is_optimised_a_little() {
+    for template in templates() {
+        let manifest = new_crate("my-plugin", template).render(COMMON[0].1);
+        assert!(
+            manifest.contains("\n[profile.dev]\nopt-level = 1\n"),
+            "{template:?}: {manifest}"
         );
     }
 }
@@ -910,6 +924,76 @@ fn the_quick_start_s_change_builds_in_a_new_effect() {
     let file = written.dir.join("page/src/generated/hapto.ts");
     std::fs::write(file, &bindings).expect("written");
     written.page_builds().expect("the changed page");
+}
+
+/// A test of a new crate named `deep-value`: a project with a plain value of
+/// 8 KiB inside seven structs loads on the stack of a Windows program's main
+/// thread. The structs come after it, from `deep_value`.
+const DEEP_VALUE: &str = r#"use deep_value::DeepValue;
+use hapto_host::{Driver, Parts};
+use serde::{Deserialize, Serialize};
+
+#[test]
+fn a_deep_value_loads_on_a_stack_of_1_mib() {
+    let load = || {
+        let mut first = Parts::for_plugin::<DeepValue>().unwrap().1;
+        let value = first.saved_value("deep", Level1::default()).unwrap();
+        let mut moved = Level1::default();
+        moved.inner.inner.inner.inner.inner.inner.steps[3][5] = [0.5; 4];
+        value.set(moved.clone());
+        first.sync();
+        let block = first.saved().save();
+
+        let mut second = Parts::for_plugin::<DeepValue>().unwrap().1;
+        let driver = Driver::of(&second);
+        let reopened = second.saved_value("deep", Level1::default()).unwrap();
+        second.saved().load(&block).unwrap();
+        driver.tick();
+        assert!(reopened.get() == moved);
+    };
+    let thread = std::thread::Builder::new().stack_size(1 << 20);
+    thread.spawn(load).unwrap().join().unwrap();
+}
+"#;
+
+/// Returns the source of the test of a deep value, with its seven structs.
+fn deep_value() -> String {
+    let mut source = DEEP_VALUE.to_owned();
+    for level in 1..=7 {
+        let field = match level {
+            7 => "steps: [[[f32; 4]; 32]; 16]".to_owned(),
+            _ => format!("inner: Level{}", level + 1),
+        };
+        source += "\n#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]\n";
+        source += &format!("struct Level{level} {{\n    {field},\n}}\n");
+    }
+    source
+}
+
+/// A new effect holds the largest plain value that Hapto makes, seven structs
+/// deep, with no warning from Clippy and no stack overflow in its debug build.
+/// Without the dev profile and the lint's limit that `init` writes, it fails
+/// both.
+///
+/// It runs where `every_template_builds_and_passes_its_tests` does.
+#[test]
+#[ignore = "builds a whole plugin crate"]
+fn a_new_effect_loads_the_deepest_plain_value_at_the_limit() {
+    let effect = Template {
+        kind: Kind::Effect,
+        page: false,
+    };
+    let written = Written::new("deep-value", "deep-value", effect);
+    let manifest = written.dir.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).expect("the manifest");
+    let table = "[dev-dependencies]\n";
+    assert!(text.contains(table), "{text}");
+    let serde = "serde = { version = \"1\", features = [\"derive\"] }\n";
+    let text = text.replace(table, &format!("{table}{serde}"));
+    std::fs::write(&manifest, text).expect("written");
+    let test = written.dir.join("tests/deep_value.rs");
+    std::fs::write(test, deep_value()).expect("written");
+    written.passes().expect("the crate with a deep value");
 }
 
 /// A new effect whose manifest says that its app ships gets the app from

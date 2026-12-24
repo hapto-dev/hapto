@@ -5300,6 +5300,49 @@ So the size named became 4 KiB. The review also found that the derive's check,
 then a constant of its own for each field, refused a field type that names
 `Self`, so the checks moved into one constant of the impl.
 
+The limit was 2 KiB until later on 2026-12-23, and the build error named a `Box`
+for up to about 4 KiB. The owner didn't want a grid of a few KiB to need a `Box`
+or a `Vec`. Two larger changes were built and measured first. One built a value
+of any size in place on the heap, through a derive that wrote `unsafe` code. A
+review showed that an attribute macro under the derive could make it read memory
+that nothing had written, and that a field that serde skips loaded differently
+above 2 KiB. The other kept a value of more than 2 KiB in an `Arc`. Raising the
+limit does nearly as much as that one. On Windows with Rust 1.99.1, for 8 KiB of
+data, structs four levels deep in the stack's rows:
+
+| | Inline | In an `Arc` |
+| --- | ---: | ---: |
+| The page's write, debug, KiB of the stack | 708 | 708 |
+| The page's write, release | 136 | 136 |
+| Every other call, debug | 292 | 72 |
+| Every other call, release | 80 | 32 |
+| One edit, release, ns | 325 | 124 |
+| One edit with its undo step, release, ns | 1,265 | 276 |
+| Memory of one undo step, KiB | 16 | 8 |
+
+The page's write at the new limit, in KiB of the stack, for tracks of steps as
+in the table before:
+
+| Build | Array | 2 levels | 3 levels | 4 levels | 5 levels | 6 levels | 7 levels |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Debug | 169 | 273 | 402 | 531 | 660 | 790 | 919 |
+| Release | 52 | 64 | 80 | 97 | 113 | 129 | 146 |
+
+The lowest level there is a track of 512 bytes, so one struct fewer than the
+column says holds all 8 KiB. A review found the guide's advice too generous for
+that reason. For an array inside so many structs that each hold all of it:
+
+| Build | 1 struct | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Debug | 298 | 427 | 556 | 686 | 815 | 944 | 1,073 |
+| Release | 69 | 84 | 101 | 117 | 134 | 150 | 166 |
+
+A new crate from `cargo hapto init` with the value inside seven structs
+overflowed 1 MiB in its own test, and Clippy warned of each of the seven. So its
+dev profile was set to `opt-level = 1`, and Clippy's limit for a frame went from
+64 KiB to 80 KiB. At 72 KiB it still warned of some structs of 8 KiB. An edit
+then took 1 to 2 seconds to build in place of about 1.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish
