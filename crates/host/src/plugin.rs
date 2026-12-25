@@ -223,6 +223,10 @@ pub trait Plugin: Sized + 'static {
     /// The plugin keeps what it uses, and [`Parts`] says when it keeps the
     /// parts.
     ///
+    /// Hapto keeps the plugin on the heap, but `new` returns it by value, so it
+    /// is on the calling thread's stack first. Keep a large array in a `Box` or
+    /// a `Vec`, as [`activate`](Self::activate) advises for the processor.
+    ///
     /// Thread: main, or for a plugin that is `Send` the thread that calls
     /// the C interface's `create`.
     fn new(params: Self::Params, parts: Parts) -> Self;

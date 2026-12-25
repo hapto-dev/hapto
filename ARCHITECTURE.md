@@ -589,9 +589,10 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   at activation, with learn's audio side when the parts have learn on, and takes
   both back at deactivation. The processor stays in a `Box` in between, so an
   activation moves a pointer, however large the processor is ([where the engine
-  keeps a processor][boxed]). An activation ticks the parts first, so a load the
-  host made just before it is applied when the plugin builds, and plays from the
-  first block. A tick, about 60 times a second, takes the plugin's live
+  keeps a processor][boxed]). The plugin itself is in a box from the moment it
+  is made, for the same reason. An activation ticks the parts first, so a load
+  the host made just before it is applied when the plugin builds, and plays from
+  the first block. A tick, about 60 times a second, takes the plugin's live
   values, ticks the instance's parts, then runs the page's calls and the
   closures that the plugin's handles
   sent, then calls `Plugin::idle`, then, for a plugin that names a MIDI-CI

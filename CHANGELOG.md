@@ -1763,6 +1763,15 @@ Nothing is released yet. Not built: the CLAP exporter.
   a `Box` while the plugin is active. `Plugin::activate` still returns the
   processor by value, so a processor with a large array should keep it in a
   `Box` or a `Vec`.
+- A plugin whose own struct is large and a `List` with large elements need no
+  more stack in an optimised build than the same data in plain Rust. Hapto's own
+  code held up to three more copies of it on the stack, so a plugin's struct or
+  a list's element of 256 KB could overflow the main thread of a Windows
+  program. In a build without optimisation, a `Handoff` holds two copies of a
+  value that it sends, where it held five.
+- An insert's undo step no longer takes an element's worth of memory while the
+  element is in the list, nor counts as one towards the undo limit. With
+  elements of 1 KiB, the default limit keeps 750 adds, where it kept 30.
 - `hapto_ump::Upgrade` scales an RPN of index 0 to 31, such as the pitch bend
   range or the fine tuning, up to 32 bits by zero extension, as MIDI 2.0's bit
   scaling requires, where it used Min-Center-Max, which put noise in the low

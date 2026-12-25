@@ -267,11 +267,16 @@ impl<T: Send> Handoff<T> {
     /// it has. If the processor hasn't taken the one sent before, that one is
     /// freed before this returns.
     ///
+    /// `value` is on the calling thread's stack until this moves it to the
+    /// heap, so keep a large array in it in a `Box` or a `Vec`.
+    ///
     /// Thread: any but audio.
     pub fn send(&self, value: T) {
+        // Boxed before anything else, so that the calls below move a pointer.
+        let mut sent = Box::new(Sent { number: 0, value });
         self.shared.update(|state| {
-            let number = state.next_number();
-            state.give(Some(Box::new(Sent { number, value })));
+            sent.number = state.next_number();
+            state.give(Some(sent));
         });
     }
 

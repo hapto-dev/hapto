@@ -47,7 +47,7 @@ impl<T: UndoSize + Send + 'static> Polled for EnrolledList<T> {
                 ListCommit::Remove { index, element } => Box::new(RemoveStep {
                     target,
                     index,
-                    units: booked(element.undo_size()),
+                    units: booked(T::undo_size(&element)),
                     element: Some(element),
                 }),
                 ListCommit::Move { from, to } => Box::new(MoveStep { target, from, to }),
@@ -79,14 +79,14 @@ impl<T: UndoSize + Send + 'static> Polled for EnrolledList<T> {
 struct InsertStep<T> {
     target: TrackedList<T>,
     index: usize,
-    element: Option<T>,
+    element: Option<Box<T>>,
 }
 
 /// A remove: the step owns the element until undo puts it back.
 struct RemoveStep<T> {
     target: TrackedList<T>,
     index: usize,
-    element: Option<T>,
+    element: Option<Box<T>>,
     units: usize,
 }
 
@@ -119,14 +119,14 @@ macro_rules! opaque_debug {
 opaque_debug!(InsertStep, RemoveStep, MoveStep, ClearStep);
 
 /// Takes the element at `index` into `slot`, unless it already holds one.
-fn take_into<T>(target: &TrackedList<T>, index: usize, slot: &mut Option<T>) {
+fn take_into<T>(target: &TrackedList<T>, index: usize, slot: &mut Option<Box<T>>) {
     if slot.is_none() {
         *slot = target.remove(index);
     }
 }
 
 /// Puts `slot`'s element back at `index`; a stale step keeps it.
-fn put_from<T>(target: &TrackedList<T>, index: usize, slot: &mut Option<T>) {
+fn put_from<T>(target: &TrackedList<T>, index: usize, slot: &mut Option<Box<T>>) {
     if let Some(element) = slot.take()
         && let Err(element) = target.insert(index, element)
     {
@@ -148,7 +148,7 @@ impl<T> Step for InsertStep<T> {
     // That is never more than the list held, since an element only moves
     // from the list into a step.
     fn units(&self) -> usize {
-        booked(size_of::<T>())
+        booked(size_of::<Box<T>>())
     }
 }
 

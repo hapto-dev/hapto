@@ -106,6 +106,22 @@ fn eight_hundred_removals_of_64_kib_elements_stay_under_the_bound() {
 }
 
 #[test]
+fn eight_hundred_adds_of_1_kib_elements_keep_what_the_default_bound_implies() {
+    let bound = Bound::default();
+    let (set, _ui, history) = setup(bound);
+    let list = List::new(Vec::new(), &set);
+    history.enroll_list(&list, "layers").expect("first");
+    for _ in 0..EDITS {
+        list.push([0_u8; 1024]);
+        history.tick();
+    }
+    // The element stays in the list, so an add's step has only its box.
+    let units = size_of::<Box<[u8; 1024]>>() + OVERHEAD;
+    assert_eq!(history.len(), fit(bound, units));
+    assert_eq!(history.len(), 750);
+}
+
+#[test]
 fn a_clear_books_every_element_it_took() {
     // The step owns 100 vectors of 1 KiB; the cap is exactly what they book.
     let units = 100 * (size_of::<Vec<u8>>() + 1024) + OVERHEAD;

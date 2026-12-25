@@ -441,7 +441,9 @@ fn tail_answer(tail: Tail) -> u32 {
 /// plugin or the drain borrowed refuses or skips, where a second `&mut`
 /// would be undefined behaviour.
 pub(crate) struct Main<P: Plugin, H> {
-    plugin: RefCell<P>,
+    /// Boxed, so that moving this struct into the engine moves a pointer and
+    /// not the plugin.
+    plugin: Box<RefCell<P>>,
     drain: RefCell<HostEventDrain>,
     /// Read afresh for each call to the host: a release inside a tick
     /// clears it, so the tick calls the host no more.
@@ -765,19 +767,20 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // Taken before the plugin takes the parts, which it may drop.
         #[cfg(hapto_editor)]
         let editor_parts = EditorParts::of(&parts);
-        let plugin = P::new(params, parts);
+        let mut boxed = boxed::<P>(params, parts);
+        let plugin = &*boxed.get_mut();
         // Before the first activation, so its first block shares them.
-        driver.read_shared_controllers(&plugin);
+        driver.read_shared_controllers(plugin);
         let layout = const { first_width::<P>() };
-        let answers = Answers::new(layout, &plugin);
+        let answers = Answers::new(layout, plugin);
         let mut played = played_room::<P, H>();
-        read_articulations(&plugin, &mut played);
+        read_articulations(plugin, &mut played);
         let reports = host.as_ref().is_none_or(HostLink::reports_midi);
         let ci =
             CiQueues::of::<P>(H::ANSWERS_MIDI_CI, reports, H::MIDI_CI_REPLY_BUDGET).map(Arc::new);
         let ci_main = ci
             .as_deref()
-            .map(|queues| CiMain::new(&plugin, queues, &set));
+            .map(|queues| CiMain::new(plugin, queues, &set));
         let tied = tied::Tied::of::<P>(&set);
         if let Some(ci) = &ci_main {
             tied.follow(ci.listed());
@@ -795,7 +798,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             fresh: RefCell::new(played),
             ci: RefCell::new(ci_main),
             profiles: RefCell::new(profiles),
-            plugin: RefCell::new(plugin),
+            plugin: boxed,
             drain: RefCell::new(drain),
             host: RefCell::new(host),
             #[cfg(feature = "vst3")]
@@ -1786,6 +1789,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         #[cfg(hapto_native_format)]
         self.detach_timer();
     }
+}
+
+/// Makes the plugin and puts it in a box. `#[inline(never)]` keeps the copy
+/// of the plugin that `new` returns in this function's own frame, which is
+/// freed when it returns, so the engine is built around a pointer.
+#[inline(never)]
+fn boxed<P: Plugin>(params: P::Params, parts: Parts) -> Box<RefCell<P>> {
+    Box::new(RefCell::new(P::new(params, parts)))
 }
 
 /// Writes a line that says no instance of `P` was built because of `error`,

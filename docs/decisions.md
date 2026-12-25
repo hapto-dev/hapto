@@ -12861,6 +12861,13 @@ value.
 - **The audio thread.** A block follows one more pointer to reach the processor.
   Nothing on the audio thread allocates or frees the box, and the audio slot's
   hand-off is unchanged.
+- **The plugin's own struct.** The engine keeps it in a box too, for the
+  engine's whole life. A function of its own, marked `#[inline(never)]`, calls
+  `Plugin::new` and moves the plugin into the box, and the engine is then built
+  around the pointer. So a plugin's struct is on the stack there once in an
+  optimised build, as when plain Rust makes a `Box` of it. The engine used to
+  hold the struct itself, and each part that it was built into copied it once
+  more.
 
 `Plugin::activate` tells authors to keep a large array in a `Box` or a `Vec`,
 because the plugin's own code may still copy the processor on the stack as it
@@ -12874,12 +12881,16 @@ debug build and one in an optimised build, so one more copy of the processor at
 once overflows it. The Linux lane's release step runs it on every pull request,
 because a debug build inlines nothing and so can't show a lost
 `#[inline(never)]`. The test has a binary of its own, because a stack overflow
-ends the process.
+ends the process. A second test, run the same way, makes a plugin whose own
+struct is 1 MiB, on a stack of three and a half of it in a debug build and one
+and a half in an optimised one.
 
 To confirm, chosen by one owner:
 
 - the processor kept in a box on every path that builds, moves or hands it back,
   with the trait unchanged
+- a plugin's own struct, a list's element and a handoff's value that need no
+  more stack in an optimised build than plain Rust does
 
 To confirm, each chosen in the implementation:
 
@@ -12888,6 +12899,8 @@ To confirm, each chosen in the implementation:
 - the box made with `Box::new` once the plugin's `activate` returns, which keeps
   one copy of the processor on the stack there
 - the two functions marked `#[inline(never)]`
+- the plugin's `RefCell` inside its box, so the code that borrows the plugin is
+  unchanged
 - the two functions in a module of their own, `engine/process/boxed.rs`, because
   `process.rs` was already past 500 lines of code
 - the test's sizes, a processor of 1 MiB on a stack of two and a half processors
@@ -13153,7 +13166,9 @@ Open:
 - The compiler names the plugin's line for the first call over the limit with
   a given type only. Each later build names the next.
 - The plugin's struct and a handoff's value still cross Hapto's API by value
-  (`Plugin::new`, `Handoff::send`), and nothing measures them yet.
+  (`Plugin::new`, `Handoff::send`). Each goes into a box at once, and a test
+  makes both with 1 MiB on a small stack ([where the engine keeps a
+  processor](#d163-where-the-engine-keeps-a-processor)).
 - The frame check reads only a debug build for x86_64 Linux, so the guard
   tests' optimised run, on every system, stands in for the rest. It checks
   each frame alone, so a chain of calls whose frames each hold an allowed
@@ -14143,18 +14158,21 @@ undefined behaviour (`7d1a44e`). The C++ list verbs restored by identity, but
 `UndoList::update`, an arbitrary edit, recorded and restored whole-vector copies
 (`seam_UndoList.h:280-299`).
 
-**Rust.** `Option<T>` take and put inside the step gives single ownership. Lists
-are the only collection kind; the C++ passive whole-collection snapshot existed
-to retrofit containers whose type could not change. Give the clear step the same
-staleness guard as the others (C++ did not). A verb made while a restore
-applies, or any verb through `List::derived` (D43), goes stale like a reset. The
-list hands each batch of verbs to undo with the generation they were made at,
-checked under the list's lock at each replay. A step that finds the list holding
-a verb the history has not taken yet, one another thread made after the tick
-began (D42's cut leaves those waiting), drops that verb and goes stale with
-every earlier step of the list (D41). A replay of a plain value drops its
-waiting commits the same way, so another thread's write the replay wrote over
-never records on top of it.
+**Rust.** `Option<Box<T>>` take and put inside the step gives single ownership.
+A removed element is boxed as it leaves the list, so a verb waiting for undo and
+a step are small whatever the element's size. Each used to have room for a whole
+element inside it, even for an insert. A remove allocates once for the box,
+whether undo tracks the list or not. Lists are the only collection kind; the C++
+passive whole-collection snapshot existed to retrofit containers whose type
+could not change. Give the clear step the same staleness guard as the others
+(C++ did not). A verb made while a restore applies, or any verb through
+`List::derived` (D43), goes stale like a reset. The list hands each batch of
+verbs to undo with the generation they were made at, checked under the list's
+lock at each replay. A step that finds the list holding a verb the history has
+not taken yet, one another thread made after the tick began (D42's cut leaves
+those waiting), drops that verb and goes stale with every earlier step of the
+list (D41). A replay of a plain value drops its waiting commits the same way, so
+another thread's write the replay wrote over never records on top of it.
 
 ### U18. The history listing
 

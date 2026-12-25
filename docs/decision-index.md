@@ -2687,8 +2687,9 @@ move its line here; when a decision gains code, add one.
 
 - `crates/host/src/engine/process.rs`: `Active::processor`, `Active::new`, `Active::around`, `Active::into_parts`, `pieces`
 - `crates/host/src/engine/process/boxed.rs`: module, `build`, `hand_back`
-- `crates/host/src/engine/mod.rs`: `Engine`, `Engine::activate`, `Engine::deactivate`
+- `crates/host/src/engine/mod.rs`: `Engine`, `Engine::activate`, `Engine::deactivate`, `Main`, `boxed`
 - `crates/host/src/plugin.rs`: `Plugin::activate`, `Processor`
+- test `crates/host/tests/large_plugin.rs`: module, `vst3_makes_a_large_plugin_on_a_small_stack`, `the_c_interface_makes_a_large_plugin_on_a_small_stack`, `the_standalone_app_makes_a_large_plugin_on_a_small_stack`, `audio_units_makes_a_large_plugin_on_a_small_stack`
 - test `crates/host/tests/large_processor.rs`: module, `vst3_activates_a_large_processor_on_a_small_stack`, `the_c_interface_activates_a_large_processor_on_a_small_stack`, `the_standalone_app_activates_a_large_processor_on_a_small_stack`, `audio_units_activates_a_large_processor_on_a_small_stack`
 - test `crates/host/src/engine/tests.rs`: `a_panic_in_deactivate_is_a_fault_and_the_processor_drops_once`, `reactivations_while_another_thread_plays_hand_each_processor_back_once`
 
@@ -3088,9 +3089,10 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#u17-lists)
 
 - `crates/params/src/lib.rs`: module
-- `crates/params/src/list.rs`: module, `TrackedList`
+- `crates/params/src/list.rs`: module, `TrackedList`, `ListCommit`
 - `crates/undo/src/lib.rs`: module
-- `crates/undo/src/list.rs`: module, `ClearStep`, `History::enroll_list`
+- `crates/undo/src/list.rs`: module, `ClearStep`, `InsertStep`, `RemoveStep`, `History::enroll_list`
+- test `crates/undo/tests/list_stack.rs`: module, `large_elements_go_through_each_verb_and_its_undo_on_a_small_stack`
 - test `crates/undo/src/list.rs`: `a_clear_undone_into_a_list_that_is_not_empty_keeps_its_elements`
 - test `crates/undo/tests/list.rs`: module, `a_reset_records_nothing_and_makes_earlier_steps_replay_as_nothing`, `every_element_drops_exactly_once_whatever_drops_first`, `every_guard_on_a_steps_handle_makes_it_a_no_op`
 - test `crates/undo/tests/restore.rs`: `list_verbs_made_after_a_reset_an_apply_or_a_restore_undo_as_usual`
@@ -3607,6 +3609,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/parts.rs`: `Parts::handoff`, `Driver::tick`
 - `crates/host/src/engine/mod.rs`: `Engine::tick`
 - test `crates/host/src/handoff/tests.rs`: module, `a_processor_holds_the_newest_value_that_it_took`, `a_value_that_the_processor_replaced_is_freed_at_the_next_tick`, `a_send_frees_a_value_that_the_processor_replaced_or_never_took`, `a_take_waits_for_the_tick_while_the_value_replaced_before_is_not_freed`, `a_value_waits_for_the_first_processor`, `the_next_processor_gets_the_value_of_the_last_one`, `the_next_processor_gets_a_value_that_the_last_one_never_took`, `a_dropped_processor_frees_each_value_that_a_newer_one_replaced`, `a_processor_gets_the_value_of_the_one_it_replaces_while_that_plays`, `a_new_processor_gets_a_value_that_the_one_it_replaces_never_took`, `a_value_sent_after_a_new_processor_is_made_goes_to_that_one`, `a_value_goes_to_the_next_processor_though_the_last_to_drop_had_it`, `a_clear_takes_the_value_from_the_processor`, `a_clear_frees_a_value_that_no_processor_took`, `a_value_cleared_for_an_activation_does_not_reach_its_processor`, `the_last_value_is_freed_with_the_last_handle`, `a_tick_forgets_a_handoff_that_has_dropped`, `a_value_whose_drop_panics_leaves_the_others_to_the_next_tick`, `a_drop_that_panics_in_a_tick_leaves_the_other_handoffs_to_the_next_one`, `a_value_s_drop_may_call_its_handoff_whatever_frees_it`, `a_value_may_be_one_that_only_one_thread_at_a_time_may_use`, `a_handoff_is_refused_on_the_audio_thread`, `every_value_is_freed_once_while_two_threads_hand_them_over`
+- test `crates/host/tests/large_plugin.rs`: `a_handoff_takes_a_large_value_on_a_small_stack`
 - test `crates/host/src/engine/tests/handoff.rs`: module, `a_processor_plays_a_value_from_the_block_after_the_send`, `a_tick_frees_the_value_that_the_processor_replaced`, `a_deactivation_frees_the_value_that_the_processor_replaced`, `a_value_plays_on_after_a_deactivation_and_an_activation`, `a_value_sent_while_inactive_plays_once_active`, `a_value_plays_on_after_an_activation_while_active`, `a_value_cleared_plays_no_more_and_the_tick_frees_it`, `the_last_value_is_freed_as_the_instance_ends`, `a_value_whose_drop_panics_is_one_fault`, `a_tick_of_an_instance_bound_to_no_thread_frees_the_value_replaced_too`
 - test `crates/host/tests/alloc_gate.rs`: `a_processor_s_take_of_a_value_handed_to_it_does_not_allocate`, `an_idle_tick_of_a_plugin_s_parts_does_not_allocate`
 
