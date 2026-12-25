@@ -1845,12 +1845,19 @@ through the editor's frame, so an instance there stays inactive until its editor
 opens. Until the tick a block answers `kResultFalse`, with which MuseScore
 leaves an effect's channel as it was. With `kResultOk` and silence it would mute
 the channel. An instrument answers `kResultOk`, because MuseScore keeps the
-notes of a refused block for the next one. JUCE's hosting resets a plugin with a
-deactivation and an activation in a row, on its audio thread at times. When no
-tick comes between the two, the running processor stays and its next block
-resets it, so that the audio thread doesn't wait for a tick. It is built again
-if the setup, the plugin's latency or the session changed, because a plugin may
-build it from those, or if it panicked.
+notes of a refused block for the next one, where they all start at once and some
+of their note-offs are lost. The price is that a note which starts during the
+wait is never heard.
+
+JUCE's hosting resets a plugin with a deactivation and an activation in a row,
+on its audio thread at times. When no tick comes between the two, the running
+processor stays and its next block resets it, so that the audio thread doesn't
+wait for a tick. It is built again if the setup or the plugin's latency changed,
+or if a session or a preset was loaded since, because a plugin may build it from
+those, or if it panicked. Such a restart waits for the tick as every activation
+does, so the first one after each load may hold up the host's audio thread. With
+no tick, as in a script whose main thread waits for its render, the old
+processor plays on.
 
 This refines D51: the plugin still need not be `Send`, and the exporter checks
 the thread at run time rather than ask it to be. The bus layout, latency and

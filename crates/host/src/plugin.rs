@@ -1672,9 +1672,9 @@ pub trait Processor: Send + 'static {
     ///
     /// The exporter calls it before the next block, after the host stops
     /// processing. A VST3 host's quick deactivation and activation on another
-    /// thread than the instance's comes to a call of it too, unless the setup,
-    /// the plugin's latency or the session changed since the processor was
-    /// built.
+    /// thread than the instance's comes to a call of it too, unless the setup
+    /// or the plugin's latency changed, or a session or a preset was loaded,
+    /// since the processor was built.
     ///
     /// Thread: audio.
     fn reset(&mut self) {}
