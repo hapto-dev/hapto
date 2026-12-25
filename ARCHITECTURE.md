@@ -488,9 +488,9 @@ every shell.
 | --- | --- | --- | --- | --- | --- |
 | One block, with its automation | `process` | `process` | `Render`, with no automation | `StandaloneAudio::process`, with no automation | `process` |
 | A write outside a block | `setParamNormalized` | `set` | `SetParameter`, `ScheduleParameters` | none | `controller_write` (VST3), `host_write` (C, Audio Units) |
-| Start or stop processing | `setProcessing` | none | none | none | `set_processing` |
+| Stop processing | a stop in `setProcessing` | none | none | none | `stop_processing` |
 | Reset the processor | a stop in `setProcessing` | `reset` | `Reset` | `reset` | `request_reset` |
-| Activate or deactivate | `setActive` | `activate`, `deactivate` | `Initialize`, `Uninitialize` | `activate`, `deactivate` | `activate`, `deactivate` |
+| Activate or deactivate | `setActive`, through `set_active` | `activate`, `deactivate` | `Initialize`, `Uninitialize` | `activate`, `deactivate` | `activate`, `deactivate` |
 | A tick | the exporter's timer | `idle` | the exporter's timer | the app's `tick` | `tick`, `idle` |
 | The editor's view | `createView`, then the view's `attached`, `onSize`, `setContentScaleFactor`, `removed` (`vst3/view.rs`) | none | the `CocoaUI` property's view factory, then the view's `viewDidMoveToWindow`, `setFrameSize:` and `dealloc` (`au/view.rs`) | `editor`, then `StandaloneEditor`'s `open`, `set_size`, `set_scale`, `close` | `editor`, then the view's `EditorSlot` |
 

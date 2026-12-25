@@ -582,9 +582,9 @@ impl<P: Plugin, H> Main<P, H> {
 ///   block said (VST3's process context). The host then sends the same value
 ///   through `process`, in order with its automation. Writing it here as well
 ///   could land it after a newer one. With the song stopped, or once no block
-///   has played for half a second, no automation is newer and no block may
-///   come to bring the value, so it lands. A shell whose blocks don't tell of
-///   the song (the C interface) never ignores one.
+///   has played for half a second, no block may come to bring the value, so
+///   it lands. A shell whose blocks don't tell of the song (the C interface)
+///   never ignores one.
 /// - **Reset** may be asked for on any thread; the next block runs it first.
 /// - **Blocks.** A block that does not play (no processor, a processor that
 ///   panicked, or one an activation holds) is silence, which the shell

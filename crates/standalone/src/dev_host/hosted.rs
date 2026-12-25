@@ -207,7 +207,7 @@ impl<P: Plugin> Hosted for Vst3<P> {
     fn set(&self, index: usize, normalized: f64) {
         if self.processing.get() {
             // With the block, as a host sends its own controls' changes while
-            // it processes; a controller write then is ignored.
+            // it processes.
             self.pending.set(index, normalized);
         } else if let Some(param) = self.params.get(index) {
             // No block runs to carry it, so the controller takes it, as a

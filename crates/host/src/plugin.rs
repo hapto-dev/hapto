@@ -30,7 +30,7 @@ use crate::values::Values;
 /// - **Main thread:** every method here, and the plugin's drop. It is the
 ///   thread that initializes a VST3 instance or calls the C interface's
 ///   `create`. A call that arrives on another thread is refused, except that
-///   a VST3 host's setup and activation there wait for the next tick here.
+///   a VST3 host's activation there waits for the next tick here.
 /// - **Any thread, one call at a time:** a plugin that is `Send` has no main
 ///   thread through the C interface. Where a method says "Thread: main",
 ///   each call, and the drop, may come on a different thread. Two never run
@@ -1119,18 +1119,20 @@ pub trait Plugin: Sized + 'static {
     /// destruction, editor open or not, for the plugin's own work. By
     /// default it does nothing.
     ///
+    /// An offline render on the main thread also runs it inside the block that
+    /// brought a Program Change. The host may hold a lock there, so `idle`
+    /// opens no dialog that it waits for.
+    ///
     /// Hapto's own work comes first, in the same tick. It
     /// [ticks](crate::Driver::tick) the instance's [`Parts`], which applies a
     /// session that the host's load restored and runs undo and learn. Then it
-    /// runs
-    /// the calls of the plugin's [commands](Self::COMMANDS) that its editors
-    /// made, and the closures that the plugin's
+    /// runs the calls of the plugin's [commands](Self::COMMANDS) that its
+    /// editors made, and the closures that the plugin's
     /// [handles](crate::PluginHandle) sent. So `idle` sees a restore applied,
     /// a learned mapping committed and what the commands and the closures
-    /// did. Afterwards the exporter tells the
-    /// host of the edits the plugin made. A tick that meets the plugin busy
-    /// in a call of its own runs none of it, and the next tick runs all of
-    /// it.
+    /// did. Afterwards the exporter tells the host of the edits the plugin
+    /// made. A tick that meets the plugin busy in a call of its own runs none
+    /// of it, and the next tick runs all of it.
     ///
     /// A surface the plugin draws itself polls its
     /// [watches](hapto_params::Watch) here. An open [`Editor`]'s own tick

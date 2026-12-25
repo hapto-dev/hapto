@@ -573,9 +573,18 @@ that something does not happen, or it runs a real timer.
   thread's high-resolution timer for 3 ms, twenty times, and checks that no
   wait ends early.
 
+- `a_call_waits_longer_for_an_activation_that_a_tick_has_begun`
+  (`crates/host/src/vst3/tests/threads.rs`) activates a plugin that takes 150
+  ms, longer than a call waits for a tick to begin.
+
 Every wait is bounded. A slow machine can only make a check that something does
 not happen pass wrongly, never fail wrongly. The tests that count a timer's
-ticks wait for them, and fail only when they don't come in ten seconds.
+ticks wait for them, and fail only when they don't come in ten seconds. Two
+tests are the exception, because they check that later calls don't wait again:
+`an_activation_that_no_tick_meets_waits_once_and_comes_at_the_next_tick`, for
+which two calls take less than the first, and
+`an_offline_render_with_no_tick_waits_once`, for which two blocks take less than
+500 ms (`crates/host/src/vst3/tests/threads.rs` and `offline.rs`).
 
 The exporters' test hosts drive an instance as impolitely as real hosts do:
 

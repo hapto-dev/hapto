@@ -556,7 +556,8 @@ impl<T> AudioSlot<T> {
             })
     }
 
-    /// The value, once the holder lets go. For the main thread.
+    /// The value, once the holder lets go, for a call that may wait for a
+    /// block to end.
     pub(crate) fn hold(&self) -> SlotGuard<'_, T> {
         loop {
             if let Some(guard) = self.try_hold() {
