@@ -1824,6 +1824,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   that is switched off in its host, or a script that sets a value after its
   render, gets no next block. Hapto now ignores the write only while blocks play
   the host's song.
+- A plugin built with the JUCE adapter plays in a host that prepares it on a
+  thread of its own, as an Audio Units host may. A plugin that is not `Send`
+  refused to activate there, as did any plugin during a long tick, and was
+  silent until the host prepared it again. The adapter now activates it at the
+  next tick.
 - A VST3 plugin plays in MuseScore Studio 4, which sets up and activates it on
   its audio engine's thread. Hapto refused both calls there, so an instrument
   was silent and an effect did nothing. The activation still runs on the

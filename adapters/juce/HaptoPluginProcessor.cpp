@@ -294,25 +294,31 @@ PluginProcessor::~PluginProcessor()
 
 void PluginProcessor::prepareToPlay (double sampleRate, int maximumExpectedSamplesPerBlock)
 {
+    // An Audio Units host may call this on a thread of its own, and JUCE's AAX
+    // wrapper does on the render thread for a longer block. A plugin that
+    // cannot move between threads refuses to activate there.
+    refused_ = ! prepare (sampleRate, maximumExpectedSamplesPerBlock);
+}
+
+bool PluginProcessor::prepare (double sampleRate, int maximumExpectedSamplesPerBlock)
+{
     if (instance_ == nullptr)
-        return;
+        return true;
 
     const HaptoLayout layout { static_cast<std::uint32_t> (getMainBusNumInputChannels()),
                               static_cast<std::uint32_t> (getMainBusNumOutputChannels()) };
     const auto frames = static_cast<std::uint32_t> (juce::jmax (1, maximumExpectedSamplesPerBlock));
     // Refused where hapto.h's HaptoPlugin says, or for a layout the plugin does
-    // not run with. A plugin that cannot move refuses it when JUCE's AAX
-    // wrapper prepares again on the render thread for a longer block. After a
-    // refusal, the processor already built plays on, unless the plugin panicked
-    // as it built the next one, and so does the bypassed path. Its delay line is
-    // left alone: blocks may be running.
-    const auto activated = plugin_.activate (instance_, sampleRate, frames, layout);
-    jassert (activated);
-    if (! activated)
-        return;
-    // The activation's latency, which the host reads when this returns. No
-    // block runs meanwhile, so the bypassed path's delay line may be resized.
+    // not run with. After a refusal, the processor already built plays on,
+    // unless the plugin panicked as it built the next one, and so does the
+    // bypassed path.
+    if (! plugin_.activate (instance_, sampleRate, frames, layout))
+        return false;
+    // The activation's latency, which the host reads when prepareToPlay
+    // returns.
     reportLatency();
+    // The host may run blocks while a tick prepares.
+    const juce::ScopedLock lock (getCallbackLock());
     bypassDelay_.setSize (juce::jmax (1, getTotalNumInputChannels(), getTotalNumOutputChannels()),
                           juce::jmax (1, getLatencySamples()));
     bypassDelay_.clear();
@@ -331,10 +337,12 @@ void PluginProcessor::prepareToPlay (double sampleRate, int maximumExpectedSampl
         outRooms_[room].ensureSize (midiOutBytes);
         outRoomStorage_[room] = outRooms_[room].data.begin();
     }
+    return true;
 }
 
 void PluginProcessor::releaseResources()
 {
+    refused_ = false;
     if (instance_ != nullptr)
         plugin_.deactivate (instance_);
 }
@@ -677,6 +685,10 @@ juce::AudioProcessorParameter* PluginProcessor::getBypassParameter() const
 
 void PluginProcessor::timerCallback()
 {
+    // Once, because a layout that the plugin does not run with is refused here
+    // too.
+    if (refused_.exchange (false))
+        prepare (getSampleRate(), getBlockSize());
     plugin_.idle (instance_);
 }
 
