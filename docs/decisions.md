@@ -1842,8 +1842,15 @@ invalidates the run loop timer.
 A release from a host callback inside a tick deactivates, makes no further call
 to the host and leaks, and a tick that a nested message loop delivers from
 inside a host callback does nothing, so a release later in the outer tick still
-leaks. The processor sits in a box of its own (D163), in a slot
-that the audio thread takes with one compare-and-swap that never waits.
+leaks. A release inside a call of the plugin's, such as its activation, leaks
+the engine too, because that call goes on using it. In VST3 the component around
+the engine is still freed there, so a host that drops its last reference inside
+a call into it, which COM forbids, still has the call return into freed memory.
+The component's last release lets the host's handler go first and tells it
+nothing: its reference count is 0 there, so a handler that held the component
+inside a call would free it twice. So a host that skips `terminate` isn't told
+that an open gesture ended. The processor sits in a box of its own (D163), in a
+slot that the audio thread takes with one compare-and-swap that never waits.
 
 The host's automation reaches the core as queues of points, each at its sample
 offset: the core carries every point it has room for (D72), in the host's order,
@@ -2048,8 +2055,9 @@ that breaks the rule meets.
 
 **Teardown from a callback.** A destroy from a host callback inside `idle` leaks
 it deactivated, and the tick makes no further callback, since the host may be
-gone. An `idle` called from inside one of those callbacks, as a nested message
-loop delivers JUCE's timer, does nothing.
+gone. A destroy inside a call of the plugin's, such as its activation, which
+the header forbids, leaks it too. An `idle` called from inside one of those
+callbacks, as a nested message loop delivers JUCE's timer, does nothing.
 
 **AAX.** JUCE's AAX wrapper calls `prepareToPlay` on the render thread when a
 longer block arrives: a plugin that is `Send` takes it there, waiting there for

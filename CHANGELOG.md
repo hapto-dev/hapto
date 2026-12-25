@@ -1727,6 +1727,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   Units wrapper activates so at the start and the end of a bounce. A plugin that
   moves its recording or its voices into the processor built the next one
   without them, or panicked. Blocks are silent until the new processor is in.
+- A host that ends an instance at the wrong moment no longer makes Hapto use a
+  freed engine, or free it twice. An instance that is ended inside a call of the
+  plugin's own, such as its activation, leaks its engine. A VST3 component
+  released for the last time without `terminate` tells the host's handler
+  nothing more, not even that an open gesture ended.
 - A plugin whose processor is large no longer overflows the stack when a host
   activates it. The engine held several copies of the processor on the stack, so
   a processor of about 90 KB could overflow the main thread of a Windows

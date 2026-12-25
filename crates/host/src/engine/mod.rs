@@ -612,13 +612,14 @@ impl<P: Plugin, H> Main<P, H> {
 ///   [`release`](Self::release).
 /// - **Teardown** ([`release`](Self::release)) never waits for the
 ///   main-thread state. On the main thread outside a tick, the processor
-///   goes back to the plugin, open gestures are ended for the host, and the
-///   engine is freed. From a host callback inside a tick, it deactivates,
-///   calls the host no more, and leaks, since the tick goes on using it. A
-///   release cannot take the state at once on a thread a bound engine
-///   refuses, or while another thread's call has an unbound one's. Then it
-///   counts a fault, the plugin and everything a tick can reach leak, and
-///   the processor drops there, inside the panic guard.
+///   goes back to the plugin, open gestures are ended for the host if one is
+///   still linked, and the engine is freed. Inside a tick or a call of the
+///   plugin's, it deactivates if it can, calls the host no more, and leaks,
+///   since that call goes on using it. A release cannot take the state at
+///   once on a thread a bound engine refuses, or while another thread's call
+///   has an unbound one's. Then it counts a fault, the plugin and everything
+///   a tick can reach leak, and the processor drops there, inside the panic
+///   guard.
 pub(crate) struct Engine<P: Plugin, H> {
     /// Names the instance in its reports.
     number: u64,
@@ -1167,6 +1168,17 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     pub(crate) fn connect(&self, main: &Main<P, H>, host: Option<H>) {
         self.finish_edits(main);
         *main.host.borrow_mut() = host;
+    }
+
+    /// Lets the host go, telling it nothing, not even that an open gesture
+    /// ended. A [`release`](Self::release) after it calls no host.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn disconnect(&self) {
+        if let Ok(main) = self.main.lend() {
+            // Taken first, so no borrow is held while the host's side drops.
+            let host = main.host.borrow_mut().take();
+            drop(host);
+        }
     }
 
     /// One tick, as a shell or its timer calls it, under the threading rule
@@ -1721,7 +1733,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                     return self.leak_refused();
                 }
             };
-            if main.ticking.get() {
+            // A tick, or a call of the plugin's such as its activation, goes
+            // on using the engine once this returns.
+            if main.ticking.get() || main.plugin.try_borrow_mut().is_err() {
                 self.leave();
                 main.host.borrow_mut().take();
                 self.deactivate(&main);

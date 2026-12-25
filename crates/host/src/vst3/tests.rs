@@ -1819,6 +1819,41 @@ impl IComponentHandlerTrait for Reentering {
     }
 }
 
+/// The component's reference count is 0 in its last release, so a handler that
+/// held the component inside a call from there would free it again.
+#[test]
+fn the_last_release_of_a_component_calls_its_handler_no_more() {
+    let component = initialized();
+    let tick = component.ticker();
+    let controller = component
+        .to_com_ptr::<IEditController>()
+        .expect("its own controller");
+    let listener = ComWrapper::new(Reentering::default());
+    let handler = listener
+        .as_com_ref::<IComponentHandler>()
+        .expect("a handler")
+        .as_ptr();
+    // SAFETY: the component is alive while `controller` holds its reference,
+    // `handler` is a live `IComponentHandler` the component takes a reference
+    // to, and this is the component's main thread.
+    let linked = unsafe { controller.setComponentHandler(handler) };
+    assert_eq!(linked, kResultOk);
+    probe(|state| state.hold = true);
+    tick();
+    drop((tick, component));
+    assert_eq!(probe(|state| state.drops), 0, "one reference is left");
+    let told = listener.calls.take();
+    assert_eq!(told.first(), Some(&HostCall::Begin(GAIN)), "a gesture open");
+
+    drop(controller);
+    assert_eq!(probe(|state| state.drops), 1, "freed, with no `terminate`");
+    assert_eq!(
+        listener.calls.take(),
+        [],
+        "and the open gesture ended untold"
+    );
+}
+
 #[test]
 fn a_burst_told_to_a_host_that_ticks_from_begin_edit_is_one_gesture() {
     let faults = thread_faults();

@@ -641,7 +641,11 @@ impl<P: Plugin> Drop for Component<P> {
                 return;
             };
             // SAFETY: as in `engine`: the box is live until freed below.
-            if unsafe { owned.0.as_ref() }.release() == Release::Free {
+            let engine = unsafe { owned.0.as_ref() };
+            // The reference count is 0 here, so a handler that held the
+            // component inside a call would free it a second time.
+            engine.disconnect();
+            if engine.release() == Release::Free {
                 // SAFETY: the box came from `Box::leak` in `initialize` and
                 // is freed once, here. `release` said nothing reaches it any
                 // more: this is the main thread, outside any tick, and the

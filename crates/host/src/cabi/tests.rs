@@ -70,6 +70,8 @@ struct ProbeState {
     resets: u32,
     panic_in_process: bool,
     panic_in_activate: bool,
+    /// The instance that the next activation has its host destroy.
+    destroy_in_activate: Option<*mut HaptoInstance>,
     panic_in_idle: bool,
     edit: Option<(&'static str, f32)>,
     sync: Option<(&'static str, f32)>,
@@ -193,6 +195,12 @@ impl Plugin for Probe {
             "an activation's bug"
         );
         probe(|state| state.setups.push(*setup));
+        if let Some(instance) = probe(|state| state.destroy_in_activate.take()) {
+            // SAFETY: the live instance that the test made, destroyed on its
+            // main thread, inside a call into it as a message loop that the
+            // plugin runs there would deliver it.
+            unsafe { (plugin::<Probe>().destroy)(instance) };
+        }
         ProbeProcessor {
             params: self.parts.set().audio(),
             gain: self.id("gain"),
@@ -771,6 +779,26 @@ fn a_destroy_inside_a_tick_leaks_it_deactivated() {
     assert_eq!(probe(|state| state.deactivations), 1, "deactivated");
     assert_eq!(probe(|state| state.drops), 0, "but left to leak");
     assert_eq!(thread_faults(), faults, "a host's right, not a fault");
+}
+
+/// An activation that goes on in freed memory shows only under Miri.
+#[test]
+fn a_destroy_inside_an_activation_leaks_what_the_activation_still_uses() {
+    let table = plugin::<Probe>();
+    let stereo = HaptoLayout {
+        inputs: 2,
+        outputs: 2,
+    };
+    // SAFETY: `create` takes a null host as one with no callbacks, and the
+    // activation is a call on the live instance it answered, on its main
+    // thread. Nothing calls into the instance after it.
+    let activated = unsafe {
+        let instance = (table.create)(std::ptr::null());
+        probe(|state| state.destroy_in_activate = Some(instance));
+        (table.activate)(instance, 48_000.0, 64, stereo)
+    };
+    assert!(activated, "the activation went on");
+    assert_eq!(probe(|state| state.drops), 0, "in an instance that leaked");
 }
 
 #[test]
