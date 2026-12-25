@@ -47,7 +47,7 @@ comments never cite an id: they state the reason in words, and
 | D8 | [History bound default. (U19)](#d8-the-history-bound) | Same unit, defined: the bytes a step's stored values keep alive plus a fixed overhead of 32 units, booked once, when it is recorded. 30,000 units and a floor of 30 entries. | decided |
 | D9 | [How the learn dispatch table gets sequential consistency. (L4)](#d9-sequential-consistency-of-the-learn-dispatch-table) | A `triple_buffer` holds the published table: the audio thread takes the newest without waiting, locking or freeing, so Hapto writes no `unsafe` there. | decided |
 | D10 | [Learn over MIDI 2.0. (L2, L6)](#d10-learn-over-midi-20) | The UMP group and channel join the source. MIDI 1.0 values normalise centre-anchored and MIDI 2.0 values linear; native MIDI 2.0 assignable controllers are learnable, and MIDI 1.0 arrives upgraded, read at the width it was sent at (D114). | decided |
-| D11 | [At a gesture's close, does the drag's value overwrite a restore or host write that landed during the drag? (U1, U11, U15, U16, H3)](#d11-a-drags-close-and-a-restore-that-landed-during-it) | The restored or host value stands. The close records its step and writes nothing, so enrollment never changes how a value behaves. | decided |
+| D11 | [At a gesture's close, does the drag's value overwrite a restore or host write that landed during the drag? (U1, U11, U15, U16, H3)](#d11-a-drags-close-and-a-restore-that-landed-during-it) | The restored or host value stands. The close records its step and writes nothing, so enrollment never changes how a value behaves. The host is never told an edit's value that a load replaced before the tick. | decided |
 | D12 | [Host step metadata for a stepped continuous range. (P17)](#d12-host-step-metadata-for-a-stepped-range) | Continuous to every host: VST3's step count and CLAP's stepped flag are set for bool and choice only. The JUCE adapter reports the range as not discrete with its real count. Not built yet: the C interface passes no step count for a continuous range, so through the adapter a stepped range has JUCE's default count. | decided |
 | D13 | [When does a session restore apply to participants? (S5)](#d13-when-a-session-restore-applies) | Always on a later UI tick, whatever thread the restore came from. A change from C++. | decided |
 | D14 | [What does a participant whose apply fails keep? (S7)](#d14-a-participant-whose-apply-fails) | Any failed apply keeps the participant's state and saves its raw section back unchanged. A change from C++. | decided |
@@ -75,7 +75,7 @@ comments never cite an id: they state the reason in words, and
 | D36 | [In what order does one undo tick record the changes it sees? (U5, U14)](#d36-the-order-one-undo-tick-records) | In the order they happened: every gesture record, plain value commit and list verb takes a number from one sequence on the `RestoreClock`, and the tick records by it. | decided |
 | D37 | [Does the history keep enrolled values and lists alive? (U13)](#d37-whether-the-history-keeps-enrolled-values-alive) | No. A tracker holds its value or list by a `Weak` handle, so dropping the last handle frees it, and the history forgets the enrollment at its next tick. | decided |
 | D38 | [Do parameters and lists carry the origin of their newest write? (U10)](#d38-the-origin-of-a-newest-write) | Yes, beside the change counter, as a plain value does. A value derived from a parameter or list passes the origin on, and a derived change records nothing. | decided |
-| D39 | [What stops a load on another thread landing between a replay's check of the restore clock and its write? (U16, H3)](#d39-a-load-between-a-replays-check-and-its-write) | A lock in the `RestoreClock`. A `Load` takes it for each parameter write and moves the stored count under it, and each replay step that writes parameters holds it across its check of the stored count and its write, so no undo step for a change finished before a load replays over it. A drag open across the load, a lone write included, keeps its pre-drag before, and undoing it writes that value (D11). | decided |
+| D39 | [What stops a load on another thread landing between a replay's check of the restore clock and its write? (U16, H3)](#d39-a-load-between-a-replays-check-and-its-write) | A lock in the `RestoreClock`. A `Load` takes it for each parameter write and moves the stored count under it, and each replay step that writes parameters holds it across its check of the stored count and its write, so no undo step for a change finished before a load replays over it. Each edit of a listed parameter takes it for its write too, so a load drops only what came before it. A drag open across the load, a lone write included, keeps its pre-drag before, and undoing it writes that value (D11). | decided |
 | D40 | [How many undo histories may one `UiParams` have? (U1)](#d40-one-undo-history-per-uiparams) | One. A second history over the same handle is refused with `HistoryError::HistoryExists`. | decided |
 | D41 | [A list step replays while a verb from another thread waits for the tick: what then? (U17)](#d41-a-list-step-replaying-against-a-waiting-verb) | The step drops the waiting verb, which then records nothing, and moves the list's generation, so every step recorded before replays as nothing. | decided |
 | D42 | [Does a change another thread makes while a tick runs keep its order? (D36, U14)](#d42-order-across-ticks) | Yes. The tick takes a number from the sequence as it starts and records only changes numbered before it; later ones wait for the next tick, in order. | decided |
@@ -379,10 +379,101 @@ a restore or host write that landed during the drag? (U1, U11, U15, U16, H3) Yes
 on an undo-enrolled parameter: recording the step applied it, which wrote the
 drag's last value over the store inside one extra host begin and end
 (`seam_UndoRecorder.h:146-149`, `:172`, `:834`). Not enrolled, the restored or
-host value stood.
+host value stood. What the host hears of an edit that a load replaces before the
+tick was not checked against C++.
 
 **Rust.** The restored or host value stands. The close records its step and
 writes nothing, so enrollment never changes how a value behaves.
+
+The host hears an edit at the next tick (P9), so a load can replace the edit's
+value first. The load then drops the value that waits, because the parameter no
+longer has it. A VST3 host and the JUCE adapter send each told value back to the
+plugin (D144), so telling them the old value would also put it back in the
+place of the loaded one.
+
+- **Which loads.** All of them, because each one writes its parameters through
+  `Load::restore`: a host's load of its state, a factory or a user's preset, and
+  a preset that a host's program list or a MIDI Program Change chose. An undo or
+  a redo queues an edit for the host as a click does (P6), so a load drops that
+  too.
+- **What the host hears.** It hears nothing of a click that a load replaced. A
+  drag that it has heard begin gets its one end when the user lets go. A drag
+  that is still open at the tick is told as open, with no value. An edit after
+  the load, by a new click or by the same drag, is told at the same tick as any
+  other.
+- **Nothing in its place.** A load is silent (P6), so the host isn't told the
+  loaded value as an edit. A gesture with that value would put a move that
+  nobody made in an automation lane and in the host's own undo. A host reads the
+  values itself after its own load. After any other load, the tick asks it to,
+  with VST3's `restartComponent`, an Audio Units event for every parameter, or
+  the C interface's `HAPTO_RESTART_VALUES`.
+- **What is still told.** An edit is told when the load writes the value that
+  waits, as a preset does for a parameter that it leaves as it is (D160), and
+  when the load doesn't write its parameter. A relayed write isn't told in the
+  first case, because any later write drops it (D144). A touch that wrote
+  nothing is told as it is without a load (D32).
+- **At the load, not at the tick.** The drain can't tell from the newest write
+  alone that a load came between. Host automation after the load, in the same
+  tick, would hide it and bring the old value back.
+- **Other threads.** An edit stores its value and queues it under the
+  `RestoreClock`'s lock, and a load drops and stores under the same lock (D39).
+  So the edit comes wholly before the load's write, which drops it, or wholly
+  after it and is told. An edit to a parameter made at run time takes no lock,
+  because the host is told no value of it. The drain takes no lock. It takes the
+  value only once the host has returned from the begin, so a load that the host
+  makes from inside that call still drops it. A relayed write takes no lock
+  either, and is dropped by its change count (D144), which the drain reads
+  again after the begin of a burst.
+- **What it costs.** On x86-64 the lock adds 35 instructions to each edit of a
+  listed parameter: a knob's click takes 475 where it took 440, and one move of
+  its drag 245 where it took 210. The check for a waiting value adds 7 to each
+  parameter that a load writes, 114 where it took 107. These three exceed the
+  2 % limit of the `benchmarks` job.
+
+Open:
+
+- A value that the drain has already taken when a load on another thread
+  replaces it is told. If that load comes while the host hears the begin, the
+  host hears a begin and an end with no value.
+- A value that the tick tells the host just before a load comes back from a host
+  that sends told values to the plugin, in the next block, and replaces the
+  loaded one. Only a relayed burst is protected from that (D144).
+- A sync (D1) after an edit in the same tick doesn't drop the edit. The host is
+  told the edit's value and is then asked to read every value again. If it sends
+  the told value back first, that replaces the synced one. A sync on the main
+  thread could drop the edit as a load does, and one on the audio thread
+  couldn't, because it can't take the lock.
+- If the host loads a state from inside the call that tells it a value, and that
+  call then panics, the next tick tells the old value again.
+- An Audio Units class info without Hapto's saved block writes its values as
+  host automation does (D122), so it drops nothing. The host hears a gesture for
+  a click that it replaced. It reads the restored value, because an Audio Units
+  event carries none.
+
+To confirm:
+
+- a value that a load replaced, dropped with nothing told in its place (chosen
+  in the implementation)
+- nothing told of a gesture that wrote only such values since the last tick and
+  has closed, if the host hasn't heard its begin (chosen in the implementation)
+- an edit still told when the load writes the same value (chosen in the
+  implementation)
+- a drag that is open at the tick told as open with no value (chosen in the
+  implementation)
+- the lock that each edit of a listed parameter now takes, so that an edit on
+  the main thread may wait while a load on another thread writes one parameter
+  (chosen in the implementation)
+- the instructions that the lock and the load's check add, which exceed the
+  benchmarks' limit (chosen in the implementation)
+
+**Alternatives.** The host could be told the store's value at the tick, but that
+sends it the loaded value as an edit, and during a drag its own automation. The
+drain could drop a value when the parameter's newest write is a restore, but
+automation after the load would then bring the old value back. A count of loads
+for each parameter would need no lock for an edit, but a load could then still
+store its value after an edit's last look at the count.
+
+[History](decision-history.md#d11-a-drags-close-and-a-restore-that-landed-during-it)
 
 ### D12. Host step metadata for a stepped range
 
@@ -1389,8 +1480,11 @@ load (S13). A drag still open when the load lands, a lone write included, is
 outside this: its step keeps its pre-drag before, and undoing it writes that
 value (U16, D11).
 
-Only parameter steps hold it: a load writes only parameters, and a parameter
-write takes no other lock, so it is a leaf lock.
+Of undo's steps, only parameter steps hold it: a load writes only parameters,
+and a parameter write takes no other lock, so it is a leaf lock. Each edit of a
+listed parameter through `UiParams` holds it too, across the store and the
+value's place in the host's queue, so a load drops the edits that came before it
+and no other (D11).
 
 [History](decision-history.md#d39-a-load-between-a-replays-check-and-its-write)
 
@@ -2295,8 +2389,9 @@ the audio thread? (P6, D39) Not checked against C++.
 depth an exporter raises around everything its `process` call runs, and around
 the other calls a host may make on the audio thread (the C interface's `set` and
 `reset`, VST3's `setProcessing`). Every call that locks asserts the mark is
-absent: `Value` and `List` calls, `Session` calls, `Load::restore` and the load
-hold an undo replay takes; so do the drops of `AudioParams`, `LearnAudio`,
+absent: `Value` and `List` calls, `Session` calls, `Load::restore`, the load
+hold an undo replay takes, and an edit of a listed parameter, which takes that
+hold (D11); so do the drops of `AudioParams`, `LearnAudio`,
 `HostEventDrain` and the typed parameters `Float`, `Bool` and `Choice`, which
 must not free on the audio thread. A typed parameter's clone is allowed there.
 
@@ -14831,9 +14926,10 @@ unknown root keys still restore every known parameter".
 **Invariant.** Load: recognise the block or stop; assign every parameter
 silently; hand `extra` to the session (store now, apply later); surfaces catch
 up on their next poll. A restored value that lands during a drag stands until
-the drag writes again, and the drag's close writes nothing (D11). In C++, on an
-undo-enrolled parameter whose drag changed the value, the close wrote the drag's
-last value back over the restored one as one extra host gesture
+the drag writes again, and the drag's close writes nothing. The host isn't told
+an edit's value that the load replaced (D11). In C++, on an undo-enrolled
+parameter whose drag changed the value, the close wrote the drag's last value
+back over the restored one as one extra host gesture
 (`seam_UndoRecorder.h:834`, `:172`); unenrolled, the restored value stood.
 
 **Rust.** The load bumps the `RestoreClock`'s stored count before its first
