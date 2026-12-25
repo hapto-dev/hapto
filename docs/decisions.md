@@ -13371,7 +13371,11 @@ x86-64 alone, because its file was written with that processor's C runtime.
 
 On 2026-12-25 the tests and the validators passed on the Arm runner, as Arm64
 and as Arm64EC. The tests check there that denormals are flushed and that the
-audio path allocates nothing.
+audio path allocates nothing. The page opened there at the size it was given, as
+Arm64 in debug, and as Arm64EC in debug and in release. `webview2-com-sys` links
+the x86-64 WebView2 loader into an Arm64EC module, and that loader works there.
+Nobody has run an Arm64EC build without the second setting of the size, so what
+the page would look like then isn't known.
 
 Chosen by one owner on 2026-12-25: the processors are an option of the command
 and not a key of the manifest, and an Arm PC builds Arm64 and Arm64EC. To
@@ -13391,11 +13395,7 @@ confirm, each chosen in the implementation:
 
 Open:
 
-- No DAW on an Arm PC has loaded a Hapto plugin yet.
-- The page in a DAW built as Arm64EC. `webview2-com-sys` links the x86-64
-  WebView2 loader into an Arm64EC module, which Windows should emulate. The full
-  run has steps that open the page on the Arm runner, as Arm64 and as Arm64EC,
-  but they haven't run yet.
+- No DAW on an Arm PC has loaded a Hapto plugin or opened its page yet.
 - The compiler's fault behind the page's size. Nobody has reported it to Rust or
   LLVM. It can also affect a plugin's own calls to x86-64 code, when one passes
   a pointer and then a structure of 16 bytes by value.
