@@ -76,7 +76,7 @@ use crate::engine::{
 };
 use crate::faults::{Fault, Faults, report_line};
 use crate::layout::Width;
-use crate::{MAX_STATE_BYTES, Plugin, first_width, widths};
+use crate::{Category, MAX_STATE_BYTES, Plugin, first_width, widths};
 use buses::{arrangement, bus_channels, channels_of, has_input, set_silence_flags, silence};
 use profiles::Told;
 
@@ -612,7 +612,7 @@ impl<P: Plugin> Component<P> {
             Outcome::Silent => {
                 // SAFETY: as above, as `silence` requires.
                 unsafe { silence(data) };
-                if has_input::<P>() && engine.awaits_activation() {
+                if P::INFO.category == Category::Effect && engine.awaits_activation() {
                     // `MuseScore` Studio then plays an effect's channel
                     // without the effect. It keeps a refused block's events
                     // for the next one, so an instrument refuses none: it
