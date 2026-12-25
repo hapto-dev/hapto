@@ -494,9 +494,11 @@ fn a_page_has_the_size_that_it_was_opened_and_placed_with() {
     let window = HiddenWindow::new().expect("a window");
     // A folder of its own, because a folder has one page.
     let folder = std::env::temp_dir().join("hapto-panel-size-test");
+    // On Linux, GTK can give a page that is narrower or shorter than 200 pixels
+    // that many, so these sizes are larger.
     let size = |width, height| Size { width, height };
     let panel =
-        Panel::open(&window, SIZE_PAGE, size(320, 200), 1.0, &folder).expect("the panel opens");
+        Panel::open(&window, SIZE_PAGE, size(320, 240), 1.0, &folder).expect("the panel opens");
     let last = |expected: &str| {
         let mut last = String::new();
         let end = Instant::now() + Duration::from_secs(30);
@@ -508,9 +510,9 @@ fn a_page_has_the_size_that_it_was_opened_and_placed_with() {
         }
         last
     };
-    assert_eq!(last("320 by 200"), "320 by 200", "as it opened");
-    panel.place(size(240, 180), 1.0);
-    assert_eq!(last("240 by 180"), "240 by 180", "as it was placed");
+    assert_eq!(last("320 by 240"), "320 by 240", "as it opened");
+    panel.place(size(260, 220), 1.0);
+    assert_eq!(last("260 by 220"), "260 by 220", "as it was placed");
     drop(panel);
     let _ = std::fs::remove_dir_all(&folder);
 }
