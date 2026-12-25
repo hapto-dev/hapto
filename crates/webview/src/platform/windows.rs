@@ -103,7 +103,8 @@ fn physical(size: Size, scale: f64) -> PhysicalSize<u32> {
 /// although the two calls pass their second argument in different registers.
 /// The linker keeps one of the two, so a module that makes both calls can pass
 /// the wrong rectangle. `SetBoundsAndZoomFactor` has a third argument, so its
-/// thunk has a name of its own.
+/// thunk has a name of its own. LLVM fixed the names on its main branch in
+/// November 2026, so this can go once Rust uses an LLVM with that fix.
 #[cfg(target_arch = "arm64ec")]
 #[allow(
     unsafe_code,
