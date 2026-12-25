@@ -408,7 +408,7 @@ fn msvc_component(arch: &str) -> &'static str {
 /// as Rust names it.
 fn sdk_folder(arch: &str) -> &'static str {
     match arch {
-        "aarch64" => "arm64",
+        "aarch64" | "arm64ec" => "arm64",
         "x86" | "i586" | "i686" => "x86",
         _ => "x64",
     }
@@ -568,7 +568,7 @@ fn find_msvc(machine: &impl Machine, host: Option<&str>) -> Vec<Line> {
     }
     let arch = host.and_then(|host| host.split('-').next()).unwrap_or(ARCH);
     vec![
-        needs::msvc().line(find_build_tools(machine, arch)),
+        needs::msvc(on_arm(host)).line(find_build_tools(machine, arch)),
         needs::windows_sdk().line(find_windows_sdk(machine, arch)),
     ]
 }
@@ -577,7 +577,8 @@ fn find_msvc(machine: &impl Machine, host: Option<&str>) -> Vec<Line> {
 /// build tools for the processor `arch`, as vswhere finds it.
 ///
 /// A developer prompt's tools count too, which means `VCINSTALLDIR` set and
-/// `link.exe` on the `PATH`.
+/// `link.exe` on the `PATH`, unless `VSCMD_ARG_TGT_ARCH` says that the prompt
+/// is for another processor. rustc passes over such a prompt too.
 fn find_build_tools(machine: &impl Machine, arch: &str) -> Found {
     let installer = machine
         .var("ProgramFiles(x86)")
@@ -602,6 +603,9 @@ fn find_build_tools(machine: &impl Machine, arch: &str) -> Found {
         return Found::Version(version.to_owned());
     }
     let prompt = machine.var("VCINSTALLDIR").is_some()
+        && machine
+            .var("VSCMD_ARG_TGT_ARCH")
+            .is_none_or(|target| target == sdk_folder(arch))
         && program_exists(machine, Path::new("link.exe"), true);
     if prompt {
         Found::Present
@@ -614,14 +618,24 @@ fn find_build_tools(machine: &impl Machine, arch: &str) -> Found {
 /// tools for the processor `arch`, as Rust names it, or `None` when it has
 /// them.
 pub(crate) fn missing_build_tools(arch: &str) -> Option<String> {
-    let found = find_build_tools(&ThisMachine, arch);
+    missing_tools(&ThisMachine, arch)
+}
+
+/// Returns what [`missing_build_tools`] does, for `machine`.
+fn missing_tools(machine: &impl Machine, arch: &str) -> Option<String> {
+    let found = find_build_tools(machine, arch);
     (found == Found::Missing).then(|| {
         if Processor::ARM.iter().any(|arm| arm.rust_name() == arch) {
             needs::ARM_TOOLS.to_owned()
         } else {
-            needs::msvc().fix
+            needs::msvc(false).fix
         }
     })
+}
+
+/// Returns whether `host`, rustc's default target, is Arm's.
+fn on_arm(host: Option<&str>) -> bool {
+    host.is_some_and(|host| host.starts_with("aarch64-"))
 }
 
 /// Returns the line of what a module for Windows on Arm is built with, from
@@ -631,7 +645,7 @@ pub(crate) fn missing_build_tools(arch: &str) -> Option<String> {
 /// `cargo hapto build` needs them on an Arm PC, and elsewhere only when
 /// `--arch` names one of the two.
 fn find_windows_arm(machine: &impl Machine, rustc: impl AsRef<OsStr>, host: Option<&str>) -> Line {
-    let on_arm = host.is_some_and(|host| host.starts_with("aarch64-"));
+    let on_arm = on_arm(host);
     let Ok(sysroot) = machine.run(rustc, &["--print", "sysroot"]) else {
         return needs::windows_arm(&[], true, on_arm).line(Found::Unchecked("rustc"));
     };

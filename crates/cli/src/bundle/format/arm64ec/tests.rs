@@ -1,5 +1,6 @@
 //! An x86-64 PE module reads as Arm64EC when its load configuration points
-//! at hybrid metadata, and one whose headers lie is refused.
+//! at hybrid metadata. One that is cut short, or whose load configuration is
+//! in no section, is refused.
 
 use super::is_arm64ec;
 
@@ -68,7 +69,11 @@ fn a_module_with_no_pointer_to_read_is_x86_64() {
 }
 
 #[test]
-fn a_load_configuration_that_isn_t_there_is_an_error() {
+fn a_module_cut_short_or_with_its_load_configuration_in_no_section_is_an_error() {
+    // The first address past the section's end.
+    let past = with(SIGNATURE + 24 + 192, &(LOADED + 0x200).to_le_bytes());
+    let refused = is_arm64ec(&past, SIGNATURE).expect_err("past the section");
+    assert!(refused.to_string().contains("load configuration"));
     let elsewhere = with(SIGNATURE + 24 + 192, &0x9000_u32.to_le_bytes());
     let refused = is_arm64ec(&elsewhere, SIGNATURE).expect_err("in no section");
     assert!(refused.to_string().contains("load configuration"));

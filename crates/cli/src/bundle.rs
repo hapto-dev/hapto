@@ -139,6 +139,29 @@ pub(crate) struct Options {
     pub(crate) arch: Vec<Processor>,
 }
 
+/// What [`build`] lays bundles out for, which decides the folder that they go
+/// in and the processors that a Windows bundle holds modules for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Purpose<'a> {
+    /// The plugin's author, in `target/bundle/`, with a module for each of
+    /// these processors, or for this PC when there are none.
+    Author(&'a [Processor]),
+    /// `cargo hapto validate`, with a module that pluginval can load, in a
+    /// folder of its own, so that it leaves the author's bundles as they are.
+    Validation,
+}
+
+impl Purpose<'_> {
+    /// Returns the folder that holds the finished bundles, in `target`, the
+    /// workspace's target folder.
+    fn root(self, target: &Path) -> PathBuf {
+        match self {
+            Purpose::Author(_) => target.join("bundle"),
+            Purpose::Validation => target.join("hapto").join("validate"),
+        }
+    }
+}
+
 /// The Cargo build a bundle's module comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Profile {
@@ -544,7 +567,7 @@ pub(crate) fn run(options: &Options) -> Result<()> {
         options.page,
         options.profile,
         only,
-        &options.arch,
+        Purpose::Author(&options.arch),
     )?;
     plan::refuse_no_component(only, &bundles, &plugin)?;
     if let Some(folder) = options.install {
@@ -562,18 +585,18 @@ pub(crate) fn run(options: &Options) -> Result<()> {
 }
 
 /// Builds `plugin`'s page, when `page` holds and it has one, and its module
-/// in `profile`, and lays out its bundles under `target/bundle/`, with the
+/// in `profile`, and lays out its bundles in `purpose`'s folder, with the
 /// page's helper beside the module when the module needs one. When the
 /// manifest says that the standalone app ships, builds that too and lays it
 /// out there. A run narrowed to `only` builds and lays out those outputs
 /// alone, of the ones that the plugin has, and `only` empty narrows nothing.
-/// On Windows the VST3 bundle holds a module for each processor of `arch`, or
-/// for this PC when it names none. The app is always for this computer.
-/// Returns the plugin's bundles.
+/// On Windows `purpose` also says which processors the VST3 bundle holds a
+/// module for, which changes nothing about the app. Returns the plugin's
+/// bundles.
 ///
 /// An output that the plugin no longer has, the app or on macOS the
-/// component, is removed from `target/bundle/` unless the run is narrowed
-/// to others, so that folder holds only what the crate declares.
+/// component, is removed from that folder unless the run is narrowed
+/// to others, so the folder holds only what the crate declares.
 ///
 /// # Errors
 ///
@@ -584,7 +607,7 @@ pub(crate) fn build(
     page: bool,
     profile: Profile,
     only: &[Output],
-    arch: &[Processor],
+    purpose: Purpose<'_>,
 ) -> Result<Bundles> {
     let format = Format::of_system(std::env::consts::OS);
     let plan = Plan::of(only, plugin.ships_standalone);
@@ -599,7 +622,7 @@ pub(crate) fn build(
         Format::Pe | Format::Elf => None,
     };
     let processors = if format == Format::Pe && plan.vst3 {
-        windows::processors(workspace, arch)?
+        windows::processors(workspace, purpose)?
     } else {
         Vec::new()
     };
@@ -617,7 +640,7 @@ pub(crate) fn build(
             plugin.name
         );
     }
-    let site = Site::new(workspace, file, resources);
+    let site = Site::new(workspace, purpose, file, resources);
     if plan.app == AppStep::Remove {
         site.remove_app(format)?;
     }
@@ -675,7 +698,7 @@ fn build_native(
 /// them, and the resources it puts in each.
 #[derive(Debug)]
 struct Site {
-    /// `target/bundle`, which holds the bundles.
+    /// The folder that holds the bundles, [`Purpose::root`].
     root: PathBuf,
     /// The folder that each bundle is put together in before it moves into
     /// `root`.
@@ -687,11 +710,16 @@ struct Site {
 }
 
 impl Site {
-    /// Returns the site under `workspace`'s target folder for bundles named
-    /// `file` that hold `resources`.
-    fn new(workspace: &Workspace, file: String, resources: Resources) -> Site {
+    /// Returns the site under `workspace`'s target folder for bundles for
+    /// `purpose` that are named `file` and hold `resources`.
+    fn new(
+        workspace: &Workspace,
+        purpose: Purpose<'_>,
+        file: String,
+        resources: Resources,
+    ) -> Site {
         Site {
-            root: workspace.target.join("bundle"),
+            root: purpose.root(&workspace.target),
             staging: workspace.target.join("hapto").join("staging"),
             file,
             resources,

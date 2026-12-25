@@ -106,6 +106,9 @@ enum Command {
     /// as CI does: at strictness level 5, in pluginval's own process, without
     /// its GUI tests.
     ///
+    /// The bundles go in `target/hapto/validate/`, so the ones that `build`
+    /// laid out stay as they are.
+    ///
     /// Pluginval is `--pluginval`, else `PLUGINVAL`, else the one on the
     /// PATH. On macOS it also installs the crate's Audio Units component for
     /// the user and runs `auval -strict` on it, in auval's own process and

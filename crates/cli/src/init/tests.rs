@@ -1036,8 +1036,15 @@ fn a_new_effect_s_release_bundle_names_no_folder_of_its_author_s() {
     let workspace = Workspace::read(&written.dir).expect("the crate's workspace");
     let plugin = workspace.plugin(None, &written.dir).expect("the plugin");
     let only = [Output::Vst3];
-    let bundles = bundle::build(&workspace, &plugin, false, Profile::Release, &only, &[])
-        .expect("the release bundle");
+    let bundles = bundle::build(
+        &workspace,
+        &plugin,
+        false,
+        Profile::Release,
+        &only,
+        bundle::Purpose::Author(&[]),
+    )
+    .expect("the release bundle");
     let bundle = bundles.vst3.expect("the VST3 bundle").path;
 
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent();
@@ -1101,8 +1108,15 @@ fn the_app_of_a_new_effect_is_laid_out_and_starts() {
     let workspace = Workspace::read(&written.dir).expect("the crate's workspace");
     let plugin = workspace.plugin(None, &written.dir).expect("the plugin");
     let only = [Output::Standalone];
-    let bundles = bundle::build(&workspace, &plugin, true, Profile::Debug, &only, &[])
-        .expect("the app built");
+    let bundles = bundle::build(
+        &workspace,
+        &plugin,
+        true,
+        Profile::Debug,
+        &only,
+        bundle::Purpose::Author(&[]),
+    )
+    .expect("the app built");
     assert!(bundles.vst3.is_none(), "narrowed to the app");
     let file = bundle::file_name(&plugin.name).expect("a file name");
     let root = workspace.target.join("bundle");

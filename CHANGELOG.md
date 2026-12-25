@@ -11,6 +11,11 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- `cargo hapto validate` lays out the bundles that it checks in
+  `target/hapto/validate/`, so it no longer replaces the ones in
+  `target/bundle/`. On an Arm PC it checks the plugin's x64 module, because
+  pluginval for Windows is an x64 program, and needs `rustup target add
+  x86_64-pc-windows-msvc`.
 - **Breaking.** The minimum supported Rust version goes from 1.99 to 1.101,
   because Cargo's `trim-paths` needs it. Run `rustup update` first. An older
   Cargo refuses the setting without saying which version has it.
@@ -619,14 +624,14 @@ Nothing is released yet. Not built: the CLAP exporter.
 ### Added
 
 - `cargo hapto build --arch x64,arm64ec,arm64` makes one VST3 bundle that also
-  runs on Windows on Arm, with a module for each processor that the option
+  holds modules for Windows on Arm, one for each processor that the option
   names. On an Arm PC a host built as Arm64EC loads the `arm64ec` one, and a
-  host built as Arm64 the `arm64` one. Without the option the module is for the
-  PC that builds it, as before, which on an Arm PC means both Arm ones. Building
-  for Arm needs two Rust targets and Visual Studio's C++ build tools for
-  ARM64/ARM64EC, which `cargo hapto info` now checks. An x64 PC can build the
-  Arm modules but can't run them. The standalone app is still built for the PC's
-  own processor alone.
+  host built as Arm64 the `arm64` one. Without the option an x64 PC builds the
+  module that it did before, and an Arm PC now builds an Arm64 and an Arm64EC
+  module, where it built only Arm64. Building for Arm needs two Rust targets and
+  Visual Studio's C++ build tools for ARM64/ARM64EC, which `cargo hapto info`
+  now checks. An x64 PC can build the Arm modules but can't run them. The option
+  doesn't change the standalone app.
 - Hapto flushes denormals to zero in a plugin built as Arm64EC too, around every
   call of the processor, as it does on every other processor that it builds
   plugins for.
