@@ -187,6 +187,57 @@ fn a_restart_from_another_thread_builds_one_processor_for_the_new_setup() {
     assert_eq!(probe(|state| state.deactivations), 1);
 }
 
+/// Deactivates and activates on another thread with no tick between, and
+/// ticks.
+fn restart(host: &TestHost<Probe>) {
+    let calls = Calls::of(host);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            calls.activate(false);
+            calls.activate(true);
+        });
+    });
+    host.tick();
+}
+
+fn play(host: &mut TestHost<Probe>) {
+    let (input, mut left, mut right) = ([1.0_f32; 4], [0.0_f32; 4], [0.0_f32; 4]);
+    let output = &mut [&mut left[..], &mut right[..]];
+    host.process(&[&input, &input], output, 4, &[])
+        .expect("played");
+}
+
+#[test]
+fn a_restart_that_no_tick_comes_between_resets_the_processor_in_place() {
+    let mut host = TestHost::<Probe>::new();
+    host.setup(44_100.0, 4).expect("set up");
+    host.activate().expect("active");
+    restart(&host);
+    assert_eq!(rates(), [44_100.0], "the same processor");
+    play(&mut host);
+    assert_eq!(probe(|state| state.resets), 1);
+}
+
+#[test]
+fn a_restart_builds_a_processor_when_the_running_one_will_not_do() {
+    let mut host = TestHost::<Probe>::new();
+    host.setup(44_100.0, 4).expect("set up");
+    restart(&host);
+    assert_eq!(rates().len(), 1, "none ran");
+
+    probe(|state| state.latency = 64);
+    host.tick();
+    restart(&host);
+    assert_eq!(rates().len(), 2, "the plugin has another latency");
+
+    probe(|state| state.panic_in_process = true);
+    play(&mut host);
+    probe(|state| state.panic_in_process = false);
+    host.expect_faults(1);
+    restart(&host);
+    assert_eq!(rates().len(), 3, "it panicked");
+}
+
 #[test]
 fn a_deactivation_on_the_instance_s_thread_drops_an_activation_that_waits() {
     let host = TestHost::<Probe>::new();

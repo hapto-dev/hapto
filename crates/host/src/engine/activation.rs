@@ -58,6 +58,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     pub(crate) fn set_active(&self, active: bool) -> bool {
         let asked = &self.activation.asked;
         let Some(main) = self.main.owned() else {
+            // A host built on JUCE resets a plugin with both calls in a row,
+            // on its audio thread at times. When no tick has done the first,
+            // the processor plays on, and its next block resets it.
+            if active && self.is_current() && asked.withdraw(0) {
+                self.request_reset();
+                return true;
+            }
             asked.ask(active.into());
             if active {
                 self.await_tick(asked, ACTIVATION_WAIT);
@@ -96,11 +103,20 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         if !active {
             return self.deactivate(main);
         }
-        let setup = *self
-            .activation
-            .setup
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        self.activate(main, setup.unwrap_or(Setup::FALLBACK), self.layout())
+        self.activate(main, self.next_setup(), self.layout())
+    }
+
+    fn next_setup(&self) -> Setup {
+        let next = self.activation.setup.lock();
+        next.unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or(Setup::FALLBACK)
+    }
+
+    /// Whether a processor runs that an activation would only build again.
+    /// Thread: any.
+    fn is_current(&self) -> bool {
+        let slot = self.audio.try_hold();
+        let running = slot.as_ref().and_then(|slot| slot.as_ref());
+        running.is_some_and(|audio| audio.serves(self.next_setup(), self.latency()))
     }
 }

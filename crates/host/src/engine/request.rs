@@ -53,7 +53,18 @@ impl Request {
         if self.0.load(Ordering::Relaxed) >= DOING {
             return None;
         }
-        Some(self.0.swap(DOING, Ordering::Acquire))
+        // Another thread may have dropped it since the load.
+        let what = self.0.swap(DOING, Ordering::Acquire);
+        (what < DOING).then_some(what)
+    }
+
+    /// Takes `what` back, if it was asked for last and no tick has taken it,
+    /// and returns whether it did. Thread: any.
+    #[cfg(feature = "vst3")]
+    pub(super) fn withdraw(&self, what: u32) -> bool {
+        self.0
+            .compare_exchange(what, NONE, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
     }
 
     /// Drops what was asked for, for a newer call of the host's. Thread: any

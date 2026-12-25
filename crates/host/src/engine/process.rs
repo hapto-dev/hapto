@@ -111,6 +111,10 @@ pub(super) struct Active<R> {
     /// silence. The flag lives with the processor, so the one an activation
     /// builds starts clean.
     faulted: bool,
+    /// The setup that the processor was built for, and the plugin's latency
+    /// then.
+    #[cfg(feature = "vst3")]
+    built_for: Option<(Setup, u32)>,
     /// The port of each packet in and the destination of each reply out,
     /// kept for a shell that replies to MIDI-CI in-band, and empty lists for
     /// any other.
@@ -191,7 +195,18 @@ impl<R> Active<R> {
         }
         audio.ci = ci;
         audio.own_room = max_out_events;
+        #[cfg(feature = "vst3")]
+        {
+            audio.built_for = Some((setup, plugin.latency()));
+        }
         audio
+    }
+
+    /// Whether an activation for `setup` would only build its processor again,
+    /// for a plugin whose latency is `latency` now.
+    #[cfg(feature = "vst3")]
+    pub(super) fn serves(&self, setup: Setup, latency: u32) -> bool {
+        !self.faulted && self.built_for == Some((setup, latency))
     }
 
     /// The last block's MIDI, decoded.
@@ -234,6 +249,8 @@ impl<R> Active<R> {
             groups,
             learn: None,
             faulted: false,
+            #[cfg(feature = "vst3")]
+            built_for: None,
             ci_ports: midi_ci::Ports::default(),
             ci: None,
             ci_taking: midi_ci::Taking::default(),
