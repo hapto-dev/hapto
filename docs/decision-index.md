@@ -2747,6 +2747,28 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/saved_values.rs`: `Song`, `a_saved_value_at_the_limit_loads_on_a_stack_of_1_mib`
 - test `crates/host/tests/values.rs`: `a_fields_type_may_name_self`
 
+### D169. The signature of a release
+
+[Record section](decisions.md#d169-the-signature-of-a-release)
+
+- `crates/cli/src/bundle/sign.rs`: module, `Signer`, `Signer::of`, `Signer::with`, `Signer::sign`, `Signer::notary`, `files_below`
+- `crates/cli/src/bundle/sign/settings.rs`: module, `Settings`, `Settings::read`, `Macos`, `Notary`, `Windows`, `Setting`, `Setting::as_written`, `Setting::variable`, `Variables`, `Variables::value`, `Variables::all_set`, `Table`
+- `crates/cli/src/bundle/sign/developer_id.rs`: module, `DeveloperId`, `DeveloperId::new`, `DeveloperId::sign`, `DeveloperId::codesign`, `DeveloperId::code_in_resources`, `DeveloperId::is_main_program`, `DeveloperId::notarize`, `DeveloperId::issues`, `DeveloperId::staple`, `DeveloperId::stapled`, `credentials`, `Certificate`, `certificate`
+- `crates/cli/src/bundle/sign/authenticode.rs`: module, `Authenticode`, `Authenticode::new`, `Authenticode::sign`, `ArtifactSigning`, `SigningCommand`, `find_program`, `pieces`, `has_folder`, `signtool`
+- `crates/cli/src/bundle/format/certificate.rs`: module, `is_signed`, `pe_header`, `has_certificate`
+- `crates/cli/src/bundle/format.rs`: `is_mach_o`
+- `crates/cli/src/bundle.rs`: `Line`, `Options`, `run`, `Site::lay_out`, `Site::notarize`
+- `crates/cli/src/bundle/app.rs`: `Site::lay_out_app`
+- `crates/cli/src/workspace.rs`: `Package`, `Plugin`
+- `crates/macros/src/manifest.rs`: `SIGN`, `Reader::sign`
+- test `crates/cli/src/bundle/sign/tests.rs`: `a_manifest_that_says_nothing_for_this_system_is_refused`, `a_run_on_linux_is_refused_whatever_the_manifest_says`, `the_tables_that_the_guide_shows_are_read`, `a_mistake_for_the_other_system_shows_here_too`, `a_variable_that_is_not_set_is_refused_before_a_tool_runs`, `files_at_any_depth_are_found`
+- test `crates/cli/src/bundle/sign/settings/tests.rs`: `the_table_is_read_for_both_systems`, `the_notary_s_key_and_a_command_are_read`, `a_mistake_names_the_table_and_the_key`, `one_message_names_each_variable_that_is_not_set`
+- test `crates/cli/src/bundle/sign/developer_id/tests.rs`: `the_identity_names_one_developer_id`, `the_code_among_the_resources_is_found_and_a_main_program_comes_last`, `a_wrong_sign_in_shows_before_the_build`, `the_resources_code_is_signed_before_the_bundle`, `one_submission_notarizes_every_bundle_and_each_gets_the_ticket`, `a_refusal_lists_what_the_service_found`, `a_ticket_that_is_late_is_asked_for_again_and_a_missing_one_is_named`, `a_release_replaces_the_earlier_one_only_once_apple_accepts_it`
+- test `crates/cli/src/bundle/sign/authenticode/tests.rs`: `artifact_signing_runs_the_newest_signtool_on_all_files_at_once`, `an_sdk_s_folder_is_named_by_four_numbers`, `a_command_gets_the_file_where_the_manifest_puts_it`, `a_program_is_found_from_the_crate_s_folder_or_on_the_path`, `a_program_that_is_not_there_is_refused_before_the_build_without_its_value`, `each_unsigned_program_and_library_is_signed_and_nothing_else`, `the_app_s_program_is_signed_too`, `a_command_that_fails_or_signs_nothing_leaves_no_bundle`
+- test `crates/cli/src/bundle/format/certificate/tests.rs`: `a_file_is_signed_when_its_certificate_table_has_a_size`, `a_header_with_no_certificate_table_holds_no_signature`, `a_file_that_is_no_program_is_neither_signed_nor_unsigned`, `a_program_whose_header_is_cut_short_is_an_error`
+- test `crates/cli/src/bundle/tests.rs`: `a_release_can_be_signed_and_a_debug_build_cannot`, `run_refuses_what_it_can_before_the_build_and_a_missing_component_before_the_install`
+- test `crates/macros/src/manifest.rs`: `how_a_release_is_signed_is_a_table`
+
 ## Parameters
 
 ### P1. One store per parameter

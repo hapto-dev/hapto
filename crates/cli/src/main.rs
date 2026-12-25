@@ -95,6 +95,8 @@ enum Command {
     /// out its VST3 bundle under `target/bundle/`, with its Audio Units
     /// component beside it on macOS when the crate exports one, and its
     /// standalone app when the manifest has `standalone = true`.
+    ///
+    /// `--sign` signs them for other people's computers.
     Build(bundle::Line),
     /// Check, for CI, that the page's bindings, `src/generated/hapto.ts`,
     /// match the plugin's code, and write nothing.

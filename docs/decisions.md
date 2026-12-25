@@ -198,6 +198,7 @@ comments never cite an id: they state the reason in words, and
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
 | D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Guard tests run each path with a large value on a small stack, and CI checks the stack frames of the functions that those tests instantiate. Where a plain value is kept is [a separate decision](#d165-where-a-plain-value-is-kept). | to confirm |
 | D165 | [Where does Hapto keep a plain value, so that a large one doesn't overflow the stack? (D139, D164)](#d165-where-a-plain-value-is-kept) | Inline, and `Value::new` doesn't compile for a value of more than 8 KiB, with a build error that says to keep its longest array in a `Vec`. Undo's commits keep the values that the writes replace, so no write clones the value. serde's `rc` feature is on. | to confirm |
+| D169 | [How does a plugin's author sign a release for other people's computers? (D109, D120, D162)](#d169-the-signature-of-a-release) | With `cargo hapto build --sign`, which reads `[package.metadata.hapto.sign]`, whose values can name environment variables. On macOS it signs each bundle and the app with a Developer ID, the hardened runtime and a timestamp, has Apple notarize them in one submission and staples the tickets. On Windows it signs each program and library that has no signature, through Microsoft's Artifact Signing or a command that the manifest names. It finds the settings, the tools and on macOS the certificate before the build. A signature that fails, or that Apple refuses, leaves the earlier bundle in place. Installers, AAX and a CI workflow are left out. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -6229,7 +6230,7 @@ signed, its extended attributes are cleared, because `codesign` refuses a file
 with Finder information. It is signed ad hoc, because macOS on Apple silicon
 loads no code without a valid signature. That is enough on the Mac that built
 it. A plugin that people download needs a signature with a Developer ID and
-Apple's notarization, which are to come later.
+Apple's notarization, which `cargo hapto build --sign` makes (D169).
 
 The dev host shows the bar's page and the settings window's page in WKWebViews
 in the app's process, and attaches the plugin's VST3 view to a child view below
@@ -6768,8 +6769,7 @@ it in its own process. Each plays it, and the page opens in each one's window.
 
 Open: a component of Hapto's and one that the JUCE adapter built with the same
 codes would both be installed under one description, and the registrar would
-keep one of them. A component that people download needs a Developer ID
-signature and notarization.
+keep one of them.
 
 **Alternatives.** The alternatives were:
 
@@ -12583,8 +12583,6 @@ Open: whether a large sample pack belongs in the bundle or in a folder that an
 installer fills. Each build copies every listed file into each bundle, and
 `--install` copies them again.
 
-Open: no build has signed a macOS bundle that holds resources.
-
 **Alternatives.** One function could return a `Bundle` value with a path and a
 `resources` method. But a module in no bundle has no bundle's path, so the
 value would hold an `Option` for a path that no plugin has asked for, and the
@@ -12729,9 +12727,8 @@ VST3. A crate without the `vst3` feature gets a bundle that no host loads.
 Open: on Windows the app is a console program, so a console window opens with
 it.
 
-Open: the app has no icon, no installer and no disk image, and its signature on
-macOS is ad hoc, which is enough for the Mac that built it and not for a
-download. The bundles' signature is the same.
+Open: the app has no icon, no installer and no disk image. Its signature on
+macOS is ad hoc, as the bundles' is, unless the run signs a release (D169).
 
 Open: an app that opens an audio input needs the usage text that macOS shows
 when it asks for the microphone. The app opens none today.
@@ -12739,11 +12736,12 @@ when it asks for the microphone. The app opens none today.
 Open: an AUv3 is an extension that ships inside an app bundle, so it would go
 into this one. None is built.
 
-Open: no Mac has run `cargo hapto build` for an app by hand. The tests of the
-macOS code run in CI alone. One lays out an app bundle with resources, has
-`codesign` accept it and refuse it once a resource has changed, and starts its
-program. A test of the full run builds a new crate's app on Windows, Linux and
-macOS and starts its program from where it is laid out.
+The tests of the macOS code run in CI. One lays out an app bundle with
+resources, has `codesign` accept it and refuse it once a resource has changed,
+and starts its program. A test of the full run builds a new crate's app on
+Windows, Linux and macOS and starts its program from where it is laid out. On an
+M4 with macOS 26.3, `cargo hapto build` laid out the Gain example's app by hand,
+and the app started.
 
 Open: no test covers four steps that only a whole build runs: that a plain
 build removes an app that the manifest no longer ships, that a run narrowed to
@@ -13283,6 +13281,125 @@ lets a type give undo a form of its own, such as a key into a store in place of
 a copy, waits for a type that needs it.
 
 [History](decision-history.md#d165-where-a-plain-value-is-kept)
+
+### D169. The signature of a release
+
+**Question and C++ Seam.** How does a plugin's author sign what `cargo hapto
+build` lays out, so that it opens on other people's computers? (D109, D120,
+D162) The command signed the macOS bundles ad hoc and signed nothing on Windows.
+macOS refuses to open a download that Apple hasn't notarized. On Windows 11,
+Smart App Control can block a plugin's module that has no signature, even in a
+host that has one. Not checked against the C++ Seam.
+
+**Rust.** `cargo hapto build --sign` signs what the run lays out, as
+`[package.metadata.hapto.sign]` says.
+
+- **The settings.** They are in the manifest, beside the plugin's identity, with
+  a table for each system. A value that starts with `env:` names an environment
+  variable, so a public repository holds no password. A variable that is empty
+  counts as missing, because CI gives a secret that nobody set as an empty one.
+  A run with `--sign` checks both systems' tables on either system, so that a
+  misspelled key for the other one shows too. `manifest_info!` checks only that
+  `sign` is a table, because the command alone reads it.
+- **Before the build.** The command reads every setting, and finds the tools and
+  on macOS the certificate, before it builds anything, because a build takes
+  minutes. On macOS it also asks the notary service for the account's history,
+  which fails for a wrong password. Nothing checks an Artifact Signing account
+  without signing a file, so a wrong sign-in there shows after the build.
+- **In place of the earlier release.** Each bundle is signed where it is put
+  together, before it moves into `target/bundle/` (D109), and on macOS all of
+  them wait there until Apple accepts them. So a signature that fails, or that
+  Apple refuses, leaves the earlier bundle in place. A build without `--sign`
+  replaces a release with an unsigned one, and so does `cargo hapto validate`,
+  which builds what it validates. The guide says to sign last.
+- **On macOS.** `identity` names one "Developer ID Application" certificate in
+  the keychains, by its hash or by a part of its name, and the command passes
+  its hash to `codesign`. A name that fits two certificates is refused, as after
+  a renewal. So is a certificate of another kind, which Apple doesn't notarize,
+  and a revoked one, which `security` lists among the valid ones with the reason
+  after its name. Each bundle and the app are signed with the hardened runtime
+  and a timestamp. A program or library among the plugin's resources is signed
+  first, because the bundle's signature covers it as it is and the notary
+  service refuses one with no signature. It keeps the entitlements that it has.
+  The main program of an app among them comes after that app's other files,
+  because `codesign` signs the whole app with it.
+- **The notarization.** `notary-profile` names an account in the keychain, and
+  `notary-key` an API key's file, for CI. The bundles and the app go up in one
+  archive once all of them are laid out, so the author waits for Apple's answer
+  once. `notarytool` ends with success for software that Apple refused, so the
+  command reads the status from its answer, and for a refusal prints what the
+  service's log lists. Then it staples the ticket to each bundle, so that a Mac
+  without a network accepts it. Other projects report that the ticket can be
+  missing for a moment after the answer, so the command asks three times. When a
+  bundle still has none, the accepted release is in place, and the error gives
+  the commands that finish it.
+- **On Windows.** Every program and library of a bundle or the app is signed on
+  its own, because Windows checks the file that it loads. One that has a
+  signature keeps it, so another company's library stays as it came.
+  `artifact-signing` runs the newest Windows SDK's `signtool` with Microsoft's
+  library for the service, once for all the files of a bundle. `command` is any
+  program and its arguments, run once for each file, in which `{file}` stands
+  for the file. The command reads each file's certificate table afterwards and
+  fails when a file still has no signature, because a script can report success
+  without signing.
+- **Elsewhere.** On Linux `--sign` is refused, because no host there checks a
+  plugin's signature, and with `--debug` it is refused on every system.
+
+Tests run both signers from the manifest's table to the calls that they make,
+with scripts in place of Apple's programs and of the author's command. On an M4
+with macOS 26.3, whole runs on the Gain example, with its app and a helper app
+of two programs among its resources, signed ad hoc through the real `codesign`,
+with scripts in place of the keychain's list and the notary service. `codesign
+--verify --strict --deep` accepted all three outputs and the helper app in each,
+and each had the hardened runtime. The app started, and its page's script ran,
+with no entitlement. A run that the notary service's script refused left the
+earlier bundle as it was, and one that got no ticket put the release in place
+and named the commands that finish it.
+
+Chosen by one owner on 2026-12-25: the settings are in `Cargo.toml`, Windows
+signs through Artifact Signing or a command of the author's, and installers, AAX
+and a CI workflow from `cargo hapto init` are left out. To confirm, each chosen
+in the implementation:
+
+- The keys' names, a table for each system, and `env:` for a variable.
+- `--sign` always notarizes on macOS, and has no form that only signs.
+- Apple's service is reached with a keychain profile or an API key, and not with
+  an Apple ID's password, which other programs could read from the command line.
+- A Windows file that has a signature keeps it, and a macOS one is signed again.
+- The custom command is for Windows alone.
+- `--sign` is an error on Linux, and not a run that signs nothing.
+- `cargo hapto validate` signs nothing, and replaces a release with an unsigned
+  build.
+
+Open: no run has signed with a real Developer ID or through Artifact Signing, so
+Apple's and Microsoft's services have accepted nothing from this command yet.
+Nobody has opened a signed bundle on a second Mac, or loaded one on a computer
+with Smart App Control turned on.
+
+Open: an author whose installer Apple notarizes needs no ticket for each bundle,
+and waits for one all the same.
+
+Open: the plugins of one workspace each repeat the table, because none is read
+from `[workspace.metadata]`.
+
+Open: the app can't be given an entitlement, such as the one that an app needs
+to open the microphone under the hardened runtime. The app opens none today
+(D162).
+
+Open: a macOS framework can't be among the resources, because it holds links to
+folders, which the copy refuses (D161).
+
+**Alternatives.** The settings could be environment variables alone, as Tauri's
+bundler also reads them. But then nothing in the repository says how a release
+is signed. A second command could sign the bundles that `build` left. But it
+would find an unsigned release in the folder that holds the signed one, and it
+couldn't check the certificate before the build. Each bundle could be notarized
+as it is laid out, but then the author would wait for Apple three times.
+`codesign --deep` could sign the code among the resources, but it doesn't look
+in `Contents/Resources`, and Apple advises against it. The command could sign
+through a certificate in Windows' store or a file on its own. But since 2023 a
+new certificate's key has to be kept in a hardware token or a service. Each
+vendor has its own signing tool, and `command` can run any of them.
 
 ## How to read this
 

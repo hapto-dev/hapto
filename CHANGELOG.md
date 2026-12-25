@@ -668,6 +668,13 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `cargo hapto build --format` narrows a build to the outputs that it names,
   `vst3`, `au` and `standalone`, and refuses `standalone` or `au` for a crate
   that has none.
+- `cargo hapto build --sign` signs a plugin's bundles and its app for other
+  people's computers, as the new `sign` table in `[package.metadata.hapto]`
+  says. On macOS it signs with a Developer ID, has Apple notarize them and
+  staples the tickets. On Windows it signs each program and library through
+  Microsoft's Artifact Signing, or through a command that the manifest names. A
+  value of the table can name an environment variable. A setting, tool or
+  certificate that is missing fails the command before it builds anything.
 - MIDI-CI's ProgramList in `hapto-ci`, with the `pe` feature. A `Device` adds
   its programs to a `Programs` with `Device::programs`, and marks the one
   that it plays with `Programs::set_current`. `Programs::push` takes a title

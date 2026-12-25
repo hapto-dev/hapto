@@ -1144,6 +1144,99 @@ Open: CI validates the EQ's and the MIDI probe's bundles on Windows, Linux and
 macOS but not the gain's, so no CI run checks a bundle that carries the page's
 helper.
 
+### Sign a release
+
+What `build` lays out has no signature that other people's computers trust.
+macOS refuses a downloaded plugin that Apple hasn't notarized, and Smart App
+Control on Windows 11 can block a module that has no signature. `cargo hapto
+build --sign` signs the bundles, and the app when it ships, as the manifest
+says:
+
+```toml
+[package.metadata.hapto.sign.macos]
+identity = "env:MACOS_IDENTITY"
+notary-profile = "example-notary"
+
+[package.metadata.hapto.sign.windows.artifact-signing]
+endpoint = "https://eus.codesigning.azure.net"
+account = "example"
+certificate-profile = "release"
+```
+
+A value that starts with `env:` names an environment variable that holds the
+setting. Use one for a password and for anything else that shouldn't be in the
+repository. The command fails before it builds anything when a setting, a tool
+or a Mac's certificate is missing. It can't check an Artifact Signing account
+that early, so a wrong sign-in there shows after the build.
+
+A run with `--sign` that fails never puts an unsigned build in place of a signed
+one. A `cargo hapto validate` or a `build` without `--sign` does, because each
+lays its bundles out in the same folder. So validate first, and sign last.
+
+On macOS you need a membership of the Apple Developer Program and a certificate
+of the kind "Developer ID Application" in the Mac's keychain, which only the
+holder of the developer account can create. `identity` is the certificate's
+name, a part of the name, or its SHA-1 hash, as `security find-identity -v -p
+codesigning` lists them. `notary-profile` is a name of your choice, under which
+`xcrun notarytool store-credentials` keeps your account in the keychain. That
+command asks for an app-specific password, which you make at account.apple.com,
+and not for the account's own. The table takes one way to sign in. If CI signs
+as well, use an API key from App Store Connect everywhere:
+
+```toml
+[package.metadata.hapto.sign.macos.notary-key]
+file = "env:NOTARY_KEY_FILE"
+id = "env:NOTARY_KEY_ID"
+issuer = "env:NOTARY_ISSUER"
+```
+
+`file` is a path from the crate's folder. Use a team's key. A key of your own
+has no `issuer`, and Apple's pages disagree on whether the notary service takes
+one. The CI machine needs the certificate in its keychain too.
+
+The command signs each bundle with the hardened runtime and a timestamp, sends
+all of them to Apple's notary service together, and waits for the answer, which
+usually takes a few minutes. When Apple accepts them, they move into
+`target/bundle/`, and the command staples Apple's ticket to each. When Apple
+refuses them, the command prints what Apple found wrong.
+
+On Windows, `artifact-signing` signs through Microsoft's Artifact Signing.
+[Microsoft's
+quickstart](https://learn.microsoft.com/azure/artifact-signing/quickstart) shows
+how to create the account and the certificate profile. `endpoint` is the address
+of the account's region. The person or the program that signs needs the role
+"Artifact Signing Certificate Profile Signer", which the owner of the account
+doesn't have by default. `winget install -e --id
+Microsoft.Azure.ArtifactSigningClientTools` installs the tools. Sign in with `az
+login` from the Azure CLI, which is a separate install, or in CI with the
+variables `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`.
+
+For any other certificate, such as one on a hardware token, give the command
+that signs one file, in which `{file}` stands for the file:
+
+```toml
+[package.metadata.hapto.sign.windows]
+command = [
+    "signtool", "sign", "/a", "/fd", "SHA256",
+    "/tr", "http://timestamp.example.com", "/td", "SHA256",
+    "{file}",
+]
+```
+
+The command runs from the crate's folder, once for each program and library that
+has no signature yet. A library from another company that is already signed
+keeps its signature. The program is one on the PATH or a path from the crate's
+folder, and a script needs its extension, such as `sign.cmd`. `signtool` is on
+the PATH in a developer prompt of Visual Studio, and elsewhere it needs its
+whole path.
+
+With `--install`, the signed bundles are the ones installed. A debug build can't
+be signed, and on Linux `--sign` is refused, because no host there checks a
+plugin's signature. The command makes no installer and no disk image.
+
+Open: no run has signed with a real Developer ID or a real Artifact Signing
+account yet.
+
 ## 11. Run it while you edit it
 
 A host keeps a plugin's module loaded until it exits, so a change to Rust

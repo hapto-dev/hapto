@@ -6,6 +6,7 @@
 //! builds for the targets that it chooses, so it knows their processors
 //! already.
 
+pub(super) mod certificate;
 pub(super) mod section;
 #[cfg(test)]
 mod tests;
@@ -38,7 +39,8 @@ pub(super) enum Arch {
 }
 
 // The headers' signatures, fields and machine numbers, with the names that
-// `winnt.h`, `elf.h`, `mach-o/loader.h` and `mach/machine.h` give them.
+// `winnt.h`, `elf.h`, `mach-o/loader.h`, `mach-o/fat.h` and `mach/machine.h`
+// give them.
 const IMAGE_DOS_SIGNATURE: &[u8] = b"MZ";
 const IMAGE_NT_SIGNATURE: [u8; 4] = *b"PE\0\0";
 const IMAGE_FILE_MACHINE_AMD64: u32 = 0x8664;
@@ -51,6 +53,8 @@ const EM_X86_64: u32 = 62;
 const EM_AARCH64: u32 = 183;
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 const MH_MAGIC: u32 = 0xfeed_face;
+const FAT_MAGIC: u32 = 0xcafe_babe;
+const FAT_MAGIC_64: u32 = 0xcafe_babf;
 const CPU_TYPE_X86_64: u32 = 0x0100_0007;
 const CPU_TYPE_ARM64: u32 = 0x0100_000c;
 
@@ -145,6 +149,26 @@ impl fmt::Display for Format {
             Format::MachO => "Mach-O",
         })
     }
+}
+
+/// Returns whether the file at `path` is a Mach-O program or library, for one
+/// processor or universal.
+///
+/// # Errors
+///
+/// Returns why the file couldn't be read.
+pub(super) fn is_mach_o(path: &Path) -> Result<bool> {
+    let mut head = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(8).read_to_end(&mut head))
+        .with_context(|| path.display().to_string())?;
+    // A Java class starts with the same number, and its version, which is at
+    // least 45, is where a universal file counts its processors.
+    let universal = [FAT_MAGIC, FAT_MAGIC_64]
+        .iter()
+        .any(|magic| head.starts_with(&magic.to_be_bytes()))
+        && bytes(&head, 4).is_ok_and(|count| u32::from_be_bytes(count) < 45);
+    Ok(universal || Format::of_magic(&head) == Some(Format::MachO))
 }
 
 /// Returns a PE header's machine number, which follows the PE signature that
