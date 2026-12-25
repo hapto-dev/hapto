@@ -90,6 +90,7 @@ pub(crate) use process::sysex_data;
 use process::{Active, PendingReset, hand_back, install};
 #[cfg(feature = "vst3")]
 pub(crate) use process::{Rank, Role};
+use request::Finish;
 #[cfg(hapto_native_format)]
 use timer::{Handle, Timer};
 #[cfg(feature = "vst3")]
@@ -1286,6 +1287,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // Before the plugin is borrowed, which an activation does itself.
         #[cfg(feature = "vst3")]
         self.activate_asked(main);
+        // An offline render waits until this whole tick has run.
+        let _finish = Finish(&self.programs.requested);
         match main.plugin.try_borrow_mut() {
             Ok(mut plugin) => {
                 // First, so that the plugin's code reads what the page shows.
@@ -1335,7 +1338,6 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 // After MIDI-CI's part, so what learn shares follows a profile
                 // that an initiator turned on or off in this tick.
                 self.read_shared(main, &*plugin);
-                self.programs.requested.finish();
                 Some(ticking)
             }
             // A host's callback into the plugin from inside one of its own:

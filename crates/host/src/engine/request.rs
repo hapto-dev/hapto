@@ -41,7 +41,7 @@ impl Request {
     }
 
     /// Returns what was asked for since the last call, if anything. It still
-    /// counts as waiting until [`finish`](Self::finish). Thread: main.
+    /// counts as waiting until a [`Finish`] drops. Thread: main.
     pub(super) fn take(&self) -> Option<u32> {
         if self.0.load(Ordering::Relaxed) >= DOING {
             return None;
@@ -49,15 +49,8 @@ impl Request {
         Some(self.0.swap(DOING, Ordering::Acquire))
     }
 
-    /// Ends what [`take`](Self::take) began, unless something newer was asked
-    /// for by then. Thread: main.
-    pub(super) fn finish(&self) {
-        let _newer = self
-            .0
-            .compare_exchange(DOING, NONE, Ordering::Release, Ordering::Relaxed);
-    }
-
-    /// Drops what was asked for, for a newer call of the host's. Thread: main.
+    /// Drops what was asked for, for a newer call of the host's. Thread: any
+    /// but audio.
     pub(super) fn forget(&self) {
         self.0.store(NONE, Ordering::Release);
     }
@@ -66,6 +59,18 @@ impl Request {
     #[cfg(any(hapto_native_format, all(test, loom)))]
     pub(super) fn waits(&self) -> bool {
         self.0.load(Ordering::Acquire) != NONE
+    }
+}
+
+/// Ends, as it drops, what a tick [took](Request::take) from the request,
+/// unless something newer was asked for by then. A tick that panics so ends it
+/// too. Thread: main.
+pub(super) struct Finish<'a>(pub(super) &'a Request);
+
+impl Drop for Finish<'_> {
+    fn drop(&mut self) {
+        let request = &self.0.0;
+        let _newer = request.compare_exchange(DOING, NONE, Ordering::Release, Ordering::Relaxed);
     }
 }
 
@@ -95,7 +100,7 @@ mod loom_models {
     use loom::sync::Arc;
     use loom::sync::atomic::{AtomicU32, Ordering};
 
-    use super::Request;
+    use super::{Finish, Request};
 
     /// A request, and what a tick did for it, as a preset's load writes a
     /// parameter.
@@ -113,10 +118,10 @@ mod loom_models {
         }
 
         fn tick(&self) {
+            let _finish = Finish(&self.request);
             if let Some(what) = self.request.take() {
                 self.done.store(what, Ordering::Relaxed);
             }
-            self.request.finish();
         }
     }
 

@@ -9,7 +9,7 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use super::request::Request;
+use super::request::{Finish, Request};
 use super::{Engine, HostLink, Main, Setup};
 use crate::Plugin;
 
@@ -87,9 +87,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         if main.plugin.try_borrow_mut().is_err() {
             return;
         }
+        let _finish = Finish(&self.activation.asked);
         if let Some(active) = self.activation.asked.take() {
             self.guard(false, || self.switch(main, active != 0));
-            self.activation.asked.finish();
         }
     }
 
