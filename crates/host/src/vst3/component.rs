@@ -609,8 +609,15 @@ impl<P: Plugin> Component<P> {
         // no two channels a float in common.
         match unsafe { engine.process(frames, inputs, outputs, writes, midi, sent) } {
             Outcome::Empty => {}
-            // SAFETY: as above, as `silence` requires.
-            Outcome::Silent => unsafe { silence(data) },
+            Outcome::Silent => {
+                // SAFETY: as above, as `silence` requires.
+                unsafe { silence(data) };
+                if engine.awaits_activation() {
+                    // `MuseScore` Studio then plays an effect's channel
+                    // without the effect.
+                    return kResultFalse;
+                }
+            }
             // SAFETY: the host's output buses are valid for the call.
             Outcome::Played(_) => unsafe { set_silence_flags(data, false) },
         }

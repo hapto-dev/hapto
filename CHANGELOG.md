@@ -1830,7 +1830,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   was silent and an effect did nothing. The activation still runs on the
   plugin's main thread, at the next tick, and the host's call waits for it. On
   Linux, MuseScore gives a plugin a timer only while its editor is open, so
-  there it stays silent until the editor opens.
+  there an instrument stays silent, and an effect does nothing, until the
+  editor opens.
 - An offline render in VST3 and Audio Units plays the preset of a Program Change
   from the next block on, as playback does. The preset loads at the plugin's
   next tick, about 60 of which run in a second, and a render faster than real

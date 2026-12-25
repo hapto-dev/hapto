@@ -76,6 +76,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         done
     }
 
+    /// Whether a call on another thread still waits for its tick. Thread: any.
+    pub(crate) fn awaits_activation(&self) -> bool {
+        self.activation.asked.waits()
+    }
+
     /// Does what the host asked for last on another thread, if anything. While
     /// the plugin is busy in a call that reached the host, a later tick does.
     pub(super) fn activate_asked(&self, main: &Main<P, H>) {

@@ -108,6 +108,24 @@ fn an_activation_that_no_tick_meets_waits_once_and_comes_at_the_next_tick() {
     assert!(second + third < first, "{waited:?}");
 }
 
+/// `MuseScore` Studio plays an effect's channel without it while the effect
+/// refuses its blocks, and in silence while it answers them with silence.
+#[test]
+fn a_block_is_refused_until_the_tick_that_activates() {
+    let mut host = TestHost::<Probe>::new();
+    let calls = Calls::of(&host);
+    thread::scope(|scope| {
+        scope.spawn(|| calls.activate(true));
+    });
+    let play = |host: &mut TestHost<Probe>| {
+        let (input, mut left, mut right) = ([1.0_f32; 4], [0.0_f32; 4], [0.0_f32; 4]);
+        host.process(&[&input, &input], &mut [&mut left, &mut right], 4, &[])
+    };
+    assert!(play(&mut host).is_err());
+    host.tick();
+    assert_eq!(play(&mut host), Ok(()));
+}
+
 #[test]
 fn a_restart_from_another_thread_builds_one_processor_for_the_new_setup() {
     let host = TestHost::<Probe>::new();
