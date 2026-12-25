@@ -76,7 +76,7 @@ fn a_host_that_activates_on_its_audio_thread_plays_from_the_first_block() {
                 .map(|()| left)
         });
         while !engine.is_finished() {
-            thread::sleep(Duration::from_millis(5));
+            thread::sleep(Duration::from_millis(1));
             host.tick();
         }
         engine.join().expect("returned").expect("played")
@@ -105,7 +105,7 @@ fn an_activation_that_no_tick_meets_waits_once_and_comes_at_the_next_tick() {
     assert_eq!(rates(), [48_000.0]);
     let [first, second, third] = waited;
     assert!(first >= Duration::from_millis(100), "{waited:?}");
-    assert!(second + third < Duration::from_millis(50), "{waited:?}");
+    assert!(second + third < first, "{waited:?}");
 }
 
 #[test]

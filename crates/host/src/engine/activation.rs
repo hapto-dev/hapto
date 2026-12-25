@@ -15,7 +15,9 @@ use crate::Plugin;
 
 /// How long an activation on another thread waits for a tick, which is about
 /// six of them. The host's blocks are silent until one comes.
-const ACTIVATION_WAIT: Duration = Duration::from_millis(100);
+///
+/// Longer under Miri, which can take more than that for one tick.
+const ACTIVATION_WAIT: Duration = Duration::from_millis(if cfg!(miri) { 5_000 } else { 100 });
 
 /// What a VST3 host said about the next activation.
 #[derive(Debug)]
