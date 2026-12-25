@@ -527,11 +527,11 @@ fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_o
     let volume = host.parameter(7).expect("listed");
     assert_eq!(
         (volume.id, volume.title.as_str()),
-        (first + 7, "Controller 7, channel 1")
+        (first + 7, "MIDI CC 7, channel 1")
     );
     assert!(volume.is_hidden && !volume.can_automate);
     let bend = host.parameter(16 * 130 - 1).expect("listed");
-    assert_eq!(bend.title, "Pitch Bend, channel 16");
+    assert_eq!(bend.title, "MIDI CC 129, channel 16 (Pitch Bend)");
     assert_eq!(bend.default_normalized, 0.5, "the bend at rest");
     let slot = host.parameter(16 * 130).expect("listed");
     assert_eq!(
@@ -546,6 +546,18 @@ fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_o
     assert_eq!(host.normalized(first + 7), 0.0);
 }
 
+/// Ardour sends a plugin back the value of each parameter that it lists, and
+/// a proxy keeps none, so a preset would set the volume to 0. Ardour leaves
+/// out the parameters whose titles hold "MIDI CC ".
+#[test]
+fn every_controller_s_proxy_has_a_title_that_ardour_leaves_out() {
+    let host = running();
+    for index in 0..16 * 130 {
+        let title = host.parameter(index).expect("listed").title;
+        assert!(title.contains("MIDI CC "), "{title}");
+    }
+}
+
 #[test]
 fn the_grid_follows_the_plugin_s_own_parameters_under_ids_of_its_own() {
     let host = playing::<Parametered>();
@@ -558,13 +570,13 @@ fn the_grid_follows_the_plugin_s_own_parameters_under_ids_of_its_own() {
     let volume = host.parameter(3 + 7).expect("listed");
     assert_eq!(
         (volume.id, volume.title.as_str()),
-        (first + 7, "Controller 7, channel 1")
+        (first + 7, "MIDI CC 7, channel 1")
     );
     assert!(volume.is_hidden);
     let bend = host.parameter(3 + 16 * 130 - 1).expect("listed");
     assert_eq!(
         (bend.id, bend.title.as_str()),
-        (first + 16 * 130 - 1, "Pitch Bend, channel 16")
+        (first + 16 * 130 - 1, "MIDI CC 129, channel 16 (Pitch Bend)")
     );
     let last = host.parameter(3 + 16 * 130 + 127).expect("listed");
     assert_eq!(

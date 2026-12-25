@@ -542,7 +542,10 @@ proxies per group (D133), not automatable, after the plugin's own, and names
 them through `IMidiMapping`. A proxy's value is its MIDI 1.0 controller's, which
 the host divided by 127, or by 16383 for the bend, and it shows as that number,
 so the exporter rounds it back to those bits and the engine upgrades it as it
-does any MIDI 1.0 (D114): learn then narrows it exactly. The proxies and the
+does any MIDI 1.0 (D114): learn then narrows it exactly. Its title starts with
+"MIDI CC ", as JUCE's do. Ardour leaves such a parameter out, where it would
+send back every listed value after a preset, and a proxy keeps none, so the
+preset would set the volume to 0. The proxies and the
 host's notes come in lists of their own, so the engine puts a block's MIDI in
 time order, those at one frame in the order the exporter handed them over: the
 controllers first, as JUCE's wrapper hands them. Each controller comes in a

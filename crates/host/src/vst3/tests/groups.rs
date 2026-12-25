@@ -508,16 +508,13 @@ fn each_group_s_proxies_are_listed_after_the_pool() {
     let first = host.parameter(own).expect("listed");
     assert_eq!(
         (first.id, first.title.as_str()),
-        (FIRST_PROXY, "Controller 0, channel 1")
+        (FIRST_PROXY, "MIDI CC 0, channel 1")
     );
     for group in [2, 3] {
         let index = own + (GRID + POOL + (group - 2) * GRID) as usize;
         let listed = host.parameter(index).expect("listed");
         assert_eq!(listed.id, SECOND_GRID + (group - 2) * GRID);
-        assert_eq!(
-            listed.title,
-            format!("Controller 0, group {group}, channel 1")
-        );
+        assert_eq!(listed.title, format!("MIDI CC 0, group {group}, channel 1"));
     }
     assert!(host.parameter(own + (3 * GRID + POOL) as usize).is_none());
 }
