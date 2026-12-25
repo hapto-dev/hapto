@@ -1738,7 +1738,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   freed engine, or free it twice. An instance that is ended inside a call of the
   plugin's own, such as its activation, leaks its engine. A VST3 component
   released for the last time without `terminate` tells the host's handler
-  nothing more, not even that an open gesture ended.
+  nothing more, not even that an open gesture ended. One released inside its own
+  `terminate` or `setActive` is let go only as that call ends.
 - In Ardour and Mixbus, an instrument keeps its volume and its other controllers
   when the player picks a preset or opens the session again. Those hosts send
   back the value of each parameter that a VST3 plugin lists, and the hidden ones

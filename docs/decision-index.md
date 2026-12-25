@@ -717,7 +717,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/blocks.rs`: `Blocks::playing`
 - `crates/host/src/engine/module.rs`: `keep_loaded`
 - `crates/host/src/engine/timer.rs`: `Handle::detach`
-- `crates/host/src/vst3/component.rs`: module, `Component`, `Component::initialize`, `read_changes`
+- `crates/host/src/vst3/component.rs`: module, `Component`, `Component::initialize`, `Component::guard_held`, `Component::retire`, `read_changes`
 - test `crates/host/src/vst3/tests/controller_writes.rs`: module
 - test `crates/host/src/vst3/tests/threads.rs`: module
 - test `crates/host/src/vst3/tests/latency.rs`: module
@@ -1252,7 +1252,7 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d101-the-vst3-editor-view)
 
-- `crates/host/src/vst3/view.rs`: module, `View`, `View::call`, `View::call_held`, `View::only_holder`, `View::retire`, `ComponentRef`, `View::rect`, `View::size`, `View::ask_to_resize`, `create`, `is_offered`, `is_platform_type`
+- `crates/host/src/vst3/view.rs`: module, `View`, `View::call`, `View::call_held`, `View::retire`, `ComponentRef`, `View::rect`, `View::size`, `View::ask_to_resize`, `create`, `is_offered`, `is_platform_type`
 - `crates/host/src/vst3/view/win32.rs`: module, `PLATFORM_TYPE`, `TAKES_SCALE`, `parent_window`
 - `crates/host/src/vst3/view/x11.rs`: module, `PLATFORM_TYPE`, `TAKES_SCALE`, `parent_window`
 - `crates/host/src/vst3/view/appkit.rs`: module, `PLATFORM_TYPE`, `TAKES_SCALE`, `parent_window`

@@ -24,7 +24,7 @@ use ::vst3::Steinberg::{
     TUID, int32, kInternalError, kInvalidArgument, kNoInterface, kNotImplemented, kNotInitialized,
     kResultFalse, kResultOk, tresult,
 };
-use ::vst3::{Class, ComPtr, ComWrapper, Interface};
+use ::vst3::{Class, ComPtr, ComRef, ComWrapper, Interface};
 use hapto_params::{
     AudioParams, Declarer, Gesture, Kind, ParamDecl, ParamId, Params, ProgramParams, host_id,
 };
@@ -1632,7 +1632,7 @@ fn a_tick_that_panicked_leaves_the_instance_to_drop_normally() {
 }
 
 /// A host's handler that holds the instance's last reference and drops it
-/// at the first edit it hears of, inside the tick that sends it.
+/// at the first call it gets.
 #[derive(Default)]
 struct Releaser {
     instance: RefCell<Option<ComPtr<IComponent>>>,
@@ -1659,12 +1659,70 @@ impl IComponentHandlerTrait for Releaser {
 
     unsafe fn endEdit(&self, id: ParamID) -> tresult {
         self.calls.borrow_mut().push(HostCall::End(id));
+        drop(self.instance.borrow_mut().take());
         kResultOk
     }
 
     unsafe fn restartComponent(&self, flags: int32) -> tresult {
         self.calls.borrow_mut().push(HostCall::Restart(flags));
+        drop(self.instance.borrow_mut().take());
         kResultOk
+    }
+}
+
+/// `setActive` tells of a latency and `terminate` ends an open gesture. The
+/// host calls each with no reference of its own and lets the last one go
+/// inside.
+#[test]
+fn a_release_inside_a_call_of_the_component_s_own_frees_the_plugin_after_it() {
+    for terminates in [false, true] {
+        let component = initialized();
+        let tick = component.ticker();
+        let plugin = component.to_com_ptr::<IComponent>().expect("a component");
+        let controller = component
+            .to_com_ptr::<IEditController>()
+            .expect("its own controller");
+        drop(component);
+        let releaser = ComWrapper::new(Releaser::default());
+        let handler = releaser
+            .as_com_ref::<IComponentHandler>()
+            .expect("a handler")
+            .as_ptr();
+        // SAFETY: the component is alive while `plugin` and `controller` hold
+        // their references, and `handler` is a live `IComponentHandler` that
+        // the component takes a reference to.
+        unsafe { assert_eq!(controller.setComponentHandler(handler), kResultOk) };
+        drop(controller);
+        let drops = probe(|state| {
+            state.latency = 64;
+            state.hold = terminates;
+            state.drops
+        });
+        if terminates {
+            tick();
+        }
+
+        let raw = plugin.as_ptr();
+        *releaser.instance.borrow_mut() = Some(plugin);
+        // SAFETY: the component is alive as the call starts, and this is its
+        // main thread.
+        let answer = unsafe {
+            let plugin = ComRef::from_raw(raw).expect("a live component");
+            if terminates {
+                plugin.terminate()
+            } else {
+                plugin.setActive(1)
+            }
+        };
+        assert_eq!(answer, kResultOk);
+        assert!(releaser.instance.borrow().is_none(), "released inside");
+        let told = if terminates {
+            HostCall::End(GAIN)
+        } else {
+            HostCall::Restart(RESTART_LATENCY)
+        };
+        assert_eq!(releaser.calls.borrow().last(), Some(&told));
+        assert_eq!(probe(|state| state.drops), drops + 1, "freed after it");
     }
 }
 

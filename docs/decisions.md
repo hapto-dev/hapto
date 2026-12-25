@@ -1860,14 +1860,16 @@ A release from a host callback inside a tick deactivates, makes no further call
 to the host and leaks, and a tick that a nested message loop delivers from
 inside a host callback does nothing, so a release later in the outer tick still
 leaks. A release inside a call of the plugin's, such as its activation, leaks
-the engine too, because that call goes on using it. In VST3 the component around
-the engine is still freed there, so a host that drops its last reference inside
-a call into it, which COM forbids, still has the call return into freed memory.
-The component's last release lets the host's handler go first and tells it
-nothing: its reference count is 0 there, so a handler that held the component
-inside a call would free it twice. So a host that skips `terminate` isn't told
-that an open gesture ended. The processor sits in a box of its own (D163), in a
-slot that the audio thread takes with one compare-and-swap that never waits.
+the engine too, because that call goes on using it. In VST3, each of the
+component's own calls that may reach the host holds a reference to it for its
+length: `terminate`, `setActive` and `setComponentHandler`. A host that drops
+its last one inside, which COM forbids, has the engine freed as the call ends,
+and the component's own few bytes stay. The component's last release lets the
+host's handler go first and tells it nothing: its reference count is 0 there, so
+a handler that held the component inside a call would free it twice. So a host
+that skips `terminate` isn't told that an open gesture ended. The processor sits
+in a box of its own (D163), in a slot that the audio thread takes with one
+compare-and-swap that never waits.
 
 The host's automation reaches the core as queues of points, each at its sample
 offset: the core carries every point it has room for (D72), in the host's order,

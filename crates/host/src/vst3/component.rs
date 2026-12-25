@@ -46,7 +46,7 @@ use ::vst3::Steinberg::{
     kInvalidArgument, kNotImplemented, kNotInitialized, kResultFalse, kResultOk, kResultTrue,
     tresult, uint32,
 };
-use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
+use ::vst3::{Class, ComPtr, ComRef, ComWrapper, Interface};
 use hapto_ci::Offer;
 use hapto_learn::Learn;
 use hapto_midi::{Articulations, Group};
@@ -372,6 +372,47 @@ impl<P: Plugin> Component<P> {
         }
     }
 
+    /// As [`guard`](Self::guard), holding a reference to the component for
+    /// the body's length: for a call whose body may reach the host, which may
+    /// release its last reference from inside it.
+    ///
+    /// The one held here is then the last. Dropping it would free the
+    /// component under its own call, which Rust's aliasing rules forbid, so
+    /// the engine goes now and the component's own few bytes never.
+    fn guard_held(&self, body: impl FnOnce() -> tresult) -> tresult {
+        let held = self.this();
+        let answer = self.guard(kInternalError, body);
+        if let Some(held) = held
+            && only_holder(&held)
+        {
+            self.retire();
+            std::mem::forget(held);
+        }
+        answer
+    }
+
+    /// Lets the engine go, once: nothing reads it through this component
+    /// after.
+    fn retire(&self) {
+        guard((), || {
+            let Some(owned) = self.engine.get() else {
+                return;
+            };
+            // SAFETY: as in `engine`: the box is live until freed below.
+            let engine = unsafe { owned.0.as_ref() };
+            // In `drop` the reference count is 0, so a handler that held the
+            // component inside a call would free it a second time.
+            engine.disconnect();
+            if engine.release() == Release::Free {
+                // SAFETY: the box came from `Box::leak` in `initialize` and
+                // is freed once, here. `release` said nothing reaches it any
+                // more: this is the main thread, outside any tick, and the
+                // timer whose tick held its address is dropped.
+                drop(unsafe { Box::from_raw(owned.0.as_ptr()) });
+            }
+        });
+    }
+
     /// How many faults the instance has had, on every thread; none before
     /// `initialize`.
     #[cfg(any(test, feature = "test-host"))]
@@ -644,24 +685,24 @@ unsafe fn read_changes(
 
 impl<P: Plugin> Drop for Component<P> {
     fn drop(&mut self) {
-        guard((), || {
-            let Some(owned) = self.engine.get() else {
-                return;
-            };
-            // SAFETY: as in `engine`: the box is live until freed below.
-            let engine = unsafe { owned.0.as_ref() };
-            // The reference count is 0 here, so a handler that held the
-            // component inside a call would free it a second time.
-            engine.disconnect();
-            if engine.release() == Release::Free {
-                // SAFETY: the box came from `Box::leak` in `initialize` and
-                // is freed once, here. `release` said nothing reaches it any
-                // more: this is the main thread, outside any tick, and the
-                // timer whose tick held its address is dropped.
-                drop(unsafe { Box::from_raw(owned.0.as_ptr()) });
-            }
-        });
+        self.retire();
     }
+}
+
+/// Whether `held` is the only reference to its object: the host released
+/// every one of its own. Counted by adding a reference and taking it back,
+/// which COM answers with the count. A host calls on its main thread, or on
+/// another while it holds a reference of its own.
+pub(super) fn only_holder<I: Interface>(held: &ComPtr<I>) -> bool {
+    let this = held.as_ptr();
+    // SAFETY: `held` keeps the object alive across both calls, and the
+    // reference added is taken back at once.
+    let count = unsafe {
+        let count = I::add_ref(this);
+        I::release(this);
+        count
+    };
+    count == 2
 }
 
 impl<P: Plugin> std::fmt::Debug for Component<P> {
@@ -699,7 +740,7 @@ impl<P: Plugin> IPluginBaseTrait for Component<P> {
     }
 
     unsafe fn terminate(&self) -> tresult {
-        self.guard(kInternalError, || {
+        self.guard_held(|| {
             let Some(engine) = self.engine() else {
                 return kNotInitialized;
             };
@@ -829,7 +870,7 @@ impl<P: Plugin> IComponentTrait for Component<P> {
     }
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
-        self.guard(kInternalError, || {
+        self.guard_held(|| {
             let Some(engine) = self.engine() else {
                 return kNotInitialized;
             };

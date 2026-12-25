@@ -252,7 +252,7 @@ impl<P: Plugin> IEditControllerTrait for Component<P> {
     }
 
     unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
-        self.guard(kInternalError, || {
+        self.guard_held(|| {
             let Some(engine) = self.engine() else {
                 return kNotInitialized;
             };
