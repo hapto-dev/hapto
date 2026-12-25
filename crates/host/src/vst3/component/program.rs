@@ -15,8 +15,8 @@
 //! choice loads. The first program that a host sets after it loads the
 //! state loads nothing, because a host may send back the value that it
 //! stored with the project, which would replace the state it just restored.
-//! That ends once blocks have played for about a second, when a program is
-//! the user's choice.
+//! Once blocks have played for about a second, a program that the host sets is
+//! the user's choice, and loads.
 
 use ::vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, CString, IUnitInfoTrait, MediaType, MediaTypes_, ParamID,

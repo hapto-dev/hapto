@@ -95,7 +95,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 
     /// Takes the next program that the host sets as its stored value sent
     /// back, which loads nothing, as a host's load of the state asks, until
-    /// [`ADOPT_TICKS`] have passed. Any thread but audio.
+    /// [`ADOPT_TICKS`] with blocks playing have passed. Any thread but audio.
     #[cfg(feature = "vst3")]
     pub(crate) fn adopt_program(&self) {
         self.programs.adopt.store(ADOPT_TICKS, Ordering::Release);

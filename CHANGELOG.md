@@ -1832,9 +1832,11 @@ Nothing is released yet. Not built: the CLAP exporter.
 - A VST3 host's program list shows the preset that plays after a pick that
   Hapto took for the program stored with the project. It kept showing the pick.
 - In a VST3 host, the first preset that the user picks in the host's program
-  list after a project opens loads once audio has played for about a second.
-  It loaded nothing, however late it came, unless the host had sent back the
-  program that it stored with the project.
+  list after a project opens loads if audio has played for about a second. It
+  loaded nothing, however late it came, unless the host had sent back the
+  program that it stored with the project. A pick before that second still
+  loads nothing, and so does any first pick in a host where the plugin has no
+  timer, as in some on Linux while the plugin's window is closed.
 - On Linux, with `$XDG_RUNTIME_DIR` unset, a helper that keeps its pages'
   data in a temporary folder, as when two hosts show the same plugin's page,
   no longer waits on a FIFO that another user made as the lock file of a
