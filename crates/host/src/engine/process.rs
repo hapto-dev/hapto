@@ -60,6 +60,16 @@ pub(crate) fn sysex_data(bytes: &[u8]) -> &[u8] {
     data.strip_suffix(&[0xF7]).unwrap_or(data)
 }
 
+/// What an activation builds a processor from, as far as Hapto knows it.
+#[cfg(feature = "vst3")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct BuiltFrom {
+    pub(super) setup: Setup,
+    pub(super) latency: u32,
+    /// How many loads the session had stored.
+    pub(super) loads: u64,
+}
+
 /// What the audio thread works with while the plugin is active.
 #[derive(Debug)]
 pub(super) struct Active<R> {
@@ -111,10 +121,9 @@ pub(super) struct Active<R> {
     /// silence. The flag lives with the processor, so the one an activation
     /// builds starts clean.
     faulted: bool,
-    /// The setup that the processor was built for, and the plugin's latency
-    /// then.
+    /// What the processor was built from.
     #[cfg(feature = "vst3")]
-    built_for: Option<(Setup, u32)>,
+    pub(super) built_from: Option<BuiltFrom>,
     /// The port of each packet in and the destination of each reply out,
     /// kept for a shell that replies to MIDI-CI in-band, and empty lists for
     /// any other.
@@ -195,18 +204,13 @@ impl<R> Active<R> {
         }
         audio.ci = ci;
         audio.own_room = max_out_events;
-        #[cfg(feature = "vst3")]
-        {
-            audio.built_for = Some((setup, plugin.latency()));
-        }
         audio
     }
 
-    /// Whether an activation for `setup` would only build its processor again,
-    /// for a plugin whose latency is `latency` now.
+    /// Whether an activation from `now` would only build its processor again.
     #[cfg(feature = "vst3")]
-    pub(super) fn serves(&self, setup: Setup, latency: u32) -> bool {
-        !self.faulted && self.built_for == Some((setup, latency))
+    pub(super) fn serves(&self, now: BuiltFrom) -> bool {
+        !self.faulted && self.built_from == Some(now)
     }
 
     /// The last block's MIDI, decoded.
@@ -250,7 +254,7 @@ impl<R> Active<R> {
             learn: None,
             faulted: false,
             #[cfg(feature = "vst3")]
-            built_for: None,
+            built_from: None,
             ci_ports: midi_ci::Ports::default(),
             ci: None,
             ci_taking: midi_ci::Taking::default(),

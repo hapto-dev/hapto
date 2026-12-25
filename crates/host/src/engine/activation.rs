@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::request::{Finish, Request};
-use super::{Engine, HostLink, Main, Setup};
+use super::{BuiltFrom, Engine, HostLink, Main, Setup};
 use crate::Plugin;
 
 /// How long an activation on another thread waits for a tick, which is about
@@ -117,6 +117,17 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     fn is_current(&self) -> bool {
         let slot = self.audio.try_hold();
         let running = slot.as_ref().and_then(|slot| slot.as_ref());
-        running.is_some_and(|audio| audio.serves(self.next_setup(), self.latency()))
+        running.is_some_and(|audio| {
+            audio.serves(BuiltFrom {
+                setup: self.next_setup(),
+                latency: self.latency(),
+                loads: self.loads(),
+            })
+        })
+    }
+
+    /// How many loads the session has stored, from the host or a preset.
+    pub(super) fn loads(&self) -> u64 {
+        self.set.clock().writer().stored_count()
     }
 }

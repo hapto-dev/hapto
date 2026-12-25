@@ -236,6 +236,12 @@ fn a_restart_builds_a_processor_when_the_running_one_will_not_do() {
     host.expect_faults(1);
     restart(&host);
     assert_eq!(rates().len(), 3, "it panicked");
+
+    let session = host.save().expect("saved");
+    host.load(&session).expect("loaded");
+    host.tick();
+    restart(&host);
+    assert_eq!(rates().len(), 4, "a session came since it was built");
 }
 
 #[test]

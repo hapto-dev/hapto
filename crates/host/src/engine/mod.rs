@@ -79,6 +79,8 @@ pub(crate) use midi_ci::takes_part_in_midi_ci;
 use midi_ci::{CiMain, CiQueues};
 #[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
 pub(crate) use process::Arrivals;
+#[cfg(feature = "vst3")]
+use process::BuiltFrom;
 #[cfg(any(hapto_hosted, feature = "standalone"))]
 pub(crate) use process::MidiIn;
 #[cfg(hapto_exporter)]
@@ -1116,6 +1118,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             return false;
         };
         self.guard((), || self.take_back(main, &mut *plugin));
+        // Before the parts' tick, so a load that comes during it is newer.
+        #[cfg(feature = "vst3")]
+        let loads = self.loads();
         // Before the plugin builds its processor, so it builds from a
         // session the host loaded since the last tick. Inside the plugin's
         // borrow, as every tick of the parts is.
@@ -1123,6 +1128,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             self.guard((), || on_thread.driver.tick_parts());
         }
         let mut audio = Active::new(&mut *plugin, setup, layout, events_room, self.ci.clone());
+        #[cfg(feature = "vst3")]
+        {
+            audio.built_from = Some(BuiltFrom {
+                setup,
+                latency: plugin.latency(),
+                loads,
+            });
+        }
         // The new processor read the plugin's offers as it was built, so the
         // next tick passes it each change from those.
         if let Ok(mut ci) = main.ci.try_borrow_mut()
