@@ -11023,7 +11023,8 @@ select one of its programs in every plugin, with an identity or without.
   channel, or bank 0, and keeps the last, without allocating. At the next
   tick it reads the plugin's programs, calls `Plugin::select_program` with
   the place of the first program of that bank and program, and loads the
-  factory preset whose place the method returns, if any. By default it
+  factory preset whose place the method returns, if any, unless the program
+  is already current and that preset in effect (D160). By default it
   returns the place when the presets turn Program Change on, which is that
   factory preset's place in the default list. A plugin that lists its own
   programs selects them itself and returns `None`. A Program Change that
@@ -12125,9 +12126,13 @@ block, so a plugin's migration upgrades an old one.
   that its channel selected last, or bank 0, as the UMP specification says.
   The next tick finds the program among the plugin's programs and selects it
   through `Plugin::select_program`, whose default loads the factory preset
-  of that number (D157), and the processor still gets the message. VST3 has
-  no Program Change event of its own, but a legacy controller event
-  (`kCtrlProgramChange`) carries one, which hosts built on JUCE send and
+  of that number (D157), and the processor still gets the message. The
+  current program's preset isn't loaded again while it is in effect, as in
+  VST3's program list, so what the player changed in it stays when a DAW
+  sends a track's Program Change at each start of playback. A host's load
+  that comes before that tick is newer, so the Program Change then selects
+  nothing. VST3 has no Program Change event of its own, but a legacy controller
+  event (`kCtrlProgramChange`) carries one, which hosts built on JUCE send and
   which reaches the engine like any MIDI. A VST3 host may also route Program
   Change to the program parameter below.
 - **VST3.** The component implements `IUnitInfo` with one unit, the root, and
@@ -12311,6 +12316,10 @@ To confirm, the choices made beyond the owners':
 - MIDI Program Change off until a plugin turns it on, and the processor still
   given the message. The alternatives were on for every plugin with presets,
   and the message taken out of the block once it loads a preset.
+- a Program Change of the current program loading nothing while its factory
+  preset is in effect, though the player changed it. The alternative was loading
+  it again, which brings the untouched preset back but undoes the player's
+  changes at each start of playback, and a preset load clears undo.
 - Program Change read on every channel and group of the plugin. The
   alternative was the first channel alone, or a channel per program list, as
   a multitimbral plugin needs.

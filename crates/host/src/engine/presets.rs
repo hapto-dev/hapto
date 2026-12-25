@@ -196,12 +196,18 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
+    /// Forgets the program that MIDI Program Change asked for, if the next
+    /// tick hasn't selected it yet. Thread: any but audio.
+    pub(super) fn forget_requested(&self) {
+        self.programs.requested.store(NONE, Ordering::Release);
+    }
+
     /// Selects the program that MIDI Program Change asked for, if any: it
     /// reads the plugin's programs, calls its `select_program` with the
     /// place of the first one of that bank and program, and loads the
-    /// factory preset that it returns, if any. A panic in the plugin's code
-    /// is a fault, and selects nothing. Thread: main, inside the plugin's
-    /// borrow.
+    /// factory preset that it returns, if any, unless the program is already
+    /// current and that preset in effect. A panic in the plugin's code is a
+    /// fault, and selects nothing. Thread: main, inside the plugin's borrow.
     ///
     /// Returns `None` when no Program Change asked for a program since the
     /// last call, and otherwise whether a preset loaded.
@@ -216,7 +222,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             let mut listed = hapto_ci::Programs::new();
             plugin.programs(&mut listed, factory);
             if let Some(place) = listed.place_of(bank_pc) {
-                load = plugin.select_program(place);
+                // The current program keeps what the player changed in its
+                // preset, because a DAW sends a track's Program Change again
+                // at each start of playback.
+                let current = listed.current() == Some(place);
+                load = plugin
+                    .select_program(place)
+                    .filter(|&index| !current || factory != Some(index));
             }
         });
         Some(load.is_some_and(|index| self.load_factory(index)))

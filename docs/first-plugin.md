@@ -500,10 +500,12 @@ loads as a host's block does, so `migrate` upgrades one that an older version
 of the plugin saved. The load leaves three things as they are: the bypass, MIDI
 learn's mappings, and the keys that the plugin names with `Presets::with_kept`,
 such as a window's size. `with_program_change` lets MIDI Program Change load a
-preset by its program, which by default is its place in the list. Leave it out
-and Program Change reaches only the processor. A page's preset browser is a
-few lines on `usePresets`, which the
-[page's README](../page/README.md#presets) shows.
+preset by its program, which by default is its place in the list. The program
+of the preset in effect loads nothing, so what the player changed stays when a
+DAW sends the track's Program Change again. Leave `with_program_change` out and
+Program Change reaches only the processor. A page's preset browser is a few
+lines on `usePresets`, which the [page's README](../page/README.md#presets)
+shows.
 
 To make a factory preset, set the sound in the standalone app, save it as a
 user preset from a page that calls `usePresets`'s `saveAs`, or from a test

@@ -861,17 +861,20 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// Loads a block the host handed over, or says why it did not take. The
-    /// first refusal of an instance writes a line with the reason, as
-    /// [`faults`](crate::faults) says; it is not a fault. Any thread but
-    /// audio.
+    /// Loads a block the host handed over, or says why it did not take. A
+    /// Program Change that no tick has selected yet is forgotten, since the
+    /// block is newer. The first refusal of an instance writes a line with
+    /// the reason, as [`faults`](crate::faults) says; it is not a fault. Any
+    /// thread but audio.
     pub(crate) fn load_saved(&self, bytes: &[u8]) -> Result<(), LoadError> {
         self.saved.load(bytes).inspect_err(|error| {
             self.faults.report_refused_load(
                 || format!("{} (instance {})", P::INFO.name, self.number),
                 error,
             );
-        })
+        })?;
+        self.forget_requested();
+        Ok(())
     }
 
     /// The main bus layout. Any thread.

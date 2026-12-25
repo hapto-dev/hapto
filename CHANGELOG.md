@@ -1698,6 +1698,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- A MIDI Program Change of the current program no longer loads its factory
+  preset again while that preset is in effect. A DAW sends a track's Program
+  Change at each start of playback, which undid what the player had changed in
+  the preset and cleared undo.
+- A project that a host loads right after a block with a Program Change keeps
+  its state. The next tick loaded the Program Change's preset over it.
 - A VST3 instrument that declares no orchestral articulations no longer crashes
   Cubase 16.0.10 as it is added to an instrument track. Cubase asks such a
   plugin for its table of articulations and crashes when the table is empty,

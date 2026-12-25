@@ -268,6 +268,8 @@ impl Presets {
     /// [`Plugin::programs`](crate::Plugin::programs) and
     /// [`Plugin::select_program`](crate::Plugin::select_program), which a
     /// plugin with a MIDI-CI identity also serves as MIDI-CI's `ProgramList`.
+    /// The program of the preset in effect loads nothing, so what the player
+    /// changed in it stays when a DAW sends the track's Program Change again.
     /// Without it, Program Change reaches only the processor, unless the
     /// plugin lists programs of its own. It needs MIDI input
     /// ([`PluginInfo::midi_input`](crate::PluginInfo::midi_input)). A VST3

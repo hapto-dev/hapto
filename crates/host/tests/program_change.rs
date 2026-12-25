@@ -4,7 +4,8 @@
 //! it. It loads nothing for another plugin, or for a program that no preset
 //! has. A Program Change without a bank stays in the bank that its channel
 //! selected last. The load keeps a value that the plugin set since the last
-//! tick.
+//! tick. The program of the preset in effect loads nothing, and a project
+//! that the host loads before the next tick replaces the Program Change.
 //!
 //! A registered controller that the plugin ties to a parameter, after a
 //! Program Change in its block, keeps its value when the preset loads, and
@@ -236,6 +237,47 @@ fn a_program_change_loads_nothing_for_a_plugin_that_did_not_turn_it_on_or_of_no_
     assert_eq!(current, None);
 }
 
+/// A DAW sends a track's Program Change again each time playback starts.
+#[test]
+fn a_program_change_of_the_preset_in_effect_keeps_what_the_player_changed() {
+    let mut play = Play::<Switched>::new(48_000.0);
+    play.midi1(0, &[0xC0, 1]);
+    play.render(64);
+    play.tick_until("the preset's load", |plugin| plugin.level.0.get() == 1.0);
+    play.with_plugin(|plugin| plugin.parts.ui().write(&plugin.level.0, 0.75));
+    play.midi1(64, &[0xC0, 1]);
+    play.render(64);
+    play.tick_until("the processor's read", |plugin| {
+        plugin.heard.load(Ordering::Relaxed) == 2
+    });
+    play.tick_until("a tick", |_| true);
+    assert_eq!(play.with_plugin(|plugin| plugin.level.0.get()), 0.75);
+    // Another preset's program still loads it, and so does the first one's
+    // after that.
+    for (frame, program, level) in [(128, 0, 0.25), (192, 1, 1.0)] {
+        play.midi1(frame, &[0xC0, program]);
+        play.render(64);
+        play.tick_until("the preset's load", |plugin| plugin.level.0.get() == level);
+    }
+}
+
+/// A host may load a project between a block with a Program Change and the
+/// next tick.
+#[test]
+fn a_load_after_a_program_change_keeps_the_loaded_state() {
+    let mut play = Play::<Switched>::new(48_000.0);
+    play.midi1(0, &[0xC0, 1]);
+    play.render(64);
+    play.app()
+        .load(br#"{"haptoStateVersion":1,"parameters":{"level":0.75}}"#)
+        .expect("the project loads");
+    for _ in 0..2 {
+        play.tick_until("a tick", |_| true);
+    }
+    assert_eq!(play.with_plugin(|plugin| plugin.level.0.get()), 0.75);
+    assert_eq!(current(&mut play), None);
+}
+
 /// The window reaches the session at the tick, after the engine loads the
 /// preset that Program Change asked for, so the load takes it first.
 #[test]
@@ -403,4 +445,82 @@ fn a_program_change_selects_a_program_that_the_plugin_lists_itself() {
         plugin.heard.load(Ordering::Relaxed) == 4
     });
     assert_eq!(play.with_plugin(|plugin| plugin.selected.clone()), [1, 0]);
+}
+
+/// An instrument with two programs of its own: a sine that it sets up
+/// itself, at a level of 0.25, and a pad that is the factory preset "High".
+struct Own {
+    level: Level,
+    parts: Parts,
+    selected: Vec<usize>,
+    heard: Arc<AtomicU32>,
+}
+
+impl Plugin for Own {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Own",
+        id: "dev.hapto.program-change-own",
+        ..Packs::INFO
+    };
+    const PRESETS: Presets = Presets::new(FACTORY);
+    type Params = Level;
+    type Processor = Counting;
+
+    fn new(level: Level, parts: Parts) -> Self {
+        Own {
+            level,
+            parts,
+            selected: Vec::new(),
+            heard: Arc::default(),
+        }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Counting {
+        Counting(Arc::clone(&self.heard))
+    }
+
+    fn programs(&self, programs: &mut Programs, _factory: Option<usize>) {
+        programs.push("Sine", BankPc::new(0, 0).expect("7 bits"));
+        programs.push("Pad", BankPc::new(0, 1).expect("7 bits"));
+        if let Some(&place) = self.selected.last() {
+            programs.set_current(place);
+        }
+    }
+
+    fn select_program(&mut self, place: usize) -> Option<usize> {
+        self.selected.push(place);
+        if place == 0 {
+            self.parts.ui().write(&self.level.0, 0.25);
+        }
+        (place == 1).then_some(1)
+    }
+}
+
+/// Goes from the pad to the sine and back. "High" is still the current
+/// preset under the sine, though the pad isn't the current program.
+#[test]
+fn a_program_change_back_to_a_program_with_a_preset_loads_it() {
+    let mut play = Play::<Own>::new(48_000.0);
+    for (frame, program, level) in [(0, 1, 1.0), (64, 0, 0.25), (128, 1, 1.0)] {
+        play.midi1(frame, &[0xC0, program]);
+        play.render(64);
+        play.tick_until("a tick", |_| true);
+        assert_eq!(
+            play.with_plugin(|own| own.level.0.get()),
+            level,
+            "at {frame}"
+        );
+    }
+    assert_eq!(play.with_plugin(|own| own.selected.clone()), [1, 0, 1]);
+}
+
+/// A state that doesn't load is no newer state, so the Program Change stands.
+#[test]
+fn a_refused_load_leaves_the_program_change_waiting() {
+    let mut play = Play::<Switched>::new(48_000.0);
+    play.midi1(0, &[0xC0, 1]);
+    play.render(64);
+    play.app().load(b"no json").expect_err("refused");
+    play.tick_until("a tick", |_| true);
+    assert_eq!(play.with_plugin(|plugin| plugin.level.0.get()), 1.0);
 }
