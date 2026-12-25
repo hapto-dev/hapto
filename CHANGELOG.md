@@ -1743,6 +1743,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   its own there, which took the pointer after the first pixels, and on macOS and
   Linux the host's gesture stayed open. Text in a control can no longer be
   selected.
+- A `select` marked `data-hapto-keys` keeps the keyboard after a pick, as its
+  mark asks, so the arrow keys step through it. It gave the keyboard back to the
+  host after the first step.
 - A plugin whose processor is large no longer overflows the stack when a host
   activates it. The engine held several copies of the processor on the stack, so
   a processor of about 90 KB could overflow the main thread of a Windows

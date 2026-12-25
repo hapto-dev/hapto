@@ -54,7 +54,8 @@ export interface KeyScope {
 /** Watches the page's events on `scope` and calls `send` whenever the page
     has the keyboard and nothing in it needs keys: no pointer is down and
     the focused element does not need them (`needsKeys`), or it is a
-    `select` whose pick was just made. Returns the function that stops it.
+    `select` with no mark whose pick was just made. Returns the function that
+    stops it.
 
     Three events ask, in the capture phase so a control that stops one hides
     nothing: a pointer's release, a focus that left, and a key pressed while
@@ -110,7 +111,8 @@ export function watchKeys(scope: KeyScope, send: () => void): () => void {
       (event) => {
         const target = event.target as Element | null;
         if (target?.tagName !== "SELECT") return;
-        picked = target;
+        // A marked select keeps the keyboard, so its pick gives nothing back.
+        picked = target.closest("[data-hapto-keys]") ? null : target;
         // The press that opened the list may have its release taken by the
         // list's own window, so the page never hears it.
         pointerDown = false;
