@@ -158,7 +158,7 @@ comments never cite an id: they state the reason in words, and
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
 | D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. | to confirm |
 | D121 | [How does the app reach a Mac's MIDI devices? (D114, D115, D118)](#d121-the-computers-midi-devices-on-macos) | Through CoreMIDI. The app has one client, made on a thread of its own that runs its run loop, with an input port for each open source and an output port and a thread for each open destination. An input port receives the source's own MIDI version, so a MIDI 1.0 device goes through D114's `Upgrade` as on Windows and Linux, and a MIDI 2.0 device's packets arrive as they came. Every packet keeps the time that CoreMIDI stamped it with. An output's thread hands CoreMIDI each message once it is due, and an output's close ends only the notes and pedals that it left on. A device's endpoint is keyed by CoreMIDI's unique id and a virtual endpoint by its name, and the list keeps each device endpoint's entity, by which `Device::pair_among` pairs a device's source and destination (D115). | to confirm |
-| D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It reports MIDI 2.0 to a host that sets MIDI 2.0 as its own protocol, and MIDI 1.0, which the engine upgrades, to any other. It sends the plugin's MIDI and MIDI-CI's replies through the output callback that the host set, the event list's when it set both, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, offers the editor as a Cocoa view, and lists the plugin's factory presets (D160). The context name, the CPU load and AUv3 are to come. | to confirm |
+| D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. While uninitialized, it reports MIDI 2.0 to any host that hasn't set MIDI 1.0. While initialized, it reports MIDI 2.0 to a host that set MIDI 2.0 as its own protocol, and MIDI 1.0, which the engine upgrades, to any other. It sends the plugin's MIDI and MIDI-CI's replies through the output callback that the host set, the event list's when it set both, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, offers the editor as a Cocoa view, and lists the plugin's factory presets (D160). The context name, the CPU load and AUv3 are to come. | to confirm |
 | D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
 | D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list reads through Windows MIDI Services where the PC can use it outside Hybrid mode, and through WinMM otherwise, and an app can ask for either. The first list waits for the service to list its devices. The bindings are generated from Microsoft's metadata. One backend thread for the process owns the watchers, and the session and each endpoint's connection open on the thread that opens a device. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole. A MIDI 2.0 endpoint gets the block's MIDI 2.0 as it is, unless it takes MIDI 1.0. Hapto ships no copy of Microsoft's DLL, so an app uses Windows' own copy, which Microsoft plans for 2027, or one that its author puts beside it. | decided |
 | D125 | [How does a page step a parameter, reset it or set it from typed text, and give a control of its own drawing the pointer and the keys? (B2, B3, D83, D107)](#d125-typed-parameters-and-the-control-hook) | Through `useParam`'s result, typed by the parameter's kind from the generated map that `createHooks` now takes, whose `step`, `reset` and `enter` the native side answers by the parameter's own step, default and units, and through `useControl`, which turns a drag, the keys, the wheel and a double-click into those calls for an element that the page draws. The template's page and the example gain's draw their controls on it, and no package of widgets ships. | decided |
@@ -6383,28 +6383,42 @@ ramp lands at its end value, and a scheduled event that names no parameter
 leaves the others to apply. An edit that the plugin makes reaches the host
 through `AUEventListenerNotify`, as a gesture's begin, value and end.
 
-The component reports MIDI 2.0 as its protocol to a host that sets MIDI 2.0
-as its own (`kAudioUnitProperty_HostMIDIProtocol`), and MIDI 1.0 to every other
-host. AudioToolbox converts the MIDI that a host sends to the protocol that the
-component reports, as `MusicDevice.h` says. So a MIDI 2.0 host's MIDI arrives as
-it was sent, and a MIDI 1.0 host's arrives as MIDI 1.0, which the engine
-upgrades (D114), as D121 chose for CoreMIDI, so that a keyboard plays the same
-in every format.
+While it is initialized, the component reports MIDI 2.0 as its protocol to a
+host that set MIDI 2.0 as its own (`kAudioUnitProperty_HostMIDIProtocol`), and
+MIDI 1.0 to every other host. AudioToolbox converts the MIDI that a host sends
+to the protocol that the component reports, as `MusicDevice.h` says. So a MIDI
+2.0 host's MIDI arrives as it was sent, and a MIDI 1.0 host's arrives as MIDI
+1.0, which the engine upgrades (D114), as D121 chose for CoreMIDI, so that a
+keyboard plays the same in every format.
 
-Apple's header says that a host sets its protocol before it initializes the
-instance. AudioToolbox on macOS 26.3 returns no error to a host whose value the
-component refuses, and keeps the host's value as its own, so the component
-takes every value that a host sets:
+While it is uninitialized, the component reports MIDI 2.0 to every host that
+hasn't set MIDI 1.0. AudioToolbox on macOS 26.3 reads the protocol of a
+component that it opens out of process before the host can set its own, and
+converts the host's MIDI to that one first. When the component reported MIDI 1.0
+there, a host that set MIDI 2.0, such as Logic Pro 12.2, lost all but 7 bits of
+each velocity, although the component reported MIDI 2.0 to it from then on. The
+cost is that AudioToolbox now converts the MIDI of some MIDI 1.0 hosts to MIDI
+2.0 and back.
+
+Apple's header says that a host sets its protocol before it reads the
+component's and before it initializes the instance. It also says that the
+component's protocol shouldn't change after the audio has been initialized. For
+a host that set none, the component's changes inside `Initialize`, and
+AudioToolbox on macOS 26.3 reads it again after that. AudioToolbox there returns
+no error to a host whose value the component refuses, and keeps the host's value
+as its own, so the component takes every value that a host sets:
 
 - A value other than MIDI 1.0 and MIDI 2.0 counts as no protocol, which gives
-  MIDI 1.0.
+  MIDI 2.0 while the instance is uninitialized and MIDI 1.0 while it is
+  initialized.
 - While the instance is uninitialized, the component reports from the value
   that the host set last.
 - `Initialize` latches that value, and the component reports from it until
   `Uninitialize`, because AudioToolbox reads the component's protocol at each
   `Initialize`.
 - When the protocol that the component reports changes, the listeners of
-  `kAudioUnitProperty_AudioUnitMIDIProtocol` are notified.
+  `kAudioUnitProperty_AudioUnitMIDIProtocol` are notified. For a host that set
+  no protocol, it changes at each `Initialize` and `Uninitialize`.
 
 The component takes the host's messages and event lists at their frames of the
 next render, before `Initialize` too, as JUCE's wrapper takes them. It takes a
@@ -6526,12 +6540,13 @@ because a VST3 view keeps its component alive.
 
 On a Mac mini with macOS 26.3, `auval -strict` passed the example gain as an
 `aumf` and the example EQ as an `aufx`, each built into a bundle by hand.
-AudioToolbox there hands a host's `MusicDeviceMIDIEvent` and `MusicDeviceSysEx`
-to the event-list selector, one packet a call, and refuses a SysEx before
-`Initialize` itself. The exporter's tests register their plugins in the test's
-own process with `AudioComponentRegister` and drive them through AudioToolbox,
-and the engine's shared tests run through it as well. The allocation gate
-renders through it, with MIDI out through each callback.
+AudioToolbox there hands a host's `MusicDeviceMIDIEvent` to the message selector
+until the first `Initialize`, and from then on hands that and
+`MusicDeviceSysEx` to the event-list selector, one packet a call. A SysEx before
+the first `Initialize` is refused. The exporter's tests register their plugins
+in the test's own process with `AudioComponentRegister` and drive them through
+AudioToolbox, and the engine's shared tests run through it as well. The
+allocation gate renders through it, with MIDI out through each callback.
 
 AudioToolbox on that Mac also stands between a host and the component's MIDI,
 as follows. Apple's headers document the conversions.
@@ -6540,6 +6555,25 @@ as follows. Apple's headers document the conversions.
   returns the value that the host set. It passes every value that a host sets
   to the component, returns no error to the host whatever the component
   returns, and reads the component's protocol at each `Initialize`.
+- AudioToolbox first converts a host's MIDI to a protocol that it read earlier,
+  and then to the one that the component reports while initialized. Out of
+  process, it reads the first one as it opens the component. For a host that
+  uses `AUAudioUnit`, in process or out of it, the first one is what the
+  component reported when the host fetched its MIDI block, or in process just
+  before `Initialize`.
+- So MIDI 1.0 from a host that set MIDI 1.0 or no protocol goes to MIDI 2.0 and
+  back when that first protocol is MIDI 2.0. Its notes, controllers and pitch
+  bends arrive with the values that were sent. A data entry of a parameter
+  number arrives twice, first with its high byte alone, and a bank select or a
+  parameter number's address arrives with the message that uses it. A bank
+  select sent with its high byte alone gains a low byte of 0.
+- A host that fetches `AUAudioUnit`'s `scheduleMIDIEventBlock` again for each
+  message, in process and with no protocol set, loses its bank selects and the
+  addresses of its parameter numbers on that way, because each block converts
+  its messages apart from the others'. Apple's header tells a host to fetch the
+  block once.
+- Out of process, a host's listener of the component's protocol wasn't called
+  for the change at `Initialize`.
 - AudioToolbox converts a MIDI 2.0 event list to MIDI 1.0 for a component that
   reports MIDI 1.0. For one that reports MIDI 2.0, it converts MIDI 1.0
   messages and event lists by CoreMIDI's rules, so MIDI 1.0 that a MIDI 2.0
@@ -6591,8 +6625,10 @@ recorded against the JUCE-built component doesn't reach this one's parameters,
 because JUCE names each parameter by a hash of its own. The context name, the
 CPU load and AUv3 are to come.
 
-Open: no real host has been checked to set MIDI 2.0 as its protocol, so MIDI
-2.0 in is checked only through the test host and AudioToolbox.
+Open: MIDI 2.0 in is checked in one real host, Logic Pro 12.2 with its MIDI 2.0
+setting on, and there for velocities alone. What Logic does with that setting
+off is unchecked, and so is every other host that loads the component out of
+process.
 
 Open: MIDI out is unchecked in a real host, and so is the packet list's
 callback alone, which AudioToolbox on macOS 26.3 never sets alone. On macOS
@@ -6602,8 +6638,10 @@ a host clears one is unchecked.
 
 To confirm, each chosen by one owner:
 
-- MIDI 2.0 reported only to a host that sets MIDI 2.0 as its own protocol, and
-  MIDI 1.0, which the engine upgrades, to every other host
+- MIDI 2.0 reported while initialized only to a host that set MIDI 2.0 as its
+  own protocol, and MIDI 1.0, which the engine upgrades, to every other host
+- MIDI 2.0 reported while uninitialized to every host that hasn't set MIDI 1.0,
+  at the cost of a conversion to MIDI 2.0 and back for some MIDI 1.0 hosts
 - every value of the host's protocol taken, a value other than MIDI 1.0 and
   MIDI 2.0 counted as no protocol
 - the host's protocol latched at `Initialize` until `Uninitialize`
@@ -6654,6 +6692,12 @@ To confirm, each chosen by one owner:
 - MIDI 2.0 reported to every host, which would have AudioToolbox upgrade a
   MIDI 1.0 host's MIDI by CoreMIDI's rules, so a keyboard would play
   differently in Audio Units than in every other format.
+- MIDI 2.0 reported while uninitialized only to a host that has set MIDI 2.0,
+  which left the velocities of MIDI 2.0 hosts such as Logic Pro at 7 bits.
+- MIDI 2.0 reported while uninitialized only inside macOS's hosting service,
+  which would spare the hosts that load the component in their own process the
+  conversion there and back. The component would have to know the service by the
+  name of its process, which Apple doesn't document.
 - Both callbacks called when a host sets both, which sends a host that keeps
   both every message twice, or the one that the host set last.
 - One list for each render, sized for the block's whole room, which a MIDI 1.0

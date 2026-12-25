@@ -6,10 +6,9 @@
 //! taken before `Initialize` too, as JUCE's wrapper takes them, and a SysEx
 //! is refused then, as Apple's base classes refuse it.
 //!
-//! On macOS 26.3, AudioToolbox hands a host's `MusicDeviceMIDIEvent` and
-//! `MusicDeviceSysEx` to the event-list selector, one packet a call, and
-//! refuses a SysEx before `Initialize` itself. The message and SysEx
-//! selectors serve a caller that reaches them directly.
+//! On macOS 26.3, AudioToolbox hands a host's `MusicDeviceMIDIEvent` to the
+//! message selector until the first `Initialize`. From then on, it hands that
+//! and `MusicDeviceSysEx` to the event-list selector, one packet a call.
 
 use std::ffi::c_void;
 use std::sync::atomic::Ordering;

@@ -865,17 +865,17 @@ Nothing is released yet. Not built: the CLAP exporter.
   command was built from, as `0.1.0 (1a2b3c4 2026-12-13)`, when it was built in
   a Hapto checkout. Every build has the same version until Hapto's crates are
   published, so an old install read the same as a new one.
-- MIDI 2.0 and MIDI out in Audio Units. The component reports MIDI 2.0 to a
-  host that sets MIDI 2.0 as its own protocol, so the processor receives that
-  host's MIDI 2.0 event lists as they were sent, with their per-note
-  controllers and note attributes. It reports MIDI 1.0, which the engine
-  upgrades as before, to any other host. A plugin that sends MIDI offers a
-  MIDI output, and its MIDI out reaches the host through
+- MIDI 2.0 and MIDI out in Audio Units. While it is initialized, the component
+  reports MIDI 2.0 to a host that set MIDI 2.0 as its own protocol, so the
+  processor receives that host's MIDI 2.0 event lists as they were sent, with
+  their per-note controllers and note attributes. It reports MIDI 1.0, which the
+  engine upgrades as before, to any other host. A plugin that sends MIDI offers
+  a MIDI output, and its MIDI out reaches the host through
   `kAudioUnitProperty_MIDIOutputEventListCallback`, in the host's protocol, or
   `kAudioUnitProperty_MIDIOutputCallback`, as MIDI 1.0 bytes. For a plugin that
-  names a MIDI-CI identity and takes MIDI, the engine replies to MIDI-CI
-  through them while the host has set one, from a plugin that sends no MIDI of
-  its own too, with at most 96 packets of replies in a render. On macOS 26.3,
+  names a MIDI-CI identity and takes MIDI, the engine replies to MIDI-CI through
+  them while the host has set one, from a plugin that sends no MIDI of its own
+  too, with at most 96 packets of replies in a render. On macOS 26.3,
   AudioToolbox passes at most about 128 messages of a render from a component
   that it loads out of process and drops the rest, so a plugin that sends more
   in one render loses them there. `hapto_host::au::TestHost` has
@@ -1698,6 +1698,18 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- An Audio Units plugin gets the 16-bit velocities of a MIDI 2.0 host such as
+  Logic Pro, where AudioToolbox could round them to 7 bits, above all in a host
+  that loads the plugin out of process.
+  AudioToolbox reads the component's protocol before the host can set its own,
+  and converts the host's MIDI to it first, and the component reported MIDI 1.0
+  at that point. The component now reports MIDI 2.0 until it is initialized,
+  unless the host has set MIDI 1.0. The MIDI of a MIDI 1.0 host still arrives as
+  MIDI 1.0, but AudioToolbox may convert it to MIDI 2.0 and back on the way, so
+  a parameter number's data entry can arrive twice, first with its high byte
+  alone. Before `initialize`,
+  `hapto_host::au::TestHost::midi_protocol` now returns `Midi2` unless the test
+  set `Midi1`.
 - A VST3 instrument that declares no orchestral articulations no longer crashes
   Cubase 16.0.10 as it is added to an instrument track. Cubase asks such a
   plugin for its table of articulations and crashes when the table is empty,

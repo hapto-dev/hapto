@@ -15,9 +15,9 @@
 //!   supported.
 //! - The host's MIDI arrives as MIDI 2.0 from a host that sets MIDI 2.0 as its
 //!   own protocol, and as MIDI 1.0, which Hapto upgrades as in every other
-//!   format, from any other host (`protocol.rs`). The plugin's MIDI out goes
-//!   to the host's output callbacks, and so do MIDI-CI's replies
-//!   (`midi_out.rs`).
+//!   format, from any other host. `protocol.rs` says which protocol the
+//!   component reports, and when. The plugin's MIDI out goes to the host's
+//!   output callbacks, and so do MIDI-CI's replies (`midi_out.rs`).
 //! - Parameters are in their own units, such as dB or Hz, as Apple's Audio
 //!   Units publish theirs. The saved state goes in the class info, beside the
 //!   keys that every component's state has.
