@@ -285,7 +285,7 @@ impl Version {
         }
     }
 
-    /// Returns the version that `text` holds, such as `1.99.1` or `14.0`.
+    /// Returns the version that `text` holds, such as `1.101.0` or `14.0`.
     ///
     /// The text is numbers joined by dots. The version keeps the first three,
     /// and a missing minor or patch number reads as 0. Text that holds
@@ -337,7 +337,7 @@ impl Version {
 
 impl fmt::Display for Version {
     /// Writes the version with its patch number only when that isn't 0, as
-    /// `1.99` or `0.3.49`.
+    /// `1.101` or `0.3.49`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}", self.major, self.minor)?;
         if self.patch != 0 {

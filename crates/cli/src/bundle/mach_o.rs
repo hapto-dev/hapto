@@ -190,6 +190,11 @@ impl Universal {
     /// `lipo`. Returns the file, and the Audio Units component that the first
     /// target's build records, if it records one.
     ///
+    /// The linker names a library by the absolute path that it writes it to,
+    /// which holds the author's folders and which Cargo's `trim-paths` leaves
+    /// in. So this gives the file a name without them. A host finds the module
+    /// by its place in the bundle and never by this name.
+    ///
     /// Cargo doesn't build a crate again when `MACOSX_DEPLOYMENT_TARGET`
     /// changes, so the variable is set only here, for builds with `--target`,
     /// whose folders under Cargo's target folder no plain `cargo build`
@@ -197,8 +202,8 @@ impl Universal {
     ///
     /// # Errors
     ///
-    /// Returns the build or the join that failed, or why the component's
-    /// record could not be read.
+    /// Returns the build, the join or the naming that failed, or why the
+    /// component's record could not be read.
     fn build_module(
         &self,
         workspace: &Workspace,
@@ -214,6 +219,13 @@ impl Universal {
             .with_context(|| format!("the module for {target}"))?;
             module_of(&artifacts, plugin)
         })?;
+        tool::run(
+            Command::new("install_name_tool")
+                .arg("-id")
+                .arg(format!("@rpath/{}", self.file))
+                .arg(&universal),
+            "install_name_tool",
+        )?;
         Ok((universal, Component::read(&first_slice)?))
     }
 

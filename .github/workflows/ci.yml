@@ -609,7 +609,7 @@ jobs:
           sudo chmod a+rw /dev/kvm
       - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
         with:
-          tool: cargo-llvm-cov@0.8.5
+          tool: cargo-llvm-cov@0.9.1
       # The ALSA backend's sequencer tests run in the VM, writing their
       # coverage back into the target directory the report reads.
       - name: Measure
@@ -757,9 +757,12 @@ jobs:
   # bindings. Then npm installs the page's packages, and the page
   # type-checks and builds. A second ignored test makes the quick start's
   # change to a new effect and builds that, its page too. A third has
-  # `cargo hapto build` lay out a new effect's app, and starts it. On macOS
-  # the app's program is universal, so the lane adds the targets.
-  # On Linux the app links ALSA.
+  # `cargo hapto build` lay out a new effect's app, and starts it. Another
+  # looks for the author's folders in a new effect's release bundle. On macOS
+  # the app's program and the bundle's module are universal, so the lane adds
+  # the targets.
+  # On Linux the app links ALSA, and a bundle with a page carries the page's
+  # helper, which links WebKitGTK.
   template:
     name: cargo hapto init (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'
@@ -779,10 +782,12 @@ jobs:
       - name: The targets of a universal app
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - name: alsa-lib
+      - name: alsa-lib and WebKitGTK
         if: runner.os == 'Linux'
         timeout-minutes: 5
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libgtk-3-dev
       # The runner's own Node may be older than the page takes.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

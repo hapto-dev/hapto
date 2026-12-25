@@ -69,8 +69,8 @@ history, and the [glossary](docs/glossary.md) of the words Hapto coins.
 
 ## Develop
 
-The minimum supported Rust version is 1.99, the workspace's `rust-version`;
-`rust-toolchain.toml` pins 1.99.1 for development. The tests of `@hapto/page`
+The minimum supported Rust version is 1.101, the workspace's `rust-version`;
+`rust-toolchain.toml` pins 1.101.0 for development. The tests of `@hapto/page`
 need Node 22.22.2, 24.15.0 or 26 and later (jsdom 30's floor).
 
 ```sh

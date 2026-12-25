@@ -322,7 +322,9 @@ fn last_index(labels: &[&str]) -> f32 {
 /// The real-units width of a choice's 0..1, floored at 1 so a degenerate
 /// choice cannot divide by zero.
 fn choice_span(labels: &[&str]) -> f64 {
-    labels.len().saturating_sub(1).max(1) as f64
+    // A length fits a signed integer, which x86-64 converts to a float in
+    // fewer instructions than an unsigned one.
+    labels.len().saturating_sub(1).max(1).cast_signed() as f64
 }
 
 /// A continuous parameter's range.

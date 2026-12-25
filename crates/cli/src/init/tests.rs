@@ -407,6 +407,21 @@ fn a_new_crate_s_debug_build_is_optimised_a_little() {
     }
 }
 
+/// `a_new_effect_s_release_build_names_no_folder_of_its_author_s` shows what it
+/// does.
+#[test]
+fn a_new_crate_s_release_build_trims_its_paths() {
+    for template in templates() {
+        let manifest = new_crate("my-plugin", template).render(COMMON[0].1);
+        let release = manifest.split("\n[profile.release]\n").nth(1);
+        let release = release.and_then(|rest| rest.split("\n[").next());
+        assert!(
+            release.is_some_and(|keys| keys.contains("\ntrim-paths = \"object\"\n")),
+            "{template:?}: {manifest}"
+        );
+    }
+}
+
 #[test]
 fn a_page_s_sections_are_written_with_the_page_alone() {
     let text = "a\n{{#page}}\nwith\n{{/page}}\n{{^page}}\nwithout\n{{/page}}\nb\n";
@@ -994,6 +1009,69 @@ fn a_new_effect_loads_the_deepest_plain_value_at_the_limit() {
     let test = written.dir.join("tests/deep_value.rs");
     std::fs::write(test, deep_value()).expect("written");
     written.passes().expect("the crate with a deep value");
+}
+
+/// No file of the VST3 bundle that `cargo hapto build` makes of a new effect
+/// holds a path that Rust, or on macOS the linker, writes there by default:
+/// one in the crate's own folder, in this checkout's, or in the home folder,
+/// which holds Cargo's copies of the dependencies.
+///
+/// It builds without the release profile's fat LTO and single codegen unit,
+/// which take most of the build's time and change no path.
+#[test]
+#[ignore = "builds a whole plugin crate"]
+fn a_new_effect_s_release_bundle_names_no_folder_of_its_author_s() {
+    use crate::bundle::{self, Output, Profile};
+    use crate::workspace::Workspace;
+    let effect = Template {
+        kind: Kind::Effect,
+        page: true,
+    };
+    let written = Written::new("trimmed", "my-trimmed", effect);
+    // Cargo takes a profile from its own configuration before the manifest's.
+    let quick = "[profile.release]\nlto = \"off\"\ncodegen-units = 16\n";
+    let settings = written.dir.join(".cargo");
+    std::fs::create_dir_all(&settings).expect("made");
+    std::fs::write(settings.join("config.toml"), quick).expect("written");
+    let workspace = Workspace::read(&written.dir).expect("the crate's workspace");
+    let plugin = workspace.plugin(None, &written.dir).expect("the plugin");
+    let only = [Output::Vst3];
+    let bundles = bundle::build(&workspace, &plugin, false, Profile::Release, &only)
+        .expect("the release bundle");
+    let bundle = bundles.vst3.expect("the VST3 bundle").path;
+
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent();
+    let checkout = crates.and_then(Path::parent).expect("the checkout");
+    let home = std::env::home_dir().expect("a home folder");
+    let mut read = 0;
+    let mut folders = vec![bundle];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("readable") {
+            let file = entry.expect("an entry").path();
+            if file.is_dir() {
+                folders.push(file);
+                continue;
+            }
+            let bytes = std::fs::read(&file).expect("the file's bytes");
+            read += 1;
+            for folder in [written.dir.as_path(), checkout, &home] {
+                let native = folder.to_string_lossy().into_owned();
+                let slashed = native.replace('\\', "/");
+                for path in [native, slashed] {
+                    let holds = holds(&bytes, path.as_bytes());
+                    assert!(!holds, "{} holds {path}", file.display());
+                }
+            }
+        }
+    }
+    assert!(read > 0, "the bundle holds no file");
+}
+
+/// Returns whether `bytes` holds `text`, in any mix of ASCII cases.
+fn holds(bytes: &[u8], text: &[u8]) -> bool {
+    bytes
+        .windows(text.len())
+        .any(|window| window.eq_ignore_ascii_case(text))
 }
 
 /// A new effect whose manifest says that its app ships gets the app from

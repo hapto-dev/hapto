@@ -5,7 +5,7 @@ members = ["crates/*", "examples/*", "xtask"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.101"
 authors = ["Christopher N Vlavianos"]
 license = "MIT"
 repository = "https://github.com/hapto-dev/hapto"
@@ -204,8 +204,12 @@ too_many_lines = "warn"
 [profile.release]
 lto = "fat"
 codegen-units = 1
+# Leaves the paths of this machine's folders out of the binaries.
+trim-paths = "object"
 
-# A release build with debug info, for profilers.
+# A release build with debug info, for profilers, which find the source by its
+# full path.
 [profile.profiling]
 inherits = "release"
 debug = true
+trim-paths = "none"
