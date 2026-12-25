@@ -1079,7 +1079,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     #[cfg(feature = "vst3")]
     pub(crate) fn arrange(&self, main: &Main<P, H>, layout: Width) -> bool {
         // WaveLab asks for this one from inside the call that tells it of a
-        // latency, and is reported to turn off a plugin that refuses it.
+        // latency.
         if layout == self.answers.layout() {
             return true;
         }

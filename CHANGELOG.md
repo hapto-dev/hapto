@@ -1807,8 +1807,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   the right one from a plugin that reports none while inactive.
 - A VST3 host that asks for the bus layout that the plugin already has is
   answered with success while the plugin is active too. WaveLab asks for it
-  when it is told of a latency, and is reported to turn off a plugin that
-  refuses it.
+  when it is told of a latency.
 - The standalone app hands its plugin a SysEx of up to 8 KiB from a MIDI
   device whole, the longest that a plugin reads. An input held half a block, so
   a synth's dump of more than about 5 KB arrived in parts when it came fast or

@@ -1986,12 +1986,11 @@ stays the activation's until the first tick after a deactivation. A host told of
 a latency may deactivate, read it and activate, the order that Steinberg gives,
 and from a plugin that has none while inactive it would otherwise plan for none.
 Asking for the layout that it already has succeeds while active too, because
-WaveLab does so from inside that call and is reported to turn off a plugin that
-refuses it. D53's timer is a message-only window per instance on Windows. It
-asks for 15 ms, which the system clock's 15.6 ms tick gives: about 64 Hz, so
-learn's burst of 15 ticks lasts about 234 ms, not D53's 250. On macOS it is a
-run loop timer at 60 Hz, and for any other platform the exporter does not build
-(D74).
+WaveLab does so from inside that call. D53's timer is a message-only window per
+instance on Windows. It asks for 15 ms, which the system clock's 15.6 ms tick
+gives: about 64 Hz, so learn's burst of 15 ticks lasts about 234 ms, not D53's
+250. On macOS it is a run loop timer at 60 Hz, and for any other platform the
+exporter does not build (D74).
 
 **Alternatives.** The alternative was a separate controller class, as JUCE built
 it, which needs a second copy of every value kept in step through the host; for
