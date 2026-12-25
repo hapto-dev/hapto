@@ -20,7 +20,7 @@ use super::abi::{self, CStruct};
 ///
 /// ```
 /// let header = hapto_host::cabi::header();
-/// assert!(header.contains("#define HAPTO_ABI_VERSION 4u"));
+/// assert!(header.contains("#define HAPTO_ABI_VERSION 5u"));
 /// assert!(header.contains("const HaptoPlugin* hapto_plugin(void);"));
 /// ```
 pub fn header() -> String {
@@ -135,11 +135,12 @@ const PREAMBLE: &str = "\
 //   reads or writes them meanwhile. Any two channels, in either list, are
 //   one buffer or share no float: an output may be an input's buffer, as
 //   in place. `midi_in` is null or valid for reading its count of
-//   packets, `midi_out` null or valid for writing its capacity, and
-//   `midi_out_count` null or valid for writing one count, until `process`
-//   returns. Nothing else reads or writes them meanwhile, and none shares
-//   a byte with another, with a channel or with the `HaptoProcess`, so
-//   MIDI is never processed in place.
+//   packets, `midi_out` and `shown` null or valid for writing their
+//   capacities, and `midi_out_count` and `shown_count` null or valid for
+//   writing one count, until `process` returns. Nothing else reads or
+//   writes them meanwhile, and none shares a byte with another, with a
+//   channel or with the `HaptoProcess`, so MIDI is never processed in
+//   place.
 // - A `HaptoHost`'s callbacks and context stay valid until `destroy`
 //   returns; `save`'s writer and its context, until `save` returns.
 //

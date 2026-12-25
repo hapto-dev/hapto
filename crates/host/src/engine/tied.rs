@@ -11,11 +11,9 @@
 //! itself, stay in the block and move nothing.
 //!
 //! The parameter takes the controller's value as [`RegisteredController`]
-//! says, stepped by [`listed_steps`]. The write tells the host nothing at
-//! once. The tick asks the host to re-read every value at most every
-//! [`RESCAN_TICKS`] ticks while tied controllers move, and once more at the
-//! first tick after they stop ([`Tied::rescan_due`]), so a sweep costs the
-//! host a few re-reads a second, and the host records no automation.
+//! says, stepped by [`listed_steps`]. The write is a sync
+//! ([`AudioParams::sync`]), so the host shows the value and records no
+//! automation of it, because it recorded the controller.
 //!
 //! A tied controller that follows a Program Change keeps its value when the
 //! preset that the Program Change asks for loads at the next tick
@@ -28,7 +26,7 @@
 //! [tied]: crate::PluginInfo::registered_controllers
 //! [`RegisteredController`]: crate::RegisteredController
 
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use hapto_ci::Offer;
 use hapto_params::{AudioParams, Kind, ParamId, ParamSet};
@@ -39,10 +37,6 @@ use crate::controllers::{claims, listed_steps};
 
 /// Every channel of a group.
 const EVERY_CHANNEL: u16 = u16::MAX;
-
-/// The ticks between two re-reads that moving tied controllers ask the host
-/// for, so about six a second at the engine's 60 ticks a second.
-pub(super) const RESCAN_TICKS: u64 = 10;
 
 /// A registered controller that the plugin ties to a parameter.
 #[derive(Debug)]
@@ -111,28 +105,13 @@ impl Route {
 }
 
 /// The registered controllers that a plugin ties to its parameters, as the
-/// audio thread moves them, and what the tick owes the host for them.
-#[derive(Debug)]
+/// audio thread moves them.
+#[derive(Debug, Default)]
 pub(super) struct Tied {
     routes: Box<[Route]>,
     /// Set from a block that holds a Program Change until the tick that
     /// loads its preset.
     program: AtomicBool,
-    /// Set when a block moved a parameter, until the tick reads it.
-    moved: AtomicBool,
-    /// The main thread's count of ticks, from [`RESCAN_TICKS`] so that a
-    /// first move is told at once, and the tick of the last re-read asked
-    /// for.
-    ticks: AtomicU64,
-    told_at: AtomicU64,
-    /// Whether a moved value waits for a re-read.
-    owed: AtomicBool,
-}
-
-impl Default for Tied {
-    fn default() -> Tied {
-        Tied::with(Box::new([]))
-    }
 }
 
 impl Tied {
@@ -141,10 +120,6 @@ impl Tied {
         Tied {
             routes,
             program: AtomicBool::new(false),
-            moved: AtomicBool::new(false),
-            ticks: AtomicU64::new(RESCAN_TICKS),
-            told_at: AtomicU64::new(0),
-            owed: AtomicBool::new(false),
         }
     }
 
@@ -176,7 +151,6 @@ impl Tied {
             return;
         }
         let mut program = false;
-        let mut moved = false;
         events.retain(|event| {
             let Some(voice) = event.channel_voice() else {
                 return true;
@@ -197,7 +171,7 @@ impl Tied {
                             && route.index == index
                             && route.applies_on(voice.group, voice.channel)
                         {
-                            moved |= params.sync_untold(route.id, route.value(value));
+                            params.sync(route.id, route.value(value));
                             route.after_program.store(value, Ordering::Relaxed);
                             route.pending.store(true, Ordering::Release);
                             taken = true;
@@ -210,9 +184,6 @@ impl Tied {
         });
         if program {
             self.program.store(true, Ordering::Release);
-        }
-        if moved {
-            self.moved.store(true, Ordering::Release);
         }
     }
 
@@ -230,37 +201,10 @@ impl Tied {
         }
         for route in &*self.routes {
             let bits = route.after_program.load(Ordering::Relaxed);
-            if route.pending.swap(false, Ordering::Acquire)
-                && loaded
-                && params.sync_untold(route.id, route.value(bits))
-            {
-                self.moved.store(true, Ordering::Release);
+            if route.pending.swap(false, Ordering::Acquire) && loaded {
+                params.sync(route.id, route.value(bits));
             }
         }
-    }
-
-    /// Returns whether the host should re-read every value at this tick for
-    /// the parameters that tied controllers moved.
-    ///
-    /// It does at once for a first move, then at most every
-    /// [`RESCAN_TICKS`] ticks while they move, and at the first tick after
-    /// they stop. Thread: main, once a tick.
-    pub(super) fn rescan_due(&self) -> bool {
-        let tick = self.ticks.fetch_add(1, Ordering::Relaxed).saturating_add(1);
-        let moving = self.moved.swap(false, Ordering::AcqRel);
-        if moving {
-            self.owed.store(true, Ordering::Relaxed);
-        }
-        if !self.owed.load(Ordering::Relaxed) {
-            return false;
-        }
-        let waited = tick.saturating_sub(self.told_at.load(Ordering::Relaxed));
-        if moving && waited < RESCAN_TICKS {
-            return false;
-        }
-        self.owed.store(false, Ordering::Relaxed);
-        self.told_at.store(tick, Ordering::Relaxed);
-        true
     }
 
     /// Sets the channels on which each controller moves its parameter.
