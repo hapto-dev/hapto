@@ -1738,6 +1738,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   that carry a track's controllers keep none, so each controller went to 0. The
   hidden parameters now have titles such as "MIDI CC 7, channel 1", which those
   hosts leave out.
+- A drag of a control made with `useControl` goes on when it starts on a
+  picture or on selected text inside the control. The browser started a drag of
+  its own there, which took the pointer after the first pixels, and on macOS and
+  Linux the host's gesture stayed open. Text in a control can no longer be
+  selected.
 - A plugin whose processor is large no longer overflows the stack when a host
   activates it. The engine held several copies of the processor on the stack, so
   a processor of about 90 KB could overflow the main thread of a Windows

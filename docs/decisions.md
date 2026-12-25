@@ -7418,6 +7418,9 @@ so a page writes a parameter one way.
   of one parameter each take a `useParam` of their own, because one result has
   one gesture. The keys and the wheel do nothing during a drag. A slider gets
   `touch-action: none`, so that a touch drag doesn't scroll the page. The
+  browser's own drag, of a picture or of selected text, takes the pointer that a
+  control captured, so either kind stops it, and text in a control can't be
+  selected. The
   element gets its ARIA role, state and the parameter's name, and joins the tab
   order. It needs keys (D107)
   while it has the focus from the keyboard, which `:focus-visible` matches,
