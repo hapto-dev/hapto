@@ -12,8 +12,18 @@ keywords = ["midi", "midi2", "ump", "audio", "plugin"]
 categories = ["multimedia::audio"]
 publish.workspace = true
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+# `hapto_params::Choices` for `Key` and `Channel`, so that a choice parameter
+# can hold one.
+params = ["dep:hapto-params"]
+
 [dependencies]
 hapto-audio.workspace = true
+hapto-params = { workspace = true, optional = true }
 hapto-ump.workspace = true
 
 [dev-dependencies]

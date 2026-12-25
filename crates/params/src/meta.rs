@@ -28,7 +28,7 @@ impl Kind {
     /// ```
     /// use hapto_params::Kind;
     /// assert_eq!(Kind::Bool.steps(), 2);
-    /// assert_eq!(Kind::Choice(&["Peak", "Shelf", "Notch"]).steps(), 3);
+    /// assert_eq!(Kind::choice(&["Peak", "Shelf", "Notch"]).steps(), 3);
     /// assert_eq!(Kind::continuous(0.0, 10.0, 1.0, None).steps(), 11); // 0, 1, ... 10
     /// assert_eq!(Kind::continuous(0.0, 10.0, 0.0, None).steps(), 0); // continuous
     /// ```
@@ -50,7 +50,7 @@ impl Kind {
     /// use hapto_params::Kind;
     ///
     /// assert!(Kind::Bool.is_discrete());
-    /// assert!(Kind::Choice(&["Peak", "Shelf"]).is_discrete());
+    /// assert!(Kind::choice(&["Peak", "Shelf"]).is_discrete());
     /// // Stepped, but still continuous to a host.
     /// assert!(!Kind::continuous(0.0, 10.0, 1.0, None).is_discrete());
     /// ```
@@ -134,8 +134,8 @@ impl ParamDecl {
     ///
     /// # Panics
     ///
-    /// When the declaration's format panics, and in a debug build on a thread
-    /// that [`audio_thread::enter`] marks.
+    /// When the declaration's format or a choice's label function panics, and
+    /// in a debug build on a thread that [`audio_thread::enter`] marks.
     ///
     /// # Examples
     ///
@@ -143,7 +143,7 @@ impl ParamDecl {
     /// use hapto_params::{Kind, ParamDecl};
     ///
     /// let gain = ParamDecl::new("gain", "Gain", Kind::continuous(-60.0, 12.0, 0.1, None), 0.0);
-    /// let mode = ParamDecl::new("mode", "Mode", Kind::Choice(&["Peak", "Shelf"]), 0.0);
+    /// let mode = ParamDecl::new("mode", "Mode", Kind::choice(&["Peak", "Shelf"]), 0.0);
     ///
     /// assert_eq!(gain.format_real(-6.0), "-6"); // the step's decimals, zeros trimmed
     /// assert_eq!(mode.format_real(1.0), "Shelf");
@@ -168,7 +168,7 @@ impl ParamDecl {
             Kind::Choice(labels) => {
                 let last = labels.len().saturating_sub(1) as f32;
                 let index = value.round_ties_even().clamp(0.0, last) as usize;
-                labels.get(index).copied().unwrap_or_default().to_owned()
+                labels.get(index).unwrap_or_default().into_owned()
             }
         }
     }
@@ -189,8 +189,8 @@ impl ParamDecl {
     ///
     /// # Panics
     ///
-    /// When the declaration's parse panics, and in a debug build on a thread
-    /// that [`audio_thread::enter`] marks.
+    /// When the declaration's parse or a choice's label function panics, and in
+    /// a debug build on a thread that [`audio_thread::enter`] marks.
     ///
     /// # Examples
     ///
@@ -199,7 +199,7 @@ impl ParamDecl {
     ///
     /// let gain = ParamDecl::new("gain", "Gain", Kind::continuous(-60.0, 12.0, 0.1, None), 0.0)
     ///     .with_unit("dB");
-    /// let mode = ParamDecl::new("mode", "Mode", Kind::Choice(&["Peak", "Shelf"]), 0.0);
+    /// let mode = ParamDecl::new("mode", "Mode", Kind::choice(&["Peak", "Shelf"]), 0.0);
     ///
     /// assert_eq!(gain.parse_real("-6.5 dB", 0.0), Some(-6.5)); // the unit may follow
     /// assert_eq!(gain.parse_real("loud", 0.0), None);
@@ -231,7 +231,7 @@ impl ParamDecl {
                 }
             }
             Kind::Choice(labels) => {
-                let found = labels.iter().position(|label| *label == text).or_else(|| {
+                let found = labels.iter().position(|label| label == text).or_else(|| {
                     labels
                         .iter()
                         .position(|label| label.eq_ignore_ascii_case(text))

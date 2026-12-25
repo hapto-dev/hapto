@@ -21,7 +21,7 @@ fn steps_count_every_reachable_value_and_0_means_continuous() {
     assert_eq!(range(0.0, 9.0, 3.0).steps(), 4);
     assert_eq!(range(-1.0, 1.0, 0.5).steps(), 5);
     assert_eq!(Kind::Bool.steps(), 2);
-    assert_eq!(Kind::Choice(&LABELS).steps(), 3);
+    assert_eq!(Kind::choice(&LABELS).steps(), 3);
     // Saturates rather than overflowing.
     assert_eq!(range(0.0, 1.0e9, 1.0e-3).steps(), u32::MAX);
 }
@@ -46,8 +46,8 @@ fn only_bool_and_choice_are_discrete() {
     // A stepped range is continuous to every host.
     assert!(!range(0.0, 10.0, 1.0).is_discrete());
     assert!(Kind::Bool.is_discrete() && Kind::Bool.is_boolean());
-    assert!(Kind::Choice(&LABELS).is_discrete());
-    assert!(!Kind::Choice(&LABELS).is_boolean());
+    assert!(Kind::choice(&LABELS).is_discrete());
+    assert!(!Kind::choice(&LABELS).is_boolean());
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn a_bool_shows_on_or_off_and_reads_only_the_words_for_on_and_off() {
 
 #[test]
 fn a_choice_shows_its_label_and_an_unknown_label_keeps_the_current_one() {
-    let param = decl(Kind::Choice(&LABELS), "");
+    let param = decl(Kind::choice(&LABELS), "");
     assert_eq!(param.format_real(1.0), "Mid");
     assert_eq!(param.parse_real("High", 0.0), Some(2.0));
     assert_eq!(param.parse_real("high", 0.0), Some(2.0));

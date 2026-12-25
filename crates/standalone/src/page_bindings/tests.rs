@@ -7,12 +7,18 @@ use hapto_host::{
     AuCodes, Block, Category, Commands, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
     ValueFields, Values,
 };
-use hapto_params::{Declarer, Kind, ParamDecl, Params, Value};
+use hapto_params::{Declarer, Kind, Labels, ParamDecl, Params, Value};
 
 use super::{FILE, bindings, write};
 
 #[derive(Clone)]
 struct Table;
+
+/// Labels from a function, which the page gets written out as a list's are.
+const MODES: Labels = Labels::from_fn(2, |index| {
+    let mode = if index == 0 { "Clean" } else { "Warm" };
+    mode.to_owned()
+});
 
 impl Params for Table {
     fn declare(p: &mut Declarer) -> Self {
@@ -24,7 +30,7 @@ impl Params for Table {
                 -12.0,
             )
             .with_unit("dB"),
-            ParamDecl::new("mode", "Mode", Kind::Choice(&["Clean", "Warm"]), 0.0),
+            ParamDecl::new("mode", "Mode", Kind::Choice(MODES), 0.0),
             ParamDecl::new("bypass", "Bypass", Kind::Bool, 0.0).as_bypass(),
         ]);
         Table

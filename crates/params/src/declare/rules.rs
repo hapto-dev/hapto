@@ -2,10 +2,15 @@
 //! `const fn`. A typed declaration's `checked` applies them while compiling,
 //! and [`ParamSetBuilder::add`](crate::ParamSetBuilder::add) and
 //! [`Declarer::add`](crate::Declarer::add) apply the same ones when a
-//! parameter is added. What only the whole set shows, a key another
-//! parameter has, say, the builder checks on its own.
+//! parameter is added. Labels that a function returns are the exception,
+//! because a `const fn` can't call the function: `checked` checks only their
+//! count, and [`function_labels`] checks the rest when the parameter is added.
+//! What only the whole set shows, a key another parameter has, say, the
+//! builder checks on its own.
 
-use crate::{DeclError, MAX_KEY_LEN, RESERVED_HOST_IDS, Range, host_id};
+use std::collections::HashSet;
+
+use crate::{DeclError, Labels, MAX_KEY_LEN, RESERVED_HOST_IDS, Range, host_id};
 
 /// `first`, or `then` when `first` passed: a `const fn` cannot use `?`.
 pub(crate) const fn and(
@@ -62,13 +67,16 @@ pub(crate) const fn group(key: &'static str, group: &'static str) -> Result<(), 
 
 /// The label rules: at least two, none empty or padded with whitespace as
 /// `str::trim` reads it, and no two that differ only in ASCII case.
-pub(crate) const fn labels(
-    key: &'static str,
-    labels: &'static [&'static str],
-) -> Result<(), DeclError> {
+///
+/// A `const fn` can't call the function of [`Labels::from_fn`], so for those
+/// this checks only the count, and [`function_labels`] checks the rest.
+pub(crate) const fn labels(key: &'static str, labels: Labels) -> Result<(), DeclError> {
     if labels.len() < 2 {
         return Err(DeclError::TooFewChoices(key));
     }
+    let Some(labels) = labels.list() else {
+        return Ok(());
+    };
     let mut index = 0;
     while index < labels.len() {
         let (earlier, rest) = labels.split_at(index);
@@ -82,17 +90,65 @@ pub(crate) const fn labels(
     Ok(())
 }
 
-/// The rules one label keeps among the labels before it: not empty, not
-/// padded with whitespace as `str::trim` reads it, and not one of `earlier`
-/// but for ASCII case.
+/// The rules of [`labels`] for each label that the function of
+/// [`Labels::from_fn`] returns. A list passes, because [`labels`] checks it.
+pub(crate) fn function_labels(key: &'static str, labels: Labels) -> Result<(), DeclError> {
+    if labels.list().is_some() {
+        return Ok(());
+    }
+    let mut earlier = HashSet::new();
+    for label in labels.iter() {
+        let fault = label_fault(&label, &[]).or_else(|| {
+            let new = earlier.insert(label.to_ascii_lowercase());
+            (!new).then_some(LabelFault::Duplicate)
+        });
+        if let Some(fault) = fault {
+            // The error holds the label for as long as the program runs. A
+            // refused declaration is a mistake in the plugin's source, and
+            // this leaks one label for each that is refused.
+            return Err(fault.error(key, label.into_owned().leak()));
+        }
+    }
+    Ok(())
+}
+
+/// The rules one label keeps among the labels before it.
 pub(crate) const fn label_among(
     key: &'static str,
     label: &'static str,
     earlier: &[&'static str],
 ) -> Result<(), DeclError> {
+    match label_fault(label, earlier) {
+        Some(fault) => Err(fault.error(key, label)),
+        None => Ok(()),
+    }
+}
+
+/// The rule that a label breaks.
+enum LabelFault {
+    Empty,
+    Padded,
+    Duplicate,
+}
+
+impl LabelFault {
+    /// The error for `label` of the choice `key`.
+    const fn error(self, key: &'static str, label: &'static str) -> DeclError {
+        match self {
+            LabelFault::Empty => DeclError::EmptyChoiceLabel(key),
+            LabelFault::Padded => DeclError::PaddedChoiceLabel { key, label },
+            LabelFault::Duplicate => DeclError::DuplicateChoiceLabel { key, label },
+        }
+    }
+}
+
+/// Returns the first rule that `label` breaks, or `None`. A label can't be
+/// empty, have whitespace at an end as `str::trim` reads it, or equal one of
+/// `earlier` when ASCII case is ignored.
+const fn label_fault(label: &str, earlier: &[&str]) -> Option<LabelFault> {
     match whitespace(label) {
-        Whitespace::All => return Err(DeclError::EmptyChoiceLabel(key)),
-        Whitespace::AtAnEnd => return Err(DeclError::PaddedChoiceLabel { key, label }),
+        Whitespace::All => return Some(LabelFault::Empty),
+        Whitespace::AtAnEnd => return Some(LabelFault::Padded),
         Whitespace::Inside => {}
     }
     let mut at = 0;
@@ -101,11 +157,11 @@ pub(crate) const fn label_among(
             .as_bytes()
             .eq_ignore_ascii_case(label.as_bytes())
         {
-            return Err(DeclError::DuplicateChoiceLabel { key, label });
+            return Some(LabelFault::Duplicate);
         }
         at += 1;
     }
-    Ok(())
+    None
 }
 
 /// The range rules, as [`Range::new`] states them, and a default inside the

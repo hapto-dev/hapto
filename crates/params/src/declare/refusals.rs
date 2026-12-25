@@ -70,12 +70,12 @@ struct KeyTooLong;
 /// A choice with one label.
 ///
 /// ```compile_fail
-/// # use hapto_params::{ChoiceDecl, Choices};
+/// # use hapto_params::{ChoiceDecl, Choices, Labels};
 /// #[derive(Debug, Clone, Copy)]
 /// struct Only;
 ///
 /// impl Choices for Only {
-///     const LABELS: &'static [&'static str] = &["Only"];
+///     const LABELS: Labels = Labels::new(&["Only"]);
 ///     fn from_index(_: usize) -> Self { Only }
 ///     fn index(self) -> usize { 0 }
 /// }
@@ -84,12 +84,12 @@ struct KeyTooLong;
 /// ```
 ///
 /// ```
-/// # use hapto_params::{ChoiceDecl, Choices};
+/// # use hapto_params::{ChoiceDecl, Choices, Labels};
 /// #[derive(Debug, Clone, Copy)]
 /// struct Only;
 ///
 /// impl Choices for Only {
-///     const LABELS: &'static [&'static str] = &["Only", "Other"];
+///     const LABELS: Labels = Labels::new(&["Only", "Other"]);
 ///     fn from_index(_: usize) -> Self { Only }
 ///     fn index(self) -> usize { 0 }
 /// }
@@ -98,15 +98,46 @@ struct KeyTooLong;
 /// ```
 struct OneLabel;
 
+/// A choice with one label, which a function returns.
+///
+/// ```compile_fail
+/// # use hapto_params::{ChoiceDecl, Choices, Labels};
+/// #[derive(Debug, Clone, Copy)]
+/// struct Only;
+///
+/// impl Choices for Only {
+///     const LABELS: Labels = Labels::from_fn(1, |index| format!("Label {index}"));
+///     fn from_index(_: usize) -> Self { Only }
+///     fn index(self) -> usize { 0 }
+/// }
+///
+/// const MODE: ChoiceDecl<Only> = ChoiceDecl::new("mode", "Mode", Only).checked();
+/// ```
+///
+/// ```
+/// # use hapto_params::{ChoiceDecl, Choices, Labels};
+/// #[derive(Debug, Clone, Copy)]
+/// struct Only;
+///
+/// impl Choices for Only {
+///     const LABELS: Labels = Labels::from_fn(2, |index| format!("Label {index}"));
+///     fn from_index(_: usize) -> Self { Only }
+///     fn index(self) -> usize { 0 }
+/// }
+///
+/// const MODE: ChoiceDecl<Only> = ChoiceDecl::new("mode", "Mode", Only).checked();
+/// ```
+struct OneLabelFromAFunction;
+
 /// A choice with two labels that differ only in case.
 ///
 /// ```compile_fail
-/// # use hapto_params::{ChoiceDecl, Choices};
+/// # use hapto_params::{ChoiceDecl, Choices, Labels};
 /// #[derive(Debug, Clone, Copy)]
 /// struct Fast;
 ///
 /// impl Choices for Fast {
-///     const LABELS: &'static [&'static str] = &["Fast", "FAST"];
+///     const LABELS: Labels = Labels::new(&["Fast", "FAST"]);
 ///     fn from_index(_: usize) -> Self { Fast }
 ///     fn index(self) -> usize { 0 }
 /// }
@@ -115,12 +146,12 @@ struct OneLabel;
 /// ```
 ///
 /// ```
-/// # use hapto_params::{ChoiceDecl, Choices};
+/// # use hapto_params::{ChoiceDecl, Choices, Labels};
 /// #[derive(Debug, Clone, Copy)]
 /// struct Fast;
 ///
 /// impl Choices for Fast {
-///     const LABELS: &'static [&'static str] = &["Fast", "Faster"];
+///     const LABELS: Labels = Labels::new(&["Fast", "Faster"]);
 ///     fn from_index(_: usize) -> Self { Fast }
 ///     fn index(self) -> usize { 0 }
 /// }
@@ -164,7 +195,7 @@ struct FloatGivenBool;
 /// the same labels.
 ///
 /// ```compile_fail
-/// use hapto_params::{Choice, ChoiceDecl, Choices, Declarer, Params};
+/// use hapto_params::{Choice, ChoiceDecl, Choices, Declarer, Labels, Params};
 ///
 /// #[derive(Debug, Clone, Copy)]
 /// enum A { One, Two }
@@ -172,13 +203,13 @@ struct FloatGivenBool;
 /// enum B { One, Two }
 ///
 /// impl Choices for A {
-///     const LABELS: &'static [&'static str] = &["One", "Two"];
+///     const LABELS: Labels = Labels::new(&["One", "Two"]);
 ///     fn from_index(index: usize) -> Self { if index == 0 { A::One } else { A::Two } }
 ///     fn index(self) -> usize { self as usize }
 /// }
 ///
 /// impl Choices for B {
-///     const LABELS: &'static [&'static str] = &["One", "Two"];
+///     const LABELS: Labels = Labels::new(&["One", "Two"]);
 ///     fn from_index(index: usize) -> Self { if index == 0 { B::One } else { B::Two } }
 ///     fn index(self) -> usize { self as usize }
 /// }
@@ -195,7 +226,7 @@ struct FloatGivenBool;
 /// ```
 ///
 /// ```
-/// use hapto_params::{Choice, ChoiceDecl, Choices, Declarer, Params};
+/// use hapto_params::{Choice, ChoiceDecl, Choices, Declarer, Labels, Params};
 ///
 /// #[derive(Debug, Clone, Copy)]
 /// enum A { One, Two }
@@ -203,13 +234,13 @@ struct FloatGivenBool;
 /// enum B { One, Two }
 ///
 /// impl Choices for A {
-///     const LABELS: &'static [&'static str] = &["One", "Two"];
+///     const LABELS: Labels = Labels::new(&["One", "Two"]);
 ///     fn from_index(index: usize) -> Self { if index == 0 { A::One } else { A::Two } }
 ///     fn index(self) -> usize { self as usize }
 /// }
 ///
 /// impl Choices for B {
-///     const LABELS: &'static [&'static str] = &["One", "Two"];
+///     const LABELS: Labels = Labels::new(&["One", "Two"]);
 ///     fn from_index(index: usize) -> Self { if index == 0 { B::One } else { B::Two } }
 ///     fn index(self) -> usize { self as usize }
 /// }
@@ -263,13 +294,13 @@ struct ParseOnBool;
 /// `with_format` on a `ChoiceDecl`: a choice's text is its labels.
 ///
 /// ```compile_fail,E0599
-/// use hapto_params::{ChoiceDecl, Choices};
+/// use hapto_params::{ChoiceDecl, Choices, Labels};
 ///
 /// #[derive(Clone, Copy)]
 /// enum Mode { Clean, Warm }
 ///
 /// impl Choices for Mode {
-///     const LABELS: &'static [&'static str] = &["Clean", "Warm"];
+///     const LABELS: Labels = Labels::new(&["Clean", "Warm"]);
 ///     fn from_index(index: usize) -> Self { if index == 0 { Mode::Clean } else { Mode::Warm } }
 ///     fn index(self) -> usize { self as usize }
 /// }
@@ -279,13 +310,13 @@ struct ParseOnBool;
 /// ```
 ///
 /// ```
-/// use hapto_params::{ChoiceDecl, Choices};
+/// use hapto_params::{ChoiceDecl, Choices, Labels};
 ///
 /// #[derive(Clone, Copy)]
 /// enum Mode { Clean, Warm }
 ///
 /// impl Choices for Mode {
-///     const LABELS: &'static [&'static str] = &["Clean", "Warm"];
+///     const LABELS: Labels = Labels::new(&["Clean", "Warm"]);
 ///     fn from_index(index: usize) -> Self { if index == 0 { Mode::Clean } else { Mode::Warm } }
 ///     fn index(self) -> usize { self as usize }
 /// }

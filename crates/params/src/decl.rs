@@ -19,6 +19,8 @@
     )
 )]
 
+use crate::Labels;
+
 /// A parameter's place in
 /// [declaration order](crate::ParamSetBuilder::build), which a parameter set
 /// mints and every read and write takes.
@@ -78,7 +80,7 @@ impl ParamId {
 /// use hapto_params::Kind;
 ///
 /// const ENABLED: Kind = Kind::Bool;
-/// const MODE: Kind = Kind::Choice(&["Peak", "Shelf", "Notch"]);
+/// const MODE: Kind = Kind::choice(&["Peak", "Shelf", "Notch"]);
 ///
 /// assert_eq!(ENABLED.snap(0.7), Some(1.0));
 /// assert_eq!(MODE.snap(1.4), Some(1.0)); // the index of "Shelf"
@@ -92,8 +94,8 @@ pub enum Kind {
     Bool,
     /// One of these labels, stored as its index. A write rounds to the
     /// nearest index, a tie to the even one, and clamps. Needs at least two
-    /// labels.
-    Choice(&'static [&'static str]),
+    /// labels. [`Kind::choice`] makes it from a list.
+    Choice(Labels),
 }
 
 impl Kind {
@@ -126,6 +128,21 @@ impl Kind {
         }
     }
 
+    /// Returns the choice of `labels`, a list in index order. For labels that
+    /// a function returns, write `Kind::Choice` with a [`Labels::from_fn`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_params::{Kind, Labels};
+    ///
+    /// const MODE: Kind = Kind::choice(&["Peak", "Shelf"]);
+    /// assert_eq!(MODE, Kind::Choice(Labels::new(&["Peak", "Shelf"])));
+    /// ```
+    pub const fn choice(labels: &'static [&'static str]) -> Kind {
+        Kind::Choice(Labels::new(labels))
+    }
+
     /// The lowest legal value (never -0).
     pub const fn start(&self) -> f32 {
         match self {
@@ -140,7 +157,7 @@ impl Kind {
         match self {
             Kind::Continuous(range) => range.end + 0.0,
             Kind::Bool => 1.0,
-            Kind::Choice(labels) => last_index(labels),
+            Kind::Choice(labels) => last_index(*labels),
         }
     }
 
@@ -174,7 +191,7 @@ impl Kind {
                     0.0
                 }
             }
-            Kind::Choice(labels) => value.round_ties_even().clamp(0.0, last_index(labels)),
+            Kind::Choice(labels) => value.round_ties_even().clamp(0.0, last_index(*labels)),
         };
         // -0 + 0 is +0, so no store ever holds -0.
         Some(snapped + 0.0)
@@ -202,7 +219,7 @@ impl Kind {
         let normalized = match self {
             Kind::Continuous(range) => range.normalize(f64::from(value)),
             Kind::Bool => f64::from(value),
-            Kind::Choice(labels) => f64::from(value) / choice_span(labels),
+            Kind::Choice(labels) => f64::from(value) / choice_span(*labels),
         };
         normalized.clamp(0.0, 1.0)
     }
@@ -233,7 +250,7 @@ impl Kind {
         match self {
             Kind::Continuous(range) => range.denormalize(normalized),
             Kind::Bool => normalized as f32,
-            Kind::Choice(labels) => (normalized * choice_span(labels)) as f32,
+            Kind::Choice(labels) => (normalized * choice_span(*labels)) as f32,
         }
     }
 
@@ -264,7 +281,7 @@ impl Kind {
     /// let odd = Kind::continuous(0.0, 10.0, 3.0, None);
     /// assert_eq!(odd.step_by(10.0, -1), 9.0);
     ///
-    /// let mode = Kind::Choice(&["Peak", "Shelf", "Notch"]);
+    /// let mode = Kind::choice(&["Peak", "Shelf", "Notch"]);
     /// assert_eq!(mode.step_by(0.0, 2), 2.0);
     /// assert_eq!(mode.step_by(0.0, -1), 0.0);
     ///
@@ -315,13 +332,13 @@ impl Kind {
 const CONTINUOUS_STEP: f64 = 0.01;
 
 /// A choice's last index, as a value.
-fn last_index(labels: &[&str]) -> f32 {
+fn last_index(labels: Labels) -> f32 {
     labels.len().saturating_sub(1) as f32
 }
 
 /// The real-units width of a choice's 0..1, floored at 1 so a degenerate
 /// choice cannot divide by zero.
-fn choice_span(labels: &[&str]) -> f64 {
+fn choice_span(labels: Labels) -> f64 {
     // A length fits a signed integer, which x86-64 converts to a float in
     // fewer instructions than an unsigned one.
     labels.len().saturating_sub(1).max(1).cast_signed() as f64

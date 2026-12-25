@@ -5351,6 +5351,20 @@ dev profile was set to `opt-level = 1`, and Clippy's limit for a frame went from
 64 KiB to 80 KiB. At 72 KiB it still warned of some structs of 8 KiB. An edit
 then took 1 to 2 seconds to build in place of about 1.
 
+### D166. A choice's labels from a function
+
+[The decision](decisions.md#d166-a-choices-labels-from-a-function)
+
+The question came from an instrument built on Hapto with a menu of 129 labels, a
+default and then every key, each typed out, and a test that compares them with
+`key_name`. The first sketch had `Choices` return a `Vec<String>` once, when the
+parameter is declared. It left open whether the set stores the labels or leaks
+them, and whether a count and a function that takes an index is better.
+
+On 2026-12-24 the count and the function were built, because D145 had already
+settled that a parameter's text comes from a plain function and that a
+declaration stays a constant.
+
 ## Rules
 
 ### P7. The host write: sanitise, clamp, convert, snap, store, publish

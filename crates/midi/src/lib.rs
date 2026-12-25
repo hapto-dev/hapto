@@ -28,8 +28,10 @@
 //! sounds its notes in another way, such as a mono synth, follows them with a
 //! [`NoteTracker`].
 //!
-//! The crate is in the core tier and depends only on `hapto-ump` and
-//! `hapto-audio`. Decoding, reading a block, cutting it into spans, sending,
+//! The crate is in the core tier. It depends only on `hapto-ump` and
+//! `hapto-audio`, and its feature `params` adds `hapto-params`, so that a
+//! choice parameter can hold a [`Key`] or a [`Channel`]. `hapto-host` turns
+//! that feature on. Decoding, reading a block, cutting it into spans, sending,
 //! tracking notes and playing voices are safe on the audio thread, because
 //! they allocate nothing and never panic.
 //!
@@ -59,6 +61,9 @@
 //! assert_eq!(ended.id, note.id);
 //! ```
 
+// Shows the feature a gated item needs on docs.rs, which builds with all of
+// them and `--cfg docsrs` (`[package.metadata.docs.rs]`).
+#![cfg_attr(docsrs, feature(doc_cfg))]
 // The nightly real-time sanitizer lane marks the calls that the audio thread
 // makes.
 #![cfg_attr(hapto_rtsan, feature(sanitize))]
@@ -78,6 +83,8 @@
 
 mod articulation;
 mod channels;
+#[cfg(feature = "params")]
+mod choices;
 pub mod controller;
 mod decoder;
 mod encode;

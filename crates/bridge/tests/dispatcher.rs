@@ -56,7 +56,7 @@ impl Plugin {
                 0.0,
             )
             .with_unit("dB"),
-            ParamDecl::new("mode", "Mode", Kind::Choice(&MODES), 0.0),
+            ParamDecl::new("mode", "Mode", Kind::choice(&MODES), 0.0),
         ])
         .expect("valid declarations");
         let ui = set.take_ui().expect("the first UI handle");

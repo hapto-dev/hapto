@@ -11,7 +11,8 @@
 //! check it. `Params` writes one `impl Params` whose `declare` adds each
 //! marked field's declaration and returns the struct. Each declaration is a
 //! named constant that ends in `checked`, so a plain `cargo check` refuses a
-//! key, a range or a label no parameter could have, on the author's own line.
+//! key, a range or a written label that no parameter could have, on the
+//! author's own line.
 //! `Choices` writes one `impl Choices` in the enum's order, a constant per
 //! label that refuses a label no choice could have, on that label, and one
 //! per written discriminant that refuses one that is not its variant's

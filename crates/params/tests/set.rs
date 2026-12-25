@@ -83,35 +83,35 @@ fn bad_declarations_are_refused_in_every_build() {
             },
         ),
         (
-            of("one", "", Kind::Choice(&LABELS[..1]), 4.0),
+            of("one", "", Kind::choice(&LABELS[..1]), 4.0),
             DeclError::TooFewChoices("one"),
         ),
         // A label nobody can type, or one that reads the same text as
         // another, so parsing would pick the first.
         (
-            of("blank", "", Kind::Choice(&["low", ""]), 0.0),
+            of("blank", "", Kind::choice(&["low", ""]), 0.0),
             DeclError::EmptyChoiceLabel("blank"),
         ),
         (
-            of("spaces", "", Kind::Choice(&["low", "  "]), 0.0),
+            of("spaces", "", Kind::choice(&["low", "  "]), 0.0),
             DeclError::EmptyChoiceLabel("spaces"),
         ),
         (
-            of("leading", "", Kind::Choice(&["low", " Peak"]), 0.0),
+            of("leading", "", Kind::choice(&["low", " Peak"]), 0.0),
             DeclError::PaddedChoiceLabel {
                 key: "leading",
                 label: " Peak",
             },
         ),
         (
-            of("trailing", "", Kind::Choice(&["Peak", "Peak "]), 0.0),
+            of("trailing", "", Kind::choice(&["Peak", "Peak "]), 0.0),
             DeclError::PaddedChoiceLabel {
                 key: "trailing",
                 label: "Peak ",
             },
         ),
         (
-            of("twice", "", Kind::Choice(&["low", "high", "Low"]), 0.0),
+            of("twice", "", Kind::choice(&["low", "high", "Low"]), 0.0),
             DeclError::DuplicateChoiceLabel {
                 key: "twice",
                 label: "Low",
@@ -172,7 +172,7 @@ fn a_range_is_refused_unless_it_can_be_snapped_to_and_converted() {
 fn a_refused_declaration_registers_neither_its_key_nor_its_groups() {
     let mut builder = ParamSetBuilder::new();
     // Refused for its labels, after its key and group names were checked.
-    let bad = of("late", "Fx/Out", Kind::Choice(&LABELS[..1]), 4.0);
+    let bad = of("late", "Fx/Out", Kind::choice(&LABELS[..1]), 4.0);
     assert!(builder.add(bad).is_err());
     // The key is free again, and so are the group names.
     builder.add(param("late", "")).expect("the key is free");
@@ -213,7 +213,7 @@ fn every_store_starts_at_its_snapped_default() {
     let set = build(&[
         of("stepped", "", range(0.0, 10.0, 3.0, None), 7.4),
         of("nan", "", range(2.0, 4.0, 0.0, None), f32::NAN),
-        of("choice", "", Kind::Choice(&LABELS), 1.6),
+        of("choice", "", Kind::choice(&LABELS), 1.6),
     ]);
     let value = |key| set.value(set.id(key).expect("declared"));
     assert_eq!(value("stepped"), 6.0);

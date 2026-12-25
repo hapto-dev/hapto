@@ -53,7 +53,7 @@ pub fn param_map(set: &ParamSet) -> String {
         let _ = writeln!(out, "    group: {},", string(decl.group));
         let _ = writeln!(out, "    kind: {},", string(kind));
         if let Kind::Choice(labels) = decl.kind {
-            let labels: Vec<String> = labels.iter().map(|label| string(label)).collect();
+            let labels: Vec<String> = labels.iter().map(|label| string(&label)).collect();
             let _ = writeln!(out, "    labels: [{}],", labels.join(", "));
         }
         let _ = writeln!(out, "    bypass: {},", decl.bypass);

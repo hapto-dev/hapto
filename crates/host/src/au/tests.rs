@@ -20,7 +20,7 @@ use std::error::Error;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
-use hapto_params::{AudioParams, Declarer, Kind, ParamDecl, ParamId, Params, host_id};
+use hapto_params::{AudioParams, Declarer, Kind, Labels, ParamDecl, ParamId, Params, host_id};
 use objc2_audio_toolbox::{
     AUParameterEventType, AudioComponentInstance, AudioUnitAddPropertyListener,
     AudioUnitConnection, AudioUnitParameterInfo, kAudioUnitErr_FailedInitialization,
@@ -57,8 +57,11 @@ const PARAMS: &[ParamDecl] = &[
         0.0,
     )
     .with_unit("dB"),
-    ParamDecl::new("mode", "Mode", Kind::Choice(&["A", "B", "C"]), 1.0),
+    ParamDecl::new("mode", "Mode", Kind::Choice(MODES), 1.0),
 ];
+
+/// The labels "A" to "C", from a function.
+const MODES: Labels = Labels::from_fn(3, |index| char::from(b'A' + index as u8).to_string());
 
 const GAIN: u32 = host_id("gain");
 const MODE: u32 = host_id("mode");

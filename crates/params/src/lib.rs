@@ -131,6 +131,7 @@ mod declare;
 mod events;
 mod host_events;
 mod host_id;
+mod labels;
 mod list;
 mod live;
 mod meta;
@@ -157,6 +158,7 @@ pub use declare::{
 pub use events::{GestureRecord, HostEvent, RunTimeRecord};
 pub use host_events::{HostEventDrain, RELAY_IDLE_TICKS};
 pub use host_id::{RESERVED_HOST_IDS, host_id};
+pub use labels::Labels;
 pub use list::{Derived, List, ListCommit, ListTracker, TrackedList};
 pub use live::{LiveValue, LiveWriter};
 pub use meta::fit_text;
@@ -195,9 +197,9 @@ pub use watch::Watch;
 /// The derive writes what a person would: one `impl Params` that adds each
 /// field in order, through [`Declarer::add`]. Each declaration is a named
 /// constant that ends in [`checked`](FloatDecl::checked), so a plain `cargo
-/// check` refuses a key, a range or a label no parameter could have, and a
-/// key an earlier field of the struct has, on the mark. A key that two
-/// structs share is refused when the set is built, as by hand.
+/// check` refuses a key, a range or a written label that no parameter could
+/// have, and a key an earlier field of the struct has, on the mark. A key that
+/// two structs share is refused when the set is built, as by hand.
 ///
 /// Arrays, optional parameters and generic structs are not derived: write
 /// `declare` by hand for those, as for a set whose parameters come from a
@@ -298,7 +300,8 @@ pub use hapto_macros::Params;
 ///     slope: Choice<Slope>,
 /// }
 ///
-/// assert_eq!(Slope::LABELS, ["12 dB/oct", "24 dB/oct", "Brick"]);
+/// let labels: Vec<_> = Slope::LABELS.iter().collect();
+/// assert_eq!(labels, ["12 dB/oct", "24 dB/oct", "Brick"]);
 /// assert_eq!(Slope::Steep.index(), 1);
 /// assert_eq!(Slope::from_index(usize::MAX), Slope::Brick);
 ///

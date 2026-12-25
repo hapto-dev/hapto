@@ -11,6 +11,13 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** `Kind::Choice` and `Choices::LABELS` hold a new
+  `hapto_params::Labels` in place of a `&'static [&'static str]`.
+  `Kind::Choice(&["Peak", "Shelf"])` is now `Kind::choice(&["Peak", "Shelf"])`,
+  and a `Choices` impl written by hand has
+  `const LABELS: Labels = Labels::new(&["Peak", "Shelf"])`. Code that reads
+  `LABELS` calls `get` or `iter`, which return each label as a
+  `Cow<'static, str>`. An enum that derives `Choices` is written as before.
 - **Breaking.** The minimum supported Rust version goes from 1.99 to 1.101,
   because Cargo's `trim-paths` needs it. Run `rustup update` first. An older
   Cargo refuses the setting without saying which version has it.
@@ -618,6 +625,15 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_params::Labels::from_fn` makes a choice's labels from a count and a
+  function, such as "1 voice" to "64 voices", where every label had to be typed
+  out. The function runs when a parameter set is built, which refuses bad labels
+  as it does a list's, and when a host or the page needs a text. It never runs
+  on the audio thread.
+- A parameter can be a `Choice<Key>`, which hosts show as a menu of the 128 keys
+  by name, or a `Choice<Channel>`, a menu of the channels 1 to 16. `hapto-midi`
+  implements `Choices` for the two behind its new feature `params`, which
+  `hapto-host` turns on.
 - A plain value can keep its data in an `Arc`, as a `Value<Arc<T>>`, bound to a
   page and saved with the project. `Value::get` of one copies a pointer and not
   the data. Hapto turns on serde's `rc` feature for it, so the serde in every

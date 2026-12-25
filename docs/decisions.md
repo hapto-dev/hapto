@@ -198,6 +198,7 @@ comments never cite an id: they state the reason in words, and
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
 | D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Guard tests run each path with a large value on a small stack, and CI checks the stack frames of the functions that those tests instantiate. Where a plain value is kept is [a separate decision](#d165-where-a-plain-value-is-kept). | to confirm |
 | D165 | [Where does Hapto keep a plain value, so that a large one doesn't overflow the stack? (D139, D164)](#d165-where-a-plain-value-is-kept) | Inline, and `Value::new` doesn't compile for a value of more than 8 KiB, with a build error that says to keep its longest array in a `Vec`. Undo's commits keep the values that the writes replace, so no write clones the value. serde's `rc` feature is on. | to confirm |
+| D166 | [How does a choice get labels that follow a rule, such as a key's names or a number of voices? (D89, D90, D94, D145)](#d166-a-choices-labels-from-a-function) | From a count and a plain function, `Labels::from_fn(128, name)`, where a list was the only form. `Kind::Choice` and `Choices::LABELS` hold a `Labels`, made with `Labels::new` from a list. `hapto-midi`'s `Key` and `Channel` are ready-made choices. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -2915,13 +2916,13 @@ value? (P1, P10) Not applicable: the C++ Seam's plugins were JUCE's, and read
 their parameters through JUCE.
 
 **Rust.** Plugin code holds a parameter as a typed parameter: `Float` for a
-continuous one, `Bool`, or `Choice<E>` for an enum `E` that implements
-`Choices`, whose `LABELS` the declaration takes as `Kind::Choice(E::LABELS)`.
-Each carries its store: the parameter's one cell, which its set shares, with
-the value word and the change count first and the id and declaration behind
-them. `get` is one atomic load and a decode. It names no set and has no path
-that panics; for a choice it calls `Choices::from_index` on a saturated index,
-and that must be total too.
+continuous one, `Bool`, or `Choice<E>` for a type `E` that implements `Choices`,
+usually an enum. `E::LABELS` is a `Labels` (D166), which the declaration takes
+as `Kind::Choice(E::LABELS)`. Each carries its store: the parameter's one cell,
+which its set shares, with the value word and the change count first and the id
+and declaration behind them. `get` is one atomic load and a decode. It names no
+set and has no path that panics; for a choice it calls `Choices::from_index` on
+a saturated index, and that must be total too.
 
 A parameter is `Clone`, and a clone is the same parameter: equality is the
 store's identity, not the value. It is not `Copy`, since the last drop frees
@@ -2982,16 +2983,17 @@ is (P10), since the set orders parameters by group. Asking for it inside
 
 A mistake is a compile error on the author's own line where it can be. Each
 typed declaration has a `const fn checked` that panics on the rules one
-declaration can break alone: the key's, the group's, the labels', the
-range's, and a float's default inside its range. In a named `const` that
-fails `cargo check`; an inline `const { }` block fails only when code is
-generated. Those rules are written once, as `const fn`s, and
-`ParamSetBuilder::add` and `Declarer::add` call the same ones. What only the
-whole set shows (a key, group name or host id another parameter has, a
-second bypass) is one `DeclError` when the set is built. `declare` returns
-no `Result`: the declarer keeps the first refusal and goes on, handing back
-parameters with stores of their own and in no set, and `ParamSet::declare`
-returns the refusal and drops what `declare` returned.
+declaration can break alone: the key's, the group's, the labels', the range's,
+and a float's default inside its range. In a named `const` that fails `cargo
+check`; an inline `const { }` block fails only when code is generated. The rules
+are written once, as `const fn`s, and `ParamSetBuilder::add` and `Declarer::add`
+call the same ones. Of labels that a function returns, `checked` checks only the
+count, and `add` checks the rest (D166). What only the whole set shows (a key,
+group name or host id another parameter has, a second bypass) is one `DeclError`
+when the set is built. `declare` returns no `Result`: the declarer keeps the
+first refusal and goes on, handing back parameters with stores of their own and
+in no set, and `ParamSet::declare` returns the refusal and drops what `declare`
+returned.
 
 A typed declaration refuses a default outside its range, and a choice's
 default past its labels, with `DeclError::DefaultOutsideRange`; a
@@ -3266,10 +3268,11 @@ itself through its own `Params`.
 
 Each declaration is a named constant, in a block of its own, that ends in
 `checked`, so a key, a range or a label no parameter could have fails a plain
-`cargo check` (D90), and one more constant per field refuses a key an earlier
-field of the struct has. Each generated token carries the span of what it came
-from, so every error lands on the author's mark or field. A key two structs
-share is refused when the set is built, as by hand.
+`cargo check` (D90; of a function's labels it checks only the count, D166), and
+one more constant per field refuses a key an earlier field of the struct has.
+Each generated token carries the span of what it came from, so every error lands
+on the author's mark or field. A key two structs share is refused when the set
+is built, as by hand.
 
 An enum, a union, a tuple or unit struct and a generic struct are refused.
 Arrays, optional parameters and pools are written by hand: the example gain
@@ -5665,17 +5668,18 @@ expression for that note. A message with a host's id is for the newest note
 with that id on its key, a releasing one included when it is the newest,
 because a host may give a new note the id of one still in its release.
 
-`Expression` is what a note plays at, worked out for each span. Its pitch
-starts from its key in equal temperament, or from its note-on's pitch
-attribute, or from its own pitch message, and adds its own bend times the
-per-note bend range (registered controller 0/7, 48 semitones until set, as
-MPE's notes have), the channel's bend times its range, and the channel's fine
-and coarse tuning. Pressure, timbre (controller 74) and pan (controller 10)
-are the note's own once it has had one, its channel's until then, and `get`
-reads any control change the same way, falling back to the controller's
-default. A voice reads a parameter with the parameter's own `get`, so
-`hapto-midi` depends on no parameter crate. Polyphonic modulation, which CLAP
-sends and Hapto's other formats don't, waits for the CLAP exporter.
+`Expression` is what a note plays at, worked out for each span. Its pitch starts
+from its key in equal temperament, or from its note-on's pitch attribute, or
+from its own pitch message, and adds its own bend times the per-note bend range
+(registered controller 0/7, 48 semitones until set, as MPE's notes have), the
+channel's bend times its range, and the channel's fine and coarse tuning.
+Pressure, timbre (controller 74) and pan (controller 10) are the note's own once
+it has had one, its channel's until then, and `get` reads any control change the
+same way, falling back to the controller's default. A voice reads a parameter
+with the parameter's own `get`, so `hapto-midi` needs no parameter crate to play
+a voice. With its feature `params`, a choice parameter can hold a `Key` or a
+`Channel` (D166). Polyphonic modulation, which CLAP sends and Hapto's other
+formats don't, waits for the CLAP exporter.
 
 A voice renders into a `VoiceAudio`, the span's audio in the processor's own
 layout with a gain for each channel from the note's pan, at constant power:
@@ -13283,6 +13287,87 @@ lets a type give undo a form of its own, such as a key into a store in place of
 a copy, waits for a type that needs it.
 
 [History](decision-history.md#d165-where-a-plain-value-is-kept)
+
+### D166. A choice's labels from a function
+
+**Question and C++ Seam.** How does a choice get labels that follow a rule, such
+as a key's names or a number of voices? (D89, D90, D94, D145) A choice took a
+`&'static [&'static str]`, so every label was typed out in the source. The C++
+Seam's choices were JUCE's string arrays, which a plugin builds at run time.
+
+**Rust.** From a count and a plain function. `Labels` holds the labels of a
+choice, and is made in one of two ways:
+
+- `Labels::new(&["Peak", "Shelf"])` takes a list
+- `Labels::from_fn(16, |index| format!("Channel {}", index + 1))` takes a count
+  and a `fn(usize) -> String`
+
+`Kind::Choice` holds a `Labels`, and so does `Choices::LABELS`. `Kind::choice`
+takes a list, as `Kind::continuous` takes a range's numbers. The derive writes
+`Labels::new`, so an enum that derives `Choices` is written as before.
+
+- **Constants.** `Labels` is `Copy` and both calls are `const`, so a declaration
+  stays a constant (D90, D145). A declaration stores the count and a pointer,
+  and no text. MIDI-CI's list of controllers keeps a copy of the labels of a
+  choice that is tied to a controller.
+- **When the function runs.** Building a set calls it once for each index, to
+  check the labels, and so does making a choice at run time. After that Hapto
+  calls it when a host or the page needs a text, when `ParamSet::bind` compares
+  the labels, and when it makes the MIDI-CI lists and the page's bindings. It
+  must return the same text for an index at every call, because a host may keep
+  what it read.
+- **Threads.** The audio thread reads only the count. `Labels::get` asserts in a
+  debug build that it doesn't call the function there. The count is a `u32`,
+  which makes a host's write to a choice 121 instructions, where a list took 124
+  and a `usize` 128.
+- **The most labels.** 16,777,216. A choice stores its index as an `f32`, which
+  can't hold every whole number past that. A larger count panics, which in a
+  constant is a compile error.
+- **The rules.** A function's labels keep the rules of a list's (P17). A
+  constant can't call a function pointer, so `ChoiceDecl::checked` checks only
+  their count while compiling. `ParamSetBuilder::add` reads the labels and
+  refuses the declaration with the same `DeclError`s, so any test that builds
+  the plugin finds a bad label. The error names the label as a `&'static str`,
+  which leaks that one text. With a `String` in it, a `DeclError` would have a
+  destructor, and the `const fn`s that return one wouldn't compile.
+- **Equality.** Two `Labels` are equal when their texts are, so a parameter that
+  a table declares with a list binds to a `Choice<E>` whose labels a function
+  gives (D89).
+- **Ready-made choices.** `Choice<Key>` is a menu of the 128 keys by the names
+  that `key_name` gives, and `Choice<Channel>` is a menu of the channels 1 to
+  16.
+  `hapto-midi` implements `Choices` for the two behind its feature `params`,
+  which `hapto-host` turns on. Without the feature the crate needs no parameter
+  crate, as before.
+
+To confirm, chosen while it was built:
+
+- a type for the labels, which breaks `Kind::Choice(&[...])` and a hand-written
+  `Choices` impl
+- a count and a function rather than a function that returns the whole list
+- a function's labels checked when the set is built and not by `cargo check`
+- the refused label leaked in the error
+- `Key` and `Channel` as choices themselves, behind a feature of `hapto-midi`
+
+Open:
+
+- whether a choice can read other text than its labels. A menu of keys reads
+  "C#4", but not "Db4" or "61", which `parse_key_name` reads for a float.
+- whether `ListedController::with_labels` takes a `Labels` too. It still takes
+  only a list.
+
+**Alternatives.** `Choices` could have had a `fn labels() -> Vec<String>`, whose
+result Hapto leaks at the first use. Then a `Kind` couldn't be a constant, and a
+plugin's memory would keep labels that it may never show. The set could have
+stored the labels, but `Kind` is `Copy` and a declaration is read without its
+set. A macro could have written the list while compiling, which breaks nothing,
+but it can't call `format!` or a function that returns a `String`. A stepped
+float with a format shows such texts today, but every host sees it as continuous
+(D12), so it gets no menu. `Kind` could have had a second variant for a
+function's labels, which breaks every `match` on it and has two names for one
+kind of parameter.
+
+[History](decision-history.md#d166-a-choices-labels-from-a-function)
 
 ## How to read this
 

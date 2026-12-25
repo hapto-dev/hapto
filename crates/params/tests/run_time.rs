@@ -4,8 +4,8 @@
 //! hears no edit of it, while the set keeps a mark of one for an exporter.
 
 use hapto_params::{
-    Bool, BoolDecl, Choice, ChoiceDecl, Choices, Declaration, Declarer, Float, FloatDecl, Origin,
-    ParamSet, Params,
+    Bool, BoolDecl, Choice, ChoiceDecl, Choices, Declaration, Declarer, Float, FloatDecl, Labels,
+    Origin, ParamSet, Params,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,7 +15,7 @@ enum Mode {
 }
 
 impl Choices for Mode {
-    const LABELS: &'static [&'static str] = &["Clean", "Hot"];
+    const LABELS: Labels = Labels::new(&["Clean", "Hot"]);
 
     fn from_index(index: usize) -> Self {
         match index {
@@ -322,4 +322,35 @@ fn a_mistake_in_a_struct_made_at_run_time_panics_with_the_fix() {
     expect_contract_panic("was refused", || {
         let _ = one(&set, FloatDecl::new("", "No key", 0.0..=1.0, 0.0));
     });
+}
+
+/// Two labels that differ only in case, which only a call of the function
+/// shows.
+#[derive(Debug, Clone, Copy)]
+struct Clash;
+
+impl Choices for Clash {
+    const LABELS: Labels = Labels::from_fn(2, |index| ["Fast", "FAST"][index].to_owned());
+
+    fn from_index(_: usize) -> Self {
+        Clash
+    }
+
+    fn index(self) -> usize {
+        0
+    }
+}
+
+#[test]
+fn a_function_s_labels_are_checked_when_a_choice_is_made_at_run_time() {
+    use hapto_testkit::contract::expect_contract_panic;
+
+    let set = ParamSet::from_decls([]).expect("empty");
+    let message = expect_contract_panic("made at run time, was refused", || {
+        let _ = one(&set, ChoiceDecl::new("speed", "Speed", Clash));
+    });
+    assert!(
+        message.contains("the label \"FAST\" twice, ignoring case"),
+        "{message}"
+    );
 }

@@ -160,7 +160,7 @@ fn a_bool_or_a_choice_with_a_format_or_a_parse_is_refused() {
         Err(DeclError::TextNotContinuous("on"))
     );
     let mode =
-        ParamDecl::new("mode", "Mode", Kind::Choice(&["A", "B"]), 0.0).with_parse(parse_note);
+        ParamDecl::new("mode", "Mode", Kind::choice(&["A", "B"]), 0.0).with_parse(parse_note);
     let refused = ParamSet::from_decls([mode]).map(|_| ()).unwrap_err();
     assert_eq!(refused, DeclError::TextNotContinuous("mode"));
     assert_eq!(
@@ -484,7 +484,7 @@ fn every_kind() -> [ParamDecl; 6] {
             .with_format(|db| text::decibels(db, -60.0))
             .with_parse(text::parse_decibels),
         ParamDecl::new("e", "E", Kind::Bool, 0.0),
-        ParamDecl::new("f", "F", Kind::Choice(&["Low", "High"]), 0.0),
+        ParamDecl::new("f", "F", Kind::choice(&["Low", "High"]), 0.0),
     ]
 }
 

@@ -32,7 +32,7 @@ fn set() -> Arc<ParamSet> {
         ),
         decl("gain", Kind::continuous(-24.0, 24.0, 0.0, None), 0.0),
         decl("on", Kind::Bool, 1.0),
-        decl("mode", Kind::Choice(MODES), 1.0),
+        decl("mode", Kind::choice(MODES), 1.0),
         decl("steps", Kind::continuous(0.0, 10.0, 3.0, None), 3.0),
     ])
     .expect("valid")

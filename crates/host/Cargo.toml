@@ -85,7 +85,7 @@ hapto-audio.workspace = true
 hapto-ci = { workspace = true, features = ["pe"] }
 hapto-learn.workspace = true
 hapto-macros.workspace = true
-hapto-midi.workspace = true
+hapto-midi = { workspace = true, features = ["params"] }
 hapto-params.workspace = true
 hapto-session.workspace = true
 hapto-ump.workspace = true

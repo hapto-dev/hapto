@@ -62,7 +62,7 @@ const PARAMS: &[ParamDecl] = &[
         0.0,
     )
     .with_unit("dB"),
-    ParamDecl::new("mode", "Mode", Kind::Choice(&["A", "B", "C"]), 1.0),
+    ParamDecl::new("mode", "Mode", Kind::choice(&["A", "B", "C"]), 1.0),
     ParamDecl::new("bypass", "Bypass", Kind::Bool, 0.0).as_bypass(),
 ];
 

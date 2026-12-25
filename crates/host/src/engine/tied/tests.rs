@@ -29,7 +29,7 @@ const LID: &[&str] = &[
 /// says, its sordino (0x41 0x20), a level, and a count of 0 to 10.
 fn set() -> Arc<ParamSet> {
     ParamSet::from_decls([
-        ParamDecl::new("lid", "Lid", Kind::Choice(LID), 3.0),
+        ParamDecl::new("lid", "Lid", Kind::choice(LID), 3.0),
         ParamDecl::new("sordino", "Sordino", Kind::Bool, 0.0),
         ParamDecl::new("level", "Level", Kind::continuous(0.0, 1.0, 0.0, None), 0.5),
         ParamDecl::new(
@@ -350,7 +350,7 @@ fn a_skewed_or_uneven_range_or_one_of_too_many_steps_has_no_steps() {
     assert_eq!(listed_steps(&many), None);
     assert_eq!(listed_steps(&most), Some(4_096));
     assert_eq!(listed_steps(&Kind::continuous(0.0, 1.0, 0.0, None)), None);
-    assert_eq!(listed_steps(&Kind::Choice(&["Only"])), None);
+    assert_eq!(listed_steps(&Kind::choice(&["Only"])), None);
 }
 
 #[test]

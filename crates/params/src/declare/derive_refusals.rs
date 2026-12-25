@@ -164,13 +164,13 @@ struct MisspeltOption;
 /// Another enum's value for a `Choice<E>`.
 ///
 /// ```compile_fail,E0308
-/// # use hapto_params::Choices;
+/// # use hapto_params::{Choices, Labels};
 /// # #[derive(Debug, Clone, Copy)]
 /// # enum Mode { Clean, Warm }
 /// # #[derive(Debug, Clone, Copy)]
 /// # enum Other { Clean, Warm }
 /// # impl Choices for Mode {
-/// #     const LABELS: &'static [&'static str] = &["Clean", "Warm"];
+/// #     const LABELS: Labels = Labels::new(&["Clean", "Warm"]);
 /// #     fn from_index(index: usize) -> Self { if index == 0 { Mode::Clean } else { Mode::Warm } }
 /// #     fn index(self) -> usize { self as usize }
 /// # }
@@ -184,13 +184,13 @@ struct MisspeltOption;
 /// ```
 ///
 /// ```
-/// # use hapto_params::Choices;
+/// # use hapto_params::{Choices, Labels};
 /// # #[derive(Debug, Clone, Copy)]
 /// # enum Mode { Clean, Warm }
 /// # #[derive(Debug, Clone, Copy)]
 /// # enum Other { Clean, Warm }
 /// # impl Choices for Mode {
-/// #     const LABELS: &'static [&'static str] = &["Clean", "Warm"];
+/// #     const LABELS: Labels = Labels::new(&["Clean", "Warm"]);
 /// #     fn from_index(index: usize) -> Self { if index == 0 { Mode::Clean } else { Mode::Warm } }
 /// #     fn index(self) -> usize { self as usize }
 /// # }

@@ -63,7 +63,7 @@ fn a_bool_is_on_from_one_half() {
 
 #[test]
 fn a_choice_rounds_half_to_even_and_clamps_without_wrapping() {
-    let kind = Kind::Choice(&LABELS[..3]);
+    let kind = Kind::choice(&LABELS[..3]);
     assert_eq!(snap(kind, 0.5), 0.0);
     assert_eq!(snap(kind, 1.5), 2.0);
     assert_eq!(snap(kind, 1.4), 1.0);
@@ -82,7 +82,7 @@ fn no_kind_ever_returns_negative_zero() {
         stepped(-1.0, 1.0, 0.0),
         stepped(-1.0, 1.0, 0.5),
         Kind::Bool,
-        Kind::Choice(&LABELS[..2]),
+        Kind::choice(&LABELS[..2]),
     ];
     for kind in kinds {
         assert_eq!(snap(kind, -0.0).to_bits(), 0.0_f32.to_bits(), "{kind:?}");
@@ -94,7 +94,7 @@ fn a_value_that_is_not_finite_never_snaps() {
     let kinds = [
         stepped(0.0, 10.0, 3.0),
         Kind::Bool,
-        Kind::Choice(&LABELS[..3]),
+        Kind::choice(&LABELS[..3]),
     ];
     for kind in kinds {
         for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -144,7 +144,7 @@ fn a_default_is_snapped_and_falls_back_to_the_range_start() {
         2.0
     );
     assert_eq!(decl(Kind::Bool, 0.7).default_value(), 1.0);
-    assert_eq!(decl(Kind::Choice(&LABELS[..4]), 9.0).default_value(), 3.0);
+    assert_eq!(decl(Kind::choice(&LABELS[..4]), 9.0).default_value(), 3.0);
     // A restore of a non-finite value takes the snapped default.
     assert_eq!(
         decl(stepped(0.0, 10.0, 3.0), 7.4).restore_value(f32::NAN),
@@ -154,12 +154,12 @@ fn a_default_is_snapped_and_falls_back_to_the_range_start() {
 
 #[test]
 fn a_choice_and_a_bool_map_onto_the_whole_of_0_to_1() {
-    let choice = Kind::Choice(&LABELS[..5]);
+    let choice = Kind::choice(&LABELS[..5]);
     assert_eq!(choice.normalize(2.0), 0.5);
     assert_eq!(choice.denormalize(1.0), 4.0);
     assert_eq!(Kind::Bool.normalize(1.0), 1.0);
     // The span is floored at 1, so a degenerate choice cannot divide by 0.
-    let one = Kind::Choice(&LABELS[..1]);
+    let one = Kind::choice(&LABELS[..1]);
     assert_eq!(one.normalize(0.0), 0.0);
     assert_eq!(one.denormalize(1.0), 1.0);
     assert_eq!(snap(one, one.denormalize(1.0)), 0.0);
@@ -205,7 +205,7 @@ fn a_step_moves_by_the_kinds_own_step_and_stops_at_the_ends() {
     assert_eq!(Kind::Bool.step_by(0.0, 1), 1.0);
     assert_eq!(Kind::Bool.step_by(1.0, 1), 1.0);
     assert_eq!(Kind::Bool.step_by(1.0, -1), 0.0);
-    let choice = Kind::Choice(&LABELS[..3]);
+    let choice = Kind::choice(&LABELS[..3]);
     assert_eq!(choice.step_by(1.0, 1), 2.0);
     assert_eq!(choice.step_by(1.0, 5), 2.0);
     assert_eq!(choice.step_by(1.0, i32::MIN), 0.0);
@@ -361,7 +361,7 @@ fn kind() -> impl Strategy<Value = Kind> {
     prop_oneof![
         range().prop_map(Kind::Continuous),
         Just(Kind::Bool),
-        (2_usize..=LABELS.len()).prop_map(|n| Kind::Choice(&LABELS[..n])),
+        (2_usize..=LABELS.len()).prop_map(|n| Kind::choice(&LABELS[..n])),
     ]
 }
 

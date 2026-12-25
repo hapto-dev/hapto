@@ -95,7 +95,7 @@ const KNOBS: &[ParamDecl] = &[
         0.0,
     )
     .with_unit("dB"),
-    ParamDecl::new("mode", "Mode", Kind::Choice(&["A", "B", "C"]), 0.0),
+    ParamDecl::new("mode", "Mode", Kind::choice(&["A", "B", "C"]), 0.0),
     ParamDecl::new("on", "On", Kind::Bool, 1.0),
     ParamDecl::new("bypass", "Bypass", Kind::Bool, 0.0).as_bypass(),
 ];

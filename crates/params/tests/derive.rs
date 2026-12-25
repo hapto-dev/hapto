@@ -5,7 +5,7 @@
 
 use hapto_params::{
     Bool, BoolDecl, Choice, ChoiceDecl, Choices, DeclError, Declarer, Float, FloatDecl, Kind,
-    ParamDecl, ParamSet, Params, text,
+    Labels, ParamDecl, ParamSet, Params, text,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +16,7 @@ enum Mode {
 }
 
 impl Choices for Mode {
-    const LABELS: &'static [&'static str] = &["Clean", "Warm", "Hot"];
+    const LABELS: Labels = Labels::new(&["Clean", "Warm", "Hot"]);
 
     fn from_index(index: usize) -> Self {
         match index {
@@ -308,11 +308,11 @@ struct Filter {
 
 #[test]
 fn a_mark_gives_a_variant_s_label_and_a_variant_without_one_shows_its_name() {
-    assert_eq!(Slope::LABELS, ["12 dB/oct", "Steep"]);
+    assert_eq!(Slope::LABELS, Labels::new(&["12 dB/oct", "Steep"]));
     let (set, filter) = ParamSet::declare::<Filter>().expect("valid declarations");
     assert_eq!(
         set.decl(filter.slope.id()).kind,
-        Kind::Choice(&["12 dB/oct", "Steep"])
+        Kind::choice(&["12 dB/oct", "Steep"])
     );
 }
 

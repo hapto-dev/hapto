@@ -36,7 +36,7 @@ fn one(kind: Kind) -> (Arc<ParamSet>, AudioParams, ParamId) {
 #[bench::skewed(one(Kind::continuous(20.0, 20_000.0, 0.0, Some(1_000.0))), 0.37)]
 #[bench::stepped_past_the_last_point(one(Kind::continuous(0.0, 10.0, 3.0, None)), 0.95)]
 #[bench::bool(one(Kind::Bool), 0.8)]
-#[bench::choice(one(Kind::Choice(&LABELS)), 0.6)]
+#[bench::choice(one(Kind::choice(&LABELS)), 0.6)]
 fn host_write(
     state: (Arc<ParamSet>, AudioParams, ParamId),
     normalized: f64,

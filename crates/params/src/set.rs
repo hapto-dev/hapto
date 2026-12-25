@@ -225,10 +225,19 @@ impl fmt::Display for DeclError {
 
 impl std::error::Error for DeclError {}
 
+/// Checks the texts that a declaration's own functions return, a choice's
+/// labels and a format's, for a parameter that no set's builder checks.
+/// `checked` can't, because a `const fn` can't call these functions.
+pub(crate) fn returned_texts(decl: &ParamDecl) -> Result<(), DeclError> {
+    if let Kind::Choice(labels) = decl.kind {
+        rules::function_labels(decl.key, labels)?;
+    }
+    unit_shown_once(decl)
+}
+
 /// Refuses a declaration whose format's text already ends with its unit, at
-/// the range's start, the default or the end, which no `const fn` can check
-/// because it calls the format.
-pub(crate) fn unit_shown_once(decl: &ParamDecl) -> Result<(), DeclError> {
+/// the range's start, the default or the end.
+fn unit_shown_once(decl: &ParamDecl) -> Result<(), DeclError> {
     if decl.format.is_none() || decl.unit.is_empty() {
         return Ok(());
     }
@@ -329,6 +338,7 @@ impl ParamSetBuilder {
         rules::group(key, decl.group)?;
         if let Kind::Choice(labels) = decl.kind {
             rules::labels(key, labels)?;
+            rules::function_labels(key, labels)?;
         }
         if decl.bypass && !decl.kind.is_boolean() {
             return Err(DeclError::BypassNotBool(key));

@@ -3,9 +3,10 @@
 //! a profile's claim puts on them.
 
 use hapto_ci::{ControllerMessage, Controllers, Offer, ProfileId, TypeHint, step_value};
-use hapto_params::Kind;
+use hapto_params::{Choices, Kind, Labels};
 
 use crate::RegisteredController;
+use crate::midi::Key;
 
 use super::claims::{ORCHESTRAL, PIANO};
 use super::{ListedController, Pointer, add_tied, check_controllers, limit_claimed, rest};
@@ -429,7 +430,7 @@ fn a_tied_controller_is_listed_as_its_parameter_is_and_stepped_as_the_engine_ste
         &tied(7),
         "Lid",
         "Case",
-        &Kind::Choice(POSITIONS),
+        &Kind::choice(POSITIONS),
         3.0,
     );
     add_tied(&mut list, &tied(0x20), "Sordino", "", &Kind::Bool, 1.0);
@@ -443,6 +444,11 @@ fn a_tied_controller_is_listed_as_its_parameter_is_and_stepped_as_the_engine_ste
     );
     let skewed = Kind::continuous(20.0, 20_000.0, 1.0, Some(1_000.0));
     add_tied(&mut list, &tied(9), "Cutoff", "", &skewed, 1_000.0);
+    // A function's labels are listed as a list's are.
+    let voices = Kind::Choice(Labels::from_fn(3, |index| format!("{} voices", index + 2)));
+    add_tied(&mut list, &tied(10), "Voices", "", &voices, 1.0);
+    let keys = Kind::Choice(Key::LABELS);
+    add_tied(&mut list, &tied(11), "Root key", "", &keys, 60.0);
     let get = |place: usize| list.get(place).expect("listed");
     let lid = get(0);
     assert_eq!(
@@ -481,6 +487,18 @@ fn a_tied_controller_is_listed_as_its_parameter_is_and_stepped_as_the_engine_ste
     );
     let rests = cutoff.default_value().expect("a default");
     assert!(rests.abs_diff(0x8000_0000) <= 1, "{rests:#X}");
+    let voices = get(4);
+    assert_eq!(voices.steps(), Some(3));
+    let labels: Vec<&str> = voices
+        .labels()
+        .iter()
+        .map(|(_, title)| title.as_str())
+        .collect();
+    assert_eq!(labels, ["2 voices", "3 voices", "4 voices"]);
+    let root = get(5);
+    assert_eq!(root.steps(), Some(128));
+    assert_eq!(root.default_value(), step_value(60, 128));
+    assert_eq!(root.labels()[60].1, "C4");
 }
 
 #[test]
