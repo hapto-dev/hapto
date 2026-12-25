@@ -2,8 +2,9 @@
 //! property, which outlives the instances that listed it, a present preset
 //! from 0 that loads one, a preset that the page loads or saves becoming the
 //! present one and telling the host the state changed, MIDI Program Change
-//! naming its preset present, at once in an offline render, and a component
-//! without factory presets that has no such property.
+//! naming its preset present, at once in an offline render, unless the host
+//! sets the present preset before the tick, and a component without factory
+//! presets that has no such property.
 
 use std::cell::RefCell;
 use std::ptr::NonNull;
@@ -350,6 +351,19 @@ fn a_program_change_loads_its_preset_and_names_it_present() {
         !told.contains(&Told::Property(kAudioUnitProperty_ClassInfo)),
         "{told:?}"
     );
+}
+
+/// The present preset that the host sets between a block with a Program
+/// Change and the next tick is newer.
+#[test]
+fn a_present_preset_that_the_host_sets_after_a_program_change_stays() {
+    let unit = TestHost::<Changed>::new();
+    assert_eq!(unit.initialize(), Ok(()));
+    assert_eq!(unit.midi([0xC0, 2, 0], 0), Ok(()));
+    assert!(unit.render(64, 2).is_ok());
+    assert_eq!(set_present(&unit, 1, "Loud"), Ok(()));
+    unit.tick();
+    assert_eq!(present(&unit), (1, "Loud".to_owned()));
 }
 
 /// An offline render runs ahead of the ticks, so its block loads the preset.

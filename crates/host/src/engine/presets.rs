@@ -115,10 +115,16 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// Loads the factory preset at `index`, as a host's choice in its
     /// program list, unless the choice is taken as the host's stored value
     /// sent back, or is the factory preset in effect. While none is in
-    /// effect, any other choice loads. A choice taken as sent back that isn't
-    /// the program shown asks the host to read the values again. A preset that doesn't load writes its
-    /// reason once, as a refused load of the host's does. Any thread but
-    /// audio.
+    /// effect, any other choice loads.
+    ///
+    /// - A choice taken as sent back that isn't the program shown asks the
+    ///   host to read the values again.
+    /// - Any other choice is newer than a Program Change that waits for the
+    ///   tick, which is forgotten unless the choice is refused.
+    /// - A preset that doesn't load writes its reason once, as a refused load
+    ///   of the host's does.
+    ///
+    /// Any thread but audio.
     #[cfg(feature = "vst3")]
     pub(crate) fn select_program(&self, index: u32) -> Chosen {
         let Some(place) = usize::try_from(index)
@@ -127,15 +133,19 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         else {
             return Chosen::Refused;
         };
-        let sent_back = self.programs.adopt.swap(0, Ordering::AcqRel) > 0;
-        if sent_back && self.program() != index {
-            // The host's list now shows a program that the plugin didn't load.
-            self.set.request_rescan();
-        }
-        if sent_back || self.program_in_effect() == Some(index) {
+        if self.programs.adopt.swap(0, Ordering::AcqRel) > 0 {
+            if self.program() != index {
+                // The host's list now shows a program that the plugin didn't
+                // load.
+                self.set.request_rescan();
+            }
             return Chosen::Kept;
         }
-        if self.load_factory(place) {
+        if self.program_in_effect() == Some(index) {
+            self.forget_requested();
+            return Chosen::Kept;
+        }
+        if self.choose_factory(place) {
             Chosen::Loaded
         } else {
             Chosen::Refused
@@ -157,11 +167,23 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.saved.marks().named()
     }
 
-    /// Loads the factory preset at `index` that the host chose, and writes
-    /// the reason once when it doesn't load. Returns whether it loaded. On
+    /// Loads the factory preset at `index` that the host chose, which is
+    /// newer than a Program Change that waits for the tick, so that one is
+    /// forgotten. Returns whether it loaded. Any thread but audio.
+    #[cfg(hapto_native_format)]
+    pub(crate) fn choose_factory(&self, index: usize) -> bool {
+        let loaded = self.load_factory(index);
+        if loaded {
+            self.forget_requested();
+        }
+        loaded
+    }
+
+    /// Loads the factory preset at `index` for the host, and writes the
+    /// reason once when it doesn't load. Returns whether it loaded. On
     /// the main thread, the plugin's library loads it, which first captures
     /// what changed since the last tick. Any thread but audio.
-    pub(crate) fn load_factory(&self, index: usize) -> bool {
+    fn load_factory(&self, index: usize) -> bool {
         let loaded = match self.main.lend() {
             Ok(main) => match &main.on_thread {
                 Some(on_thread) => on_thread.driver.presets().load_at(index),

@@ -12192,9 +12192,9 @@ block, so a plugin's migration upgrades an old one.
   of that number (D157), and the processor still gets the message. The
   current program's preset isn't loaded again while it is in effect, as in
   VST3's program list, so what the player changed in it stays when a DAW
-  sends a track's Program Change at each start of playback. A host's load
-  that comes before that tick is newer, so the Program Change then selects
-  nothing.
+  sends a track's Program Change at each start of playback. A host's load,
+  or its choice of a factory preset, that comes before that tick is newer, so
+  the Program Change then selects nothing.
 
   An offline render runs ahead of the ticks, so in VST3 and Audio Units its
   block with a Program Change returns once the preset has loaded, and the next

@@ -508,7 +508,7 @@ impl<P: Plugin> Instance<P> {
             .ok()
             .filter(|&place| place < P::PRESETS.factory().len())
             .ok_or(kAudioUnitErr_InvalidPropertyValue)?;
-        if engine.load_factory(place) {
+        if engine.choose_factory(place) {
             Ok(P::PRESETS.factory()[place].name().to_owned())
         } else {
             Err(kAudioUnitErr_InvalidPropertyValue)

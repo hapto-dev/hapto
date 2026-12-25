@@ -2608,7 +2608,7 @@ move its line here; when a decision gains code, add one.
 - `crates/session/src/session.rs`: `Session::changes_except`, `Claim::changes`, `State::end`
 - `crates/session/src/ui.rs`: `SessionUi::capture_held_up`, `SessionUi::take_failed_apply`
 - `crates/host/src/engine/request.rs`: module, `Request`, `Engine::await_tick`
-- `crates/host/src/engine/presets.rs`: module, `ADOPT_TICKS`, `PROGRAM_WAIT`, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::count_adopt_tick`, `Engine::select_program`, `Engine::load_factory`, `Engine::select_requested`, `Engine::await_program`, `Engine::forget_requested`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
+- `crates/host/src/engine/presets.rs`: module, `ADOPT_TICKS`, `PROGRAM_WAIT`, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::count_adopt_tick`, `Engine::select_program`, `Engine::choose_factory`, `Engine::load_factory`, `Engine::select_requested`, `Engine::await_program`, `Engine::forget_requested`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
 - `crates/host/src/engine/mod.rs`: `Restart::preset`, `Engine::load_saved`, `Engine::tell_host`, `Engine::tick`
 - `crates/host/src/engine/process.rs`: `Engine::play`
 - `crates/host/src/faults.rs`: `Faults::report_refused_preset`

@@ -3,9 +3,9 @@
 //! that loads a preset and asks the host to read the values again, a block's
 //! program change that loads nothing, a host's load that restores the program
 //! that it names, a preset that the page loads moving the program and
-//! telling the host its project changed, and Program Change routed to the
-//! list only for a plugin that turned it on and whose programs are their
-//! places.
+//! telling the host its project changed, a host's choice that stays over an
+//! older Program Change, and Program Change routed to the list only for a
+//! plugin that turned it on and whose programs are their places.
 //!
 //! The program shows the factory preset in effect by its name, so a newer
 //! list shows it at its new place. While none is in effect, on a fresh
@@ -483,6 +483,32 @@ fn a_program_change_event_loads_its_preset_and_moves_the_program() {
     let calls = host.calls();
     assert!(calls.contains(&HostCall::Restart(RESTART_VALUES)));
     assert!(!calls.contains(&HostCall::Dirty(true)), "{calls:?}");
+}
+
+/// The player may pick a program between a block with a Program Change and
+/// the next tick. The pick is newer, also when its preset is in effect.
+#[test]
+fn a_program_that_the_host_chooses_after_a_program_change_stays() {
+    let mut host = TestHost::<Changed>::new();
+    host.setup(48_000.0, 4).expect("set up");
+    host.activate().expect("active");
+    host.start().expect("started");
+    let (mut left, mut right) = ([0.0_f32; 4], [0.0_f32; 4]);
+    let block = &mut [&mut left[..], &mut right[..]];
+    let change = BusEvent::Controller {
+        offset: 0,
+        channel: 0,
+        controller: 130,
+        value: 2,
+        value2: 0,
+    };
+    for what in ["loads", "is in effect"] {
+        host.process_events(block, 4, &[change], &[])
+            .expect("played");
+        host.select_program(1).expect("taken");
+        host.tick();
+        assert_eq!(host.program(), Some(1), "a choice that {what}");
+    }
 }
 
 #[test]
