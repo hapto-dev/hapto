@@ -547,7 +547,6 @@ impl Pages {
         })?;
         let click = take_keys_at_a_click(&plug, window, Rc::clone(&self.keyboard));
         let (right_click, last_right_click) = keep_right_clicks(&plug);
-        show(&plug);
         let page = OpenPage {
             webview,
             plug,
@@ -559,7 +558,10 @@ impl Pages {
             _click: click,
             _right_click: right_click,
         };
+        // The page gets its size before it is shown, because GTK would show it
+        // at 200 by 200 pixels.
         page.place(open.place);
+        show(&page.plug);
         // The editor's open returns once the plug is in the host's window,
         // where the host may look for it at once.
         sync();
@@ -605,6 +607,10 @@ impl OpenPage {
         let zoom = place.scale / f64::from(self.plug.scale_factor());
         let units = |logical: u32| ((f64::from(logical) * zoom).round() as i32).max(1);
         let (width, height) = (units(place.width), units(place.height));
+        // `resize` holds for one layout only. GTK uses a plug's default size at
+        // every later one, and makes each side at least 200 pixels long when
+        // the plug has none.
+        self.plug.set_default_size(width, height);
         self.plug.resize(width, height);
         if let Some(window) = self.plug.window() {
             window.move_resize(0, 0, width, height);
