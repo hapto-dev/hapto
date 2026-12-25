@@ -448,7 +448,11 @@ fn audio_is_processed_separately_in_place_and_in_pieces() {
         probe(|state| state.flushed),
         Some(cfg!(all(
             not(miri),
-            any(target_arch = "x86_64", target_arch = "aarch64")
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "arm64ec"
+            )
         ))),
         "denormals flush inside"
     );

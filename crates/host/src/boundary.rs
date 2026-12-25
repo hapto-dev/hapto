@@ -56,7 +56,7 @@ pub(crate) fn guard<R>(refused: R, body: impl FnOnce() -> R) -> R {
 /// Flushes denormals to zero while it lives, and restores the host's setting
 /// when dropped.
 ///
-/// The flags are FTZ and DAZ on x86 and FZ on AArch64, as JUCE's
+/// The flags are FTZ and DAZ on x86, and FZ on AArch64 and Arm64EC, as JUCE's
 /// `ScopedNoDenormals` sets them. Elsewhere, and under Miri, it does nothing.
 #[derive(Debug)]
 pub(crate) struct FlushDenormals {
@@ -123,7 +123,7 @@ mod control {
     }
 }
 
-#[cfg(all(not(miri), target_arch = "aarch64"))]
+#[cfg(all(not(miri), any(target_arch = "aarch64", target_arch = "arm64ec")))]
 mod control {
     use std::arch::asm;
 
@@ -161,7 +161,7 @@ mod control {
             all(target_arch = "x86", target_feature = "sse")
         )
     ),
-    all(not(miri), target_arch = "aarch64")
+    all(not(miri), any(target_arch = "aarch64", target_arch = "arm64ec"))
 )))]
 mod control {
     pub(super) const FLUSH: u64 = 0;

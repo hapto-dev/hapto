@@ -5,11 +5,12 @@
 use std::path::PathBuf;
 
 use super::{
-    AppStep, Output, Plan, refuse_install_of_the_app_alone, refuse_no_component, refuse_undeclared,
+    AppStep, Output, Plan, refuse_arch, refuse_install_of_the_app_alone, refuse_no_component,
+    refuse_undeclared,
 };
 use crate::bundle::component::Component;
 use crate::bundle::layout::COMPONENT;
-use crate::bundle::{Bundle, Bundles, ComponentBundle, Folder, Format};
+use crate::bundle::{Bundle, Bundles, ComponentBundle, Folder, Format, Processor};
 use crate::workspace::Plugin;
 
 #[test]
@@ -73,6 +74,22 @@ fn a_format_that_the_crate_doesn_t_declare_is_refused_before_the_build() {
     refuse_undeclared(&[Output::Au], &plugin, Format::MachO).expect("the module decides");
     refuse_undeclared(&[], &plugin, Format::Pe).expect("a run that isn't narrowed");
     refuse_undeclared(&[Output::Vst3], &plugin, Format::Elf).expect("every crate's");
+}
+
+#[test]
+fn a_processor_is_refused_off_windows_and_for_the_app_alone() {
+    let arm = [Processor::Arm64Ec];
+    refuse_arch(&arm, &[], Format::Pe).expect("a VST3 bundle");
+    refuse_arch(&arm, &[Output::Vst3, Output::Standalone], Format::Pe).expect("a bundle too");
+    for (only, format, named) in [
+        (&[][..], Format::MachO, "Apple silicon and Intel Macs"),
+        (&[], Format::Elf, "this computer's processor"),
+        (&[Output::Standalone], Format::Pe, "--format standalone"),
+    ] {
+        let refused = refuse_arch(&arm, only, format).expect_err(named);
+        assert!(refused.to_string().contains(named), "{refused}");
+        refuse_arch(&[], only, format).expect("no processor named");
+    }
 }
 
 #[test]

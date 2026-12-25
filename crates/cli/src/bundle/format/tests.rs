@@ -1,16 +1,13 @@
-//! [`Format::read`] reads a module's format and processor from its header,
+//! [`Format::read`] reads a module's format and processor from its headers,
 //! and rejects any other bytes.
 
+use super::arm64ec::tests::module as pe_module;
 use super::{Arch, Format};
 
-/// The first bytes of a PE module built for `machine`.
+/// A PE module built for `machine`, with no Arm64EC code. Its signature is at
+/// 0x80.
 fn pe(machine: u16) -> Vec<u8> {
-    let mut bytes = vec![0; 0x100];
-    bytes[..2].copy_from_slice(b"MZ");
-    bytes[0x3c..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
-    bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
-    bytes[0x84..0x86].copy_from_slice(&machine.to_le_bytes());
-    bytes
+    pe_module(machine, 0)
 }
 
 /// The first bytes of a 64-bit little-endian ELF module built for `machine`.
@@ -48,6 +45,7 @@ fn each_format_s_machine_number_reads_as_its_processor() {
     for (head, read) in [
         (pe(0x8664), (Format::Pe, Arch::X86_64)),
         (pe(0xaa64), (Format::Pe, Arch::Aarch64)),
+        (pe_module(0x8664, 1), (Format::Pe, Arch::Arm64Ec)),
         (elf(62), (Format::Elf, Arch::X86_64)),
         (elf(183), (Format::Elf, Arch::Aarch64)),
         (
@@ -127,6 +125,7 @@ fn a_module_built_here_reads_as_this_system_s() {
     let arch = match std::env::consts::ARCH {
         "x86_64" => Arch::X86_64,
         "aarch64" => Arch::Aarch64,
+        "arm64ec" => Arch::Arm64Ec,
         other => panic!("this test has no processor for {other}"),
     };
     let system = Format::of_system(std::env::consts::OS);

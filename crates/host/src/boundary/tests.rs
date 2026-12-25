@@ -82,7 +82,11 @@ fn denormals_flush_inside_and_not_after() {
         let flushed = std::hint::black_box(tiny) * std::hint::black_box(half);
         if cfg!(all(
             not(miri),
-            any(target_arch = "x86_64", target_arch = "aarch64")
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "arm64ec"
+            )
         )) {
             assert_eq!(flushed, 0.0);
         }

@@ -742,6 +742,7 @@ move its line here; when a decision gains code, add one.
 - `adapters/juce/HaptoPluginProcessor.h`: module
 - `bench/juce-eq/PluginProcessor.cpp`: `JuceEq::processBlock`
 - `bench/juce-eq/PluginProcessor.h`: module
+- `crates/host/src/boundary.rs`: `control`
 - `crates/host/src/engine/process.rs`: `Engine::play`
 
 ### D62. The C interface for the JUCE adapter
@@ -2748,6 +2749,30 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/values.rs`: `a_fields_type_may_name_self`
 
 ## Parameters
+
+### D168. Windows on Arm
+
+[Record section](decisions.md#d168-windows-on-arm)
+
+- `crates/cli/src/bundle/windows.rs`: module, `Processor`, `Processor::ARM`, `Processor::target`, `Processor::rust_name`, `chosen`, `processors`, `missing_arm_targets`, `build`
+- `crates/cli/src/bundle/targets.rs`: module, `check`, `missing`
+- `crates/cli/src/bundle/format/arm64ec.rs`: module, `CHPE_METADATA_POINTER`, `is_arm64ec`
+- `crates/cli/src/bundle/format.rs`: `Arch`, `Format::read`
+- `crates/cli/src/bundle/layout.rs`: `PE`, `Layout::module_folder`
+- `crates/cli/src/bundle/plan.rs`: `refuse_arch`
+- `crates/cli/src/bundle.rs`: `Line`, `Options`, `build`, `Site::lay_out`
+- `crates/cli/src/info.rs`: `find_windows_arm`, `missing_build_tools`
+- `crates/cli/src/info/needs.rs`: `ARM_TOOLS`, `windows_arm`
+- `crates/cli/src/validate.rs`: `PROCESSORS`, `run`
+- `crates/host/src/boundary.rs`: `control`
+- `scripts/check-notices.py`: `WINDOWS`, `WINDOWS_APP`
+- `.github/workflows/ci.yml`: `windows-arm-lint:`, `windows-arm:`, `validators:`
+- test `crates/cli/src/bundle/windows/tests.rs`: `the_named_processors_are_built_once_each_in_their_order`, `a_run_that_names_none_builds_for_both_kinds_of_host_on_an_arm_pc_alone`, `each_processor_has_the_name_that_windows_gives_it_and_rust_s_target`, `the_arm_targets_are_missing_until_their_libraries_are_there`
+- test `crates/cli/src/bundle/format/arm64ec/tests.rs`: `the_pointer_to_hybrid_metadata_tells_arm64ec_from_x86_64`, `a_module_with_no_pointer_to_read_is_x86_64`, `a_load_configuration_that_isn_t_there_is_an_error`
+- test `crates/cli/src/bundle/plan/tests.rs`: `a_processor_is_refused_off_windows_and_for_the_app_alone`
+- test `crates/cli/src/bundle/tests.rs`: `the_processors_are_read_one_by_one_or_as_a_list`, `a_bundle_holds_a_module_for_each_processor_and_none_from_an_earlier_build`
+- test `crates/cli/src/info/tests.rs`: `a_module_for_windows_on_arm_needs_both_rust_targets_and_visual_studio_s_arm_tools`
+- test `examples/eq/tests/parity_golden.rs`: module
 
 ### P1. One store per parameter
 

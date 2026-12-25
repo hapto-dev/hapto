@@ -198,6 +198,7 @@ comments never cite an id: they state the reason in words, and
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
 | D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Guard tests run each path with a large value on a small stack, and CI checks the stack frames of the functions that those tests instantiate. Where a plain value is kept is [a separate decision](#d165-where-a-plain-value-is-kept). | to confirm |
 | D165 | [Where does Hapto keep a plain value, so that a large one doesn't overflow the stack? (D139, D164)](#d165-where-a-plain-value-is-kept) | Inline, and `Value::new` doesn't compile for a value of more than 8 KiB, with a build error that says to keep its longest array in a `Vec`. Undo's commits keep the values that the writes replace, so no write clones the value. serde's `rc` feature is on. | to confirm |
+| D168 | [How does a VST3 plugin reach Windows on Arm? (D61, D109, D120, D162)](#d168-windows-on-arm) | One bundle holds a module for each processor that `cargo hapto build --arch` names, of `x64`, `arm64ec` and `arm64`, each in the folder that a host of its kind looks in. Without the option the module is for the PC that builds it, and on an Arm PC that means Arm64 and Arm64EC. The app stays for the PC's own processor. CI lints for both Arm targets on each pull request, and tests and validates on an Arm PC in the full run. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -1981,11 +1982,11 @@ fairness row) Each JUCE plugin's own `processBlock`, through
 wrapper sets nothing.
 
 **Rust.** Every exporter, around every `process` call: FTZ and DAZ on x86, FZ on
-AArch64, restoring the host's setting after, so no plugin has to. The flush
-starts after the host's parameter changes are read, as JUCE's wrapper reads them
-outside the plugin's `processBlock`. The JUCE build in the comparison starts its
-`processBlock` with `ScopedNoDenormals`, as JUCE's template does, so both sides
-flush; the bench's parity check still matches bit for bit with it.
+AArch64 and Arm64EC, restoring the host's setting after, so no plugin has to.
+The flush starts after the host's parameter changes are read, as JUCE's wrapper
+reads them outside the plugin's `processBlock`. The JUCE build in the comparison
+starts its `processBlock` with `ScopedNoDenormals`, as JUCE's template does, so
+both sides flush; the bench's parity check still matches bit for bit with it.
 
 **Alternatives.** The alternative was to leave it to each plugin, as JUCE does,
 which in Rust would put inline assembly in every plugin.
@@ -4466,9 +4467,10 @@ lockfile pins the crates it builds.
   from where Cargo's messages say it wrote it, whatever target folder and target
   Cargo was given. It takes the bundle's layout and install
   folders from a table with a row for each system's module format: PE, ELF and
-  Mach-O. On Windows and Linux it reads the module's processor from its header,
-  and on macOS it joins a build for each processor into one universal module and
-  signs the bundle (D120). Linux's folder for every user is
+  Mach-O. On Windows and Linux it reads the module's processor from its file. A
+  Windows bundle can hold a module for each of several processors, which
+  `--arch` names (D168). On macOS it joins a build for each processor into one
+  universal module and signs the bundle (D120). Linux's folder for every user is
   `/usr/local/lib/vst3`, because the system's packages own `/usr/lib/vst3`. When
   an ELF module links `hapto-webview`, the page's helper goes beside it, built
   as `dev` builds it. An install makes the installed bundle hold what the built
@@ -4490,9 +4492,11 @@ lockfile pins the crates it builds.
 - **`validate`** builds the release bundle and runs pluginval on it, at
   strictness level 5, in pluginval's own process and without its GUI tests,
   keeping its logs in a folder when asked. `--pluginval` takes pluginval's
-  program or its macOS app. On macOS it also runs `auval` on the Audio Units
-  component, in process and out of process (D123). CI's validator lane runs it
-  on Windows, Linux and macOS, so the options are written once, in the command.
+  program or its macOS app. On an Arm PC it builds the x86-64 module, which is
+  the one that pluginval loads there (D168). On macOS it also runs `auval` on
+  the Audio Units component, in process and out of process (D123). CI's
+  validator lane runs it on Windows, Linux and macOS, so the options are written
+  once, in the command.
 - **`check`** checks the page's bindings against the plugin's code and writes
   nothing, for a plugin's CI, and its error names the commands that write them
   again. A crate with no page is refused, since a
@@ -11932,13 +11936,12 @@ is unchanged, and it builds everything that ships. The nightly workflow's
   only a release build compiles allocates nothing. So no gate depends on the
   optimiser removing an allocation, and LTO can't change what a gate finds.
 - **Floating point.** Rust doesn't let the optimiser reorder or fuse
-  floating-point operations, so inlining leaves each result as it was. It
-  could change one only by folding a call to the C runtime's `sinf`, `cosf` or
-  `tanf` whose argument became a constant. The example EQ already calls
-  `powf` through `black_box`, so the compiler never folds that one. The
-  golden-file test, which compares the EQ's output exactly and runs on Windows
-  alone, passes in debug, which folds nothing, with the release profile and
-  with this one.
+  floating-point operations, so inlining leaves each result as it was. It could
+  change one only by folding a call to the C runtime's `sinf`, `cosf` or `tanf`
+  whose argument became a constant. The example EQ already calls `powf` through
+  `black_box`, so the compiler never folds that one. The golden-file test, which
+  compares the EQ's output exactly and runs on x86-64 Windows alone, passes in
+  debug, which folds nothing, with the release profile and with this one.
 - **Nothing else depends on the profile.** No test reads the LTO setting, the
   number of codegen units, a binary's size or its symbol names. The `linux`
   job's check of the VST3 module's entry points reads the dynamic symbols of a
@@ -13283,6 +13286,104 @@ lets a type give undo a form of its own, such as a key into a store in place of
 a copy, waits for a type that needs it.
 
 [History](decision-history.md#d165-where-a-plain-value-is-kept)
+
+### D168. Windows on Arm
+
+**Question and C++ Seam.** How does a VST3 plugin built with Hapto reach PCs
+with Windows on an Arm processor? (D61, D109, D120, D162) Not checked against
+the C++ Seam. JUCE's CMake builds a plugin for one processor at a time.
+
+**The two kinds of Arm code.** Arm64 is the processor's own. Arm64EC is Arm code
+that shares a process with x86-64 code, which Windows emulates. A process loads
+modules of its own kind, so a host built as Arm64 loads no x86-64 plugin, and a
+host that wants its users' existing plugins is built as Arm64EC. Both kinds of
+host exist, so a plugin that serves every Arm PC as Arm code needs both.
+Microsoft asks plugin makers for Arm64EC and x86-64. A VST3 bundle keeps each
+processor's module in a folder of its own, and Steinberg's hosting code looks in
+these, in this order:
+
+- an x86-64 host, emulated or not: `x86_64-win`
+- an Arm64EC host: `arm64ec-win`, `arm64x-win`, `x86_64-win`
+- an Arm64 host: `arm64-win`, `arm64x-win`
+
+**Rust.** `cargo hapto build --arch` takes a list of `x64`, `arm64ec` and
+`arm64`, and lays out one bundle that holds a module for each.
+
+- **No `--arch`.** The module is for the PC that builds it. On an x86-64 PC the
+  build is the one that it was, for the target that Cargo is set to. On an Arm
+  PC the bundle holds an Arm64 and an Arm64EC module, because a developer there
+  may have a host of either kind.
+- **The builds.** Each named processor is one `cargo build` with its `--target`,
+  so each has a folder of its own in Cargo's target folder. The command first
+  checks that Rust's standard library is installed for each, and says how to
+  install a missing one before it builds anything.
+- **The build tools.** Visual Studio's C++ build tools for ARM64/ARM64EC are one
+  component, which links both. Without it rustc runs whatever `link.exe` the
+  PATH holds, such as Git's, whose error doesn't say what is missing. So a build
+  that fails without the component ends with its name, and `cargo hapto info`
+  has a line, `windows-arm`, for the component and the two Rust targets. The
+  line is optional on an x86-64 PC, and an error on an Arm one.
+- **Telling the modules apart.** The command reads a module's processor from the
+  file and not from its target. An Arm64EC module's header names x86-64, so the
+  command also reads the module's load configuration, whose pointer to the
+  metadata of mixed code is null in an x86-64 module.
+- **Denormals.** Arm64EC has AArch64's control register, so the flush (D61)
+  reads and writes the same one there.
+- **`validate`.** pluginval's release for Windows is an x86-64 program, which
+  loads the x86-64 module alone. So on an Arm PC the command builds that module,
+  and says that it is the one checked.
+- **The app.** It is for the processor of the PC that builds it. winit 0.30
+  needs a version of windows-sys that doesn't build as Arm64EC. An app loads no
+  plugins, so it needs no Arm64EC build, and one built as Arm64 serves every Arm
+  PC.
+
+CI lints the VST3 exporter, the page's web view, the MIDI device layer and the
+example EQ for both targets on each pull request, from Linux. The full run has a
+lane on GitHub's Arm runner, which runs the tests as Arm64 and as Arm64EC, and a
+leg of the validators there. Steinberg's validator, built as each, loads each
+module of the example EQ and of the MIDI probe. The golden-file parity test runs
+on x86-64 alone, because its file was written with that processor's C runtime.
+
+Chosen by one owner on 2026-12-25: the processors are an option of the command
+and not a key of the manifest, and an Arm PC builds Arm64 and Arm64EC. To
+confirm, each chosen in the implementation:
+
+- The names `x64`, `arm64ec` and `arm64`, which are Visual Studio's, and not
+  Rust's `x86_64` and `aarch64`.
+- A plain build on an x86-64 PC makes no Arm module, and says nothing about it.
+- A run with `--arch` ignores the target that Cargo is set to, as a macOS build
+  does.
+- `--arch` is an error off Windows, and for a run narrowed to the app alone.
+- `validate` checks the x86-64 module on an Arm PC.
+
+Open:
+
+- Nothing has run on an Arm PC yet. The modules and the tests of both lanes link
+  on an x86-64 one, and the bundle with three modules passes pluginval and
+  Steinberg's validator there, which load the x86-64 module.
+- The page's window in an Arm64EC host. `webview2-com-sys` links the x86-64
+  WebView2 loader into an Arm64EC module, which Windows should emulate. A test
+  opens the page only by hand.
+- Whether each DAW on Arm loads the Arm64EC module when the bundle also holds an
+  x86-64 one. In early 2025 a developer reported that REAPER took the x86-64
+  one.
+- The app for an Arm PC from an x86-64 one. On an Arm PC the command builds it
+  as Arm64.
+- The JUCE adapter. On Windows its CMake builds the Rust library for the PC's
+  own processor, whatever processor CMake builds the plugin for.
+
+**Alternatives.** Arm64X is one file that holds an Arm64 and an Arm64EC module,
+and Steinberg recommends it. Rust has no target for it, so the command would
+build both modules as static libraries and link them itself, and the two folders
+give a host the same choice for the size of a second file. A key in the manifest
+could list the processors, so that every build of the crate makes them all. But
+a build for three processors takes three times as long, and most builds are for
+the author's own host. The app's key is in the manifest because it says what
+ships (D162), and a release script can name the processors. The command could
+build an Arm module on every PC whose Rust has the target, but then what a build
+makes would depend on the PC. A plugin could ship x86-64 alone, which an Arm64EC
+host emulates, but an Arm64 host wouldn't load it, and emulation costs the audio
+thread time.
 
 ## How to read this
 

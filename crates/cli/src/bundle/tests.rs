@@ -9,8 +9,8 @@ use anyhow::anyhow;
 
 use super::format::Arch;
 use super::{
-    Folder, Format, InstallError, Layout, Options, Output, Profile, Resources, RootCopy, Site,
-    copy_error, file_name, joined, mirror, module_of, needs_root, quoted,
+    Folder, Format, InstallError, Layout, Options, Output, Processor, Profile, Resources, RootCopy,
+    Site, copy_error, file_name, joined, mirror, module_of, needs_root, quoted,
 };
 use crate::tests::temp;
 use crate::tool::Artifact;
@@ -31,6 +31,7 @@ fn the_crate_and_flags_are_read() {
             profile: Profile::Release,
             install: Some(Folder::User),
             only: Vec::new(),
+            arch: Vec::new(),
         }
     );
     let options = parse(&["--install-system", "--package", "gain"]).expect("valid");
@@ -48,6 +49,15 @@ fn the_formats_are_read_one_by_one_or_as_a_list() {
     assert_eq!(options.only, [Output::Au, Output::Vst3]);
     assert!(parse(&["--format", "clap"]).is_err(), "no such format");
     assert!(parse(&["--format"]).is_err(), "--format with no name");
+}
+
+#[test]
+fn the_processors_are_read_one_by_one_or_as_a_list() {
+    let options = parse(&["--arch", "x64,arm64ec"]).expect("valid");
+    assert_eq!(options.arch, [Processor::X64, Processor::Arm64Ec]);
+    let options = parse(&["--arch", "arm64", "--arch", "x64"]).expect("valid");
+    assert_eq!(options.arch, [Processor::Arm64, Processor::X64]);
+    assert!(parse(&["--arch", "arm64x"]).is_err(), "no such processor");
 }
 
 #[test]
@@ -270,24 +280,24 @@ fn site_with_module(name: &str) -> (Site, PathBuf) {
 fn a_bundle_moves_into_place_only_once_it_is_whole() {
     let (site, module) = site_with_module("lay-out");
     let layout = Layout::of(Format::Pe);
+    let modules = [(module.clone(), Arch::X86_64)];
     let module_in = |bundle: &Path| bundle.join("Contents/x86_64-win/Gain.vst3");
     let first = site
-        .lay_out(layout, &module, Arch::X86_64, |bundle, folder| {
+        .lay_out(layout, &modules, |bundle| {
             assert!(bundle.starts_with(&site.staging), "put together aside");
+            let folder = layout.module_folder(bundle, Arch::X86_64);
             std::fs::write(folder.join("helper"), "helper").map_err(Into::into)
         })
         .expect("laid out");
     assert_eq!(first.path, site.root.join("Gain.vst3"));
     assert!(first.path.join("Contents/x86_64-win/helper").is_file());
     std::fs::write(&module, "newer").expect("written");
-    let failed = site.lay_out(layout, &module, Arch::X86_64, |_, _| {
-        Err(anyhow!("the signature failed"))
-    });
+    let failed = site.lay_out(layout, &modules, |_| Err(anyhow!("the signature failed")));
     assert!(failed.is_err());
     let kept = std::fs::read_to_string(module_in(&first.path)).expect("the earlier bundle");
     assert_eq!(kept, "new", "the earlier bundle is left whole");
     let second = site
-        .lay_out(layout, &module, Arch::X86_64, |_, _| Ok(()))
+        .lay_out(layout, &modules, |_| Ok(()))
         .expect("laid out");
     let laid = std::fs::read_to_string(module_in(&second.path)).expect("the new bundle");
     assert_eq!(laid, "newer");
@@ -295,6 +305,39 @@ fn a_bundle_moves_into_place_only_once_it_is_whole() {
         !second.path.join("Contents/x86_64-win/helper").exists(),
         "a fresh bundle"
     );
+    let _ = std::fs::remove_dir_all(site.root.parent().expect("the test folder"));
+}
+
+#[test]
+fn a_bundle_holds_a_module_for_each_processor_and_none_from_an_earlier_build() {
+    let (site, module) = site_with_module("lay-out-processors");
+    let layout = Layout::of(Format::Pe);
+    let arm = module.with_file_name("arm.dll");
+    std::fs::write(&arm, "arm").expect("written");
+    let both = [(module, Arch::X86_64), (arm, Arch::Arm64Ec)];
+    let folders = |bundle: &Path| {
+        let mut held: Vec<(String, String)> = std::fs::read_dir(bundle.join("Contents"))
+            .expect("the bundle's contents")
+            .map(|folder| folder.expect("read").path())
+            .map(|folder| {
+                let module = std::fs::read_to_string(folder.join("Gain.vst3")).expect("a module");
+                let name = folder.file_name().expect("named").to_string_lossy();
+                (name.into_owned(), module)
+            })
+            .collect();
+        held.sort();
+        held
+    };
+    let held = |name: &str, module: &str| (name.to_owned(), module.to_owned());
+    let laid = site.lay_out(layout, &both, |_| Ok(())).expect("laid out");
+    assert_eq!(
+        folders(&laid.path),
+        [held("arm64ec-win", "arm"), held("x86_64-win", "new")]
+    );
+    let laid = site
+        .lay_out(layout, &both[..1], |_| Ok(()))
+        .expect("laid out");
+    assert_eq!(folders(&laid.path), [held("x86_64-win", "new")]);
     let _ = std::fs::remove_dir_all(site.root.parent().expect("the test folder"));
 }
 
@@ -309,8 +352,9 @@ fn a_bundle_holds_the_listed_resources_before_it_is_finished_and_no_others() {
     };
     site.resources = Resources::of(&plugin).expect("listed");
     let layout = Layout::of(Format::Pe);
+    let modules = [(module, Arch::X86_64)];
     let laid = site
-        .lay_out(layout, &module, Arch::X86_64, |bundle, _| {
+        .lay_out(layout, &modules, |bundle| {
             let resource = bundle.join("Contents/Resources/room.wav");
             assert!(resource.is_file(), "there before the bundle is finished");
             Ok(())
@@ -319,7 +363,7 @@ fn a_bundle_holds_the_listed_resources_before_it_is_finished_and_no_others() {
     let resource = laid.path.join("Contents/Resources/room.wav");
     assert_eq!(std::fs::read_to_string(&resource).expect("copied"), "wav");
     site.resources = Resources::default();
-    site.lay_out(layout, &module, Arch::X86_64, |_, _| Ok(()))
+    site.lay_out(layout, &modules, |_| Ok(()))
         .expect("laid out");
     assert!(
         !laid.path.join("Contents/Resources").exists(),
@@ -333,7 +377,7 @@ fn a_bundle_that_a_build_no_longer_makes_is_removed() {
     let (site, module) = site_with_module("removed-bundle");
     let layout = Layout::of(Format::Pe);
     let laid = site
-        .lay_out(layout, &module, Arch::X86_64, |_, _| Ok(()))
+        .lay_out(layout, &[(module, Arch::X86_64)], |_| Ok(()))
         .expect("laid out");
     let removed = site.remove(layout).expect("removed");
     assert_eq!(removed.path, laid.path);
@@ -483,9 +527,10 @@ fn run_refuses_what_it_can_before_the_build_and_a_missing_component_before_the_i
     // Each call starts its statement, so one in a comment or behind
     // `let _ =` isn't found.
     let at = |call: &str| run.find(call).unwrap_or_else(|| panic!("{call} is in run"));
-    let build = at("\n    let bundles = build(&workspace");
+    let build = at("\n    let bundles = build(\n");
     assert!(at("\n    plan::refuse_undeclared(") < build);
     assert!(at("\n    plan::refuse_install_of_the_app_alone(") < build);
+    assert!(at("\n    plan::refuse_arch(") < build);
     let no_component = at("\n    plan::refuse_no_component(");
     assert!(build < no_component && no_component < at("\n        bundles.install(folder)?;"));
 }

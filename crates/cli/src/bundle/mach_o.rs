@@ -13,13 +13,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 
 use super::component::{Component, version_number};
 use super::format::{Arch, Format};
 use super::layout::{COMPONENT, MACH_O};
 use super::plist::{self, Value};
-use super::{Bundles, ComponentBundle, Plan, Profile, Site, app, cargo_build, module_of};
+use super::{Bundles, ComponentBundle, Plan, Profile, Site, app, cargo_build, module_of, targets};
 use crate::tool;
 use crate::workspace::{Plugin, Workspace};
 
@@ -285,8 +285,9 @@ impl Universal {
         // The macOS layouts put the module in `Contents/MacOS` whatever the
         // processor.
         let [(_, arch), _] = TARGETS;
+        let modules = [(module.to_path_buf(), arch)];
         let vst3 = if plan.vst3 {
-            Some(site.lay_out(&MACH_O, module, arch, |bundle, _| {
+            Some(site.lay_out(&MACH_O, &modules, |bundle| {
                 self.write_info_and_sign(bundle, &Kind::Vst3)
             })?)
         } else {
@@ -307,7 +308,7 @@ impl Universal {
             });
         };
         let kind = Kind::Component(entry);
-        let bundle = site.lay_out(&COMPONENT, module, arch, |bundle, _| {
+        let bundle = site.lay_out(&COMPONENT, &modules, |bundle| {
             self.write_info_and_sign(bundle, &kind)
         })?;
         Ok(Bundles {
@@ -397,31 +398,15 @@ impl Universal {
 ///
 /// Returns the targets that are missing and the command that installs them.
 fn check_targets(workspace: &Workspace) -> Result<()> {
-    let sysroot = tool::output(
-        tool::rustc()
-            .args(["--print", "sysroot"])
-            .current_dir(&workspace.root),
-        "rustc --print sysroot",
-    )?;
-    let missing = missing_targets(Path::new(sysroot.trim()), Path::is_dir);
-    ensure!(
-        missing.is_empty(),
-        "a macOS bundle's module holds code for Apple silicon and Intel Macs, but Rust's \
-         standard library for {} isn't installed. With rustup, `rustup target add {}` \
-         installs it",
-        missing.join(" and "),
-        missing.join(" ")
-    );
-    Ok(())
+    targets::check(
+        workspace,
+        &TARGETS.map(|(target, _)| target),
+        "a macOS bundle's module holds code for Apple silicon and Intel Macs",
+    )
 }
 
 /// Returns the targets of [`TARGETS`] whose standard library is missing from
 /// `sysroot`, rustc's sysroot, as `is_dir` finds its folders.
 pub(crate) fn missing_targets(sysroot: &Path, is_dir: impl Fn(&Path) -> bool) -> Vec<&'static str> {
-    let rustlib = sysroot.join("lib").join("rustlib");
-    TARGETS
-        .iter()
-        .map(|(target, _)| *target)
-        .filter(|target| !is_dir(&rustlib.join(target)))
-        .collect()
+    targets::missing(&TARGETS.map(|(target, _)| target), sysroot, is_dir)
 }

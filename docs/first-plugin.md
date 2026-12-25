@@ -1095,6 +1095,28 @@ plugin's `id` from `[package.metadata.hapto]`. The two builds need Rust's
 standard library for both processors, which `rustup target add
 aarch64-apple-darwin x86_64-apple-darwin` installs once.
 
+Windows also runs on PCs with an Arm processor. One bundle can hold a module for
+each kind of Windows host, so the same plugin serves every PC:
+
+```sh
+cargo hapto build -p hapto-example-gain --arch x64,arm64ec,arm64
+```
+
+`x64` is the module for a PC with an Intel or AMD processor. The host decides
+which module an Arm PC loads. A host built as Arm64EC runs as Arm code and also
+loads x64 plugins, so it takes the `arm64ec` module, or the `x64` one when there
+is none, which Windows then emulates at a cost in speed. A host built as plain
+Arm64 takes the `arm64` module alone, and an x64 host that Windows emulates
+takes the `x64` one. The modules go in `arm64ec-win`, `arm64-win` and
+`x86_64-win`. Without `--arch` the module is for your own PC, and on an Arm PC
+that means both Arm ones. The app is always for the PC that builds it.
+
+The Arm modules need Rust's standard library for each, which `rustup target add
+aarch64-pc-windows-msvc arm64ec-pc-windows-msvc` installs once, and the C++
+ARM64/ARM64EC build tools, a component in Visual Studio's installer. `cargo
+hapto info` checks for both. An x64 PC builds the Arm modules but can't run
+them, so try them on an Arm PC before you ship them.
+
 `export_au!(Gain)`, under the crate's `au` feature, makes the same module an
 Audio Unit as well, on macOS. There the command lays out `target/bundle/Hapto
 Example Gain.component` beside the VST3 bundle, with the same universal module
@@ -1128,11 +1150,12 @@ pluginval --strictness-level 5 --validate-in-process --skip-gui-tests \
 
 `cargo hapto validate -p hapto-example-gain` builds the release bundle and runs
 that, with the pluginval on the `PATH`, or the one `PLUGINVAL` or `--pluginval`
-names. On macOS it also installs the component for you and runs `auval -strict`
-on it twice, in `auval`'s own process and out of process, because macOS loads
-some components for a host in a process of their own. `auval` finds only the
-components that the desktop session lists, so run it in a Terminal on the Mac,
-not over SSH.
+names. pluginval has no Arm build for Windows, so on an Arm PC the command
+builds the x64 module and pluginval checks that one, under emulation. On macOS
+it also installs the component for you and runs `auval -strict` on it twice, in
+`auval`'s own process and out of process, because macOS loads some components
+for a host in a process of their own. `auval` finds only the components that the
+desktop session lists, so run it in a Terminal on the Mac, not over SSH.
 
 On Windows, once a plugin's editor has opened, a host keeps the module's file in
 use until the host exits, so quit the host before you install the bundle again.

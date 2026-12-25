@@ -67,6 +67,7 @@ static PE: Layout = Layout {
     folder: |arch| match arch {
         Arch::X86_64 => "x86_64-win",
         Arch::Aarch64 => "arm64-win",
+        Arch::Arm64Ec => "arm64ec-win",
     },
     // A Windows module is the DLL, renamed with the bundle's extension.
     suffix: ".vst3",
@@ -85,7 +86,8 @@ static ELF: Layout = Layout {
     extension: "vst3",
     folder: |arch| match arch {
         Arch::X86_64 => "x86_64-linux",
-        Arch::Aarch64 => "aarch64-linux",
+        // Arm64EC is Windows' own, and no ELF module reads as it.
+        Arch::Aarch64 | Arch::Arm64Ec => "aarch64-linux",
     },
     // A Linux module keeps the shared library's suffix.
     suffix: ".so",
@@ -139,11 +141,15 @@ impl Layout {
     /// [`file_name`](super::file_name).
     pub(super) fn paths(&self, root: &Path, file: &str, arch: Arch) -> (PathBuf, PathBuf) {
         let bundle = self.bundle(root, file);
-        let module = bundle
-            .join("Contents")
-            .join((self.folder)(arch))
+        let module = self
+            .module_folder(&bundle, arch)
             .join(format!("{file}{}", self.suffix));
         (bundle, module)
+    }
+
+    /// Returns the folder of `bundle` that holds its module for `arch`.
+    pub(super) fn module_folder(&self, bundle: &Path, arch: Arch) -> PathBuf {
+        bundle.join("Contents").join((self.folder)(arch))
     }
 
     /// Returns the bundle's folder under `root`, named by `file`, the

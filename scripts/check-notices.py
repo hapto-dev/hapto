@@ -56,11 +56,14 @@ APP_MACOS = "A standalone app on macOS"
 # before the author's bracket.
 WORKS = {"VST 3 SDK", "WebView2 loader", "The gtk-rs bindings", "ICU4X", "Windows.Devices.Midi2"}
 
-WINDOWS = ["x86_64-pc-windows-msvc"]
+# An x86-64 PC, and an Arm PC as Arm64 and as Arm64EC. The app has no Arm64EC
+# build.
+WINDOWS = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc", "arm64ec-pc-windows-msvc"]
+WINDOWS_APP = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
 LINUX = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 MACOS = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
-# The JUCE adapter also builds a plugin for Windows on ARM, iOS and Android.
-JUCE_ONLY = ["aarch64-pc-windows-msvc", "aarch64-apple-ios", "aarch64-linux-android"]
+# The JUCE adapter also builds a plugin for iOS and Android.
+JUCE_ONLY = ["aarch64-apple-ios", "aarch64-linux-android"]
 
 # Each shipped build: what it is, the parts that cover it, its targets and the
 # arguments that select it. The example gain has a page and both exporters, so
@@ -70,7 +73,7 @@ BUILDS = [
     ("a plugin for the JUCE adapter", [PLUGIN], WINDOWS + LINUX + MACOS + JUCE_ONLY,
      ["-p", "hapto-example-eq", "--no-default-features", "--features", "cabi"]),
     ("the page's helper", [PLUGIN], LINUX, ["-p", "hapto-webview", "--features", "helper"]),
-    ("an app on Windows", [PLUGIN, APP], WINDOWS, ["-p", "hapto-example-gain", "--features", "standalone"]),
+    ("an app on Windows", [PLUGIN, APP], WINDOWS_APP, ["-p", "hapto-example-gain", "--features", "standalone"]),
     ("an app on Linux", [PLUGIN, APP, APP_LINUX], LINUX,
      ["-p", "hapto-example-gain", "--features", "standalone"]),
     ("an app on Linux with PipeWire", [PLUGIN, APP, APP_LINUX, APP_PIPEWIRE], LINUX,

@@ -13,7 +13,7 @@ use std::process::{Command, ExitStatus, Stdio};
 use anyhow::{Context as _, Result, bail};
 use clap::ArgAction;
 
-use crate::bundle::{self, Component, ComponentBundle, Folder, Output, Profile};
+use crate::bundle::{self, Component, ComponentBundle, Folder, Output, Processor, Profile};
 use crate::tool;
 use crate::workspace::Workspace;
 
@@ -30,6 +30,16 @@ pub(crate) const PLUGINVAL_ARGS: [&str; 4] = [
 /// What `validate` has the build lay out: the plugin's bundles, which the
 /// validators take, and not its standalone app, which is a second build.
 const BUNDLES: [Output; 2] = [Output::Vst3, Output::Au];
+
+/// The processors that `validate` has a Windows bundle's module built for,
+/// and none for this computer's own. pluginval's release for Windows is an
+/// x86-64 program, and such a program loads the x86-64 module alone, on an
+/// Arm PC too, where Windows emulates both.
+const PROCESSORS: &[Processor] = if cfg!(all(windows, target_arch = "aarch64")) {
+    &[Processor::X64]
+} else {
+    &[]
+};
 
 /// The options `auval` runs with, here and in CI: its strict checks.
 const AUVAL_ARGS: [&str; 1] = ["-strict"];
@@ -136,8 +146,12 @@ pub(crate) fn run(options: Options) -> Result<()> {
         options.page,
         Profile::Release,
         &BUNDLES,
+        PROCESSORS,
     )?;
     let bundle = bundles.vst3.context("the build laid out no VST3 bundle")?;
+    if !PROCESSORS.is_empty() {
+        println!("pluginval is an x64 program, so it checks the plugin's x64 module");
+    }
     let pluginval = pluginval_to_run(options.pluginval, std::env::var_os("PLUGINVAL"));
     let vst3 = run_validator(
         Validator::Pluginval,

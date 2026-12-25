@@ -618,6 +618,18 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `cargo hapto build --arch x64,arm64ec,arm64` makes one VST3 bundle that also
+  runs on Windows on Arm, with a module for each processor that the option
+  names. On an Arm PC a host built as Arm64EC loads the `arm64ec` one, and a
+  host built as Arm64 the `arm64` one. Without the option the module is for the
+  PC that builds it, as before, which on an Arm PC means both Arm ones. Building
+  for Arm needs two Rust targets and Visual Studio's C++ build tools for
+  ARM64/ARM64EC, which `cargo hapto info` now checks. An x64 PC can build the
+  Arm modules but can't run them. The standalone app is still built for the PC's
+  own processor alone.
+- Hapto flushes denormals to zero in a plugin built as Arm64EC too, around every
+  call of the processor, as it does on every other processor that it builds
+  plugins for.
 - A plain value can keep its data in an `Arc`, as a `Value<Arc<T>>`, bound to a
   page and saved with the project. `Value::get` of one copies a pointer and not
   the data. Hapto turns on serde's `rc` feature for it, so the serde in every
