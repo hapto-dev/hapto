@@ -1815,6 +1815,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/webview/src/wire.rs`: `every_frame_reads_back_as_it_was_written`, `the_reader_passes_on_each_frame_wakes_after_each_and_then_disconnects`, `a_frame_cut_short_out_of_turn_or_of_another_version_is_an_error`, `a_length_longer_than_what_arrives_is_an_error`, `a_signal_while_a_frame_is_awaited_does_not_end_the_read`
 - test `crates/webview/src/platform/linux.rs`: `a_close_waits_for_its_own_answer_and_routes_the_rest_to_their_pages`, `the_helper_starts_without_the_host_s_library_paths_and_draws_in_software_by_default`
 - test `crates/webview/tests/hidden_window/page.rs`: `the_helper_is_built_under_the_name_that_the_editor_looks_for`
+- test `crates/webview/tests/hidden_window/page.rs`: `a_page_smaller_than_gtk_s_default_keeps_its_size`
 
 ### D120. The app, the dev host and the VST3 editor on macOS
 

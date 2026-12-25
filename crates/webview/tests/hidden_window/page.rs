@@ -358,6 +358,8 @@ pub(crate) fn trials() -> Vec<Trial> {
         #[cfg(target_os = "linux")]
         page!(a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard),
         #[cfg(target_os = "linux")]
+        page!(a_page_smaller_than_gtk_s_default_keeps_its_size),
+        #[cfg(target_os = "linux")]
         Trial::test(
             stringify!(the_helper_is_built_under_the_name_that_the_editor_looks_for),
             || {
@@ -802,6 +804,60 @@ fn a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard() {
         "after the hand-back, a key over the page reaches the host"
     );
     view.close();
+}
+
+/// A page that posts its size as it loads and at each change.
+#[cfg(target_os = "linux")]
+const SIZE_PAGE: &[Asset] = &[Asset {
+    path: "index.html",
+    bytes: br#"<!doctype html>
+<html><body><script>
+  const post = () => window.ipc.postMessage(`${innerWidth} by ${innerHeight}`);
+  addEventListener("resize", post);
+  post();
+</script></body></html>"#,
+}];
+
+/// GTK takes 200 pixels for each side of a window that asks for no size. The
+/// fault came a few milliseconds after a change of size and not at each one,
+/// so the test changes it many times and looks again a moment later. The sizes
+/// are even, because an odd one isn't a whole number of units at GDK's scale of
+/// 2.
+#[cfg(target_os = "linux")]
+fn a_page_smaller_than_gtk_s_default_keeps_its_size() {
+    hapto_webview::set_helper(env!("CARGO_BIN_EXE_hapto-webview-helper").into());
+    let host = Host::<Probe>::new();
+    let window = HiddenWindow::new().expect("a window");
+    // A folder of its own, because a folder has one page.
+    let folder = std::env::temp_dir().join("hapto-panel-small-test");
+    let size = |width, height| Size { width, height };
+    let panel =
+        Panel::open(&window, SIZE_PAGE, size(300, 36), 1.0, &folder).expect("the panel opens");
+    let mut last = String::new();
+    let mut wait = |time: Duration, expected: Option<&str>| {
+        let end = Instant::now() + time;
+        while expected != Some(last.as_str()) && Instant::now() < end {
+            if let Some(posted) = panel.poll().expect("the page is there").pop() {
+                last = posted;
+            }
+            turn(&host);
+        }
+        last.clone()
+    };
+    assert_eq!(
+        wait(Duration::from_secs(30), Some("300 by 36")),
+        "300 by 36"
+    );
+    for round in 0..20 {
+        let (width, height) = (120 + 2 * round, 60 + 2 * round);
+        panel.place(size(width, height), 1.0);
+        let expected = format!("{width} by {height}");
+        wait(Duration::from_secs(10), Some(&expected));
+        let settled = wait(Duration::from_millis(50), None);
+        assert_eq!(settled, expected, "in round {round}");
+    }
+    drop(panel);
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
 #[cfg(target_os = "linux")]

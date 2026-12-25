@@ -6018,6 +6018,15 @@ and a desktop raises that DPI with its scale, so the text would be scaled twice
 and wrap where it doesn't on Windows. The helper sets its own font DPI to 96, so
 the text grows only with the rest of the page.
 
+GTK makes each side of a window at least 200 pixels long when the window has no
+default size and its content asks for no size. WebKitGTK's view asks for none. A
+normal window needs its default size only until it is mapped, but GTK keeps
+using a plug's at every layout. So the helper sets the plug's default size to
+the page's size each time it places the page, and places the page before it
+shows the plug. Without that, a page with a side shorter than 200 pixels, such
+as the dev host's bar, could grow to 200 pixels a few milliseconds after it was
+placed.
+
 The page holds the keyboard from a click until the hand-back (D107) by
 selecting key events on its plug's window only then. X sends a key to the
 window under the pointer when that window is inside the focused one, and
