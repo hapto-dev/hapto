@@ -148,7 +148,7 @@ impl Universal {
     /// Builds `bin`, `plugin`'s standalone binary, in `profile` for each of
     /// [`TARGETS`], as [`build_module`](Universal::build_module) builds the
     /// module, joins the builds into one universal program, and lays out the
-    /// app at `site`.
+    /// app at `site`. Returns the app's path.
     ///
     /// # Errors
     ///
@@ -160,7 +160,7 @@ impl Universal {
         profile: Profile,
         site: &Site,
         bin: &str,
-    ) -> Result<()> {
+    ) -> Result<PathBuf> {
         let (program, _) = self.join(workspace, "universal-app", |target| {
             let artifacts = tool::build(
                 app::cargo_build(workspace, plugin, profile, bin)
@@ -170,7 +170,7 @@ impl Universal {
             .with_context(|| format!("the app for {target}"))?;
             Ok(tool::executable(&artifacts, bin)?.0)
         })?;
-        self.lay_out_app(site, &program).map(drop)
+        self.lay_out_app(site, &program)
     }
 
     /// Lays out at `site` the app with `program` as its program, with its

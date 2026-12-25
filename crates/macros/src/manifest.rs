@@ -45,6 +45,11 @@ const RESOURCES: &str = "resources";
 /// standalone app too. The macro checks its form.
 const STANDALONE: &str = "standalone";
 
+/// The key that `cargo hapto build --sign` reads: how a release is signed on
+/// each system. The macro checks that it is a table, and the command checks
+/// what the table holds.
+const SIGN: &str = "sign";
+
 /// The `PluginInfo` fields Cargo's own `[package]` gives.
 const PACKAGE: &[&str] = &["version", "description"];
 
@@ -271,15 +276,16 @@ fn identity(manifest: &str, version: &str) -> Result<Identity, Vec<Mistake>> {
         return Err(reader.mistakes);
     };
     // `midi_ci!` reads its own key, and `cargo hapto build` reads the
-    // resources and whether the app ships.
+    // resources, whether the app ships and how a release is signed.
     let keys: Vec<&str> = KEYS
         .iter()
         .copied()
-        .chain([midi_ci::KEY, RESOURCES, STANDALONE])
+        .chain([midi_ci::KEY, RESOURCES, STANDALONE, SIGN])
         .collect();
     reader.unknown(hapto, &keys, "a key of [package.metadata.hapto]");
     reader.resources(hapto);
     reader.standalone(hapto);
+    reader.sign(hapto);
     let (subtype, manufacturer) = reader.au_codes(hapto);
     let identity = Identity {
         name: reader.required(hapto, "name", "the name hosts list").1,
@@ -579,6 +585,18 @@ impl Reader<'_> {
             self.refuse(line, message);
         }
     }
+
+    /// Refuses a `sign` that is not a table.
+    fn sign(&mut self, table: Table<'_, '_>) {
+        let Some((name, value)) = entry(table.table, SIGN) else {
+            return;
+        };
+        if !matches!(value.get_ref(), DeValue::Table(_)) {
+            let line = self.line(name.span());
+            let message = format!("`sign` is a table, not {}", kind(value.get_ref()));
+            self.refuse(line, message);
+        }
+    }
 }
 
 /// The key and value under `key` in `table`.
@@ -745,7 +763,7 @@ category = "efect"
 features = ["equaliser", "delay", "delay"]
 "#;
         let expected = [
-            "6: `vendr` is not a key of [package.metadata.hapto]: they are name, vendor, url, email, id, vst3-class-id, au-codes, category, features, midi-ci, resources and standalone",
+            "6: `vendr` is not a key of [package.metadata.hapto]: they are name, vendor, url, email, id, vst3-class-id, au-codes, category, features, midi-ci, resources, standalone and sign",
             "7: `version` is the package's own: set it in [package]",
             "10: `type` is not an AU code: they are subtype and manufacturer",
             "10: `subtype` is four printable ASCII characters: \"SmG\" is not",
@@ -817,6 +835,17 @@ category = "effect"
             [format!(
                 "{line}: `standalone` is true or false, not a string"
             )]
+        );
+    }
+
+    #[test]
+    fn how_a_release_is_signed_is_a_table() {
+        let signed = "sign.macos.identity = \"env:IDENTITY\"\n";
+        assert!(identity(&format!("{GAIN}{signed}"), "0.1.0").is_ok());
+        let line = GAIN.lines().count() + 1;
+        assert_eq!(
+            mistakes(&format!("{GAIN}sign = true\n"), "0.1.0"),
+            [format!("{line}: `sign` is a table, not a boolean")]
         );
     }
 

@@ -502,14 +502,15 @@ pub use hapto_macros::commands;
 /// manifest. A field written in neither place is the compiler's error, as in
 /// any struct literal. A change to the manifest builds the crate again.
 ///
-/// The table takes three keys that the macro doesn't use. `midi-ci` is for
+/// The table takes four keys that the macro doesn't use. `midi-ci` is for
 /// [`midi_ci!`], which reads and checks it. `resources` is an array of the
 /// files and folders that `cargo hapto build` copies into the plugin's
 /// bundles, and `cargo hapto dev` beside the app that it runs, where
 /// [`resources_folder`] finds them. The macro only checks that it is an
 /// array of paths. `standalone` says whether the plugin's standalone app
 /// ships, so that `cargo hapto build` lays it out too. The macro only checks
-/// that it is `true` or `false`.
+/// that it is `true` or `false`. `sign` says how `cargo hapto build --sign`
+/// signs a release on each system. The macro only checks that it is a table.
 ///
 /// # Examples
 ///

@@ -1,0 +1,17 @@
+# A manifest's signing table that uses an API key on macOS and the author's own
+# command on Windows. The guide quotes it, and a test reads it.
+
+[package.metadata.hapto.sign.macos]
+identity = "env:MACOS_IDENTITY"
+
+[package.metadata.hapto.sign.macos.notary-key]
+file = "env:NOTARY_KEY_FILE"
+id = "env:NOTARY_KEY_ID"
+issuer = "env:NOTARY_ISSUER"
+
+[package.metadata.hapto.sign.windows]
+command = [
+    "signtool", "sign", "/a", "/fd", "SHA256",
+    "/tr", "http://timestamp.example.com", "/td", "SHA256",
+    "{file}",
+]

@@ -66,8 +66,8 @@ impl Site {
     /// of `format`, with `program` as its program and the site's resources
     /// where the app finds them ([`Places`]), and has `finish` add the
     /// rest, given the app's folder and the folder that holds the program.
-    /// The app is put together and moved into `root` as a bundle is by
-    /// [`lay_out`](Site::lay_out). Returns the app's path.
+    /// The app is put together, signed and moved into `root` as a bundle is
+    /// by [`lay_out`](Site::lay_out). Returns the app's path in `root`.
     ///
     /// # Errors
     ///
@@ -88,8 +88,11 @@ impl Site {
         fs::copy(program, &staged.program).with_context(|| program.display().to_string())?;
         self.resources.copy_to(&staged.resources)?;
         finish(&staged.app, folder)?;
+        self.signer.sign(&staged.app)?;
         let path = Places::new(&self.root, &self.file, format).app;
-        self.move_in(&staged.app, &path)?;
+        if self.signer.notary().is_none() {
+            self.move_in(&staged.app, &path)?;
+        }
         Ok(path)
     }
 
@@ -170,7 +173,7 @@ pub(super) fn cargo_build(
 /// Builds `bin`, `plugin`'s standalone binary, in `profile` for this
 /// system's processor, whose programs are of `format`, and lays out the app
 /// at `site`, with the page's helper beside the program when the app needs
-/// one.
+/// one. Returns the app's path.
 ///
 /// # Errors
 ///
@@ -182,7 +185,7 @@ pub(super) fn build(
     format: Format,
     site: &Site,
     bin: &str,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let artifacts = tool::build(&mut cargo_build(workspace, plugin, profile, bin))?;
     let (program, _) = tool::executable(&artifacts, bin)?;
     let webview = helper::needed_by(format, &artifacts);
@@ -191,5 +194,4 @@ pub(super) fn build(
             helper::build_beside(webview, &workspace.target, profile, folder)
         })
     })
-    .map(drop)
 }
