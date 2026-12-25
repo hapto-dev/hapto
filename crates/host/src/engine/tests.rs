@@ -163,19 +163,21 @@ impl Plugin for Probe {
 struct Heard {
     /// How many times it was told that state it does not list changed.
     state: usize,
-    /// Every other call: an edit's begin, value or end, and a restart.
+    /// Every other call: an edit's begin, value or end, a value to show at
+    /// the tick, and a restart.
     other: usize,
 }
 
-/// One edit of the gain that a shell's host heard: a gesture's begin, a
-/// value as the host's 0 to 1, or an end, or a request to re-read every
-/// value. An Audio Units host hears no value with the event, so its value is
-/// `None`.
+/// What a shell's host heard of the gain: a gesture's begin, a value as the
+/// host's 0 to 1, or an end, a value to show and not to record, or a request
+/// to re-read every value. An Audio Units host hears no value with the event,
+/// so its value is `None`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Edit {
     Begin,
     Value(Option<f64>),
     End,
+    Shown(Option<f64>),
     Reread,
 }
 
@@ -219,7 +221,9 @@ trait Shell {
     fn heard(&self) -> Heard;
     /// The edits of the gain that the plugin told the host since the last
     /// call, and its requests to re-read every value, which
-    /// [`heard`](Self::heard) counts too. It drops the rest.
+    /// [`heard`](Self::heard) counts too. The values of the gain that the
+    /// host was to show come with them, which for VST3 are the last block's.
+    /// It drops the rest.
     fn edits(&self) -> Vec<Edit>;
     /// The tail the host reads.
     fn tail(&self) -> u32;
@@ -365,7 +369,12 @@ impl<P: Plugin> Shell for crate::vst3::TestHost<P> {
             }
             _ => None,
         };
-        self.calls().into_iter().filter_map(edit).collect()
+        let shown = self.output_changes().into_iter();
+        shown
+            .filter(|&(id, _)| id == gain)
+            .map(|(_, value)| Edit::Shown(Some(value)))
+            .chain(self.calls().into_iter().filter_map(edit))
+            .collect()
     }
 
     fn tail(&self) -> u32 {
@@ -501,6 +510,7 @@ impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
             HostCall::Begin(0) => Some(Edit::Begin),
             HostCall::Perform(0, value) => Some(Edit::Value(Some(value))),
             HostCall::End(0) => Some(Edit::End),
+            HostCall::Show(0, value) => Some(Edit::Shown(Some(value))),
             HostCall::Restart(flags) if flags & crate::cabi::RESTART_VALUES != 0 => {
                 Some(Edit::Reread)
             }
@@ -634,10 +644,16 @@ impl<P: Plugin> Shell for crate::au::TestHost<P> {
         }
         // A request to re-read every value reaches a listener as a value
         // change of each parameter, with no gesture open, because the event
-        // system turns a change of any parameter into one for each.
+        // system turns a change of any parameter into one for each. So a
+        // change of the gain with none of another parameter is a value to
+        // show, in a plugin with more than one parameter.
+        let told = self.told();
+        let every = told
+            .iter()
+            .any(|told| matches!(told, Told::Value(id) if *id != gain));
         let mut open = OPEN.get();
         let mut edits = Vec::new();
-        for told in self.told() {
+        for told in told {
             let edit = match told {
                 Told::Begin(id) if id == gain => {
                     open = true;
@@ -648,6 +664,7 @@ impl<P: Plugin> Shell for crate::au::TestHost<P> {
                     Edit::End
                 }
                 Told::Value(id) if id == gain && open => Edit::Value(None),
+                Told::Value(id) if id == gain && !every => Edit::Shown(None),
                 Told::Value(id)
                     if id == gain
                         || id == objc2_audio_toolbox::kAUParameterListener_AnyParameter =>
@@ -789,6 +806,7 @@ mod handoff;
 mod live_values;
 mod relay;
 mod sent_midi;
+mod shown;
 mod text;
 mod told;
 

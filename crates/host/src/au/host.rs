@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use hapto_params::{HostEvent, ParamSet};
+use hapto_params::{HostEvent, ParamId, ParamSet};
 use objc2_audio_toolbox::{
     AUParameterListenerNotify, AudioComponentInstance, AudioUnitEventType, AudioUnitParameter,
     kAUParameterListener_AnyParameter, kAudioUnitProperty_BypassEffect,
@@ -187,6 +187,17 @@ impl HostLink for Host {
             _ if set.bypass() == Some(id) => self.announce(kAudioUnitProperty_BypassEffect),
             _ => {}
         }
+    }
+
+    fn shows_at_tick(&self) -> bool {
+        true
+    }
+
+    /// Sends the host's listeners a value event with no gesture around it, as
+    /// for an edit's value otherwise. Logic Pro 12.2 shows the value and
+    /// records it in none of its automation modes.
+    fn show_value(&self, set: &ParamSet, id: ParamId, normalized: f64) {
+        self.tell(set, HostEvent::Value { id, normalized });
     }
 
     /// Notifies the listeners of the latency, of every parameter, or of the

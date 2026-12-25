@@ -34,6 +34,8 @@
 
 use hapto_params::{AudioParams, ParamId};
 
+use super::tied::Tied;
+
 /// Room for this many points per parameter in a block, on average.
 const POINTS_PER_PARAMETER: usize = 8;
 
@@ -173,6 +175,9 @@ pub(crate) struct Points<'a> {
     /// [`queue`](Self::queue) says what the walk does then.
     automation: Option<&'a mut Automation>,
     host: &'a AudioParams,
+    /// The tied controllers of a host that may write their parameters from
+    /// its MIDI itself, or `None` for any other host.
+    tied: Option<&'a Tied>,
     /// The plugin's parameter count: the most queues the walk takes.
     queues: usize,
     taken: usize,
@@ -193,6 +198,7 @@ impl<'a> Points<'a> {
         let mut points = Points {
             automation,
             host,
+            tied: None,
             queues,
             taken: 0,
             skipped: 0,
@@ -205,16 +211,32 @@ impl<'a> Points<'a> {
         points
     }
 
+    /// Has the host shown each value that it writes to a parameter of `tied`,
+    /// for a host that may write one from its MIDI and not display it.
+    pub(super) fn show_tied(&mut self, tied: Option<&'a Tied>) {
+        self.tied = tied;
+    }
+
     /// Writes each parameter's value for the block, in the order the host
     /// first named them.
     pub(super) fn apply(self) {
         if let Some(automation) = self.automation {
             for taken in &automation.taken {
                 if let Some(normalized) = taken.normalized {
-                    self.host.host_write(taken.id, normalized);
+                    write(self.host, self.tied, taken.id, normalized);
                 }
             }
         }
+    }
+}
+
+/// Writes one of the host's values, which the host is shown if `tied` moves
+/// the parameter.
+fn write(host: &AudioParams, tied: Option<&Tied>, id: ParamId, normalized: f64) {
+    if tied.is_some_and(|tied| tied.moves(id)) {
+        host.mapped_write(id, normalized);
+    } else {
+        host.host_write(id, normalized);
     }
 }
 
@@ -305,7 +327,7 @@ impl Points<'_> {
             if let Some(automation) = self.automation.as_deref_mut() {
                 automation.dropped = automation.dropped.saturating_add(last_index as u64);
             }
-            self.host.host_write(id, normalized);
+            write(self.host, self.tied, id, normalized);
             return;
         };
         // The last point's index is how many points come before it.
@@ -359,7 +381,7 @@ impl Points<'_> {
             return;
         }
         let Some(automation) = self.automation.as_deref_mut() else {
-            self.host.host_write(id, normalized);
+            write(self.host, self.tied, id, normalized);
             return;
         };
         automation.carry(
@@ -376,7 +398,7 @@ impl Points<'_> {
                     taken.normalized = Some(normalized);
                 }
             }
-            None => self.host.host_write(id, normalized),
+            None => write(self.host, self.tied, id, normalized),
         }
     }
 }
@@ -461,6 +483,42 @@ mod tests {
         assert_eq!(set.normalized(a), 0.5, "written before the block's apply");
         points.apply();
         assert_eq!(set.normalized(a), 0.5);
+    }
+
+    #[test]
+    fn every_way_to_write_a_tied_parameter_has_the_host_shown_its_value() {
+        let set = two_parameters();
+        let (a, b) = (set.id("a").expect("a"), set.id("b").expect("b"));
+        let audio = set.audio();
+        let tied = Tied::to(a, set.decl(a).kind);
+        let ways: [fn(&mut Points<'_>, ParamId, f64); 2] = [
+            |points, id, value| points.queue(id, 1, |_| Some((0, value))),
+            |points, id, value| points.point(id, 0, value),
+        ];
+        let mut value = 0.0;
+        for way in ways {
+            // With the block's room, while another block holds it, and with
+            // none for queues.
+            for mut room in [
+                Some(Automation::new(2, true)),
+                None,
+                Some(Automation::new(2, false)),
+            ] {
+                value += 0.125;
+                let mut points = Points::new(room.as_mut(), &audio);
+                points.show_tied(Some(&tied));
+                way(&mut points, a, value);
+                way(&mut points, b, value);
+                points.apply();
+                let mut shown = Vec::new();
+                set.show_values(|id, normalized| {
+                    shown.push((id, normalized));
+                    true
+                });
+                assert_eq!(shown, [(a, value)]);
+                assert_eq!(set.normalized(b), value, "the other is written too");
+            }
+        }
     }
 
     #[test]

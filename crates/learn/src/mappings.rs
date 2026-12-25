@@ -206,11 +206,12 @@ pub struct Config {
     /// `Plugin::REMAPS`. `Parts::midi_learn` panics otherwise.
     pub remaps: Vec<Remap>,
     /// Whether the host hears what a learned controller writes to a
-    /// parameter, so that it shows the value and can record it as
-    /// automation. Off by default, because most hosts map MIDI to parameters
-    /// themselves, and the plugin's edits would compete with theirs. Leave it
-    /// off when the controller's MIDI is recorded too, because on playback the
-    /// recorded MIDI and the automation lane would both drive the parameter.
+    /// parameter as an edit, so that it can record it as automation. Off by
+    /// default, because most hosts map MIDI to parameters themselves, and the
+    /// plugin's edits would compete with theirs. Leave it off when the
+    /// controller's MIDI is recorded too, because on playback the recorded
+    /// MIDI and the automation lane would both drive the parameter. While it's
+    /// off, the host shows the value and doesn't record it.
     /// [`Learn::set_tell_host`] changes it later.
     ///
     /// While it's on, each burst of a controller's movement reaches the host
@@ -521,9 +522,9 @@ impl Learn {
     }
 
     /// Turns on or off whether the host hears what a learned controller
-    /// writes to a parameter, as [`Config::tell_host`] says, from the next
-    /// block on, so a plugin can offer the choice in a menu. A burst that the
-    /// host hears already ends as usual.
+    /// writes to a parameter as an edit, as [`Config::tell_host`] says, from
+    /// the next block on, so a plugin can offer the choice in a menu. A burst
+    /// that the host hears already ends as usual.
     ///
     /// Thread: any but audio.
     ///

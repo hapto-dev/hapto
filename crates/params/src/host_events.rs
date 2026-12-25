@@ -32,11 +32,13 @@
 use std::sync::Arc;
 
 #[cfg(loom)]
-use loom::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use loom::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 #[cfg(not(loom))]
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+use crate::ring::Ring;
 use crate::set::cell;
+use crate::shown::ShownTicks;
 use crate::{HostEvent, ParamId, ParamSet, audio_thread};
 
 /// How many main-thread ticks with no new value end a relayed burst, about a
@@ -55,6 +57,9 @@ const RELAY: u32 = 1 << 3;
 /// The host hears a relayed burst of the parameter now, so a shell whose host
 /// sends each told value back ignores the host's writes of it meanwhile.
 const TELLING: u32 = 1 << 4;
+/// The host is in a gesture on the parameter: it has heard a begin, or is
+/// about to, and no end.
+const HEARS: u32 = 1 << 5;
 
 /// The producer side, inside the parameter set.
 #[derive(Debug)]
@@ -74,17 +79,10 @@ pub(crate) struct HostQueue {
     /// The change count of each parameter's newest relayed write, the largest
     /// of them, so two writers on two threads leave the newer one's.
     relayed: Box<[AtomicU64]>,
-    /// The ids of the parameters whose relayed write waits, each one more
-    /// than its id, in the order that they were first written, or 0 where
-    /// none is. One slot per parameter, and an id is in it only while its
-    /// flag says so, so it never fills.
-    ring: Box<[AtomicU32]>,
-    /// The writers' next place in the ring, counted from the start.
-    ring_tail: AtomicUsize,
-    /// The drain's next place in the ring, counted as the tail is. Only the
-    /// one drain alive reads and writes it, and a later drain goes on from
-    /// it.
-    ring_head: AtomicUsize,
+    /// The parameters whose relayed write waits, each one while its
+    /// [`RELAY`] flag is set. Only the one drain alive takes from it, and a
+    /// later drain goes on from there.
+    ring: Ring,
 }
 
 impl HostQueue {
@@ -97,9 +95,7 @@ impl HostQueue {
             unlisted: AtomicBool::new(false),
             drain_alive: AtomicBool::new(false),
             relayed: (0..len).map(|_| AtomicU64::new(0)).collect(),
-            ring: (0..len).map(|_| AtomicU32::new(0)).collect(),
-            ring_tail: AtomicUsize::new(0),
-            ring_head: AtomicUsize::new(0),
+            ring: Ring::new(len),
         }
     }
 
@@ -136,8 +132,9 @@ impl HostQueue {
         self.dirty.swap(true, Ordering::Release);
     }
 
-    /// A sync asks the host to re-read every value. Called after the
-    /// sync's store, so a reader that takes the request sees the value.
+    /// A [`ProgramParams::sync`](crate::ProgramParams::sync) asks the host
+    /// to re-read every value. Called after the sync's store, so a reader
+    /// that takes the request sees the value.
     pub(crate) fn request_rescan(&self) {
         self.rescan.store(true, Ordering::Release);
     }
@@ -168,19 +165,8 @@ impl HostQueue {
     pub(crate) fn relay(&self, id: ParamId, changes: u64) {
         cell(&self.relayed, id).fetch_max(changes, Ordering::AcqRel);
         let before = cell(&self.flags, id).fetch_or(RELAY, Ordering::AcqRel);
-        if before & RELAY != 0 {
-            return;
-        }
-        // Acquire and release, so that with two writers each ticket comes
-        // after the flag that its writer set, and a ring of one slot for each
-        // parameter has room for every ticket that no drain has taken.
-        let ticket = self.ring_tail.fetch_add(1, Ordering::AcqRel);
-        if let Some(slot) = ticket
-            .checked_rem(self.ring.len())
-            .and_then(|at| self.ring.get(at))
-        {
-            // A read-modify-write, not a store, as `mark_dirty` explains.
-            slot.swap(id.raw().wrapping_add(1), Ordering::Release);
+        if before & RELAY == 0 {
+            self.ring.push(id);
         }
     }
 
@@ -191,12 +177,31 @@ impl HostQueue {
 
     /// Marks whether the host hears a relayed burst of the parameter now.
     fn set_telling(&self, id: ParamId, telling: bool) {
+        self.mark(id, TELLING, telling);
+    }
+
+    /// Marks whether the host is in a gesture on the parameter: before it
+    /// hears the begin, and after it has heard the end.
+    fn set_hears(&self, id: ParamId, hears: bool) {
+        self.mark(id, HEARS, hears);
+    }
+
+    fn mark(&self, id: ParamId, flag: u32, set: bool) {
         let flags = cell(&self.flags, id);
-        if telling {
-            flags.fetch_or(TELLING, Ordering::AcqRel);
+        if set {
+            flags.fetch_or(flag, Ordering::AcqRel);
         } else {
-            flags.fetch_and(!TELLING, Ordering::AcqRel);
+            flags.fetch_and(!flag, Ordering::AcqRel);
         }
+    }
+
+    /// Whether the host is in a gesture on the parameter, the user's or a
+    /// relayed burst, or has yet to hear of one of the user's.
+    ///
+    /// An edit from the audio thread that waits for the tick doesn't count,
+    /// because an edit in every block would then hold back a value for good.
+    pub(crate) fn is_editing(&self, id: ParamId) -> bool {
+        cell(&self.flags, id).load(Ordering::Acquire) & (OPEN | OPENED | HEARS) != 0
     }
 
     /// Whether a gesture is open on the parameter.
@@ -204,32 +209,10 @@ impl HostQueue {
         cell(&self.flags, id).load(Ordering::Acquire) & OPEN != 0
     }
 
-    /// Where the writers' next place in the ring is now, which bounds what a
-    /// drain takes, so it takes each parameter at most once.
-    fn ring_end(&self) -> usize {
-        self.ring_tail.load(Ordering::Relaxed)
-    }
-
-    /// Takes the parameter at the head of the ring and the change count of its
-    /// newest relayed write, or `None` once the head is at `end`, while the
-    /// ring is empty, or while the next writer has taken its place and not yet
-    /// filled it.
+    /// Takes the first parameter whose relayed write waits and the change
+    /// count of its newest one, or `None` as [`Ring::take`] does.
     fn take_relayed(&self, end: usize) -> Option<(ParamId, u64)> {
-        let head = self.ring_head.load(Ordering::Relaxed);
-        if head == end {
-            return None;
-        }
-        let slot = head
-            .checked_rem(self.ring.len())
-            .and_then(|at| self.ring.get(at))?;
-        // A load first, so a quiet tick writes nothing.
-        if slot.load(Ordering::Relaxed) == 0 {
-            return None;
-        }
-        let raw = slot.swap(0, Ordering::Acquire);
-        let id = ParamId::from_raw(raw.checked_sub(1)?);
-        self.ring_head
-            .store(head.wrapping_add(1), Ordering::Relaxed);
+        let id = self.ring.take(end)?;
         // Cleared before the value is read, so a write after this puts the
         // parameter in the ring again.
         cell(&self.flags, id).fetch_and(!RELAY, Ordering::AcqRel);
@@ -313,6 +296,8 @@ pub struct HostEventDrain {
     /// The parameters with a relayed burst, so a tick ages only those. Its
     /// room is the set's length, so it never grows.
     bursts: Vec<ParamId>,
+    /// What each tick counts for the values that the host is shown.
+    shown: ShownTicks,
 }
 
 impl HostEventDrain {
@@ -329,7 +314,7 @@ impl HostEventDrain {
         for flags in &queue.flags {
             flags.fetch_and(OPEN | RELAY, Ordering::AcqRel);
         }
-        let end = queue.ring_end();
+        let end = queue.ring.end();
         while queue.take_relayed(end).is_some() {}
         queue.mark_dirty();
         Some(Self {
@@ -337,6 +322,7 @@ impl HostEventDrain {
             host_open: vec![false; set.len()].into_boxed_slice(),
             relayed: vec![Relayed::default(); set.len()].into_boxed_slice(),
             bursts: Vec::with_capacity(set.len()),
+            shown: ShownTicks::default(),
         })
     }
 
@@ -366,8 +352,10 @@ impl HostEventDrain {
     /// with the host's end, at the [`RELAY_IDLE_TICKS`]th tick since its last
     /// value. The engine calls it once per tick, after
     /// [`drain`](Self::drain), which may run more often. A burst never ends
-    /// while nothing calls it.
+    /// while nothing calls it. It also counts how long the values that the
+    /// host should be shown have waited.
     pub fn tick(&mut self, mut emit: impl FnMut(HostEvent)) {
+        self.shown.tick(self.set.shown());
         let queue = self.set.host();
         let (states, host_open) = (&mut self.relayed, &mut self.host_open);
         self.bursts.retain(|&id| {
@@ -387,10 +375,20 @@ impl HostEventDrain {
                 queue.set_telling(id, false);
                 emit(HostEvent::End(id));
                 *host_open = false;
+                queue.set_hears(id, false);
             }
             *relayed = Relayed::default();
             false
         });
+    }
+
+    /// Returns whether the host must re-read every value, because values that
+    /// it should be shown ([`ParamSet::show_values`]) have waited for half a
+    /// second with nothing to show them. It drops them, because the
+    /// re-read covers them.
+    #[doc(hidden)]
+    pub fn take_late(&mut self) -> bool {
+        self.shown.take_late(&self.set)
     }
 
     /// Ends every relayed burst at once, with the host's end for each one
@@ -409,6 +407,7 @@ impl HostEventDrain {
                 if !queue.held(id) {
                     emit(HostEvent::End(id));
                     *host_open = false;
+                    queue.set_hears(id, false);
                 }
             }
             *relayed = Relayed::default();
@@ -433,7 +432,16 @@ impl HostEventDrain {
         for (index, ((host_open, relayed), (flag, stored))) in
             open_and_relayed.zip(cells).enumerate()
         {
-            let flags = flag.fetch_and(OPEN | RELAY | TELLING, Ordering::AcqRel);
+            // Marked before the gesture's own flags are taken, so another
+            // thread always finds one of them until the host has heard the
+            // end. A flag that this misses marks the queue again.
+            if !*host_open {
+                if flag.load(Ordering::Acquire) & (OPEN | OPENED | VALUE) == 0 {
+                    continue;
+                }
+                flag.fetch_or(HEARS, Ordering::AcqRel);
+            }
+            let flags = flag.fetch_and(!(OPENED | VALUE), Ordering::AcqRel);
             let (open, opened, value) = (
                 (flags & OPEN) != 0,
                 (flags & OPENED) != 0,
@@ -465,6 +473,9 @@ impl HostEventDrain {
                 emit(HostEvent::End(id));
                 *host_open = false;
             }
+            if !*host_open {
+                flag.fetch_and(!HEARS, Ordering::AcqRel);
+            }
         }
         unwind.armed = false;
     }
@@ -478,7 +489,7 @@ impl HostEventDrain {
     fn drain_relayed(&mut self, emit: &mut impl FnMut(HostEvent)) {
         let queue = self.set.host();
         // A parameter written again while this runs waits for the next drain.
-        let end = queue.ring_end();
+        let end = queue.ring.end();
         while let Some((id, changes)) = queue.take_relayed(end) {
             // Another write came after it, such as the user's or a sync, and
             // a host that sends a told value back would undo that one.
@@ -499,7 +510,9 @@ impl HostEventDrain {
                 if *host_open || queue.held(id) {
                     relayed.burst = Burst::Skipped;
                 } else {
+                    let hears = Hears::new(queue, id);
                     emit(HostEvent::Begin(id));
+                    hears.keep();
                     *host_open = true;
                     relayed.burst = Burst::Telling;
                     queue.set_telling(id, true);
@@ -514,6 +527,37 @@ impl HostEventDrain {
             }
             relayed.quiet = 0;
             relayed.fresh = true;
+        }
+    }
+}
+
+/// The mark that the host is in a gesture on a parameter, which goes again if
+/// the host panics as it hears the begin.
+struct Hears<'a> {
+    queue: &'a HostQueue,
+    id: ParamId,
+    armed: bool,
+}
+
+impl<'a> Hears<'a> {
+    fn new(queue: &'a HostQueue, id: ParamId) -> Self {
+        queue.set_hears(id, true);
+        Hears {
+            queue,
+            id,
+            armed: true,
+        }
+    }
+
+    fn keep(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for Hears<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.queue.set_hears(self.id, false);
         }
     }
 }
@@ -558,8 +602,10 @@ impl HostEventDrain {
         }
         for (index, host_open) in self.host_open.iter_mut().enumerate() {
             if *host_open {
-                emit(HostEvent::End(ParamId::from_index(index)));
+                let id = ParamId::from_index(index);
+                emit(HostEvent::End(id));
                 *host_open = false;
+                queue.set_hears(id, false);
             }
         }
     }
@@ -585,7 +631,8 @@ mod loom_models {
     /// The parameters' host event queue: a gesture on the UI thread races
     /// the exporter's drain. Whatever the interleaving, the host hears one
     /// balanced bracket with values only inside it, ending on the gesture's
-    /// last value.
+    /// last value, and the parameter counts as edited until the host has
+    /// heard the end.
     #[test]
     fn loom_a_drain_racing_a_gesture_hears_one_balanced_bracket() {
         loom::model(|| {
@@ -604,6 +651,11 @@ mod loom_models {
             });
             let mut events = Vec::new();
             drain.drain(|event| events.push(event));
+            let ended = matches!(events.last(), None | Some(HostEvent::End(_)));
+            assert!(
+                ended || set.host().is_editing(ParamId::from_index(0)),
+                "the host is in a gesture that the queue calls over: {events:?}"
+            );
             thread.join().expect("the UI thread");
             drain.drain(|event| events.push(event));
             // Both drains have heard everything, so finishing closes nothing.
@@ -751,7 +803,6 @@ mod loom_models {
     /// Whether the ring holds nothing that a drain could take.
     fn ring_empty(set: &crate::ParamSet) -> bool {
         let queue = set.host();
-        let end = queue.ring_end();
-        queue.take_relayed(end).is_none() && queue.ring_head.load(super::Ordering::Relaxed) == end
+        queue.take_relayed(queue.ring.end()).is_none() && queue.ring.is_empty()
     }
 }

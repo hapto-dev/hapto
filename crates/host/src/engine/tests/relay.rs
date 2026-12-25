@@ -1,8 +1,9 @@
 //! What every shell tells its host of the parameter writes made on the audio
-//! thread: a learned controller's, only when the plugin turns learn's relay
-//! on, the processor's own edits always, and its syncs as a request to re-read
-//! every value. Each burst is one gesture, and the relay stands aside while
-//! the user holds the parameter.
+//! thread as edits, which the host records: a learned controller's, only when
+//! the plugin turns learn's relay on, and the processor's own edits always.
+//! Each burst is one gesture, and the relay stands aside while the user holds
+//! the parameter. [`shown`](super::shown) tests the writes that the host only
+//! shows.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -16,25 +17,27 @@ use super::{Edit, Probe, Shell};
 use crate::layout::Stereo;
 use crate::{Block, Driver, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
 
-/// One parameter, the gain, from 0 to 10 in steps of 0.5, which hosts list
-/// first.
+/// The gain, from 0 to 10 in steps of 0.5, which hosts list first, and a level
+/// that nothing moves.
 #[derive(Clone)]
-struct Stepped {
+pub(super) struct Stepped {
     gain: Float,
+    _level: Float,
 }
 
 impl Params for Stepped {
     fn declare(p: &mut Declarer) -> Self {
         Stepped {
             gain: p.add(FloatDecl::new("gain", "Gain", 0.0..=10.0, 0.0).with_step(0.5)),
+            _level: p.add(FloatDecl::new("level", "Level", 0.0..=1.0, 0.0)),
         }
     }
 }
 
 /// What [`Relayed`] hands the test, which runs it on the test's own thread.
-struct Kit {
-    parts: Rc<RefCell<Parts>>,
-    gain: Float,
+pub(super) struct Kit {
+    pub(super) parts: Rc<RefCell<Parts>>,
+    pub(super) gain: Float,
     /// Learn's audio side, which a block would feed.
     learn: LearnAudio,
     history: History,
@@ -45,16 +48,16 @@ thread_local! {
     /// Whether the next plugin turns learn's relay on.
     static TELL_HOST: Cell<bool> = const { Cell::new(false) };
     /// What the processor's next block writes to the gain.
-    static EDIT: Cell<Option<Own>> = const { Cell::new(None) };
+    pub(super) static EDIT: Cell<Option<Own>> = const { Cell::new(None) };
 }
 
-fn kit<R>(f: impl FnOnce(&mut Kit) -> R) -> R {
+pub(super) fn kit<R>(f: impl FnOnce(&mut Kit) -> R) -> R {
     KIT.with(|kit| f(kit.borrow_mut().as_mut().expect("a plugin was made")))
 }
 
 /// Keeps its parts, with learn on and the relay as [`TELL_HOST`] says, and an
 /// undo history.
-struct Relayed {
+pub(super) struct Relayed {
     _parts: Rc<RefCell<Parts>>,
     gain: ParamId,
 }
@@ -99,7 +102,7 @@ impl Plugin for Relayed {
 
 /// A write of the processor's own, from the audio thread.
 #[derive(Debug, Clone, Copy)]
-enum Own {
+pub(super) enum Own {
     /// An edit, which the host records.
     Edit(f32),
     /// A sync, as for a message whose MIDI the host records itself.
@@ -108,7 +111,7 @@ enum Own {
 
 /// Writes the gain from the audio thread as [`EDIT`] asks, as a processor does
 /// when it changes one of its own parameters.
-struct Editing {
+pub(super) struct Editing {
     audio: AudioParams,
     gain: ParamId,
 }
@@ -128,7 +131,7 @@ impl Processor for Editing {
 
 /// A new instance of a plugin that turns the relay on or not, ticked until it
 /// has told its host everything that came before.
-fn settled<S: Shell>(tell_host: bool) -> S {
+pub(super) fn settled<S: Shell>(tell_host: bool) -> S {
     TELL_HOST.set(tell_host);
     let mut host = S::create();
     host.tick();
@@ -137,7 +140,7 @@ fn settled<S: Shell>(tell_host: bool) -> S {
 }
 
 /// Maps MIDI controller 7, on any channel, to the gain.
-fn map(host: &mut impl Shell) {
+pub(super) fn map(host: &mut impl Shell) {
     kit(|kit| {
         let parts = kit.parts.borrow();
         let seven = Mapping::new(Source::any(Control::Cc(7)));
@@ -149,14 +152,14 @@ fn map(host: &mut impl Shell) {
 
 /// Controller 7 moves to `value`, as a block would bring it to learn's
 /// audio side.
-fn controller(value: u8) {
+pub(super) fn controller(value: u8) {
     let mut events = EventList::with_capacity(1);
     events.push(super::upgraded_cc(0, 7, value));
     kit(|kit| kit.learn.process(&mut events));
 }
 
 /// Ticks `count` times, and returns what the host heard of the gain.
-fn ticks<S: Shell>(host: &mut S, count: u32) -> Vec<Edit> {
+pub(super) fn ticks<S: Shell>(host: &mut S, count: u32) -> Vec<Edit> {
     for _ in 0..count {
         host.tick();
     }
@@ -166,9 +169,9 @@ fn ticks<S: Shell>(host: &mut S, count: u32) -> Vec<Edit> {
 /// Asserts that `heard` is `expected`, where a value that the shell's host
 /// doesn't hear matches any.
 #[track_caller]
-fn assert_heard(heard: &[Edit], expected: &[Edit]) {
+pub(super) fn assert_heard(heard: &[Edit], expected: &[Edit]) {
     let matches = |(heard, expected): (&Edit, &Edit)| match (heard, expected) {
-        (Edit::Value(None), Edit::Value(_)) => true,
+        (Edit::Value(None), Edit::Value(_)) | (Edit::Shown(None), Edit::Shown(_)) => true,
         (heard, expected) => heard == expected,
     };
     assert!(
@@ -183,24 +186,11 @@ fn value(normalized: f64) -> Edit {
 
 through_every_shell!(
     Relayed:
-    a_learned_write_is_not_told_unless_the_plugin_turns_the_relay_on,
     a_learned_burst_is_one_gesture_with_the_snapped_value_at_each_tick,
     the_relay_stands_aside_while_the_user_holds_the_parameter,
     the_processor_s_own_edit_is_told_and_its_gesture_ends_after_a_deactivation,
-    the_processor_s_own_sync_asks_the_host_to_re_read_and_drops_an_edit_waiting,
     a_relayed_value_that_the_user_replaced_before_the_tick_is_not_told,
 );
-
-fn a_learned_write_is_not_told_unless_the_plugin_turns_the_relay_on<S: Shell>() {
-    let mut host = settled::<S>(false);
-    map(&mut host);
-    controller(100);
-    host.tick();
-    controller(30);
-    assert_heard(&ticks(&mut host, RELAY_IDLE_TICKS + 1), &[]);
-    assert_eq!(kit(|kit| kit.gain.get()), 2.5, "learn wrote the gain");
-    host.expect_faults(0);
-}
 
 fn a_learned_burst_is_one_gesture_with_the_snapped_value_at_each_tick<S: Shell>() {
     let mut host = settled::<S>(true);
@@ -269,27 +259,6 @@ fn the_processor_s_own_edit_is_told_and_its_gesture_ends_after_a_deactivation<S:
     host.tick();
     assert_heard(&host.edits(), &[Edit::End]);
     assert_eq!(kit(|kit| kit.history.len()), 0, "no undo step");
-    host.expect_faults(0);
-}
-
-fn the_processor_s_own_sync_asks_the_host_to_re_read_and_drops_an_edit_waiting<S: Shell>() {
-    let mut host = settled::<S>(false);
-    assert_eq!(host.activate(), Ok(()));
-    host.start();
-    EDIT.set(Some(Own::Sync(4.0)));
-    host.play(0.0);
-    host.tick();
-    assert_heard(&host.edits(), &[Edit::Reread]);
-    // An edit, and then a sync in the same tick: the host hears no stale
-    // value, only the request to re-read.
-    EDIT.set(Some(Own::Edit(9.0)));
-    host.play(0.0);
-    EDIT.set(Some(Own::Sync(1.0)));
-    host.play(0.0);
-    host.tick();
-    assert_heard(&host.edits(), &[Edit::Reread]);
-    assert_heard(&ticks(&mut host, RELAY_IDLE_TICKS + 1), &[]);
-    assert_eq!(kit(|kit| kit.gain.get()), 1.0);
     host.expect_faults(0);
 }
 

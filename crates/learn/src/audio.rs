@@ -88,8 +88,8 @@ impl LearnAudio {
     ///   locking, allocating or freeing.
     /// - Writes each mapped parameter in the block that its message arrived
     ///   in, as a learned write, with no gesture and no undo step. The host
-    ///   hears of it only if [`Config::tell_host`](crate::Config::tell_host)
-    ///   is on.
+    ///   shows the value, and hears it as an edit that it can record only if
+    ///   [`Config::tell_host`](crate::Config::tell_host) is on.
     /// - Stages a mapped UI-tier target's newest value for
     ///   [`Learn::poll`](crate::Learn::poll), and while a target is armed,
     ///   the newest legal message for the poll to learn.

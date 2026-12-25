@@ -3,7 +3,7 @@
 
 /// A parameter made at run time is one cell behind an `Arc`, so the cell is
 /// what each costs: the instance number fits the padding after the id word,
-/// and the holder count takes one word more.
+/// and the holder count and the mark that it waits take one word more.
 #[cfg(not(loom))]
 #[test]
 fn a_cell_and_its_arc_counts_stay_under_224_bytes() {

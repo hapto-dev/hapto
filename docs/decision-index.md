@@ -25,7 +25,7 @@ move its line here; when a decision gains code, add one.
 - `crates/params/src/origin.rs`: `Origin`
 - `crates/params/src/program.rs`: `ProgramParams`
 - `crates/params/src/ui.rs`: module, `UiParams::edit`, `Edit`
-- test `crates/host/src/vst3/tests.rs`: `a_sync_made_while_no_handler_is_linked_is_told_to_the_next_one`
+- test `crates/host/src/vst3/tests.rs`: `values_that_move_while_no_handler_is_linked_are_told_to_the_next_one`
 - test `crates/params/tests/writes.rs`: module, `a_user_write_inside_a_program_edit_starts_from_the_edits_value`, `a_sync_from_another_thread_asks_for_a_rescan_and_opens_nothing`
 
 ### D2. Undo's before-state on mid-gesture enrollment
@@ -794,7 +794,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d65-what-a-host-sees-through-juce)
 
 - `.github/workflows/juce-adapter.yml`: module
-- `adapters/juce/HaptoPluginProcessor.cpp`: `PluginProcessor::processBlockBypassed`, `PluginProcessor::reportLatency`, `PluginProcessor::timerCallback`, `getValueForText`
+- `adapters/juce/HaptoPluginProcessor.cpp`: `PluginProcessor::processBlock`, `PluginProcessor::processBlockBypassed`, `PluginProcessor::onShowValue`, `PluginProcessor::reportLatency`, `PluginProcessor::timerCallback`, `getValueForText`
 - `adapters/juce/HaptoPluginProcessor.h`: module, `getProgramName`
 - `crates/host/src/cabi/juce.rs`: `juce_param_id`
 - `crates/host/src/plugin.rs`: `Plugin`
@@ -2405,19 +2405,19 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/standalone.rs`: `Standalone::new`
 - `crates/macros/src/manifest.rs`: `defaults`, `left_out`
 - `crates/host/src/engine/mod.rs`: `Engine::build`, `refuse`
-- `crates/host/src/engine/tied.rs`: module, `EVERY_CHANNEL`, `RESCAN_TICKS`, `Route`, `Route::new`, `Route::applies_on`, `Route::value`, `Tied`, `Tied::with`, `Tied::of`, `Tied::apply`, `Tied::after_program`, `Tied::rescan_due`, `Tied::follow`
+- `crates/host/src/engine/tied.rs`: module, `EVERY_CHANNEL`, `Route`, `Route::new`, `Route::applies_on`, `Route::value`, `Tied`, `Tied::with`, `Tied::of`, `Tied::apply`, `Tied::after_program`, `Tied::follow`
 - `crates/host/src/engine/process.rs`: `Engine::play`, `pieces`
 - `crates/host/src/engine/mod.rs`: `Engine::tick`, `Engine::tell_host`
 - `crates/host/src/engine/presets.rs`: `Engine::select_requested`
-- `crates/params/src/set.rs`: `AudioParams::sync_untold`, `ParamSet::request_rescan`, `Own`
+- `crates/params/src/set.rs`: `AudioParams::sync`
 - `crates/ump/src/scale.rs`: `extend_14_to_32`
 - `crates/ump/src/upgrade.rs`: `FIRST_SCALED`, `Entry::message`
 - `crates/midi/src/encode.rs`: `bend_range`
 - `crates/host/src/controllers.rs`: `MOST_STEPS`, `add_tied`, `listed_steps`, `check_controllers`
 - `crates/host/src/vst3/component/profiles.rs`: `Told::reaches`
 - `adapters/juce/HaptoPluginProcessor.cpp`: `setValue`
-- test `crates/host/src/engine/tied/tests.rs`: module, `a_stepped_parameter_takes_a_share_of_the_32_bits_for_each_step`, `any_other_parameter_takes_the_32_bits_as_its_0_to_1`, `a_tied_controller_moves_its_parameter_and_leaves_the_block`, `the_host_re_reads_at_once_then_every_few_ticks_while_they_move_and_once_at_rest`, `a_tied_controller_after_a_program_change_is_written_again_after_the_load`, `a_claimed_controller_moves_its_parameter_where_its_profile_s_offers_are_on`, `a_skewed_or_uneven_range_or_one_of_too_many_steps_has_no_steps`, `a_midi_1_0_sender_reaches_every_step_up_to_the_most`
-- test `crates/host/tests/registered_routing.rs`: module, `a_tied_controller_moves_its_parameter_in_its_block_and_leaves_the_block`, `an_rpn_of_midi_1_0_moves_the_parameter_at_its_14_bits`, `a_stepped_parameter_takes_a_share_for_each_step_and_an_on_off_parameter_its_halves`, `a_claimed_controller_moves_its_parameter_only_where_the_profile_is_on`, `a_sweep_asks_the_host_to_re_read_every_few_ticks_and_once_when_it_rests`, `the_midi_that_the_plugin_sends_itself_moves_nothing`, `a_learned_controller_wins_over_a_tied_one_in_the_same_block`
+- test `crates/host/src/engine/tied/tests.rs`: module, `a_stepped_parameter_takes_a_share_of_the_32_bits_for_each_step`, `any_other_parameter_takes_the_32_bits_as_its_0_to_1`, `a_tied_controller_moves_its_parameter_and_leaves_the_block`, `the_host_is_shown_a_tied_controller_s_newest_value_once_and_records_nothing`, `a_tied_controller_after_a_program_change_is_written_again_after_the_load`, `a_claimed_controller_moves_its_parameter_where_its_profile_s_offers_are_on`, `a_skewed_or_uneven_range_or_one_of_too_many_steps_has_no_steps`, `a_midi_1_0_sender_reaches_every_step_up_to_the_most`
+- test `crates/host/tests/registered_routing.rs`: module, `a_tied_controller_moves_its_parameter_in_its_block_and_leaves_the_block`, `an_rpn_of_midi_1_0_moves_the_parameter_at_its_14_bits`, `a_stepped_parameter_takes_a_share_for_each_step_and_an_on_off_parameter_its_halves`, `a_claimed_controller_moves_its_parameter_only_where_the_profile_is_on`, `a_sweep_shows_the_host_one_value_a_tick_and_nothing_at_rest`, `the_midi_that_the_plugin_sends_itself_moves_nothing`, `a_learned_controller_wins_over_a_tied_one_in_the_same_block`
 - test `crates/host/tests/program_change.rs`: `a_tied_controller_after_a_program_change_keeps_its_value_through_the_load`
 - test `crates/host/src/controllers/tests.rs`: `a_tied_parameter_with_many_steps_rests_at_its_default_s_own_step`, `a_registered_controller_both_listed_and_tied_is_refused`, `a_listed_controller_and_a_tied_one_of_another_bank_or_index_pass_the_check`
 - test `crates/host/tests/alloc_gate.rs`: `tied_controllers_through_the_c_interface_move_their_parameters_without_allocating`, `an_idle_tick_of_a_plugin_that_ties_a_claimed_controller_does_not_allocate`
@@ -2747,6 +2747,46 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/saved_values.rs`: `Song`, `a_saved_value_at_the_limit_loads_on_a_stack_of_1_mib`
 - test `crates/host/tests/values.rs`: `a_fields_type_may_name_self`
 
+### D167. A value that the host shows and doesn't record
+
+[Record section](decisions.md#d167-a-value-that-the-host-shows-and-doesnt-record)
+
+- `crates/params/src/shown.rs`: module, `LATE_TICKS`, `ECHO_TICKS`, `ECHOES`, `Shown`, `Waiting`, `ParamSet::show_values`, `ParamSet::take_echo`, `Echoes`, `packed`, `shown_at`, `ShownTicks`
+- `crates/params/src/ring.rs`: module, `Ring`
+- `crates/params/src/set.rs`: `AudioParams::sync`, `AudioParams::learned_write`, `AudioParams::mapped_write`, `AudioParams::write_own`
+- `crates/params/src/set/param_cell.rs`: `ParamCell::learned_write`, `ParamCell::wait`, `ParamCell::stop_waiting`
+- `crates/params/src/host_events.rs`: `HEARS`, `Hears`, `HostQueue::set_hears`, `HostQueue::is_editing`, `HostEventDrain::tick`, `HostEventDrain::take_late`
+- `crates/params/src/origin.rs`: `Origin`
+- `crates/host/src/engine/mod.rs`: `HostLink::shows_at_tick`, `HostLink::show_value`, `Engine`, `Engine::controller_write`, `Engine::tell_host`, `Engine::show_values`
+- `crates/host/src/engine/process.rs`: `Engine::show_in_block`
+- `crates/host/src/engine/mod.rs`: `Engine::controllers_mapped`
+- `crates/host/src/engine/automation.rs`: `Points::show_tied`, `write`
+- `crates/host/src/engine/tied.rs`: `Tied::apply`, `Tied::after_program`, `Tied::map`, `Tied::mapped`, `Tied::moves`
+- `crates/host/src/vst3/component.rs`: `add_change`
+- `crates/host/src/vst3/component/mapping.rs`: `Component::getMidi2ControllerAssignments`
+- `crates/host/src/au/host.rs`: `Host`
+- `crates/host/src/standalone.rs`: `Link`
+- `crates/host/src/cabi/abi.rs`: `ABI_VERSION`, `RESTART_VALUES`, `HaptoShown`, `HaptoProcess`, `HaptoHost`, `HaptoPlugin`
+- `crates/host/src/cabi/mod.rs`: `process`, `take_echo`
+- `crates/host/src/cabi/instance.rs`: `Callbacks`
+- `crates/host/src/cabi/test_host.rs`: `HostCall::Show`, `show_value`
+- `crates/host/src/vst3/test_host.rs`: `TestHost::output_changes`, `AudioSide::output_changes`, `Changes`, `Queue`
+- `crates/learn/src/mappings.rs`: `Config::tell_host`
+- `crates/standalone/src/dev_host/hosted.rs`: module
+- `adapters/juce/HaptoPluginProcessor.h`: module
+- `adapters/juce/HaptoPluginProcessor.cpp`: `PluginProcessor::processBlock`, `PluginProcessor::onShowValue`, `PluginProcessor::onRestart`, `setValue`, `tell`
+- test `crates/params/tests/shown.rs`: module
+- test `crates/params/src/shown.rs`: `loom_a_sync_racing_a_show_is_shown_with_its_newest_value`, `loom_two_threads_that_show_at_once_lose_and_repeat_nothing`, `loom_a_value_written_back_at_once_is_known_as_an_echo`
+- test `crates/params/src/host_events.rs`: `loom_a_drain_racing_a_gesture_hears_one_balanced_bracket`
+- test `crates/params/tests/relay.rs`: `a_sync_from_the_audio_thread_is_no_gesture_and_asks_for_no_re_read`
+- test `crates/host/src/engine/tests/shown.rs`: module, `a_host_that_writes_shown_values_back_late_never_steps_the_parameter_back`, `values_written_back_after_a_stop_are_ignored_and_a_user_s_are_not`, `automation_of_a_value_that_was_just_shown_lands`, `a_value_that_the_host_never_wrote_back_is_the_user_s_after_half_a_second`, `values_that_no_block_takes_end_in_one_re_read`, `a_value_that_the_host_has_no_room_for_goes_out_with_the_next_block`, `a_flush_without_buses_shows_values_too`
+- test `crates/host/src/engine/tied/tests.rs`: `the_host_is_shown_a_tied_controller_s_newest_value_once_and_records_nothing`
+- test `crates/host/src/engine/automation.rs`: `every_way_to_write_a_tied_parameter_has_the_host_shown_its_value`
+- test `crates/host/src/vst3/tests/registered.rs`: `a_host_that_read_the_list_is_shown_what_it_writes_to_a_tied_parameter`, `a_controller_that_the_host_sends_to_its_parameter_is_shown_and_never_stepped_back`
+- test `crates/host/src/cabi/tests/shown.rs`: module, `a_block_s_list_takes_the_values_it_has_room_for_and_the_rest_wait`, `a_caller_that_takes_no_values_is_asked_to_re_read_them`, `a_write_of_a_value_that_the_host_was_shown_is_an_echo_once`
+- test `crates/host/tests/registered_routing.rs`: `a_sweep_shows_the_host_one_value_a_tick_and_nothing_at_rest`
+- test `crates/host/tests/alloc_gate.rs`: `a_learned_value_shown_with_each_block_and_written_back_does_not_allocate`, `tied_controllers_through_the_c_interface_move_their_parameters_without_allocating`
+
 ## Parameters
 
 ### P1. One store per parameter
@@ -2816,9 +2856,9 @@ move its line here; when a decision gains code, add one.
 - test `crates/params/tests/set.rs`: module, `a_host_write_sanitises_snaps_and_always_publishes`, `WRITES`
 - test `crates/params/tests/watch.rs`: `WRITES`
 
-### P8. The restore and learned write: real units, silent
+### P8. The restore and learned write: real units, no gesture
 
-[Record section](decisions.md#p8-the-restore-and-learned-write-real-units-silent)
+[Record section](decisions.md#p8-the-restore-and-learned-write-real-units-no-gesture)
 
 - `crates/host/src/state.rs`: `SavedState::load`
 - `crates/learn/src/audio.rs`: `LearnAudio`
@@ -3397,11 +3437,11 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/automation.rs`: `Points::queue`, `Points::point`
 - `crates/host/src/engine/timer_slot.rs`: `Engine::set_frame_run_loop`
 - `crates/host/src/cabi/mod.rs`: `set`
-- test `crates/params/tests/relay.rs`: module, `a_burst_is_one_gesture_with_the_newest_value_at_each_tick`, `a_learned_edit_is_told_only_when_it_changes_the_value`, `a_burst_that_begins_while_the_user_holds_the_parameter_is_not_told`, `a_burst_stops_telling_the_host_when_the_user_takes_hold_and_their_gesture_ends_it`, `a_finish_ends_the_burst_and_a_new_drain_hears_nothing_from_before_it`, `every_parameter_written_at_every_tick_is_told_once_at_each`, `a_parameter_written_again_leaves_the_others_in_the_ring`, `a_gesture_that_opens_with_no_write_stops_the_host_hearing_a_burst`, `a_controller_turned_a_step_a_third_of_a_second_stays_one_gesture`, `a_value_starts_the_burst_s_quiet_time_again`, `a_relayed_value_that_another_write_replaced_is_not_told`, `a_sync_from_the_audio_thread_asks_for_a_re_read_and_records_nothing`, `a_typed_parameter_is_edited_and_one_made_at_run_time_is_stored_untold`, `after_a_finish_a_burst_while_the_user_holds_the_parameter_is_not_told`, `ending_the_bursts_ends_the_gesture_that_the_host_hears_and_no_user_s`, `undo_records_none_of_it`, `the_host_hears_balanced_brackets_that_close_once_everything_rests`
+- test `crates/params/tests/relay.rs`: module, `a_burst_is_one_gesture_with_the_newest_value_at_each_tick`, `a_learned_edit_is_told_only_when_it_changes_the_value`, `a_burst_that_begins_while_the_user_holds_the_parameter_is_not_told`, `a_burst_stops_telling_the_host_when_the_user_takes_hold_and_their_gesture_ends_it`, `a_finish_ends_the_burst_and_a_new_drain_hears_nothing_from_before_it`, `every_parameter_written_at_every_tick_is_told_once_at_each`, `a_parameter_written_again_leaves_the_others_in_the_ring`, `a_gesture_that_opens_with_no_write_stops_the_host_hearing_a_burst`, `a_controller_turned_a_step_a_third_of_a_second_stays_one_gesture`, `a_value_starts_the_burst_s_quiet_time_again`, `a_relayed_value_that_another_write_replaced_is_not_told`, `a_sync_from_the_audio_thread_is_no_gesture_and_asks_for_no_re_read`, `a_typed_parameter_is_edited_and_one_made_at_run_time_is_stored_untold`, `after_a_finish_a_burst_while_the_user_holds_the_parameter_is_not_told`, `ending_the_bursts_ends_the_gesture_that_the_host_hears_and_no_user_s`, `undo_records_none_of_it`, `the_host_hears_balanced_brackets_that_close_once_everything_rests`
 - test `crates/params/src/host_events.rs`: `loom_a_relay_racing_a_drain_is_heard_with_each_newest_value`, `loom_two_writers_lose_no_parameter_in_a_ring_of_two`, `loom_a_drain_made_while_the_audio_thread_edits_leaves_the_ring_in_step`
-- test `crates/host/src/engine/tests/relay.rs`: module, `a_learned_write_is_not_told_unless_the_plugin_turns_the_relay_on`, `a_learned_burst_is_one_gesture_with_the_snapped_value_at_each_tick`, `the_relay_stands_aside_while_the_user_holds_the_parameter`, `the_processor_s_own_edit_is_told_and_its_gesture_ends_after_a_deactivation`, `the_processor_s_own_sync_asks_the_host_to_re_read_and_drops_an_edit_waiting`, `a_relayed_value_that_the_user_replaced_before_the_tick_is_not_told`, `a_burst_open_as_the_instance_is_destroyed_is_ended`, `the_c_interface_ignores_the_values_that_its_host_sends_back_during_a_burst`, `a_vst3_host_s_values_sent_back_during_a_burst_are_ignored`
+- test `crates/host/src/engine/tests/relay.rs`: module, `a_learned_burst_is_one_gesture_with_the_snapped_value_at_each_tick`, `the_relay_stands_aside_while_the_user_holds_the_parameter`, `the_processor_s_own_edit_is_told_and_its_gesture_ends_after_a_deactivation`, `a_relayed_value_that_the_user_replaced_before_the_tick_is_not_told`, `a_burst_open_as_the_instance_is_destroyed_is_ended`, `the_c_interface_ignores_the_values_that_its_host_sends_back_during_a_burst`, `a_vst3_host_s_values_sent_back_during_a_burst_are_ignored`
 - test `crates/host/src/vst3/tests.rs`: `a_burst_told_to_a_host_that_ticks_from_begin_edit_is_one_gesture`
-- test `crates/learn/tests/dispatch.rs`: `a_learned_write_reaches_the_host_only_when_learn_tells_it_and_one_made_at_run_time_never_does`
+- test `crates/learn/tests/dispatch.rs`: `a_learned_write_is_an_edit_to_the_host_only_when_learn_tells_it_and_one_made_at_run_time_never_is`
 - test `crates/params/tests/alloc_gate.rs`: `relayed_edits_and_the_drains_that_tell_them_do_not_allocate`
 - test `crates/learn/tests/alloc_gate.rs`: `dispatch_that_tells_the_host_neither_allocates_nor_frees`
 - test `crates/host/tests/alloc_gate.rs`: `a_learned_write_that_the_host_hears_and_the_quiet_ticks_after_it_do_not_allocate`
@@ -3696,11 +3736,11 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/automation.rs`: `Points::queue`, `Points::point`
 - `crates/host/src/engine/timer_slot.rs`: `Engine::set_frame_run_loop`
 - `crates/host/src/cabi/mod.rs`: `set`
-- test `crates/params/tests/relay.rs`: module, `a_burst_is_one_gesture_with_the_newest_value_at_each_tick`, `a_learned_edit_is_told_only_when_it_changes_the_value`, `a_burst_that_begins_while_the_user_holds_the_parameter_is_not_told`, `a_burst_stops_telling_the_host_when_the_user_takes_hold_and_their_gesture_ends_it`, `a_finish_ends_the_burst_and_a_new_drain_hears_nothing_from_before_it`, `every_parameter_written_at_every_tick_is_told_once_at_each`, `a_parameter_written_again_leaves_the_others_in_the_ring`, `a_gesture_that_opens_with_no_write_stops_the_host_hearing_a_burst`, `a_controller_turned_a_step_a_third_of_a_second_stays_one_gesture`, `a_value_starts_the_burst_s_quiet_time_again`, `a_relayed_value_that_another_write_replaced_is_not_told`, `a_sync_from_the_audio_thread_asks_for_a_re_read_and_records_nothing`, `a_typed_parameter_is_edited_and_one_made_at_run_time_is_stored_untold`, `after_a_finish_a_burst_while_the_user_holds_the_parameter_is_not_told`, `ending_the_bursts_ends_the_gesture_that_the_host_hears_and_no_user_s`, `undo_records_none_of_it`, `the_host_hears_balanced_brackets_that_close_once_everything_rests`
+- test `crates/params/tests/relay.rs`: module, `a_burst_is_one_gesture_with_the_newest_value_at_each_tick`, `a_learned_edit_is_told_only_when_it_changes_the_value`, `a_burst_that_begins_while_the_user_holds_the_parameter_is_not_told`, `a_burst_stops_telling_the_host_when_the_user_takes_hold_and_their_gesture_ends_it`, `a_finish_ends_the_burst_and_a_new_drain_hears_nothing_from_before_it`, `every_parameter_written_at_every_tick_is_told_once_at_each`, `a_parameter_written_again_leaves_the_others_in_the_ring`, `a_gesture_that_opens_with_no_write_stops_the_host_hearing_a_burst`, `a_controller_turned_a_step_a_third_of_a_second_stays_one_gesture`, `a_value_starts_the_burst_s_quiet_time_again`, `a_relayed_value_that_another_write_replaced_is_not_told`, `a_sync_from_the_audio_thread_is_no_gesture_and_asks_for_no_re_read`, `a_typed_parameter_is_edited_and_one_made_at_run_time_is_stored_untold`, `after_a_finish_a_burst_while_the_user_holds_the_parameter_is_not_told`, `ending_the_bursts_ends_the_gesture_that_the_host_hears_and_no_user_s`, `undo_records_none_of_it`, `the_host_hears_balanced_brackets_that_close_once_everything_rests`
 - test `crates/params/src/host_events.rs`: `loom_a_relay_racing_a_drain_is_heard_with_each_newest_value`, `loom_two_writers_lose_no_parameter_in_a_ring_of_two`, `loom_a_drain_made_while_the_audio_thread_edits_leaves_the_ring_in_step`
-- test `crates/host/src/engine/tests/relay.rs`: module, `a_learned_write_is_not_told_unless_the_plugin_turns_the_relay_on`, `a_learned_burst_is_one_gesture_with_the_snapped_value_at_each_tick`, `the_relay_stands_aside_while_the_user_holds_the_parameter`, `the_processor_s_own_edit_is_told_and_its_gesture_ends_after_a_deactivation`, `the_processor_s_own_sync_asks_the_host_to_re_read_and_drops_an_edit_waiting`, `a_relayed_value_that_the_user_replaced_before_the_tick_is_not_told`, `a_burst_open_as_the_instance_is_destroyed_is_ended`, `the_c_interface_ignores_the_values_that_its_host_sends_back_during_a_burst`, `a_vst3_host_s_values_sent_back_during_a_burst_are_ignored`
+- test `crates/host/src/engine/tests/relay.rs`: module, `a_learned_burst_is_one_gesture_with_the_snapped_value_at_each_tick`, `the_relay_stands_aside_while_the_user_holds_the_parameter`, `the_processor_s_own_edit_is_told_and_its_gesture_ends_after_a_deactivation`, `a_relayed_value_that_the_user_replaced_before_the_tick_is_not_told`, `a_burst_open_as_the_instance_is_destroyed_is_ended`, `the_c_interface_ignores_the_values_that_its_host_sends_back_during_a_burst`, `a_vst3_host_s_values_sent_back_during_a_burst_are_ignored`
 - test `crates/host/src/vst3/tests.rs`: `a_burst_told_to_a_host_that_ticks_from_begin_edit_is_one_gesture`
-- test `crates/learn/tests/dispatch.rs`: `a_learned_write_reaches_the_host_only_when_learn_tells_it_and_one_made_at_run_time_never_does`
+- test `crates/learn/tests/dispatch.rs`: `a_learned_write_is_an_edit_to_the_host_only_when_learn_tells_it_and_one_made_at_run_time_never_is`
 - test `crates/params/tests/alloc_gate.rs`: `relayed_edits_and_the_drains_that_tell_them_do_not_allocate`
 - test `crates/learn/tests/alloc_gate.rs`: `dispatch_that_tells_the_host_neither_allocates_nor_frees`
 - test `crates/host/tests/alloc_gate.rs`: `a_learned_write_that_the_host_hears_and_the_quiet_ticks_after_it_do_not_allocate`
@@ -3874,7 +3914,7 @@ section](decisions.md#d59-the-shape-of-the-vst3-exporter).
 - `crates/host/src/plugin.rs`: `Plugin::idle`
 - `crates/host/src/vst3/mod.rs`: module
 
-### C4. A sync through JUCE reaches the host as edits outside a gesture, which a host in latch mode may record; to check with AU in Logic and Pro Tools (cited in the JUCE adapter's decision).
+### C4. A sync of many parameters through JUCE reaches the host as edits outside a gesture, which Cubase 16 records and Logic Pro 12.2 doesn't; to check with Pro Tools (cited in the JUCE adapter's decision).
 
 Cited in the record's [D65
 section](decisions.md#d65-what-a-host-sees-through-juce).

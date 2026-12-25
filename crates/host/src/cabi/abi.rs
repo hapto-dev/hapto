@@ -235,7 +235,7 @@ c_consts! {
     /// The interface's version: the adapter refuses a plugin built against
     /// another. The header and the plugin are built from one commit, so it
     /// moves only when the interface does.
-    pub const ABI_VERSION = 4 => "HAPTO_ABI_VERSION";
+    pub const ABI_VERSION = 5 => "HAPTO_ABI_VERSION";
     /// A `HaptoProcess` flag for a caller that takes only MIDI 1.0 out, as
     /// JUCE's `MidiBuffer` does.
     ///
@@ -296,8 +296,15 @@ c_consts! {
     pub const KIND_CHOICE = 2 => "HAPTO_KIND_CHOICE";
     /// The parameter is the plugin's bypass, for the host to drive as such.
     pub const PARAM_BYPASS = 1 => "HAPTO_PARAM_BYPASS";
-    /// The host should re-read every parameter's value: a sync changed
-    /// values without a gesture.
+    /// The host should re-read every parameter's value: a preset, or the
+    /// plugin's own sync from another thread than the audio thread, changed
+    /// values without a gesture. A `load` that the caller makes doesn't lead
+    /// to this, so the caller reads every value after it.
+    ///
+    /// The caller also gets this in place of the values that `HaptoHost`'s
+    /// `show_value` describes, at most about twice a second, while it takes
+    /// them neither there nor in a block's `shown`, or while `shown` has no
+    /// room for all of them.
     pub const RESTART_VALUES = 1 => "HAPTO_RESTART_VALUES";
     /// The latency changed; read it again with `latency`.
     pub const RESTART_LATENCY = 2 => "HAPTO_RESTART_LATENCY";
@@ -559,6 +566,42 @@ c_structs! {
         pub words: [u32; 4],
     }
 
+    /// A value that the host should show and not record, which a block hands
+    /// the caller in `HaptoProcess`'s `shown`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../../doc/gain.rs")]
+    /// use hapto_host::cabi::{HaptoHost, HaptoProcess, HaptoShown, plugin};
+    ///
+    /// let table = plugin::<Gain>();
+    /// // Room for the plugin's one parameter.
+    /// let mut shown = [HaptoShown::NONE; 1];
+    /// let mut count = u32::MAX;
+    /// let block = HaptoProcess {
+    ///     shown: shown.as_mut_ptr(),
+    ///     shown_count: &mut count,
+    ///     shown_capacity: 1,
+    ///     ..HaptoProcess::NONE
+    /// };
+    /// // SAFETY: a host's calls, all on this thread; the list and the count
+    /// // are valid for the call, and nothing else touches them.
+    /// unsafe {
+    ///     let instance = (table.create)(&HaptoHost::NONE);
+    ///     (table.process)(instance, &block);
+    ///     (table.destroy)(instance);
+    /// }
+    /// // No MIDI moved the gain, so there is nothing to show.
+    /// assert_eq!(count, 0);
+    /// ```
+    pub struct HaptoShown {
+        /// The parameter's index.
+        pub index: u32,
+        /// The value that it has now, as 0..1.
+        pub normalized: f64,
+    }
+
     /// One block of audio and MIDI.
     ///
     /// A host that processes in place passes the same buffers in both lists.
@@ -688,6 +731,24 @@ c_structs! {
         /// what they were, so a note-off may be among them. A caller that lost
         /// none passes 0.
         pub midi_in_dropped: u32,
+        /// How many values `shown` has room for. A value that has no room
+        /// waits for the next block.
+        pub shown_capacity: u32,
+        /// Room for the values that the host should show and not record, as
+        /// `shown_capacity` of them, or null for none.
+        ///
+        /// It is for a caller that can pass such a value on only from the
+        /// thread that processes, as a VST3 host takes it. `HaptoHost`'s
+        /// `show_value` says what the values are, and a caller that passes
+        /// this list leaves that callback null. The plugin writes each
+        /// parameter that moved once, with the value that it has as the block
+        /// ends. A caller gives it room for every parameter, because one that
+        /// finds none may wait until the plugin calls `restart` for it. A
+        /// block of 0 frames writes them too.
+        pub shown: *mut HaptoShown,
+        /// Where the plugin writes how many values it wrote to `shown` each
+        /// block, or null if `shown` is.
+        pub shown_count: *mut u32,
     }
 
     /// What the plugin calls back, only inside `idle` or `destroy`, on the
@@ -744,6 +805,24 @@ c_structs! {
         /// tell the host, and do not write it back.
         #[args(context, index, normalized)]
         pub perform_edit: Option<unsafe extern "C" fn(*mut c_void, u32, f64)>,
+        /// The parameter at `index` now holds `normalized`, already stored,
+        /// because of MIDI that the host records itself: a learned
+        /// controller, a controller that the plugin ties to the parameter, or
+        /// the plugin's own sync of that one parameter.
+        ///
+        /// Have the host show the value and record no automation of it. If it
+        /// did record it, the project would hold the movement twice, and the
+        /// automation would play against the controller. A parameter that
+        /// moved several times since the last `idle` comes once, with its
+        /// newest value, and never inside a gesture on it.
+        ///
+        /// Null for a caller that can't do so from `idle`. The plugin then
+        /// writes these values to `HaptoProcess`'s `shown`. For a caller that
+        /// takes them in neither way, or that isn't processing, it calls
+        /// `restart` with `HAPTO_RESTART_VALUES` after half a second instead,
+        /// and a host may record what it then re-reads.
+        #[args(context, index, normalized)]
+        pub show_value: Option<unsafe extern "C" fn(*mut c_void, u32, f64)>,
         /// The gesture on the parameter at `index` ended.
         #[args(context, index)]
         pub end_edit: Option<unsafe extern "C" fn(*mut c_void, u32)>,
@@ -862,6 +941,19 @@ c_structs! {
         /// Any thread, the audio thread included.
         #[args(instance, index, normalized)]
         pub set: unsafe extern "C" fn(*mut HaptoInstance, u32, f64),
+        /// Whether a write of `normalized` that the host is about to make
+        /// only sends back a value that it was shown in the last half second.
+        /// It forgets that value, so it returns false for the same write a
+        /// second time.
+        ///
+        /// A host may write each value that it is shown back a few blocks
+        /// later, when the parameter may have moved on. So a caller calls this
+        /// before `set`, and makes no write that it returns true for. It is
+        /// only for a host that sends such values back, and never for
+        /// automation, which must always land. Any thread, the audio thread
+        /// included.
+        #[args(instance, index, normalized)]
+        pub take_echo: unsafe extern "C" fn(*mut HaptoInstance, u32, f64) -> bool,
         /// The text for `normalized`, written to `text` with a terminator, cut
         /// at a character to fit `capacity`.
         ///
@@ -941,6 +1033,14 @@ impl HaptoStr {
     }
 }
 
+impl HaptoShown {
+    /// Parameter 0 at 0, to fill a caller's room.
+    pub const NONE: HaptoShown = HaptoShown {
+        index: 0,
+        normalized: 0.0,
+    };
+}
+
 impl HaptoPacket {
     /// An empty packet, at frame 0 with every word 0, to fill a caller's room.
     pub const NONE: HaptoPacket = HaptoPacket {
@@ -982,6 +1082,9 @@ impl HaptoProcess {
         midi_out_capacity: 0,
         flags: 0,
         midi_in_dropped: 0,
+        shown_capacity: 0,
+        shown: std::ptr::null_mut(),
+        shown_count: std::ptr::null_mut(),
     };
 }
 
@@ -991,6 +1094,7 @@ impl HaptoHost {
         context: std::ptr::null_mut(),
         begin_edit: None,
         perform_edit: None,
+        show_value: None,
         end_edit: None,
         restart: None,
         flags: 0,

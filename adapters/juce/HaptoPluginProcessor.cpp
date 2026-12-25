@@ -129,7 +129,8 @@ void writeBlock (void* context, const std::uint8_t* data, std::size_t length) no
 class PluginProcessor::Parameter final : public juce::HostedAudioProcessorParameter
 {
 public:
-    Parameter (const HaptoPlugin& plugin, HaptoInstance* instance, std::uint32_t index, const HaptoParamInfo& info)
+    Parameter (const HaptoPlugin& plugin, HaptoInstance* instance, std::uint32_t index, const HaptoParamInfo& info,
+               bool hostSendsShownValuesBack)
         : juce::HostedAudioProcessorParameter (1),
           plugin_ (plugin),
           instance_ (instance),
@@ -139,7 +140,8 @@ public:
           unit_ (textOf (info.unit)),
           kind_ (info.kind),
           steps_ (static_cast<int> (info.steps)),
-          default_ (static_cast<float> (info.default_normalized))
+          default_ (static_cast<float> (info.default_normalized)),
+          hostSendsShownValuesBack_ (hostSendsShownValuesBack)
     {
         told_.store (getValue());
     }
@@ -154,8 +156,18 @@ public:
     // moved the parameter since, is the host's echo of a stale value: JUCE's
     // VST3 wrapper writes its own copy back through here. It is ignored, so
     // the newer value stands, and the next sync tells the host of it.
+    //
+    // A VST3 host also writes each value that it was shown back, on the
+    // message thread and a few blocks later, when the parameter may have moved
+    // on. The plugin remembers which those are, and they are ignored too. The
+    // host's automation comes on the audio thread, so that check never leaves
+    // it out. On Linux, JUCE's message thread may not be the thread that the
+    // host writes back on, and those writes still land.
     void setValue (float newValue) override
     {
+        if (hostSendsShownValuesBack_ && juce::MessageManager::existsAndIsCurrentThread()
+            && plugin_.take_echo (instance_, index_, newValue))
+            return;
         const auto told = told_.load();
         if (newValue == told && getValue() != told)
             return;
@@ -195,8 +207,9 @@ public:
         return getValue();
     }
 
-    // Message thread: tells JUCE, and through it the host, of a value the
-    // plugin already stored.
+    // Tells JUCE, and through it the host, of a value the plugin already
+    // stored. On the message thread for an edit, and on the audio thread for a
+    // value that a VST3 host should show and not record.
     void tell (float normalized)
     {
         told_.store (normalized);
@@ -224,6 +237,7 @@ private:
     const std::uint32_t kind_;
     const int steps_;
     const float default_;
+    const bool hostSendsShownValuesBack_;
     // What the host was last told or wrote, so a sync tells it only the
     // values that moved. Written on the audio thread too, by setValue.
     std::atomic<float> told_ { 0.0f };
@@ -256,7 +270,20 @@ PluginProcessor::PluginProcessor()
     // that asked, so a MIDI Message Report's notes and controllers could
     // play into a track. It reports nothing there until one is, which the
     // instance must know before its first reply.
-    HaptoHost host { this, &onBeginEdit, &onPerformEdit, &onEndEdit, &onRestart, 0 };
+    // Each field by name, so a field the header moves cannot take another's
+    // value.
+    HaptoHost host {};
+    host.context = this;
+    host.begin_edit = &onBeginEdit;
+    host.perform_edit = &onPerformEdit;
+    host.end_edit = &onEndEdit;
+    host.restart = &onRestart;
+    // Through JUCE's VST3 wrapper, processBlock takes these values instead,
+    // because the wrapper makes an edit of any notification that comes on the
+    // message thread, and Cubase records it.
+    const bool showsInBlocks = wrapperType == wrapperType_VST3;
+    if (! showsInBlocks)
+        host.show_value = &onShowValue;
     if (wrapperType == wrapperType_AudioUnit || wrapperType == wrapperType_AudioUnitv3)
         host.flags |= HAPTO_HOST_NO_MIDI_REPORT;
     instance_ = plugin_.create (&host);
@@ -265,6 +292,8 @@ PluginProcessor::PluginProcessor()
 
     const auto count = plugin_.param_count (instance_);
     parameters_.reserve (count);
+    if (showsInBlocks)
+        shown_.assign (count, HaptoShown {});
     for (std::uint32_t index = 0; index < count; ++index)
     {
         // parameters_ is indexed as the plugin's list is, so a gap would
@@ -272,7 +301,7 @@ PluginProcessor::PluginProcessor()
         HaptoParamInfo info {};
         if (! plugin_.param_info (instance_, index, &info))
             break;
-        auto parameter = std::make_unique<Parameter> (plugin_, instance_, index, info);
+        auto parameter = std::make_unique<Parameter> (plugin_, instance_, index, info, showsInBlocks);
         parameters_.push_back (parameter.get());
         if ((info.flags & HAPTO_PARAM_BYPASS) != 0)
             bypass_ = parameter.get();
@@ -416,7 +445,19 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     if (wrapperType == wrapperType_AudioUnit || wrapperType == wrapperType_AudioUnitv3)
         block.flags |= HAPTO_MIDI_CI;
     block.midi_in_dropped = lost;
+    std::uint32_t shown = 0;
+    if (wrapperType == wrapperType_VST3)
+    {
+        block.shown = shown_.data();
+        block.shown_count = &shown;
+        block.shown_capacity = static_cast<std::uint32_t> (shown_.size());
+    }
     plugin_.process (instance_, &block);
+    // A notification on the audio thread takes the lock on JUCE's listeners,
+    // as one for the host's automation does.
+    for (std::uint32_t index = 0; index < shown && index < shown_.size(); ++index)
+        if (auto* parameter = parameterAt (shown_[index].index))
+            parameter->tell (static_cast<float> (shown_[index].normalized));
     for (std::uint32_t index = 0; index < sent && index < midiOut_.size(); ++index)
         addMessage (midi, midiOut_[index]);
 }
@@ -708,6 +749,21 @@ void PluginProcessor::onPerformEdit (void* context, std::uint32_t index, double 
         parameter->tell (static_cast<float> (normalized));
 }
 
+void PluginProcessor::onShowValue (void* context, std::uint32_t index, double normalized) noexcept
+{
+    // JUCE's AAX wrapper sends any notification on as a touch, a value and a
+    // release, which is a user's edit to Pro Tools. So Pro Tools gets none and
+    // shows the value that it last had.
+    auto& self = *static_cast<PluginProcessor*> (context);
+    if (self.wrapperType == wrapperType_AAX)
+        return;
+
+    // A notification with no gesture around it. JUCE's Audio Units wrapper
+    // sends it on as a value event, which Logic Pro shows and doesn't record.
+    if (auto* parameter = self.parameterAt (index))
+        parameter->tell (static_cast<float> (normalized));
+}
+
 void PluginProcessor::onEndEdit (void* context, std::uint32_t index) noexcept
 {
     if (auto* parameter = static_cast<PluginProcessor*> (context)->parameterAt (index))
@@ -722,11 +778,11 @@ void PluginProcessor::onRestart (void* context, std::uint32_t flags) noexcept
 
     // JUCE offers no "re-read every value" for a plugin with one program:
     // each parameter that moved tells the host instead, which JUCE's
-    // wrappers send on as an edit outside any gesture. A host in latch mode
-    // may record those. That is rare, because a sync is rare and a moving
-    // tied registered controller asks for one at most about six times a
-    // second, and a stale value in the host would be worse. Open: whether
-    // Logic and Pro Tools record them through AU is not checked yet.
+    // wrappers send on as an edit outside any gesture. Cubase records those
+    // in every automation mode, and other hosts may. A stale value in the host
+    // would be worse, and it is rare, because only a preset, a sync from
+    // outside the audio thread or, through JUCE's VST3 wrapper, a value that
+    // no block has shown leads to it.
     if ((flags & HAPTO_RESTART_VALUES) != 0)
         for (auto* parameter : self.parameters_)
             parameter->tellIfMoved();

@@ -447,10 +447,23 @@ Read these in order to change what happens to a block.
    published for the drain and puts the parameter in a ring, which the drain
    empties at the tick. The drain tells the host one gesture for each burst of
    them (the [relay](docs/glossary.md#relay)), and the VST3 and C interface
-   shells ignore the host's writes of a parameter meanwhile, because their
-   hosts send each told value back. A tied registered controller's write tells
-   the host nothing itself. The tick asks the host to re-read every value at
-   most every 10 ticks while such controllers move, and once when they stop.
+   shells ignore the host's writes of a parameter meanwhile, because their hosts
+   send each told value back. A learned write otherwise, a tied registered
+   controller's and an `AudioParams::sync` follow from MIDI that the host
+   records itself, so the host shows the value and records nothing (a [shown
+   value](docs/glossary.md#shown-value)). The write puts the parameter in a
+   second ring (`crates/params/src/shown.rs`), and the exporter shows the host
+   what the ring holds. VST3 does it after each block (`Engine::show_in_block`),
+   as output parameter changes, Audio Units at the tick
+   (`HostLink::show_value`), as a value event, and the C interface in either
+   way, as its caller chooses. Once no block has taken what waits for half a
+   second, as while a VST3 host doesn't process, the tick asks the host to
+   re-read every value instead. A VST3 host writes each shown value back through
+   the controller a few blocks later, so the engine ignores a write that only
+   repeats one (`ParamSet::take_echo`). Cubase sends a tied controller to its
+   parameter itself, among the block's parameter changes, so a host that has
+   read the list of them is shown what it writes there (`Tied::mapped`,
+   `AudioParams::mapped_write`).
 7. What the processor shows the page, such as a level, waits for the tick too.
    The processor writes it to a `LiveWriter` (`crates/params/src/live.rs`), and
    the next tick takes the newest for the page. While the plugin isn't active,
@@ -481,8 +494,10 @@ plugin in-band. The C interface's caller allows it for each block with
 set a MIDI output callback (`au/render.rs`). `MIDI_CI_REPLY_BUDGET` limits the
 packets of those replies that one block sends, which only the Audio Units
 exporter does, because AudioToolbox drops MIDI past a fixed amount in a render
-out of process. The engine is generic over the trait, so one engine serves
-every shell.
+out of process. `shows_at_tick` says whether the host can be shown a value at
+the tick, which an Audio Units host can and a VST3 host can't. A caller of the
+C interface says it by passing `show_value`. The engine is generic over the
+trait, so one engine serves every shell.
 
 | Host's call | VST3 (`vst3/component.rs`; the controller half in `vst3/component/controller.rs`) | C interface (`cabi/mod.rs`) | Audio Units (`au/selectors.rs`) | Standalone (`standalone.rs`) | `Engine` method |
 | --- | --- | --- | --- | --- | --- |
@@ -500,11 +515,11 @@ the engine's rules through every exporter with one body.
 the VST3 exporter and the C interface across block sizes, rates and layouts, and
 with automation that overflows the room. The allocation gates (`alloc_gate.rs`
 in `crates/host/tests` and `examples/eq/tests`) fail on an allocation in the
-block. The loom models
-check the hand-offs (`scripts/run-loom.py`): the parameter cell, the host event
-drain and its relay's ring, learn's staged value and its capture staging, and in
-`boundary/loom_models.rs` the main-thread state, the processor slot and the
-queue that MIDI from other threads waits in.
+block. The loom models check the hand-offs (`scripts/run-loom.py`): the
+parameter cell, the host event drain and its relay's ring, the values that the
+host is shown and those that it writes back, learn's staged value and its
+capture staging, and in `boundary/loom_models.rs` the main-thread state, the
+processor slot and the queue that MIDI from other threads waits in.
 [docs/testing.md](docs/testing.md) says what each proves and how to run it, and
 which audio-path modules deny the lints that refuse indexing, `unwrap` and
 unchecked arithmetic.

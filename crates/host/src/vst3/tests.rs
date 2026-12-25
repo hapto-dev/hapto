@@ -113,8 +113,12 @@ struct ProbeState {
     /// would make, which the host hears as a burst.
     relayed: Option<(&'static str, f32)>,
     sync: Option<(&'static str, f32)>,
+    /// A value that the next idle writes as a sync that the audio thread would
+    /// make, which the host shows and doesn't record.
+    shown: Option<(&'static str, f32)>,
     hold: bool,
     latency: u32,
+    panic_in_latency: bool,
     flushed: Option<bool>,
     blocks: Vec<usize>,
     setups: Vec<ProcessSetup>,
@@ -251,6 +255,7 @@ impl Plugin for Probe {
     }
 
     fn latency(&self) -> u32 {
+        assert!(!probe(|state| state.panic_in_latency), "a latency's bug");
         probe(|state| state.latency)
     }
 
@@ -269,6 +274,9 @@ impl Plugin for Probe {
         }
         if let Some((key, value)) = probe(|state| state.sync.take()) {
             self.program.sync(self.id(key), value);
+        }
+        if let Some((key, value)) = probe(|state| state.shown.take()) {
+            assert!(self.parts.set().audio().sync(self.id(key), value));
         }
         if probe(|state| state.hold) && self.held.is_none() {
             let gesture = self.parts.ui().begin(self.id("gain"));
@@ -1457,26 +1465,57 @@ fn a_new_handler_ends_the_old_ones_open_brackets() {
 }
 
 #[test]
-fn a_sync_made_while_no_handler_is_linked_is_told_to_the_next_one() {
-    let host = TestHost::<Probe>::new();
-    let (_, _, controller) = host.interfaces();
-    // SAFETY: the component is alive while the host holds its interfaces,
-    // a null handler unlinks the host's, and this is the main thread.
-    let unlinked = unsafe { controller.setComponentHandler(std::ptr::null_mut()) };
-    assert_eq!(unlinked, kResultOk);
-    probe(|state| state.sync = Some(("mode", 0.0)));
-    host.tick();
-    let next = ComWrapper::new(Recorder::default());
-    let pointer = next
-        .as_com_ref::<IComponentHandler>()
-        .expect("a handler")
-        .as_ptr();
-    // SAFETY: as above, and `pointer` is a live `IComponentHandler` the
-    // component takes a reference to.
-    let linked = unsafe { controller.setComponentHandler(pointer) };
-    assert_eq!(linked, kResultOk);
-    host.tick();
-    assert_eq!(*next.calls.borrow(), [HostCall::Restart(RESTART_VALUES)]);
+fn values_that_move_while_no_handler_is_linked_are_told_to_the_next_one() {
+    // A sync, and a value for the host to show that no block takes for as
+    // long as any handler would wait.
+    let moves: [fn(&mut ProbeState); 2] = [
+        |state| state.sync = Some(("mode", 0.0)),
+        |state| state.shown = Some(("mode", 0.0)),
+    ];
+    for moves in moves {
+        let host = TestHost::<Probe>::new();
+        let (_, _, controller) = host.interfaces();
+        // SAFETY: the component is alive while the host holds its interfaces,
+        // a null handler unlinks the host's, and this is the main thread.
+        let unlinked = unsafe { controller.setComponentHandler(std::ptr::null_mut()) };
+        assert_eq!(unlinked, kResultOk);
+        probe(moves);
+        for _ in 0..40 {
+            host.tick();
+        }
+        let next = ComWrapper::new(Recorder::default());
+        let pointer = next
+            .as_com_ref::<IComponentHandler>()
+            .expect("a handler")
+            .as_ptr();
+        // SAFETY: as above, and `pointer` is a live `IComponentHandler` the
+        // component takes a reference to.
+        let linked = unsafe { controller.setComponentHandler(pointer) };
+        assert_eq!(linked, kResultOk);
+        host.tick();
+        host.tick();
+        assert_eq!(*next.calls.borrow(), [HostCall::Restart(RESTART_VALUES)]);
+    }
+}
+
+#[test]
+fn a_panic_in_the_plugin_s_latency_loses_no_re_read() {
+    // At every even tick and then at every odd one, so that one of them is
+    // the tick that finds the value late.
+    for first in 0..2 {
+        let host = TestHost::<Probe>::new();
+        host.calls();
+        probe(|state| state.shown = Some(("mode", 0.0)));
+        let mut heard = Vec::new();
+        for tick in 0..40 {
+            probe(|state| state.panic_in_latency = tick % 2 == first);
+            host.tick();
+            heard.extend(host.calls());
+        }
+        assert_eq!(heard, [HostCall::Restart(RESTART_VALUES)], "{first}");
+        host.expect_faults(20);
+        probe(|state| state.panic_in_latency = false);
+    }
 }
 
 /// A component, initialized on this thread, with no timer.

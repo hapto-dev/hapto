@@ -21,10 +21,12 @@ use hapto_params::ParamSet;
 /// a profile claims lists only where the profile is on, once the plugin
 /// offers it, as [`Plugin::profiles`](crate::Plugin::profiles) says. Such a
 /// host is expected to send the controller's 32 bits as the parameter's 0 to
-/// 1, which the parameter takes as it takes the host's automation. MIDI 2.0's
-/// centre (`0x8000_0000`) is then just past the middle of the parameter's
-/// normalized range, which is the centre of a linear range and the skew
-/// centre of a skewed one.
+/// 1, which the parameter takes as it takes the host's automation. Cubase 16
+/// sends an RPN there and doesn't update its own display of the parameter, so
+/// a host that has read the list is shown each value that it writes to such a
+/// parameter in a block. MIDI 2.0's centre (`0x8000_0000`) is then just past
+/// the middle of the parameter's normalized range, which is the centre of a
+/// linear range and the skew centre of a skewed one.
 ///
 /// The controller's value moves the parameter along its range, so the
 /// controller suits a parameter only when its value is a position in a
@@ -45,11 +47,9 @@ use hapto_params::ParamSet;
 /// proxies. A relative registered controller, and the MIDI that the plugin
 /// sends to its own processor, stay in the block and move nothing.
 ///
-/// - The engine writes the parameter as the plugin's own sync, so the host
-///   re-reads its values and records no automation, because it recorded the
-///   message. The re-read covers every parameter, so while tied controllers
-///   move, the host re-reads at most about six times a second, and once more
-///   when they stop.
+/// - The engine writes the parameter as the plugin's own
+///   [`sync`](hapto_params::AudioParams::sync), so the host shows the value
+///   and records no automation, because it recorded the message.
 /// - A learned controller of the same parameter writes after the route, so
 ///   learn's value wins in a block that holds both.
 /// - A tied controller that follows a Program Change keeps its value when

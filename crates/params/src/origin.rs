@@ -6,10 +6,11 @@
 /// | Origin | Thread | Host told | Gesture | Undo records | UI shows it |
 /// | --- | --- | --- | --- | --- | --- |
 /// | [`Host`](Self::Host), [`Restore`](Self::Restore) | any, audio included | never | never | never | on the next poll with no gesture open |
-/// | [`Learn`](Self::Learn) | audio | never, unless learn's `Config::tell_host` relays it | never | never | on the next poll with no gesture open |
+/// | [`Learn`](Self::Learn) | audio | the value, to show and not record; as a relayed burst while learn's `Config::tell_host` is on | never | never | on the next poll with no gesture open |
 /// | [`User`](Self::User) | UI | begin, value, end | yes; nested and multi-control gestures collapse | one step per gesture | at once |
-/// | [`Program`](Self::Program) | UI for an edit, any but audio for a sync, audio for [`AudioParams::edit`](crate::AudioParams::edit) and [`sync`](crate::AudioParams::sync) | an edit as a gesture; an audio edit as a relayed burst; a sync as a request to re-read | an edit through `UiParams` joins the count | never, for a parameter | an edit at once; a sync and an audio edit on the next poll with no gesture open |
+/// | [`Program`](Self::Program) | UI for an edit, any but audio for a sync, audio for [`AudioParams::edit`](crate::AudioParams::edit) and [`sync`](crate::AudioParams::sync) | an edit as a gesture; an audio edit as a relayed burst; a sync as a request to re-read; an audio sync as a value to show and not record | an edit through `UiParams` joins the count | never, for a parameter | an edit at once; a sync and an audio edit on the next poll with no gesture open |
 /// | [`Replay`](Self::Replay) | UI | as one complete gesture | its own | never | at once |
+/// | [`Mapped`](Self::Mapped) | audio | a value that it changes, to show and not record | never | never | on the next poll with no gesture open |
 ///
 /// Every origin snaps the value to the parameter's range, and none stores a
 /// value that is not finite: [`ParamDecl`](crate::ParamDecl)'s methods say
@@ -61,10 +62,18 @@ pub enum Origin {
     /// [`sync`](crate::ProgramParams::sync), which opens none, or an
     /// [`AudioParams::edit`](crate::AudioParams::edit) or
     /// [`sync`](crate::AudioParams::sync) from the audio thread, which the
-    /// host hears or re-reads at the next tick.
+    /// host hears as a gesture or only shows.
     Program,
     /// Undo or redo re-applying a step.
     Replay,
+    /// A host's write, in a block, of a parameter that the plugin ties a MIDI
+    /// controller to, from a host that sends the controller to the parameter
+    /// itself.
+    ///
+    /// The host doesn't say whether the controller or automation wrote it. A
+    /// host may leave its own display of the parameter as it was when the
+    /// controller did, so it's shown the value.
+    Mapped,
 }
 
 /// A byte that is no [`Origin`]'s number: the error of `Origin::try_from`.
@@ -110,7 +119,7 @@ macro_rules! every_origin {
     };
 }
 
-every_origin!(Host, Restore, Learn, User, Program, Replay);
+every_origin!(Host, Restore, Learn, User, Program, Replay, Mapped);
 
 // Each origin sits at its own number. With the match above, that makes the
 // list exactly as long as the enum.

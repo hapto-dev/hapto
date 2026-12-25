@@ -1,16 +1,16 @@
 //! Tests of the routing of tied registered controllers: the bins of MIDI 2.0's
 //! bit scaling for a stepped parameter, the 32 bits as 0 to 1 for any other,
-//! the messages that the route takes out of the block, the re-reads that it
-//! asks the host for, a write that follows a Program Change, and the channels
+//! the messages that the route takes out of the block, the values that it
+//! shows the host, a write that follows a Program Change, and the channels
 //! that a profile's claim leaves.
 
 use std::sync::Arc;
 
 use hapto_ci::{Offer, ProfileId};
-use hapto_params::{Kind, ParamDecl, ParamSet};
+use hapto_params::{Kind, ParamDecl, ParamId, ParamSet};
 use hapto_ump::{ChannelMessage, ChannelVoice, Event, EventList};
 
-use super::{RESCAN_TICKS, Route, Tied};
+use super::{Route, Tied};
 use crate::controllers::listed_steps;
 
 const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
@@ -88,6 +88,16 @@ fn block(events: &[Event]) -> EventList {
         list.push(event);
     }
     list
+}
+
+/// Returns the values that wait to be shown to the host, and takes them.
+fn shown(set: &ParamSet) -> Vec<(ParamId, f64)> {
+    let mut shown = Vec::new();
+    set.show_values(|id, normalized| {
+        shown.push((id, normalized));
+        true
+    });
+    shown
 }
 
 /// The lid at 0x41 0x07 and the level at 0 0x01.
@@ -176,8 +186,9 @@ fn a_tied_controller_moves_its_parameter_and_leaves_the_block() {
     assert_eq!(set.value(lid), 4.0);
     assert!((set.value(level) - 0.25).abs() < 1e-6);
     assert_eq!(events.as_slice(), [registered(0, 0, 0x41, 8, 0), relative]);
-    // The write asks for no re-read, because the tick asks for it, and the
-    // host hears of no gesture to record.
+    // The host is shown both, and hears of no gesture to record and of no
+    // re-read.
+    assert_eq!(shown(&set), [(lid, 1.0), (level, set.normalized(level))]);
     assert!(!set.take_rescan());
     drain.drain(|event| panic!("no gesture: {event:?}"));
     // A plugin that ties nothing leaves the block as it is.
@@ -188,40 +199,31 @@ fn a_tied_controller_moves_its_parameter_and_leaves_the_block() {
 }
 
 #[test]
-fn the_host_re_reads_at_once_then_every_few_ticks_while_they_move_and_once_at_rest() {
+fn the_host_is_shown_a_tied_controller_s_newest_value_once_and_records_nothing() {
     let set = set();
     let tied = lid_and_level(&set);
     let audio = set.audio();
-    // Nothing moved: nothing to tell.
-    assert!(!tied.rescan_due());
-    // A sweep through 25 ticks, a block a tick.
-    let mut value = 0_u32;
-    let mut told = Vec::new();
-    for tick in 0..25 {
-        value = value.wrapping_add(0x0100_0000);
+    let mut drain = set.take_host_event_drain().expect("the first drain");
+    let level = set.id("level").expect("declared");
+    assert_eq!(shown(&set), []);
+    // A sweep through 25 blocks, with none that shows the host its values.
+    for step in 0..25 {
+        let value = step * 0x0100_0000;
         tied.apply(&mut block(&[registered(0, 0, 0, 1, value)]), &audio);
-        if tied.rescan_due() {
-            told.push(tick);
-        }
     }
-    let every = usize::try_from(RESCAN_TICKS).expect("a few");
-    assert_eq!(told, [0, every, 2 * every]);
-    // It rests: told once more, and then nothing.
-    assert!(tied.rescan_due());
-    assert!(!tied.rescan_due());
-    // A message at the value that the parameter holds moves nothing to tell.
-    tied.apply(&mut block(&[registered(0, 0, 0, 1, value)]), &audio);
-    assert!(!tied.rescan_due());
-    // A move soon after the last re-read waits for the tick after it rests.
-    tied.apply(&mut block(&[registered(0, 0, 0, 1, 0)]), &audio);
-    assert!(!tied.rescan_due());
-    assert!(tied.rescan_due());
-    // A move long after it is told at once.
-    for _ in 0..RESCAN_TICKS {
-        assert!(!tied.rescan_due());
-    }
-    tied.apply(&mut block(&[registered(0, 0, 0, 1, u32::MAX)]), &audio);
-    assert!(tied.rescan_due());
+    let last = f64::from(set.value(level));
+    assert!((last - 24.0 / 256.0).abs() < 1e-6);
+    assert_eq!(shown(&set), [(level, last)]);
+    assert_eq!(shown(&set), [], "once");
+    // A message at the value that the parameter holds moves nothing to show.
+    tied.apply(
+        &mut block(&[registered(0, 0, 0, 1, 24 * 0x0100_0000)]),
+        &audio,
+    );
+    assert_eq!(shown(&set), []);
+    // And the host heard of no gesture and no re-read.
+    drain.drain(|event| panic!("no gesture: {event:?}"));
+    assert!(!set.take_rescan());
 }
 
 #[test]
@@ -243,7 +245,7 @@ fn a_tied_controller_after_a_program_change_is_written_again_after_the_load() {
         [program_change()],
         "the Program Change stays"
     );
-    assert!(tied.rescan_due(), "told of the block's moves");
+    assert_eq!(shown(&set).len(), 2, "the block's moves");
     // The tick loads the preset, which moves both.
     audio.host_write(level, 0.5);
     audio.host_write(lid, 0.75);
@@ -253,8 +255,7 @@ fn a_tied_controller_after_a_program_change_is_written_again_after_the_load() {
         1.0,
         "the level followed the Program Change"
     );
-    // The write after the load is owed to the host, told once it rests.
-    assert_eq!((tied.rescan_due(), tied.rescan_due()), (false, true));
+    assert_eq!(shown(&set), [(level, 1.0)], "the write after the load");
     assert_eq!(set.value(lid), 3.0, "the lid came before it");
     // Once written, a later Program Change writes nothing again.
     audio.host_write(level, 0.5);

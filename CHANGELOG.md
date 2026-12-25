@@ -11,6 +11,40 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- The host shows what MIDI writes to a parameter and records none of it: a
+  learned controller's write, a tied registered controller's and an
+  `AudioParams::sync`. Before, the host heard nothing of a learned controller,
+  and it re-read every value after the other two, which Cubase 16 records as
+  automation. A VST3 host now gets the value in the block's output parameter
+  changes, and an Audio Units host as a value event with no gesture at the next
+  tick. If no block runs for half a second, as while the host doesn't process, a
+  VST3 host is asked to re-read every value instead, and that is new for a
+  learned controller. A VST3 host may write a shown value back a few blocks
+  later, when the parameter has moved on, so the exporter ignores a write
+  through the controller that only repeats a value shown in the last half
+  second. Cubase sends a tied controller to its parameter itself and leaves its
+  own display as it was, so a host that has read the list of tied controllers is
+  shown each value that it writes to such a parameter in a block.
+  `hapto_params::Origin` gains `Mapped` for that write. Presets, loaded states,
+  undo and `ProgramParams::sync` reach the host as before, and so does learn
+  while `hapto_learn::Config::tell_host` is on.
+- **Breaking.** The C interface's caller shows those values, so
+  `HAPTO_ABI_VERSION` is 5. `HaptoHost` gains `show_value`, which the plugin
+  calls from `idle` for each value that the host should show and not record. A
+  caller that can pass such a value on only from the audio thread leaves it null
+  and gives `HaptoProcess` room in `shown`, a list of `HaptoShown`. A caller
+  should take the values in one of the two ways. Otherwise the plugin asks it to
+  re-read every value, at most about twice a second and now for a learned
+  controller too, and a host may record that. `show_value` comes before
+  `end_edit`, so a C caller that fills `HaptoHost` by position must change.
+  `HaptoPlugin` gains `take_echo`, which says whether a write that the host is
+  about to make only sends a shown value back. `HaptoHost::NONE` and
+  `HaptoProcess::NONE` fill the new fields for a Rust caller, and the test host
+  records the calls as `HostCall::Show`. The JUCE adapter uses the list for
+  VST3, where JUCE sends a parameter's change as an output parameter change only
+  from the audio thread, and the callback for its other formats. In AAX it tells
+  Pro Tools of none of these values, because JUCE would send each one as a
+  user's edit.
 - **Breaking.** The minimum supported Rust version goes from 1.99 to 1.101,
   because Cargo's `trim-paths` needs it. Run `rustup update` first. An older
   Cargo refuses the setting without saying which version has it.
@@ -618,6 +652,9 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_host::vst3::TestHost::output_changes`, and the same on its audio side,
+  take the output parameter changes of the last block, which are the values that
+  the plugin asks the host to show and not to record.
 - A plain value can keep its data in an `Arc`, as a `Value<Arc<T>>`, bound to a
   page and saved with the project. `Value::get` of one copies a pointer and not
   the data. Hapto turns on serde's `rc` feature for it, so the serde in every
@@ -693,8 +730,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   host, as MIDI 2.0's registered controller or MIDI 1.0's RPN, and leaves
   the block, so the processor reads it only through the parameter. The
   engine writes the parameter in the block as the plugin's own sync, so the
-  host records no automation, and asks the host to re-read the values at
-  most about six times a second while such controllers move. One that
+  host shows the value and records no automation. One that
   follows a Program Change keeps its value when the preset loads. A bool, a
   choice or an evenly stepped range of at most 4,096 steps takes the bins of
   MIDI 2.0's bit scaling, and a controller that a profile claims moves its
@@ -886,10 +922,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   `processBlock`, and the host hears it at the next tick as one gesture for each
   burst, which ends about a second after the last value
   (`hapto_params::RELAY_IDLE_TICKS`). It takes a typed parameter or an id, in
-  real units. `AudioParams::sync` writes one that the host re-reads and records
-  nothing of, for a change that follows from MIDI that the host records itself.
+  real units. `AudioParams::sync` writes one that the host shows and doesn't
+  record, for a change that follows from MIDI that the host records itself.
 - `hapto_learn::Config::tell_host`, off by default, has the host hear what a
-  learned controller writes to a parameter in the same way, and
+  learned controller writes to a parameter as such an edit, and
   `Learn::set_tell_host` changes it later. The host hears none of a burst while
   the user holds the parameter, and nothing of a write that a later one
   replaced. In VST3 these are `beginEdit`, `performEdit` and `endEdit`, and in
