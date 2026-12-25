@@ -167,6 +167,10 @@ fn set_up_windows() -> Fake {
             &rustc_about("1.101.0", "x86_64-pc-windows-msvc"),
         )
         .answers(&vswhere("x86_64"), "18.13.12503.80\r\n")
+        .answers(&vswhere("arm64ec"), "18.13.12503.80\r\n")
+        .answers("rustc --print sysroot", "/rust\r\n")
+        .holds("/rust/lib/rustlib/aarch64-pc-windows-msvc/lib/libstd.rlib")
+        .holds("/rust/lib/rustlib/arm64ec-pc-windows-msvc/lib/libstd.rlib")
         .answers(
             &format!("reg query {SDK_KEY} /v KitsRoot10"),
             &reg(SDK_KEY, "KitsRoot10", SDK_ROOT),
@@ -540,6 +544,7 @@ fn each_system_checks_its_own_tools_in_the_order_a_new_machine_installs_them() {
         "node",
         "npm",
         "webview2",
+        "windows-arm",
         "pluginval",
     ];
     assert_eq!(
@@ -594,6 +599,7 @@ fn a_machine_with_nothing_lacks_every_tool_and_can_t_check_linux_s_libraries() {
     let windows = check(System::Windows, &empty);
     let missing = ["rust", "msvc", "windows-sdk", "node", "npm", "webview2"];
     let mut expected = each(&missing, "missing");
+    expected.push(("windows-arm", "not checked (optional)".to_owned()));
     expected.push(("pluginval", "missing (optional)".to_owned()));
     assert_eq!(statuses(&windows), expected);
 
@@ -699,6 +705,38 @@ fn windows_needs_the_msvc_toolchain_its_build_tools_and_an_sdk_for_the_processor
 }
 
 #[test]
+fn a_module_for_windows_on_arm_needs_both_rust_targets_and_visual_studio_s_arm_tools() {
+    let arm_line = |machine: &Fake| line(&check(System::Windows, machine), "windows-arm").clone();
+    let no_tools = set_up_windows().answers(&vswhere("arm64ec"), "");
+    let without = arm_line(&no_tools);
+    assert_eq!(without.verdict.status(), "missing (optional)");
+    let hint = without.verdict.hint().expect("missing");
+    assert!(hint.starts_with("Only cargo hapto build"), "{hint}");
+    assert!(hint.contains("ARM64/ARM64EC build tools"), "{hint}");
+    assert!(!hint.contains("rustup"), "{hint}");
+
+    let one_target = set_up_windows()
+        .answers("rustc --print sysroot", "/other\r\n")
+        .holds("/other/lib/rustlib/aarch64-pc-windows-msvc/lib/libstd.rlib");
+    let without = arm_line(&one_target);
+    let hint = without.verdict.hint().expect("missing");
+    assert!(
+        hint.ends_with("Run rustup target add arm64ec-pc-windows-msvc."),
+        "{hint}"
+    );
+
+    // An Arm PC's own bundle holds both modules.
+    let arm = no_tools.answers(
+        "rustc -vV",
+        &rustc_about("1.101.0", "aarch64-pc-windows-msvc"),
+    );
+    let without = arm_line(&arm);
+    assert_eq!(without.verdict.status(), "missing");
+    let hint = without.verdict.hint().expect("missing");
+    assert!(hint.starts_with("In Visual Studio's installer"), "{hint}");
+}
+
+#[test]
 fn the_newest_windows_sdk_with_the_libraries_counts() {
     let newer = "10.0.27000.0";
     // The newer SDK holds only its universal C runtime.
@@ -714,10 +752,12 @@ fn the_newest_windows_sdk_with_the_libraries_counts() {
     assert_eq!(sdk_folder("x86_64"), "x64");
     assert_eq!(sdk_folder("i686"), "x86");
     assert_eq!(sdk_folder("aarch64"), "arm64");
-    assert_eq!(
-        msvc_component("aarch64"),
-        "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
-    );
+    for arch in ["aarch64", "arm64ec"] {
+        assert_eq!(
+            msvc_component(arch),
+            "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+        );
+    }
     assert_eq!(
         msvc_component("x86_64"),
         "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"

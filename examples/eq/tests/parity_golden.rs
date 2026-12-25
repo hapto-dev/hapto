@@ -10,9 +10,10 @@
 //!
 //! The coefficients use the C runtime's `powf`, `sinf`, `cosf` and `tanf`
 //! (`src/dsp.rs`), so the golden file is exact for the runtime it was written
-//! with, and the test runs on Windows only, the platform of the bench.
+//! with, and the test runs on x86-64 Windows only, the platform of the bench.
+//! Windows on Arm has a C runtime of its own.
 
-#![cfg(windows)]
+#![cfg(all(windows, target_arch = "x86_64"))]
 
 use std::fmt::Write as _;
 use std::path::Path;

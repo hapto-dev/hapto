@@ -334,19 +334,20 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   its VST3 bundle, with the files that its manifest lists as resources
   (`bundle/resources.rs`, which `dev` uses too, for the app that it runs) and
   with the page's helper beside an ELF module (`helper.rs`, which `dev` uses
-  too), and on macOS joins the module's builds into one universal file and
-  signs the bundle (`bundle/mach_o.rs`), and lays out an Audio Units component
-  beside it, with the same resources, from the record that the module holds
-  (`bundle/component.rs`), and when the manifest says that the standalone app
-  ships, builds that binary and lays the app out with the same resources
-  (`bundle/app.rs`), all of them or the ones that `--format` names
-  (`bundle/plan.rs`); `validate` runs pluginval on the VST3 bundle, and
-  on macOS `auval` on the component. `dev` and `build` write the page's
-  bindings through the plugin's standalone app, and `check` checks them for CI
-  and writes nothing (`page_bindings.rs`, `check.rs`). `main.rs` declares the
-  command line, which clap reads. It links no Hapto crate: it runs Cargo, npm,
-  Node and the plugin's app. `info` checks the tools and libraries that
-  building and running a plugin need (`info.rs`).
+  too), on Windows builds a module for each processor that `--arch` names
+  (`bundle/windows.rs`), and on macOS joins the module's builds into one
+  universal file and signs the bundle (`bundle/mach_o.rs`), and lays out an
+  Audio Units component beside it, with the same resources, from the record that
+  the module holds (`bundle/component.rs`), and when the manifest says that the
+  standalone app ships, builds that binary and lays the app out with the same
+  resources (`bundle/app.rs`), all of them or the ones that `--format` names
+  (`bundle/plan.rs`); `validate` runs pluginval on the VST3 bundle, and on macOS
+  `auval` on the component. `dev` and `build` write the page's bindings through
+  the plugin's standalone app, and `check` checks them for CI and writes nothing
+  (`page_bindings.rs`, `check.rs`). `main.rs` declares the command line, which
+  clap reads. It links no Hapto crate: it runs Cargo, npm, Node and the plugin's
+  app. `info` checks the tools and libraries that building and running a plugin
+  need (`info.rs`).
 - `xtask`: `cargo xtask gen` writes every generated file; each has a drift gate.
   `cargo xtask frames` reads the stack frames of the functions that the guard
   tests of large live values instantiate (`frames.rs`, which reads the

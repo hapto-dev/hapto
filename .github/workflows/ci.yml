@@ -559,6 +559,57 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
 
+  # Windows on Arm, as Arm64 and as Arm64EC, which is Arm code for a host that
+  # loads x86-64 plugins too. The VST3 exporter, the page's web view and the
+  # crates under them lint from Linux, because Clippy links nothing and their
+  # build scripts run anywhere. The app is left out: winit needs a version of
+  # windows-sys that doesn't build as Arm64EC. The full run tests both on an
+  # Arm PC, in `windows-arm`.
+  windows-arm-lint:
+    name: windows on arm (clippy)
+    if: ${{ !github.event.pull_request.draft }}
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-pc-windows-msvc arm64ec-pc-windows-msvc
+          rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Clippy
+        run: |
+          for target in aarch64-pc-windows-msvc arm64ec-pc-windows-msvc; do
+            echo "== $target"
+            cargo clippy -p hapto-host -p hapto-webview -p hapto-midi-devices -p hapto-example-eq --all-targets --all-features --target $target --locked -- -D warnings
+          done
+
+  # Full run only. The tests on an Arm PC, as Arm64, which its Rust builds by
+  # default, and as Arm64EC. In debug alone, because `validators` runs
+  # optimised code there.
+  windows-arm:
+    name: windows on arm
+    if: github.event_name == 'workflow_dispatch'
+    timeout-minutes: 45
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: |
+          rustup toolchain install
+          rustup target add arm64ec-pc-windows-msvc
+          rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Test (Arm64)
+        run: cargo test --workspace --all-features --locked
+      # Without the app, whose winit doesn't build as Arm64EC, and without the
+      # examples and xtask, which link it. The doc tests ran in the step
+      # before.
+      - name: Test (Arm64EC)
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --exclude hapto-standalone --exclude hapto-example-gain --exclude hapto-example-midi-probe --exclude hapto-example-scope --exclude hapto-example-synth --exclude xtask --all-features --lib --bins --tests --target arm64ec-pc-windows-msvc --locked
+
   # Full run only. Licences, advisories, bans and sources, by deny.toml.
   deny:
     name: cargo deny
@@ -647,13 +698,18 @@ jobs:
   validators:
     name: plugin validators (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch'
-    # A macOS bundle builds every crate twice, once for each processor.
-    timeout-minutes: ${{ matrix.os == 'macos-15' && 45 || 30 }}
+    # A macOS bundle builds every crate twice, once for each processor, and
+    # the Arm PC's bundles build it three times.
+    timeout-minutes: ${{ (matrix.os == 'macos-15' || matrix.os == 'windows-11-arm') && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-2025
+            pluginval_sha256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+            pluginval: ./pluginval
+          # pluginval has no Arm build for Windows, so this is the same file.
+          - os: windows-11-arm
             pluginval_sha256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
             pluginval: ./pluginval
           - os: ubuntu-24.04
@@ -679,6 +735,11 @@ jobs:
       - name: The targets of a universal module
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      # pluginval loads an x86-64 module, and the Steinberg validator, built
+      # for each kind of host on an Arm PC, loads the Arm64 and Arm64EC ones.
+      - name: The targets of an Arm PC's bundles
+        if: matrix.os == 'windows-11-arm'
+        run: rustup target add x86_64-pc-windows-msvc arm64ec-pc-windows-msvc
       - name: The libraries that pluginval links
         if: runner.os == 'Linux'
         timeout-minutes: 5
@@ -715,7 +776,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pluginval-logs-${{ runner.os }}
+          name: pluginval-logs-${{ matrix.os }}
           path: |
             pluginval-logs
             pluginval-logs-midi-probe
@@ -725,18 +786,34 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: vst3sdk-build/bin/Release
-          key: vst3-validator-${{ runner.os }}-${{ env.VST3_SDK_COMMIT }}
+          path: |
+            vst3sdk-build/bin/Release
+            vst3sdk-build-arm64ec/bin/Release
+          key: vst3-validator-${{ runner.os }}-${{ runner.arch }}-${{ env.VST3_SDK_COMMIT }}
       # The build type makes the single-configuration builds of Linux and macOS
-      # write to bin/Release too, as Windows' does.
+      # write to bin/Release too, as Windows' does. CMake builds for the
+      # runner's processor, and on an Arm PC a second build is Arm64EC.
       - name: Build the Steinberg validator
         if: ${{ !cancelled() && steps.cached.outputs.cache-hit != 'true' }}
         shell: bash
         run: |
           git clone --depth 1 --branch "$VST3_SDK_TAG" --recurse-submodules --shallow-submodules https://github.com/steinbergmedia/vst3sdk.git vst3sdk
           test "$(git -C vst3sdk rev-parse HEAD)" = "$VST3_SDK_COMMIT"
-          cmake -S vst3sdk -B vst3sdk-build -DCMAKE_BUILD_TYPE=Release -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF -DSMTG_RUN_VST_VALIDATOR=OFF
+          options="-DCMAKE_BUILD_TYPE=Release -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=OFF -DSMTG_RUN_VST_VALIDATOR=OFF"
+          cmake -S vst3sdk -B vst3sdk-build $options
           cmake --build vst3sdk-build --config Release --target validator --parallel 4
+          if [ "${{ matrix.os }}" = windows-11-arm ]; then
+            cmake -S vst3sdk -B vst3sdk-build-arm64ec -A ARM64EC $options
+            cmake --build vst3sdk-build-arm64ec --config Release --target validator --parallel 4
+          fi
+      # On an Arm PC a plain build makes each bundle again, with an Arm64 and
+      # an Arm64EC module in place of the x86-64 one that pluginval loaded.
+      - name: The bundles with a module for each kind of host on an Arm PC
+        if: ${{ !cancelled() && matrix.os == 'windows-11-arm' }}
+        shell: bash
+        run: |
+          cargo hapto build -p hapto-example-eq --format vst3
+          cargo hapto build -p hapto-example-midi-probe --format vst3
       - name: The Steinberg validator
         if: ${{ !cancelled() }}
         shell: bash
@@ -745,6 +822,14 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: vst3sdk-build/bin/Release/validator "target/bundle/Hapto MIDI Probe.vst3"
+      - name: The Steinberg validator as Arm64EC
+        if: ${{ !cancelled() && matrix.os == 'windows-11-arm' }}
+        shell: bash
+        run: vst3sdk-build-arm64ec/bin/Release/validator "target/bundle/Hapto Example EQ.vst3"
+      - name: The Steinberg validator as Arm64EC, the MIDI probe
+        if: ${{ !cancelled() && matrix.os == 'windows-11-arm' }}
+        shell: bash
+        run: vst3sdk-build-arm64ec/bin/Release/validator "target/bundle/Hapto MIDI Probe.vst3"
 
   # Full run only.
   # `cargo hapto init` writes crates with this checkout's crates, and its

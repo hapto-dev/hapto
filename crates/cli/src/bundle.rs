@@ -11,9 +11,11 @@
 //! binary, laid out with the same resources (`app.rs`), and no install
 //! copies it. `--format` narrows one run to the outputs that it names.
 //! [`Layout::of`] returns the VST3 bundle's layout for the system's module
-//! format. On Linux the page's helper goes beside the module. On macOS the
-//! module is universal, each bundle is signed ad hoc (`mach_o.rs`), and a
-//! module that exports an Audio Unit records its component (`component.rs`).
+//! format. On Windows the bundle holds a module for each processor that
+//! `--arch` names (`windows.rs`). On Linux the page's helper goes beside the
+//! module. On macOS the module is universal, each bundle is signed ad hoc
+//! (`mach_o.rs`), and a module that exports an Audio Unit records its
+//! component (`component.rs`).
 
 mod app;
 mod component;
@@ -23,8 +25,10 @@ mod mach_o;
 mod plan;
 mod plist;
 mod resources;
+mod targets;
 #[cfg(test)]
 mod tests;
+mod windows;
 
 use std::ffi::OsString;
 use std::fmt;
@@ -46,6 +50,7 @@ pub(crate) use self::mach_o::{MINIMUM_MACOS, missing_targets};
 pub(crate) use self::plan::Output;
 use self::plan::{AppStep, Plan};
 pub(crate) use self::resources::Resources;
+pub(crate) use self::windows::{Processor, missing_arm_targets};
 use crate::helper;
 use crate::page::{self, PAGE_DEV_URL};
 use crate::tool::{self, Artifact, cargo};
@@ -86,6 +91,12 @@ pub(crate) struct Line {
     /// several with commas, for more than one.
     #[arg(long, value_enum, value_name = "FORMAT", value_delimiter = ',')]
     format: Vec<Output>,
+    /// On Windows, build the module for this processor. Give it again, or
+    /// several with commas, for one bundle that holds a module for each.
+    /// Without it, the module is for this PC, which on an Arm PC means both
+    /// arm64 and arm64ec.
+    #[arg(long, value_enum, value_name = "ARCH", value_delimiter = ',')]
+    arch: Vec<Processor>,
 }
 
 impl From<Line> for Options {
@@ -104,6 +115,7 @@ impl From<Line> for Options {
                 (false, false) => None,
             },
             only: line.format,
+            arch: line.arch,
         }
     }
 }
@@ -122,6 +134,9 @@ pub(crate) struct Options {
     /// The outputs that `--format` narrows the run to; none lays out all
     /// that the crate declares.
     pub(crate) only: Vec<Output>,
+    /// The processors that `--arch` names for a Windows bundle's modules, if
+    /// any.
+    pub(crate) arch: Vec<Processor>,
 }
 
 /// The Cargo build a bundle's module comes from.
@@ -519,9 +534,18 @@ pub(crate) fn file_name(name: &str) -> Result<String> {
 pub(crate) fn run(options: &Options) -> Result<()> {
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
     let only = &options.only;
-    plan::refuse_undeclared(only, &plugin, Format::of_system(std::env::consts::OS))?;
+    let format = Format::of_system(std::env::consts::OS);
+    plan::refuse_undeclared(only, &plugin, format)?;
     plan::refuse_install_of_the_app_alone(only, options.install)?;
-    let bundles = build(&workspace, &plugin, options.page, options.profile, only)?;
+    plan::refuse_arch(&options.arch, only, format)?;
+    let bundles = build(
+        &workspace,
+        &plugin,
+        options.page,
+        options.profile,
+        only,
+        &options.arch,
+    )?;
     plan::refuse_no_component(only, &bundles, &plugin)?;
     if let Some(folder) = options.install {
         bundles.install(folder)?;
@@ -543,6 +567,8 @@ pub(crate) fn run(options: &Options) -> Result<()> {
 /// manifest says that the standalone app ships, builds that too and lays it
 /// out there. A run narrowed to `only` builds and lays out those outputs
 /// alone, of the ones that the plugin has, and `only` empty narrows nothing.
+/// On Windows the VST3 bundle holds a module for each processor of `arch`, or
+/// for this PC when it names none. The app is always for this computer.
 /// Returns the plugin's bundles.
 ///
 /// An output that the plugin no longer has, the app or on macOS the
@@ -558,18 +584,24 @@ pub(crate) fn build(
     page: bool,
     profile: Profile,
     only: &[Output],
+    arch: &[Processor],
 ) -> Result<Bundles> {
     let format = Format::of_system(std::env::consts::OS);
     let plan = Plan::of(only, plugin.ships_standalone);
     // These checks come before the builds, which take minutes, so the command
     // fails at once for a name that no file can take, for a resource that is
-    // not there, for a macOS bundle whose plugin has no id or whose targets
+    // not there, for a macOS bundle whose plugin has no id, for targets that
     // lack Rust's standard library, or for an app with no binary to build.
     let file = file_name(&plugin.name)?;
     let resources = Resources::of(plugin)?;
     let universal = match format {
         Format::MachO => Some(mach_o::Universal::new(workspace, plugin, &file)?),
         Format::Pe | Format::Elf => None,
+    };
+    let processors = if format == Format::Pe && plan.vst3 {
+        windows::processors(workspace, arch)?
+    } else {
+        Vec::new()
     };
     let app = (plan.app == AppStep::LayOut)
         .then(|| app::bin(plugin, &file, format, &resources))
@@ -591,8 +623,9 @@ pub(crate) fn build(
     }
     let bundles = match &universal {
         Some(universal) => universal.build(workspace, plugin, profile, &site, plan)?,
-        None if plan.vst3 => build_native(workspace, plugin, profile, format, &site)?,
-        None => Bundles::default(),
+        None if !plan.vst3 => Bundles::default(),
+        None if processors.is_empty() => build_native(workspace, plugin, profile, format, &site)?,
+        None => windows::build(workspace, plugin, profile, &site, &processors)?,
     };
     match (app, &universal) {
         (None, _) => {}
@@ -624,9 +657,11 @@ fn build_native(
     // so its format is the system's.
     let (_, arch) = Format::read_file(&module)?;
     let webview = helper::needed_by(format, &artifacts);
-    let vst3 = site.lay_out(Layout::of(format), &module, arch, |_, folder| {
+    let layout = Layout::of(format);
+    let vst3 = site.lay_out(layout, &[(module, arch)], |bundle| {
         webview.map_or(Ok(()), |webview| {
-            helper::build_beside(webview, &workspace.target, profile, folder)
+            let folder = layout.module_folder(bundle, arch);
+            helper::build_beside(webview, &workspace.target, profile, &folder)
         })
     })?;
     Ok(Bundles {
@@ -663,13 +698,13 @@ impl Site {
         }
     }
 
-    /// Lays out the bundle of `layout` with `module`, which is built for
-    /// `arch`, as its module, and with the site's resources, and has `finish`
-    /// add the rest, given the bundle's folder and the folder that holds the
-    /// module. The resources go in before `finish` runs, because on macOS it
-    /// signs the bundle, and the signature covers them. The bundle is
-    /// put together under `staging` and replaces the one in `root` only once
-    /// `finish` succeeds, so a failed step leaves no half-built bundle there.
+    /// Lays out the bundle of `layout` with `modules`, each with the processor
+    /// that it is built for, and with the site's resources, and has `finish`
+    /// add the rest, given the bundle's folder. The resources go in before
+    /// `finish` runs, because on macOS it signs the bundle, and the signature
+    /// covers them. The bundle is put together under `staging` and replaces the
+    /// one in `root` only once `finish` succeeds, so a failed step leaves no
+    /// half-built bundle there.
     ///
     /// # Errors
     ///
@@ -677,19 +712,19 @@ impl Site {
     fn lay_out(
         &self,
         layout: &'static Layout,
-        module: &Path,
-        arch: Arch,
-        finish: impl FnOnce(&Path, &Path) -> Result<()>,
+        modules: &[(PathBuf, Arch)],
+        finish: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<Bundle> {
-        let (staged, staged_module) = layout.paths(&self.staging, &self.file, arch);
+        let staged = layout.bundle(&self.staging, &self.file);
         remove_dir(&staged)?;
-        let folder = staged_module
-            .parent()
-            .context("a module path has no folder")?;
-        fs::create_dir_all(folder).with_context(|| folder.display().to_string())?;
-        fs::copy(module, &staged_module).with_context(|| module.display().to_string())?;
+        for (module, arch) in modules {
+            let (_, staged_module) = layout.paths(&self.staging, &self.file, *arch);
+            let folder = layout.module_folder(&staged, *arch);
+            fs::create_dir_all(&folder).with_context(|| folder.display().to_string())?;
+            fs::copy(module, &staged_module).with_context(|| module.display().to_string())?;
+        }
         self.resources.copy_into_bundle(&staged)?;
-        finish(&staged, folder)?;
+        finish(&staged)?;
         let path = layout.bundle(&self.root, &self.file);
         self.move_in(&staged, &path)?;
         Ok(Bundle { path, layout })

@@ -101,6 +101,36 @@ pub(super) fn msvc() -> Need {
     }
 }
 
+/// What to do without Visual Studio's C++ build tools for Arm, which hold
+/// those for Arm64 and for Arm64EC.
+pub(super) const ARM_TOOLS: &str = "In Visual Studio's installer, add the latest C++ \
+                                    ARM64/ARM64EC build tools, which Rust links a module for \
+                                    Windows on Arm with.";
+
+/// Returns the need for what builds a module for Windows on Arm, of which the
+/// Rust targets `missing` aren't installed, and Visual Studio's build tools
+/// are when `tools`. A build needs it on an Arm PC, `on_arm`, and elsewhere
+/// only when it names an Arm processor.
+pub(super) fn windows_arm(missing: &[&str], tools: bool, on_arm: bool) -> Need {
+    let mut fixes = Vec::new();
+    if !missing.is_empty() {
+        fixes.push(format!("Run rustup target add {}.", missing.join(" ")));
+    }
+    if !tools {
+        fixes.push(ARM_TOOLS.to_owned());
+    }
+    Need {
+        name: "windows-arm",
+        fix: fixes.join(" "),
+        oldest: &[],
+        only: (!on_arm).then_some(
+            "Only cargo hapto build with --arch arm64ec or --arch arm64 needs it, for Windows on \
+             Arm.",
+        ),
+        debian: None,
+    }
+}
+
 /// Returns the need for a Windows SDK, whose libraries Rust links with on
 /// Windows.
 pub(super) fn windows_sdk() -> Need {
