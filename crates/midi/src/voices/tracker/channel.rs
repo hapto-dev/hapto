@@ -149,7 +149,7 @@ impl NoteTracker {
                         note.on.off(0.5)
                     }
                     Hold::Pedal(off) => off,
-                    Hold::Released => continue,
+                    Hold::Released | Hold::Struck => continue,
                 };
                 note.sostenuto = false;
                 report(note.release(index, off, &self.shared));

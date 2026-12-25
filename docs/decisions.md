@@ -5629,9 +5629,9 @@ A note-on takes an idle voice, then a released one, then one only a pedal
 holds, then one whose key is held, the oldest of each first. A second note-on
 on a key that sounds starts a second note beside the first, as MIDI 2.0 and a
 merged track send, but a note only a pedal holds is released when its key is
-struck again, so a key played again and again under the pedal doesn't stack
-its notes until they take every voice. JUCE's `Synthesiser`, which a reader
-may know, does the same.
+struck again, and its damper falls whatever the pedals do, so a key played again
+and again under the pedal doesn't stack its notes until they take every voice.
+JUCE's `Synthesiser`, which a reader may know, does the same.
 A note-off ends the note that its id names on its key, so notes that share an
 id, as `NoteOn::new` makes them, end one key at a time. The sustain pedal is
 continuous: a voice is released once neither its key nor a pedal holds it, and
@@ -9262,14 +9262,11 @@ rather than a piano's keys.
   read, so a plugin on `Poly` tells a note that is held from one that sounds
   on through its release, which `Poly::notes` lists alike.
 
-Open: a note released because its key was struck again keeps the sostenuto
-pedal's mark, which an MPE zone change doesn't clear. Its `Expression::damper`
-then stays at 0 while it fades. `dampers` skips released notes, but clearing
-the mark would change what `Poly`'s voices read. A note that `retain` drops
-while it is held is held no more, so a plugin that reads the dampers, or plays
-the notes held, has to keep its held notes even when they are silent. All Sound
-Off cuts the notes tracked, so a plugin whose sound goes on with no note, as a
-piano's sympathetic strings do, reads the message itself.
+Open: a note that `retain` drops while it is held is held no more, so a plugin
+that reads the dampers, or plays the notes held, has to keep its held notes even
+when they are silent. All Sound Off cuts the notes tracked, so a plugin whose
+sound goes on with no note, as a piano's sympathetic strings do, reads the
+message itself.
 
 To confirm, the choices made beyond the owner's:
 

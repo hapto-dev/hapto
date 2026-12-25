@@ -55,7 +55,8 @@ pub struct Expression<'a> {
     pub timbre: Centred,
     /// The damper, from 0 while the key or a pedal holds it off the string
     /// to 1 when it rests on the string, with half pedal between. A voice
-    /// that damps by it supports half pedal and a pedal pressed again.
+    /// that damps by it supports half pedal and a pedal pressed again. Once
+    /// the note's key is struck again, it stays at 1 whatever the pedals do.
     pub damper: f32,
     /// The note's own pan (10), from -1 left to 1 right, or its channel's
     /// until the note has one. [`VoiceAudio`](super::VoiceAudio) already

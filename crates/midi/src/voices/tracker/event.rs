@@ -121,7 +121,7 @@ impl<'a> TrackedNote<'a> {
 
     /// Returns whether the note's key or a pedal holds it.
     pub fn is_held(&self) -> bool {
-        self.note.hold != Hold::Released
+        self.note.is_held()
     }
 
     /// Returns whether the note's key is down.

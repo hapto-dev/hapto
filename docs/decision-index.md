@@ -1709,7 +1709,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/voices/mod.rs`: module, `Voice`, `Voice::start`
 - `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`
 - `crates/midi/src/voices/tracker.rs`: `NoteTracker::start`, `NoteTracker::strike_again`, `NoteTracker::each_note`, `NoteTracker::each_note_and_key`, `NoteTracker::detach`, `NoteTracker::reset_key`
-- `crates/midi/src/voices/tracker/note.rs`: module, `Hold`, `Sounding::rank`, `Sounding::takes`
+- `crates/midi/src/voices/tracker/note.rs`: module, `Hold`, `Hold::Struck`, `Sounding::rank`, `Sounding::takes`
 - `crates/midi/src/voices/state.rs`: module, `ChannelState`, `NoteControls`, `Keys`, `NOTE_CONTROLS`
 - `crates/midi/src/voices/expression.rs`: module, `Expression`, `Expression::get`
 - `crates/midi/src/voices/audio.rs`: module, `VoiceAudio`, `VoiceFrame`
@@ -1729,7 +1729,7 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/template/instrument/src/lib.rs.tmpl`: `bypass`, `block.audio.clear()`
 - test `crates/cli/template/instrument/tests/plugin.rs.tmpl`: `a_note_let_go_while_bypassed_is_silent_once_the_bypass_ends`
 - test `crates/midi/src/voices/tests.rs`: `a_reset_ends_every_note_and_keeps_what_a_sender_sets_once`
-- test `crates/midi/src/voices/tests.rs`: `a_key_the_sostenuto_holds_rings_on_when_struck_again`
+- test `crates/midi/src/voices/tests.rs`: `a_key_the_sostenuto_holds_rings_on_when_struck_again`, `a_note_whose_key_is_struck_again_is_damped_whatever_its_pedals_do`, `repeats_with_the_pedal_changed_between_them_leave_one_voice_ringing`
 - test `crates/midi/tests/tracker.rs`: `a_message_reaches_only_the_notes_of_its_own_group_and_channel`, `the_sostenuto_pedal_holds_only_the_keys_that_are_down_as_it_goes_down`, `a_key_struck_again_keeps_the_sostenuto_pedal_s_hold_from_any_of_its_notes`, `a_note_off_releases_both_of_a_key_s_notes_with_its_id`, `a_note_that_its_host_names_starts_from_none_of_its_key_s_controllers`, `a_master_s_pedals_and_all_notes_off_reach_its_members_notes`, `a_member_s_note_is_held_until_its_own_pedal_and_its_master_s_are_up`
 - `crates/midi/src/voices/tracker.rs`: `notes_for`
 - test `crates/midi/src/voices/tests.rs`: `a_host_s_id_used_again_names_its_newest_note`, `a_note_off_ends_the_note_its_id_names_on_its_key`

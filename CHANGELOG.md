@@ -1757,6 +1757,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   way. `Poly` and `NoteTracker` now read a coarse tuning as the whole semitones
   in its top 7 bits, where a MIDI 1.0 sender's data entry low byte could round
   it up to the next one.
+- `Expression::damper` rests on the string of a note whose key is struck again
+  under the sustain or the sostenuto pedal. It stayed off the string while the
+  pedal was down, so in an instrument whose voices damp by it, each repeat of a
+  key left one more voice ringing.
 - A new crate's page, the example gain's and `@hapto/page` use Vite 8.3.7,
   past the advisory GHSA-p4f5-76q4-ffq7, under which a development server
   that listens on the network lets anyone who reaches it run code. Vite 8.3.0
