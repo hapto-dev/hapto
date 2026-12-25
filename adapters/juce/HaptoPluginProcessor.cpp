@@ -303,8 +303,9 @@ void PluginProcessor::prepareToPlay (double sampleRate, int maximumExpectedSampl
     // Refused where hapto.h's HaptoPlugin says, or for a layout the plugin does
     // not run with. A plugin that cannot move refuses it when JUCE's AAX
     // wrapper prepares again on the render thread for a longer block. After a
-    // refusal, the processor already built plays on, and so does the bypassed
-    // path. Its delay line is left alone: blocks may be running.
+    // refusal, the processor already built plays on, unless the plugin panicked
+    // as it built the next one, and so does the bypassed path. Its delay line is
+    // left alone: blocks may be running.
     const auto activated = plugin_.activate (instance_, sampleRate, frames, layout);
     jassert (activated);
     if (! activated)

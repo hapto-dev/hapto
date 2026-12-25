@@ -1722,6 +1722,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   learned value during the gesture, after the gesture's own last write, undo
   went back to that last write, which the value no longer held, and a change
   back to it recorded no step.
+- A plugin that a host activates again while it is active gets its processor
+  back before it builds the next one, as after a deactivation. JUCE's Audio
+  Units wrapper activates so at the start and the end of a bounce. A plugin that
+  moves its recording or its voices into the processor built the next one
+  without them, or panicked. Blocks are silent until the new processor is in.
 - A plugin whose processor is large no longer overflows the stack when a host
   activates it. The engine held several copies of the processor on the stack, so
   a processor of about 90 KB could overflow the main thread of a Windows

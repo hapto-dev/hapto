@@ -910,7 +910,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d73-what-an-activation-makes-of-an-open-setup)
 
 - `crates/host/src/cabi/mod.rs`: `activate`
-- `crates/host/src/engine/mod.rs`: `Setup::new`, `Setup::FALLBACK`, `Engine::activate`, `Engine::deactivate`
+- `crates/host/src/engine/mod.rs`: `Setup::new`, `Setup::FALLBACK`, `Engine::activate`, `Engine::deactivate`, `Engine::take_back`
 - `crates/host/src/vst3/component.rs`: `setupProcessing`, `setActive`
 - test `crates/host/src/cabi/tests.rs`: `an_activation_with_no_block_size_takes_the_fallbacks`, `an_activation_drops_a_reset_asked_of_the_processor_it_replaces`
 - test `crates/host/src/engine/tests.rs`: `an_activation_while_active_rebuilds_and_recovers_a_panicked_processor`, `a_reset_runs_before_the_next_block_unless_an_activation_replaced_the_processor`

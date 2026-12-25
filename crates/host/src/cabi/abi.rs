@@ -876,7 +876,8 @@ c_structs! {
         #[args(instance, index, text, normalized)]
         pub parse: unsafe extern "C" fn(*mut HaptoInstance, u32, HaptoStr, *mut f64) -> bool,
         /// Builds the processor for a sample rate, a block size and one of the
-        /// layouts, replacing any earlier one.
+        /// layouts, replacing any earlier one, which the plugin takes back
+        /// first. If the plugin then fails to build one, blocks play silence.
         ///
         /// A block size past `HAPTO_MAX_FRAMES` builds for that many. `latency`
         /// and `tail` answer for it on return. Main thread.

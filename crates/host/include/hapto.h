@@ -421,7 +421,8 @@ typedef struct HaptoPlugin {
     // means none. Any thread but audio.
     bool (*parse)(HaptoInstance* instance, uint32_t index, HaptoStr text, double* normalized);
     // Builds the processor for a sample rate, a block size and one of the
-    // layouts, replacing any earlier one.
+    // layouts, replacing any earlier one, which the plugin takes back
+    // first. If the plugin then fails to build one, blocks play silence.
     //
     // A block size past `HAPTO_MAX_FRAMES` builds for that many. `latency`
     // and `tail` answer for it on return. Main thread.

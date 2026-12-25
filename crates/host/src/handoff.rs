@@ -421,10 +421,9 @@ impl<T: Send> Handoff<T> {
     /// last activation's processor had, or a newer one.
     ///
     /// Call it once for each activation, because a new receiver takes the
-    /// place of the one before. If a host activates the plugin while it is
-    /// active, the new processor may play a block before it gets the value,
-    /// because the old one keeps it until it drops. If that activation panics,
-    /// the old one plays on and gets no more values until one succeeds.
+    /// place of the one before. A plugin that keeps its last processor past
+    /// [`deactivate`](crate::Plugin::deactivate) keeps the value with it, and
+    /// the new processor gets it only once the old one drops.
     ///
     /// Thread: main.
     pub fn receiver(&self) -> HandoffReceiver<T> {

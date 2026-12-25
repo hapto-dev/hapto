@@ -567,12 +567,12 @@ impl<P: Plugin, H> Main<P, H> {
 ///   before the processor. The processor stays in a box from the plugin's
 ///   `activate` until it goes back to the plugin's `deactivate`, so the
 ///   activation moves a pointer, and its frames don't grow with the
-///   processor's size. An activation while active rebuilds, so a processor
+///   processor's size. An activation while active hands the processor back
+///   first, as a deactivation does, and then builds a new one, so a processor
 ///   that panicked recovers at any activation. A reset asked of the
 ///   processor it replaces is dropped, because the new one has nothing to
-///   clear. A panic in the plugin's `deactivate` as the replaced processor
-///   goes back counts as a fault, and the activation still succeeds, because
-///   the new processor already plays.
+///   clear. A panic in the plugin's `deactivate` there counts as a fault, and
+///   the activation goes on.
 /// - **Host writes** from the audio thread always land. A write through a
 ///   controller lands too, except while the host says it is processing
 ///   (VST3's `setProcessing`). The host then sends the same value through
@@ -1077,10 +1077,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// panics at learn's poll, the take of learn's audio side panics on the
     /// same borrow, and the activation is refused with a second fault.
     ///
-    /// An activation while active hands the processor that it replaces back
-    /// to the plugin's `deactivate` once the new one is installed. A panic
-    /// there counts as a fault and the activation goes on, so it answers true
-    /// and reads the latency again, because the new processor already plays.
+    /// An activation while active first hands the processor back to the
+    /// plugin's `deactivate`, so `activate` finds in the plugin what it moved
+    /// into that processor. Blocks are silent until the new one is installed.
+    /// A panic in `deactivate` counts as a fault and the activation goes on.
     pub(crate) fn activate(&self, main: &Main<P, H>, setup: Setup, layout: Width) -> bool {
         if !widths::<P>().contains(&layout) {
             return false;
@@ -1089,6 +1089,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             self.faults.record(Fault::Reentered);
             return false;
         };
+        self.guard((), || self.take_back(main, &mut *plugin));
         // Before the plugin builds its processor, so it builds from a
         // session the host loaded since the last tick. Inside the plugin's
         // borrow, as every tick of the parts is.
@@ -1109,7 +1110,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             .on_thread
             .as_ref()
             .and_then(|on_thread| on_thread.driver.learn_audio());
-        let previous = install(
+        install(
             &self.audio,
             &self.reset,
             &self.midi_inbox,
@@ -1118,12 +1119,6 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         );
         self.answers.set_layout(layout);
         main.active.set(true);
-        // The new processor already plays, so a panic in the plugin's
-        // `deactivate` is counted here and the activation goes on. Through the
-        // exporter's guard, it would answer the host as refused.
-        if let Some(previous) = previous {
-            self.guard((), || hand_back(&mut *plugin, previous.processor));
-        }
         let latency = self.answers.read(&*plugin);
         if H::ACTIVATION_TELLS_LATENCY {
             main.reported.set(latency);
@@ -1139,6 +1134,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// a fault.
     pub(crate) fn deactivate(&self, main: &Main<P, H>) -> bool {
         if !main.active.get() {
+            // An activation that panicked while active leaves it set.
+            self.processing.store(false, Ordering::Release);
             return true;
         }
         let Ok(mut plugin) = main.plugin.try_borrow_mut() else {
@@ -1146,15 +1143,22 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             return false;
         };
         self.processing.store(false, Ordering::Release);
+        self.take_back(main, &mut *plugin);
+        self.answers.read(&*plugin);
+        true
+    }
+
+    /// Takes the processor out of the audio slot, if there is one, and hands
+    /// it to the plugin. The instance is inactive by then, so a panic in the
+    /// plugin's `deactivate` leaves it so. Thread: main.
+    fn take_back(&self, main: &Main<P, H>, plugin: &mut P) {
         let audio = self.audio.hold().take();
         main.active.set(false);
         if let Some(audio) = audio {
             let (processor, upgrade) = audio.into_parts();
             main.upgrade.set(Some(upgrade));
-            hand_back(&mut *plugin, processor);
+            hand_back(plugin, processor);
         }
-        self.answers.read(&*plugin);
-        true
     }
 
     /// Links the host, first ending every gesture still open with the one

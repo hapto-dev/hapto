@@ -50,6 +50,8 @@ impl Params for Gain {
 struct Seen {
     activations: u32,
     deactivations: u32,
+    /// Whether a processor was out as the plugin last built one.
+    built_with_one_out: bool,
     resets: u32,
     panic_in_process: bool,
     panic_in_deactivate: bool,
@@ -139,7 +141,10 @@ impl Plugin for Probe {
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Adder {
-        seen(|seen| seen.activations += 1);
+        seen(|seen| {
+            seen.built_with_one_out = seen.activations > seen.deactivations;
+            seen.activations += 1;
+        });
         Adder(self.0.clone())
     }
 
@@ -853,6 +858,7 @@ fn an_activation_while_active_rebuilds_and_recovers_a_panicked_processor<S: Shel
     assert_eq!(host.activate(), Ok(()), "again, while active");
     assert_eq!(seen(|seen| seen.activations), 2, "a fresh processor");
     assert_eq!(seen(|seen| seen.deactivations), 1, "the old one went back");
+    assert!(!seen(|seen| seen.built_with_one_out), "first");
     assert_eq!(host.play(1.0), [6.0; 8], "playing again");
 }
 
@@ -980,8 +986,8 @@ fn a_panic_in_deactivate_is_a_fault_and_the_processor_drops_once<S: Shell>() {
     );
     assert_eq!(host.play(1.0), [0.0; 8], "inactive");
 
-    // A reactivation installs the new processor before the old one goes
-    // back, so it succeeds and reads the plugin's answers again.
+    // A reactivation counts the panic and still builds the new processor, so
+    // it succeeds and reads the plugin's answers again.
     assert_eq!(host.activate(), Ok(()));
     host.expect_faults(1);
     seen(|seen| {

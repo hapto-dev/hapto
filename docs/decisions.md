@@ -109,7 +109,7 @@ comments never cite an id: they state the reason in words, and
 | D70 | [How does learn read MIDI 1.0's paired controllers and parameter numbers where MIDI 1.0 leaves room? (L2, L3, D30)](#d70-learns-reading-of-midi-10-pairs) | Per group and channel, each NRPN address byte replaces its own and keeps the other, so the two come in either order or one at a time, 127 with 127 selects nothing, and data increment and decrement are never learned. A controller 32 to 63 right after the controller 32 below it learns that one as a 7-bit controller. A learned pair plays at 7 bits: 14-bit controller playback is open, to be built when an exporter delivers MIDI. | decided |
 | D71 | [What does learn route after a restore whose `midiLearn` section it cannot read? (L9, D14, H2)](#d71-learn-after-an-unreadable-midilearn-section) | Nothing from before it. Learn ends the arm, clears every mapping and held entry and publishes the empty table, then closes open bursts (D82) and fails the apply, so the session keeps the section. | decided |
 | D72 | [How much may a host ask of an instance? (H2, D59, D62)](#d72-how-much-a-host-may-ask) | Fixed limits: a processor is built for at most 65,536 frames a block, a setup that promises more being built for that many, a saved block is at most 64 MiB, and a block's automation has room for 8 points per parameter on average, shared by its queues. | decided |
-| D73 | [What does an activation make of what the host's setup leaves open? (D58, D59, D62)](#d73-what-an-activation-makes-of-an-open-setup) | An activation while active builds a fresh processor and hands the old one back to the plugin, in both exporters. A setup whose block size is 0, or negative in VST3, takes 1,024 frames. | decided |
+| D73 | [What does an activation make of what the host's setup leaves open? (D58, D59, D62)](#d73-what-an-activation-makes-of-an-open-setup) | An activation while active hands the processor back to the plugin and then builds a fresh one, in every exporter. A setup whose block size is 0, or negative in VST3, takes 1,024 frames. | decided |
 | D74 | [Which plugins and platforms does `export_vst3!` refuse to build? (D53, D58, D119, D120)](#d74-what-export_vst3-refuses-to-build) | A main bus wider than stereo, any platform but Windows, macOS and Linux, a plugin that declares no layout, and a crate built with `panic = "abort"`. | decided |
 | D75 | [How does a fault the exporters catch become visible outside a test? (D60)](#d75-making-a-caught-fault-visible) | It is counted, and its kind reported once. Each instance counts its faults from every thread, wait-free, and the first fault of each kind in an instance is written as one line. | decided |
 | D76 | [What does a panic leave queued while the exporter tells the host of edits? (P9, P11)](#d76-a-panic-while-edits-are-told-to-the-host) | Everything not yet told: the parameter keeps the flags whose events it had not handed out and the queue is marked to be scanned again, so the host still hears a balanced bracket. | decided |
@@ -2517,11 +2517,14 @@ rather than built for the limit.
 **Question and C++ Seam.** What does an activation make of what the host's setup
 leaves open? (D58, D59, D62) Not checked against C++.
 
-**Rust.** An activation while active builds a fresh processor and hands the old
-one back to the plugin, in both exporters, so a processor that panicked recovers
-at any activation; a reset asked of the processor it replaces is dropped, since
-the new one has nothing to clear. A deactivation ends processing, though a host
-may not have said so.
+**Rust.** An activation while active hands the processor back to the plugin and
+then builds a fresh one, in every exporter, so a processor that panicked
+recovers at any activation; a reset asked of the processor it replaces is
+dropped, since the new one has nothing to clear. The processor goes back first,
+because a plugin may have moved something into it, such as a recording, that
+`activate` moves into the next. Blocks are silent in between, and an
+activation that panics as the plugin builds leaves the instance inactive. A
+deactivation ends processing, though a host may not have said so.
 
 A setup whose block size is 0, or negative in VST3, keeps its sample rate and
 takes 1,024 frames, and one past D72's limit takes that limit, a longer block
@@ -2530,7 +2533,9 @@ refused. A VST3 activation never given a setup builds for 44.1 kHz and 1,024
 frames.
 
 **Alternatives.** The alternatives were an activation while active that does
-nothing, and a setup with no block size refused.
+nothing, one that builds the new processor before the old one goes back, which
+plays on meanwhile but leaves the plugin without what it moved in there, and a
+setup with no block size refused.
 
 [History](decision-history.md#d73-what-an-activation-makes-of-an-open-setup)
 
@@ -3102,7 +3107,7 @@ goes on from what the tick reached, so a bug there costs the rest of one tick,
 as at an idle, and not the activation. Learn borrowed then is the one exception,
 below. A panic in the plugin's `deactivate`, as an activation while active hands
 back the processor that it replaces, counts as a fault in the same way, and the
-activation goes on, because the new processor already plays (D163). A
+activation goes on and builds the new one (D163). A
 participant that is busy then, held by an editor's code that reached the host,
 keeps its section owed as at any tick: the processor is built from what it held,
 the load's parameters made at run time wait with it, and the next tick applies
@@ -8848,8 +8853,8 @@ model, while the processor plays? (D9, D127) Not checked against C++.
   deactivate the plugin to change the block size, and a plugin that lost its
   impulse response then would go quiet until the user loaded it again. As a
   receiver drops, it leaves its value for the next one, unless a newer value was
-  sent. An activation while active makes the new processor before the old one
-  drops, so the new one may play a block before it gets the value.
+  sent. A plugin that keeps its last processor past `deactivate` keeps the value
+  with it until that processor drops.
 - **A value for one sample rate.** The plugin calls `Handoff::clear` in its
   `activate`, and sends another value. A clear also reaches a processor that is
   running, so it unloads a sample too. A load for an old rate may end after the
@@ -12818,8 +12823,7 @@ value.
   `deactivate` frees the box as it unwinds, and the processor drops once. At a
   deactivation, the exporter's guard counts it as a fault and answers the host
   as for any panic. At an activation while active, the engine counts it itself,
-  and the activation succeeds and reads the latency again, because the new
-  processor already plays.
+  and the activation goes on to build the new processor (D73).
 - **`#[inline(never)]`.** Both functions are marked `#[inline(never)]`, so a
   copy of the processor in either is in a frame of its own, which is freed when
   the function returns, however the code around them changes. Neither mark is

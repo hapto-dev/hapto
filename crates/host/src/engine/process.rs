@@ -796,19 +796,16 @@ impl PendingReset {
     }
 }
 
-/// Puts `audio` in `slot` for an activation, returning the processor it
-/// replaces. A reset asked of that one is dropped, since the new one has
-/// nothing to clear.
+/// Puts `audio` in the empty `slot` for an activation. A reset asked of the
+/// processor before it is dropped, since the new one has nothing to clear.
 ///
 /// The request is cleared while the slot is held. A block reaches the new
 /// processor only by holding the slot after that, so a reset asked once a
 /// block has run on it is kept for the next one.
 ///
-/// `audio` takes the upgrade of the processor that it replaces, or `kept`,
-/// the one a deactivation took back, so a data entry or a program change
-/// after the activation still finds the number or the bank that the host's
-/// MIDI 1.0 selected before it. The upgrade moves while the slot is held, so
-/// no block runs on the new processor without it.
+/// `audio` takes `kept`, the upgrade of the processor before it, so a data
+/// entry or a program change after the activation still finds the number or
+/// the bank that the host's MIDI 1.0 selected before it.
 ///
 /// What the plugin sent to the processor before, through `inbox`, is dropped
 /// while the slot is held, because only its holder may empty the inbox.
@@ -818,7 +815,7 @@ pub(super) fn install<R>(
     inbox: &MidiInbox,
     mut audio: Active<R>,
     kept: Option<Upgrade>,
-) -> Option<Active<R>> {
+) {
     if let Some(upgrade) = kept {
         audio.upgrade = upgrade;
     }
@@ -830,10 +827,7 @@ pub(super) fn install<R>(
     if let Some(ci) = &audio.ci {
         ci.clear_changes();
     }
-    if let Some(previous) = held.as_mut() {
-        std::mem::swap(&mut audio.upgrade, &mut previous.upgrade);
-    }
-    held.replace(audio)
+    *held = Some(audio);
 }
 
 /// What a block came to, for the shell to answer its host with.
@@ -1272,8 +1266,8 @@ mod loom_models {
     }
 
     /// A block, then a reset asked once it is done, as a host's stop of
-    /// processing asks one, race an activation that installs a processor
-    /// and drops the resets asked of the one it replaces. Whatever the
+    /// processing asks one, race an activation that takes the processor out,
+    /// installs another and drops the resets asked of the first. Whatever the
     /// interleaving, once the block ran on the new processor the reset
     /// asked after it is kept for the next block.
     #[test]
@@ -1292,7 +1286,8 @@ mod loom_models {
                 held
             });
             let built = audio(2).expect("built");
-            let old = install(&slot, &reset, &MidiInbox::default(), built, None);
+            let old = slot.hold().take();
+            install(&slot, &reset, &MidiInbox::default(), built, None);
             let held = block.join().expect("the audio thread");
 
             assert_eq!(old.map(|old| old.processor.0), Some(1));
@@ -1331,6 +1326,7 @@ mod loom_models {
                 })
             });
             let reset = PendingReset::new();
+            slot.hold().take();
             install(&slot, &reset, &inbox, audio(2).expect("built"), None);
             let held = block.join().expect("the audio thread");
 

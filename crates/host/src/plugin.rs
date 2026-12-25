@@ -283,7 +283,8 @@ pub trait Plugin: Sized + 'static {
     /// Thread: main.
     fn activate(&mut self, setup: &ProcessSetup) -> Self::Processor;
 
-    /// Takes the processor back when the host deactivates.
+    /// Takes the processor back when the host deactivates, or activates again
+    /// without that, just before the next [`activate`](Self::activate).
     ///
     /// What it holds is freed here, and never on the audio thread. The value
     /// of a [`Handoff`](crate::Handoff) isn't freed, because the next

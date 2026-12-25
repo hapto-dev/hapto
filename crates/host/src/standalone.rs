@@ -154,9 +154,8 @@ pub enum Refused {
     /// inside it; counted as a fault.
     Busy,
     /// The plugin panicked as it activated; counted as a fault. A panic after
-    /// the new processor was in place, as the plugin took back the one before
-    /// or was asked its latency, answers this too, though blocks then play
-    /// through the new processor.
+    /// the new processor was in place, as the plugin was asked its latency,
+    /// answers this too, though blocks then play through the new processor.
     Panicked,
 }
 

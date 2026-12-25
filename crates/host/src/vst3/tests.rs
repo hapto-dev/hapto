@@ -2381,3 +2381,19 @@ fn with_no_window_type_a_plugin_with_an_editor_offers_no_view() {
     assert!(host.view().is_none());
     assert!(!ASKED.with(Cell::get), "the plugin was not asked");
 }
+
+/// A host activates again while it processes, and the plugin panics as it
+/// builds. The host then deactivates without `setProcessing(0)`, which ends
+/// processing all the same, so its next write lands.
+#[test]
+fn a_deactivation_ends_processing_after_an_activation_that_panicked() {
+    let host = running(64);
+    host.start().expect("processing");
+    host.expect_faults(1);
+    probe(|state| state.panic_in_activate = true);
+    assert_eq!(host.activate(), Err(Refused(kInternalError)));
+    probe(|state| state.panic_in_activate = false);
+    assert_eq!(host.deactivate(), Ok(()));
+    assert_eq!(host.set_normalized(GAIN, 0.75), Ok(()));
+    assert_eq!(host.normalized(GAIN), 0.75, "the write lands");
+}
