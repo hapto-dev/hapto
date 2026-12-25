@@ -1722,7 +1722,9 @@ now read through a trait that the tests answer for.
 
 Changed on 2026-12-24, when Rust 1.101 stabilised Cargo's `trim-paths`. On
 Windows, the release build of the example gain held the path of the user's home
-folder 71 times without the setting and never with it, at the same size. One
+folder 71 times without the setting and never with it, at the same size. On
+macOS a bundle's module still held the path that it was built to, once for each
+processor, as the library's name, so `cargo hapto build` names it anew. One
 owner chose to raise the minimum Rust version from 1.99 for it, and the other
 owner has not confirmed it.
 

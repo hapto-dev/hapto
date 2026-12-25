@@ -11,13 +11,18 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
-- **Breaking.** The minimum supported Rust version is 1.101, which was 1.99,
-  because Cargo's `trim-paths` needs it.
+- **Breaking.** The minimum supported Rust version goes from 1.99 to 1.101,
+  because Cargo's `trim-paths` needs it. Run `rustup update` first. An older
+  Cargo refuses the setting without saying which version has it.
 - A crate that `cargo hapto init` writes sets `trim-paths = "object"` in its
   release profile, which leaves the paths of its author's folders out of the
   plugin. Rust writes them into the messages of panics, and a path in the home
   folder holds the user's name. In a crate made before, add the line to
-  `[profile.release]` in the manifest.
+  `[profile.release]` in the workspace's manifest. A path that the code itself
+  asks for, such as `env!("CARGO_MANIFEST_DIR")`, stays in the plugin.
+- On macOS, `cargo hapto build` names a bundle's module without the path of the
+  folder that it was built in, which the linker writes there. A plain
+  `cargo build` still keeps that path.
 - **Breaking.** `Value::new` no longer compiles for a value of more than 8 KiB,
   because a build without optimisation copies a plain value through the stack
   at each write and each step of undo. The build error says to keep its longest
