@@ -348,6 +348,24 @@ fn the_first_program_after_a_hosts_load_loads_nothing() {
     assert_eq!(gain(&other), 12.0, "the user chose Loud");
 }
 
+/// The host's list shows the program that it set, so the host reads the
+/// values again, unless the plugin shows that program too.
+#[test]
+fn a_program_taken_as_sent_back_asks_the_host_to_read_the_values_again() {
+    let first = TestHost::<Three>::new();
+    first.select_program(1).expect("chosen");
+    let saved = first.save().expect("saved");
+    for (sent, asked) in [(1, false), (2, true)] {
+        let host = TestHost::<Three>::new();
+        host.load(&saved).expect("loaded");
+        host.select_program(sent).expect("taken as sent back");
+        host.tick();
+        let reads = host.calls().contains(&HostCall::Restart(RESTART_VALUES));
+        assert_eq!(reads, asked, "program {sent}");
+        assert_eq!(host.program(), Some(1), "what the host reads");
+    }
+}
+
 /// A host may take long to open the rest of a project, so a tick counts only
 /// while blocks play.
 #[test]

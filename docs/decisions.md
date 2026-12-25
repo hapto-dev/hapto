@@ -12232,17 +12232,19 @@ block, so a plugin's migration upgrades an old one.
   which would replace the state that it just restored. One owner chose on
   2026-12-25 that this ends after 60 ticks with blocks playing, about a
   second. With no end, the user's first choice after a project opens loaded
-  nothing, however late it came, in a host that sends no value back, as
-  JUCE's hosting sends none. Ticks with no block playing don't count, because
-  a host may take long to open the rest of a project. A choice within that
-  second still loads nothing, and a host that sends its value back later
-  replaces the state. The alternatives were no end, as clap-wrapper has none,
-  and adopting only a value equal to the place that the block recorded, which
-  a host that stored the value that it set rather than the one that it read
-  gets wrong. A preset that doesn't load answers `kResultFalse`. The processor
-  ignores its queue in `process`, as JUCE's, iPlug2's and DPF's wrappers do,
-  so nothing runs on the audio thread for it. After a preset load, the next
-  tick calls
+  nothing, however late it came, in a host that sends no value back, as JUCE's
+  hosting sends none. Ticks with no block playing don't count, because a host
+  may take long to open the rest of a project. A choice within that second still
+  loads nothing, and a host that sends its value back later replaces the state.
+  The alternatives were no end, as clap-wrapper has none, and adopting only a
+  value equal to the place that the block recorded, which a host that stored the
+  value that it set rather than the one that it read gets wrong. A preset that
+  doesn't load answers `kResultFalse`. The processor ignores its queue in
+  `process`, as JUCE's, iPlug2's and DPF's wrappers do, so nothing runs on the
+  audio thread for it. A choice that loads nothing for that reason, and that
+  isn't the program that the plugin shows, asks the host to read the values
+  again, because its list then shows a program that isn't playing. After a
+  preset load, the next tick calls
   `restartComponent(kParamValuesChanged)`, so the host reads the parameters
   and the program again, and after one that the host didn't choose, from the
   page or the plugin's code, or a save or rename of the current user's
