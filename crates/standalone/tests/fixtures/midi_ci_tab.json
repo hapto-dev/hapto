@@ -1,5 +1,5 @@
 {
-  "about": "The MIDI-CI tab of the dev host's settings page: a state as the page's update takes it, the tab's state in VST3, and what each of the tab's buttons posts. crates/standalone/src/dev_host checks it against what Rust writes and reads, and page/test/devHostMidiCi.test.ts drives the page with it.",
+  "about": "The MIDI-CI tab of the dev host's settings page: a state as the page's update takes it, the tab's state in VST3 once Discover has found the DAW that the dev host plays, and what each of the tab's buttons posts. crates/standalone/src/dev_host checks it against what Rust writes and reads, and page/test/devHostMidiCi.test.ts drives the page with it.",
   "state": {
     "activity": [],
     "audio": {
@@ -145,6 +145,7 @@
     },
     "midiCi": {
       "busy": false,
+      "daw": false,
       "details": {
         "bytes": "01 00 01 00",
         "profile": "7E 20 00 01 01",
@@ -170,6 +171,8 @@
         "model": "0x04",
         "revision": "0.1.0.0"
       },
+      "inBand": null,
+      "lists": null,
       "log": [
         {
           "number": 1,
@@ -312,16 +315,177 @@
   },
   "vst3": {
     "busy": false,
-    "details": null,
-    "found": null,
+    "daw": true,
+    "details": {
+      "bytes": "01 00 01 00",
+      "profile": "7E 20 00 01 01",
+      "target": "00",
+      "text": "1 channel in use, of 1 channel at most",
+      "where": "channel 1 of group 1"
+    },
+    "found": {
+      "identity": {
+        "family": "0x00",
+        "manufacturer": "7C 00 00",
+        "model": "0x01",
+        "revision": "0.0.0.0"
+      },
+      "maxSysex": 4096,
+      "muid": "E6A89BB",
+      "profiles": true,
+      "report": false
+    },
     "identity": {
       "family": "0x03",
       "manufacturer": "7D 00 00",
       "model": "0x04",
       "revision": "0.1.0.0"
     },
-    "log": [],
-    "profiles": [],
+    "inBand": {
+      "can": true,
+      "on": false
+    },
+    "lists": [
+      {
+        "name": "Volume",
+        "profile": null,
+        "through": "INoteExpressionController",
+        "where": "every channel"
+      },
+      {
+        "name": "Pan",
+        "profile": null,
+        "through": "INoteExpressionController",
+        "where": "every channel"
+      },
+      {
+        "name": "Tuning",
+        "profile": null,
+        "through": "INoteExpressionController",
+        "where": "every channel"
+      },
+      {
+        "name": "Vibrato",
+        "profile": null,
+        "through": "INoteExpressionController",
+        "where": "every channel"
+      },
+      {
+        "name": "Expression",
+        "profile": null,
+        "through": "INoteExpressionController",
+        "where": "every channel"
+      },
+      {
+        "name": "Brightness",
+        "profile": null,
+        "through": "INoteExpressionController",
+        "where": "every channel"
+      },
+      {
+        "name": "Bow Pressure",
+        "profile": null,
+        "through": "INoteExpressionController",
+        "where": "every channel"
+      },
+      {
+        "name": "Bow Pressure",
+        "profile": null,
+        "through": "INoteExpressionController",
+        "where": "every channel"
+      },
+      {
+        "name": "Key Position (per-note controller 13)",
+        "profile": "Piano",
+        "through": "INoteExpressionController",
+        "where": "channel 1 of group 1"
+      },
+      {
+        "name": "Hammer Position (per-note controller 14)",
+        "profile": "Piano",
+        "through": "INoteExpressionController",
+        "where": "channel 1 of group 1"
+      },
+      {
+        "name": "Damper Position (per-note controller 15)",
+        "profile": "Piano",
+        "through": "INoteExpressionController",
+        "where": "channel 1 of group 1"
+      },
+      {
+        "name": "Registered controller 0x41/0x07, to Lid",
+        "profile": "Piano",
+        "through": "IMidiMapping2",
+        "where": "channel 1 of group 1"
+      },
+      {
+        "name": "Registered controller 0x00/0x01, to Fine Tuning",
+        "profile": null,
+        "through": "IMidiMapping2",
+        "where": "every channel"
+      },
+      {
+        "name": "Registered controller 0x20/0x05, to Extra",
+        "profile": null,
+        "through": "IMidiMapping2",
+        "where": "every channel"
+      }
+    ],
+    "log": [
+      {
+        "number": 1,
+        "sent": true,
+        "text": "Discovery, at the function block, to every device"
+      },
+      {
+        "number": 2,
+        "sent": false,
+        "text": "Reply to Discovery: manufacturer 7C 00 00, family 0x00, model 0x01, largest SysEx 4096 bytes, at the function block"
+      },
+      {
+        "number": 3,
+        "sent": true,
+        "text": "Profile Inquiry, at the function block"
+      },
+      {
+        "number": 4,
+        "sent": false,
+        "text": "Reply to Profile Inquiry: on 7E 20 00 01 01, off none, at channel 1 of group 1"
+      },
+      {
+        "number": 5,
+        "sent": false,
+        "text": "Reply to Profile Inquiry: on none, off none, at the function block"
+      },
+      {
+        "number": 6,
+        "sent": true,
+        "text": "Profile Details Inquiry: 7E 20 00 01 01, target 00, at channel 1 of group 1"
+      },
+      {
+        "number": 7,
+        "sent": false,
+        "text": "Reply to Profile Details Inquiry: 7E 20 00 01 01, target 00, 01 00 01 00, at channel 1 of group 1"
+      }
+    ],
+    "profiles": [
+      {
+        "address": 0,
+        "channels": 1,
+        "group": 0,
+        "id": [
+          126,
+          32,
+          0,
+          1,
+          1
+        ],
+        "most": 1,
+        "on": true,
+        "profile": "7E 20 00 01 01",
+        "where": "channel 1 of group 1"
+      }
+    ],
     "properties": {
       "announced": false,
       "resources": [],
@@ -329,7 +493,7 @@
     },
     "results": null,
     "suite": null,
-    "why": "In VST3 the host handles MIDI-CI for the plugin, from what the plugin states through VST3's interfaces, which the dev host doesn't read yet. In the C interface the plugin replies itself, and the tab sends it MIDI-CI."
+    "why": null
   },
   "posts": {
     "discover": {
@@ -389,6 +553,11 @@
       "kind": "ci",
       "do": "subscribe",
       "resource": "ChannelList"
+    },
+    "inBand": {
+      "kind": "ci",
+      "do": "inBand",
+      "on": true
     }
   }
 }

@@ -5,8 +5,9 @@
 //! - Discover finds the plugin under its identity, lists its profiles and
 //!   reads each one's channels. A second request while one is under way is
 //!   ignored, and a request before Discover gets a note to discover first.
-//! - The tab logs the Discovery that the plugin sends when it starts, once,
-//!   and leaves it alone.
+//! - The tab logs the Discovery that the plugin sends when it starts, and
+//!   sends one Reply to Discovery, which expects no reply. It finds the plugin
+//!   at the next Discover.
 //! - A profile turned on and off, and one that the plugin turns on itself,
 //!   show as the plugin reports them. Turn on asks a multi-channel profile
 //!   for the most channels that its details gave.
@@ -17,9 +18,10 @@
 //! - The conformance suite passes the plugin from its own thread, the
 //!   plugin's Discovery after the suite's Invalidate MUID included, and the
 //!   tab finds the plugin again afterwards under its new MUID. The tab takes
-//!   no request while the suite runs, logs the Discovery that the plugin
-//!   sends after another initiator invalidates its MUID, and reaches the
-//!   plugin under the MUID that it found last.
+//!   no request while the suite runs, but it replies to the plugin's
+//!   Discovery. It also replies to the one that the plugin sends after another
+//!   initiator invalidates its MUID, and reaches the plugin under the MUID
+//!   that it found last.
 //! - An exchange with no block waits for one and notes it, the suite stops,
 //!   and a suite run after a stall reads only its own replies. Both hold for
 //!   a request made long after the blocks stopped.
@@ -36,10 +38,11 @@
 //! - Report shows each message of the plugin's MIDI Message Report between
 //!   its beginning and its end, and how many it held.
 //! - The page's fixture has the tab's shape, and posts what the tab reads.
-//! - In VST3, and for a plugin without an identity or MIDI, the tab shows
-//!   why it sends nothing, and sends nothing.
+//! - For a plugin without an identity or MIDI, the tab shows why it sends
+//!   nothing, and sends nothing.
 
 mod property;
+mod vst3;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -50,11 +53,11 @@ use hapto_host::ci::{
     ReportKinds,
 };
 use hapto_host::layout::{AnyLayout, Width};
-use hapto_host::midi::{Channel, Group, Message as MidiMessage};
+use hapto_host::midi::{Channel, Group, Message as MidiMessage, Program};
 use hapto_host::standalone::StandaloneBlock;
 use hapto_host::{
-    AuCodes, Block, Category, MidiReport, Parts, Plugin, PluginInfo, ProcessSetup, Processor,
-    Status,
+    AuCodes, Block, Category, Event, MidiReport, Parts, Plugin, PluginInfo, ProcessSetup,
+    Processor, Status,
 };
 use hapto_params::{Declarer, Params};
 use hapto_ump::SysEx7;
@@ -174,7 +177,8 @@ impl<const K: usize> Plugin for Profiled<K> {
     }
 }
 
-/// Sends nothing, and reports the volume of channel 1 at half.
+/// Sends nothing, and reports the volume, the azimuth and the program of
+/// channel 1 where its plugin declares their kinds.
 struct Quiet;
 
 impl Processor for Quiet {
@@ -190,6 +194,19 @@ impl Processor for Quiet {
             channel: Channel::FIRST,
             controller: 7,
             value: 0.5,
+        });
+        report.send(MidiMessage::Registered {
+            group: Group::FIRST,
+            channel: Channel::FIRST,
+            bank: 0x3D,
+            index: 0x01,
+            value: 0.5,
+        });
+        report.send(MidiMessage::Program {
+            group: Group::FIRST,
+            channel: Channel::FIRST,
+            program: Program::number(3),
+            bank: Some(129),
         });
     }
 }
@@ -234,6 +251,19 @@ impl Plugin for Deaf {
 
 const FRAMES: usize = 64;
 
+/// How the tab logs a Discovery from the plugin.
+const DISCOVERY: &str = "Discovery, at the function block, to every device";
+
+/// How the tab logs its own Reply to Discovery, which announces the tab's
+/// identity.
+const TAB_S_REPLY: &str = "Reply to Discovery: manufacturer 7C 00 00, family 0x00, model 0x00, \
+                           largest SysEx 4096 bytes, at the function block";
+
+/// Returns the tab of plugin `P`, hosted through the C interface.
+fn tab<P: Plugin>() -> MidiCi {
+    MidiCi::new::<P>(&*host::<P>(Format::Cabi))
+}
+
 /// The dev host's parts that the tab works with: the hosted plugin, its
 /// logged render, the MIDI's log and the tab.
 struct Rig {
@@ -241,33 +271,50 @@ struct Rig {
     midi: DevMidi,
     render: Box<dyn Render>,
     ci: MidiCi,
+    /// Whether a tick starts with the exporter's own timer. It does unless a
+    /// test turns it off, as when the timer comes between two of the dev
+    /// host's ticks.
+    timer: bool,
 }
 
 impl Rig {
+    /// Returns a rig of plugin `P` through the C interface.
     fn new<P: Plugin>() -> Rig {
-        let hosted = host::<P>(Format::Cabi);
+        Rig::through::<P>(Format::Cabi)
+    }
+
+    fn through<P: Plugin>(format: Format) -> Rig {
+        let hosted = host::<P>(format);
         let midi = DevMidi::none();
         let render = midi
             .render(&*hosted, 48_000.0, FRAMES, Width::STEREO)
             .expect("the plugin activates");
         Rig {
+            ci: MidiCi::new::<P>(&*hosted),
             hosted,
             midi,
             render,
-            ci: MidiCi::new::<P>(Format::Cabi),
+            timer: true,
         }
     }
 
     /// Plays a block, then ticks as the dev host does.
     fn step(&mut self) {
+        self.block();
+        self.tick();
+    }
+
+    /// Plays a block and returns what goes to the devices.
+    fn block(&mut self) -> Vec<Event> {
         let input = [0.0_f32; FRAMES];
         let (mut left, mut right) = ([0.0_f32; FRAMES], [0.0_f32; FRAMES]);
         let outputs = &mut [&mut left[..], &mut right[..]];
+        let mut sent = Vec::new();
         self.render.render(
             StandaloneBlock::new(&[&input, &input], outputs),
-            &mut |_| {},
+            &mut |events| sent.extend_from_slice(events),
         );
-        self.tick();
+        sent
     }
 
     /// Ticks as the dev host does, with no block, once the suite's thread
@@ -275,8 +322,12 @@ impl Rig {
     fn tick(&mut self) {
         self.ci.wait_for_suite(Duration::from_secs(10));
         let injection = self.midi.injection().clone();
+        if self.timer {
+            self.hosted.timer();
+        }
         self.ci.tick(&*self.hosted, &injection);
         let _ = self.midi.tick(std::time::Instant::now(), 1000);
+        let _ = self.hosted.calls();
     }
 
     /// Steps until the tab has nothing under way and runs no suite.
@@ -308,6 +359,20 @@ impl Rig {
     /// Returns the texts of the tab's log.
     fn texts(&self) -> Vec<&str> {
         self.ci.log.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    /// Returns the Discoveries that the tab received from the plugin and the
+    /// Replies to Discovery that the tab sent, in the order of its log.
+    fn announcements(&self) -> Vec<&str> {
+        self.ci
+            .log
+            .iter()
+            .filter(|line| {
+                (line.sent == Some(false) && line.text == DISCOVERY)
+                    || (line.sent == Some(true) && line.text == TAB_S_REPLY)
+            })
+            .map(|line| line.text.as_str())
+            .collect()
     }
 }
 
@@ -390,27 +455,26 @@ fn a_second_request_while_one_is_under_way_is_ignored() {
 }
 
 #[test]
-fn the_tab_logs_the_discovery_that_the_plugin_sends_when_it_starts() {
+fn the_tab_replies_to_the_discovery_that_the_plugin_sends_when_it_starts() {
     let mut rig = Rig::new::<Profiled<0>>();
-    for _ in 0..4 {
+    // Enough blocks for the plugin's Discovery and for the exchange that
+    // carries the tab's reply.
+    for _ in 0..16 {
         rig.step();
     }
-    // The tab logs it as a message that it received, and leaves it alone,
-    // so it finds the plugin at the next Discover.
+    assert!(!rig.ci.busy(), "the plugin took the reply");
     let lines: Vec<(Option<bool>, &str)> = rig
         .ci
         .log
         .iter()
         .map(|line| (line.sent, line.text.as_str()))
         .collect();
-    let announced = "Discovery, at the function block, to every device";
-    assert_eq!(lines, [(Some(false), announced)]);
+    // One reply, and no note that nothing came back to it.
+    assert_eq!(lines, [(Some(false), DISCOVERY), (Some(true), TAB_S_REPLY)]);
+    // The tab lists nothing from the plugin's Discovery, so it finds the
+    // plugin at the next Discover.
     assert!(rig.ci.found().is_none());
     assert!(rig.ci.initiator.discovered().is_empty());
-    for _ in 0..4 {
-        rig.step();
-    }
-    assert_eq!(rig.texts(), [announced], "once");
     rig.discovered();
     assert!(rig.ci.found().is_some(), "{:?}", rig.texts());
     assert_eq!(rig.hosted.faults(), 0);
@@ -560,6 +624,14 @@ fn the_suite_passes_the_plugin_and_the_tab_finds_it_again_afterwards() {
         1,
         "the invalidated MUID is forgotten"
     );
+    // The tab replied to the plugin's Discovery at its start and, while the
+    // suite ran, to the one from its new MUID.
+    assert_eq!(
+        rig.announcements(),
+        [DISCOVERY, TAB_S_REPLY, DISCOVERY, TAB_S_REPLY],
+        "{:?}",
+        rig.texts()
+    );
     rig.ci.request(CiRequest::Inquire);
     rig.settle();
     assert_ne!(rig.texts().last(), Some(&"No reply."), "{:?}", rig.texts());
@@ -608,10 +680,15 @@ fn the_tab_reaches_the_plugin_under_the_muid_that_it_found_last() {
     assert!(rig.midi.injection().send(&packets));
     rig.step();
     rig.step();
-    // The plugin announced its new MUID with a Discovery, which the tab
-    // logs and leaves alone.
-    let announced = "Discovery, at the function block, to every device";
-    assert!(rig.texts().contains(&announced), "{:?}", rig.texts());
+    rig.settle();
+    // The plugin announced its new MUID with a Discovery, as it did at its
+    // start, and the tab replied to each and listed nothing from it.
+    assert_eq!(
+        rig.announcements(),
+        [DISCOVERY, TAB_S_REPLY, DISCOVERY, TAB_S_REPLY],
+        "{:?}",
+        rig.texts()
+    );
     assert_eq!(rig.ci.initiator.discovered().len(), 1);
     rig.discovered();
     let after = rig.ci.found().expect("the plugin again").muid;
@@ -794,7 +871,7 @@ fn an_exchange_counts_only_the_replies_to_the_muid_that_sent_it() {
 #[test]
 fn an_exchange_waits_for_the_block_that_took_its_message_and_two_after_its_tick() {
     let rig = Rig::new::<Profiled<0>>();
-    let mut ci = MidiCi::new::<Profiled<0>>(Format::Cabi);
+    let mut ci = tab::<Profiled<0>>();
     let injection = rig.midi.injection().clone();
     ci.request(CiRequest::Discover);
     ci.before_tick(&injection);
@@ -829,18 +906,16 @@ fn an_exchange_waits_for_the_block_that_took_its_message_and_two_after_its_tick(
 
 #[test]
 fn an_idle_tab_shows_why_and_sends_nothing() {
-    let vst3 = MidiCi::new::<Profiled<0>>(Format::Vst3);
-    assert!(vst3.why.is_some_and(|why| why.starts_with("In VST3")));
-    let unnamed = MidiCi::new::<Unnamed>(Format::Cabi);
+    let unnamed = tab::<Unnamed>();
     assert!(
         unnamed
             .why
             .is_some_and(|why| why.contains("names no MIDI-CI identity"))
     );
     assert_eq!(unnamed.json()["identity"], serde_json::Value::Null);
-    let deaf = MidiCi::new::<Deaf>(Format::Cabi);
+    let deaf = tab::<Deaf>();
     assert!(deaf.why.is_some_and(|why| why.contains("takes no MIDI")));
-    for mut tab in [vst3, unnamed, deaf] {
+    for mut tab in [unnamed, deaf] {
         tab.request(CiRequest::Discover);
         tab.request(CiRequest::Suite);
         assert!(tab.waiting.is_empty() && tab.suite.is_none());
@@ -890,16 +965,21 @@ fn the_page_s_fixture_has_the_tab_s_shape_and_posts_what_the_tab_reads() {
         shape(&rig.ci.json()),
         "regenerate the fixture's state.midiCi from MidiCi::json"
     );
-    let vst3 = MidiCi::new::<Profiled<0>>(Format::Vst3);
-    assert_eq!(shape(&fixture["vst3"]), shape(&vst3.json()));
+    assert_eq!(
+        shape(&fixture["vst3"]),
+        shape(&vst3::shown()),
+        "regenerate the fixture's vst3 from MidiCi::json"
+    );
     let posts = fixture["posts"].as_object().expect("the posts");
-    assert_eq!(posts.len(), 9);
+    assert_eq!(posts.len(), 10);
     for (button, post) in posts {
-        let read = crate::dev_host::message::Message::read(&post.to_string());
-        assert!(
-            matches!(read, Some(crate::dev_host::message::Message::Ci(_))),
-            "{button}: {post}"
-        );
+        use crate::dev_host::message::Message;
+        let read = Message::read(&post.to_string());
+        let reads = match button.as_str() {
+            "inBand" => read == Some(Message::InBand(true)),
+            _ => matches!(read, Some(Message::Ci(_))),
+        };
+        assert!(reads, "{button}: {post}");
     }
 }
 
@@ -926,7 +1006,7 @@ fn an_exchange_with_no_reply_says_so() {
 
 #[test]
 fn a_suite_whose_thread_ends_without_results_says_so() {
-    let mut ci = MidiCi::new::<Profiled<0>>(Format::Cabi);
+    let mut ci = tab::<Profiled<0>>();
     let (to, _back) = played_suite(&mut ci);
     drop(to);
     let rig = Rig::new::<Profiled<0>>();
@@ -942,7 +1022,7 @@ fn a_suite_whose_thread_ends_without_results_says_so() {
 fn a_suite_s_message_that_waits_when_the_suite_ends_is_not_sent() {
     let rig = Rig::new::<Profiled<0>>();
     let injection = rig.midi.injection().clone();
-    let mut ci = MidiCi::new::<Profiled<0>>(Format::Cabi);
+    let mut ci = tab::<Profiled<0>>();
     let (to, _back) = played_suite(&mut ci);
     let inquiry = bytes(
         Address::FunctionBlock,
@@ -971,7 +1051,7 @@ fn a_suite_s_message_that_waits_when_the_suite_ends_is_not_sent() {
 fn a_suite_s_message_too_long_for_the_queue_is_dropped_and_gets_no_reply() {
     let rig = Rig::new::<Profiled<0>>();
     let injection = rig.midi.injection().clone();
-    let mut ci = MidiCi::new::<Profiled<0>>(Format::Cabi);
+    let mut ci = tab::<Profiled<0>>();
     let (to, back) = played_suite(&mut ci);
     // Six bytes go in each packet, so this takes one more packet than the
     // queue holds.
@@ -996,7 +1076,7 @@ fn a_suite_s_message_too_long_for_the_queue_is_dropped_and_gets_no_reply() {
 fn a_message_waits_while_the_queue_has_no_room_and_one_exchange_runs_at_a_time() {
     let rig = Rig::new::<Profiled<0>>();
     let injection = rig.midi.injection().clone();
-    let mut ci = MidiCi::new::<Profiled<0>>(Format::Cabi);
+    let mut ci = tab::<Profiled<0>>();
     assert!(injection.send(&vec![[0x3020_0000, 0, 0, 0]; INJECT_ROOM]));
     ci.request(CiRequest::Discover);
     let version = ci.version();
@@ -1071,26 +1151,23 @@ impl Processor for Fills {
 
 #[test]
 fn a_plugin_that_fills_its_midi_out_still_gets_its_replies_to_the_tab() {
-    let mut rig = Rig::new::<Full>();
-    rig.ci.request(CiRequest::Discover);
-    let input = [0.0_f32; FRAMES];
-    for _ in 0..200 {
-        let (mut left, mut right) = ([0.0_f32; FRAMES], [0.0_f32; FRAMES]);
-        let outputs = &mut [&mut left[..], &mut right[..]];
-        let mut notes = 0;
-        rig.render.render(
-            StandaloneBlock::new(&[&input, &input], outputs),
-            &mut |events| notes += events.len(),
-        );
-        assert_eq!(
-            notes,
-            hapto_host::MAX_EVENTS,
-            "every note goes to the devices"
-        );
-        rig.tick();
-        if !rig.ci.busy() {
-            break;
+    let cabi = Rig::new::<Full>();
+    let mut vst3 = Rig::through::<Full>(Format::Vst3);
+    vst3::switch(&mut vst3, true);
+    for mut rig in [cabi, vst3] {
+        rig.ci.request(CiRequest::Discover);
+        for _ in 0..200 {
+            let notes = rig.block().len();
+            assert_eq!(
+                notes,
+                hapto_host::MAX_EVENTS,
+                "every note goes to the devices"
+            );
+            rig.tick();
+            if !rig.ci.busy() {
+                break;
+            }
         }
+        assert!(rig.ci.found().is_some(), "{:?}", rig.texts());
     }
-    assert!(rig.ci.found().is_some(), "{:?}", rig.texts());
 }

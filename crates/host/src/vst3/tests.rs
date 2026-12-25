@@ -1963,6 +1963,7 @@ fn a_host_on_three_threads_with_real_ticks_and_points_at_offsets() {
     let host = TestHost::<Probe>::with(super::Options {
         created_elsewhere: true,
         timer: true,
+        ..super::Options::default()
     });
     assert_eq!(host.setup(48_000.0, 64), Ok(()));
     assert_eq!(host.activate(), Ok(()));

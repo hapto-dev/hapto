@@ -452,7 +452,9 @@ pub trait Plugin: Sized + 'static {
     /// manifest's `[package.metadata.hapto]`, with the software revision from
     /// the crate's version. An identity written by hand that the wire can't
     /// carry, such as a family past 14 bits, panics when the C interface, the
-    /// standalone exporter or the Audio Units exporter creates the plugin.
+    /// standalone exporter or the Audio Units exporter creates the plugin. It
+    /// panics in a VST3 test host that lets the plugin reply too, such as the
+    /// dev host's.
     const MIDI_CI: Option<ci::Identity> = None;
 
     /// The kinds of message that the processor reports in MIDI-CI's MIDI

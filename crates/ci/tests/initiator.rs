@@ -7,9 +7,14 @@
 //! - Two devices that reply with one MUID get an Invalidate MUID, whether
 //!   they announce one identity or two, and one for the initiator's own MUID
 //!   gives it a new one.
-//! - The Discovery that a device sends after an Invalidate MUID for its MUID
-//!   is returned, lists nothing and gets no reply, and the next Discovery
-//!   finds the device under its new MUID.
+//! - It replies to a device's Discovery with what it announces and the
+//!   Discovery's output path, on the Discovery's group, and lists nothing
+//!   from it. The next Discovery finds a device under the new MUID that the
+//!   device's own Discovery came from.
+//! - It sends no reply to a Discovery for another device, from its own MUID
+//!   or from the broadcast MUID.
+//! - Two initiators that share a port that echoes find each other, and each
+//!   Discovery gets one reply, as a late echo of one from an old MUID does.
 //! - A Discovery that MIDI-CI doesn't allow an initiator is refused.
 
 #![cfg(feature = "alloc")]
@@ -233,42 +238,161 @@ fn an_invalidate_muid_gives_the_initiator_a_new_muid_or_forgets_a_device() {
     assert_eq!(initiator.discovered(), none);
 }
 
+/// Passes `sysex` to the initiator on `group`, and returns what it returned
+/// and what it sent.
+fn receive<'s>(
+    initiator: &mut Initiator,
+    group: u8,
+    sysex: &'s [u8],
+) -> (Option<Message<'s>>, Sent) {
+    let mut sent: Sent = Vec::new();
+    let message = initiator.receive(group, sysex, &mut |group, bytes: &[u8]| {
+        sent.push((group, bytes.to_vec()))
+    });
+    (message, sent)
+}
+
+/// Returns the bytes of a Discovery from `from` to `to`, announcing another
+/// model and largest SysEx than the initiator's and output path 9, at
+/// `version`.
+fn discovery(from: Muid, to: Muid, version: u8) -> Vec<u8> {
+    let device = Discovery {
+        identity: Identity {
+            model: 7,
+            ..announced(512, 0).identity
+        },
+        ..announced(512, 9)
+    };
+    let body = Body::Discovery(device);
+    let message = Message {
+        version,
+        ..Message::new(0, Address::FunctionBlock, from, to, body)
+    };
+    let mut bytes = Vec::new();
+    message.write(&mut bytes).expect("a Discovery");
+    bytes
+}
+
 #[test]
-fn a_device_s_discovery_after_an_invalidate_muid_lists_nothing_and_gets_no_reply() {
+fn a_discovery_gets_a_reply_with_what_the_initiator_announces_and_lists_nothing() {
+    let mut initiator = initiator();
+    // Version 1 has no output path, so the reply to it carries 0.
+    for (version, output_path) in [(2, 9), (1, 0)] {
+        for to in [Muid::BROADCAST, initiator.muid()] {
+            let sysex = discovery(piano(), to, version);
+            let (message, sent) = receive(&mut initiator, 5, &sysex);
+            let message = message.expect("the Discovery");
+            assert!(matches!(message.body, Body::Discovery(_)), "{message:?}");
+            assert_eq!(message.source, piano());
+            let body = Body::DiscoveryReply {
+                device: announced(4096, output_path),
+                function_block: None,
+            };
+            let reply = Message::new(5, Address::FunctionBlock, initiator.muid(), piano(), body);
+            assert_eq!(read(&sent), [reply]);
+            assert!(initiator.discovered().is_empty(), "a Discovery is no reply");
+        }
+    }
+}
+
+#[test]
+fn a_discovery_for_another_device_or_from_the_initiator_s_own_muid_gets_no_reply() {
+    let mut initiator = initiator();
+    let me = initiator.muid();
+    for (from, to) in [
+        (piano(), daw()),
+        (me, Muid::BROADCAST),
+        (Muid::BROADCAST, Muid::BROADCAST),
+    ] {
+        let sysex = discovery(from, to, 2);
+        let (message, sent) = receive(&mut initiator, 0, &sysex);
+        assert_eq!(message, None, "from {from:?} to {to:?}");
+        assert!(sent.is_empty(), "from {from:?} to {to:?}");
+    }
+    assert_eq!(initiator.muid(), me);
+}
+
+#[test]
+fn a_device_s_discovery_after_an_invalidate_muid_gets_a_reply_and_the_next_one_lists_it() {
     let mut rig = Rig::new(TestDevice::piano());
     let mut initiator = initiator();
     let old = rig.responder.muid();
-    let mut sent: Sent = Vec::new();
-    initiator
-        .send(
-            0,
-            Address::FunctionBlock,
-            Muid::BROADCAST,
-            Body::InvalidateMuid { target: old },
-            &mut |group, bytes: &[u8]| sent.push((group, bytes.to_vec())),
-        )
-        .expect("an Invalidate MUID");
-    let announced = rig.send_bytes(sent[0].0, &sent[0].1);
-    let mut answered: Sent = Vec::new();
-    let message = initiator
-        .receive(0, &announced[0].1, &mut |group, bytes: &[u8]| {
-            answered.push((group, bytes.to_vec()))
-        })
-        .expect("a message for every device");
-    assert!(matches!(message.body, Body::Discovery(_)), "{message:?}");
-    let new = message.source;
+    let announced = rig.send_bytes(0, &invalidate(old));
+    let (message, answered) = receive(&mut initiator, 0, &announced[0].1);
+    let new = message.expect("a message for every device").source;
     assert_ne!(new, old);
-    assert!(answered.is_empty(), "no reply");
-    assert!(initiator.discovered().is_empty(), "a Discovery is no reply");
+    let reply = read(&answered)[0];
+    assert!(matches!(reply.body, Body::DiscoveryReply { .. }));
+    assert_eq!(reply.destination, new);
+    // The reply ends the exchange, because the device sends nothing back.
+    assert!(rig.send_bytes(0, &answered[0].1).is_empty());
+    assert!(initiator.discovered().is_empty());
     // The next Discovery finds the device under the MUID that its own came
     // from.
-    sent.clear();
+    let mut sent: Sent = Vec::new();
     initiator.discovery(0, &mut |group, bytes: &[u8]| {
         sent.push((group, bytes.to_vec()))
     });
     let replied = rig.send_bytes(sent[0].0, &sent[0].1);
-    initiator.receive(0, &replied[0].1, &mut |_, _: &[u8]| {});
+    receive(&mut initiator, 0, &replied[0].1);
     assert_eq!(initiator.discovered()[0].muid, new);
+}
+
+/// Passes each message to both initiators, the one that sent it included, as
+/// a port that echoes does, until neither sends more. Returns how many
+/// messages went by.
+fn share_a_port(initiators: &mut [Initiator; 2], mut on_the_port: Sent) -> usize {
+    let mut count = 0;
+    while !on_the_port.is_empty() {
+        count += on_the_port.len();
+        assert!(count < 100, "the initiators keep sending");
+        let mut next = Vec::new();
+        for (group, bytes) in on_the_port {
+            for initiator in initiators.iter_mut() {
+                next.extend(receive(initiator, group, &bytes).1);
+            }
+        }
+        on_the_port = next;
+    }
+    count
+}
+
+#[test]
+fn two_initiators_on_a_port_that_echoes_find_each_other_with_one_reply_each() {
+    let second = Initiator::new(announced(4096, 0), 0xDA4).expect("a valid Discovery");
+    let mut both = [initiator(), second];
+    let muids = [both[0].muid(), both[1].muid()];
+    for sender in [0, 1] {
+        let mut sent: Sent = Vec::new();
+        both[sender].discovery(0, &mut |group, bytes: &[u8]| {
+            sent.push((group, bytes.to_vec()))
+        });
+        assert_eq!(share_a_port(&mut both, sent), 2, "a Discovery and a reply");
+        let found: Vec<Muid> = both[sender].discovered().iter().map(|d| d.muid).collect();
+        assert_eq!(found, [muids[1 - sender]]);
+    }
+    assert_eq!([both[0].muid(), both[1].muid()], muids);
+}
+
+#[test]
+fn a_late_echo_of_a_discovery_from_an_old_muid_ends_after_one_reply() {
+    let second = Initiator::new(announced(4096, 0), 0xDA4).expect("a valid Discovery");
+    let mut both = [initiator(), second];
+    let mut echo: Sent = Vec::new();
+    both[0].discovery(0, &mut |group, bytes: &[u8]| {
+        echo.push((group, bytes.to_vec()))
+    });
+    let old = both[0].muid();
+    receive(&mut both[0], 0, &invalidate(old));
+    // The echo comes back once the initiator has a new MUID, and the reply
+    // goes to the old one, which no device has.
+    let (_, sent) = receive(&mut both[0], 0, &echo[0].1);
+    assert_eq!(read(&sent)[0].destination, old);
+    assert_eq!(share_a_port(&mut both, sent), 1);
+    assert!(
+        both.iter()
+            .all(|initiator| initiator.discovered().is_empty())
+    );
 }
 
 #[test]

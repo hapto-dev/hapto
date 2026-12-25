@@ -282,15 +282,19 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   plugin's SysEx out, and runs `hapto-ci`'s conformance suite from a thread
   of its own. It browses the plugin's Property Exchange resources
   (`dev_host/ci/property.rs`) and asks for a MIDI Message Report, whose
-  channel messages reach it through the same ring. It works for a plugin
-  hosted through the C interface, and for one hosted as VST3 it says why it
-  sends nothing. None of the plugin's MIDI-CI, a report's channel messages
-  included, goes to the computer's devices until the dev host sends each
-  reply to the output paired with its input, as the app does. Under `cargo
-  hapto dev`, the app and the dev host open a keyboard for a plugin that
-  takes MIDI (`keyboard.rs`, the `keyboard` feature): a page in a window of
-  its own, whose notes the player joins ahead of the devices' MIDI through a
-  wait-free ring (`ring.rs`).
+  channel messages reach it through the same ring. That is how it works for
+  a plugin hosted through the C interface. For one hosted as VST3 the dev host
+  plays the DAW (`dev_host/ci/daw.rs`). A `hapto-ci` responder of its own
+  replies to the tab from the articulations, note expressions and MIDI 2.0
+  controllers that the plugin lists through VST3's interfaces, and the tab
+  shows them. A switch in the tab lets the plugin reply in-band there too, for
+  experiments, which no other VST3 host does. None of the plugin's MIDI-CI, a
+  report's channel messages included, goes to the computer's devices until the
+  dev host sends each reply to the output paired with its input, as the app
+  does. Under `cargo hapto dev`, the app and the dev host open a keyboard for
+  a plugin that takes MIDI (`keyboard.rs`, the `keyboard` feature): a page in
+  a window of its own, whose notes the player joins ahead of the devices' MIDI
+  through a wait-free ring (`ring.rs`).
 - `crates/testkit`: test tools: allocation gate, latches, expected assertions,
   drift check.
 - `examples/gain`: the example gain, which wires parameters, undo, a saved
@@ -663,8 +667,8 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   and through Hapto's Audio Units exporter. CLAP will once its exporter is
   built. In
   VST3 the host handles MIDI-CI for the plugin, and the plugin states what
-  its profiles bring through VST3's interfaces, which the dev host's MIDI-CI
-  tab will read, as a DAW does.
+  its profiles bring through VST3's interfaces, which the dev host reads, as a
+  DAW does, to reply to its MIDI-CI tab.
 - Learn into a plain value: its target writes with `Origin::Learn` and opens
   no gesture, so a learned value is never an undo step and the target's
   `held` is `Value::gesture_open`. Hapto has no ready-made target for one.

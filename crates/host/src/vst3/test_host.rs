@@ -29,10 +29,8 @@ use ::vst3::Steinberg::Vst::{
     PolyPressureEvent, ProcessData, ProcessModes_, ProcessSetup as VstSetup, SpeakerArr,
     SpeakerArrangement, String128, SymbolicSampleSizes_,
 };
-#[cfg(test)]
 use ::vst3::Steinberg::Vst::{
-    BusDirections, IMidiLearn2, IMidiLearn2Trait, IMidiMapping2, IMidiMapping2Trait,
-    Midi1ControllerParamIDAssignment, Midi1ControllerParamIDAssignmentList, Midi2Controller,
+    BusDirections, IMidiMapping2, IMidiMapping2Trait, Midi2Controller,
     Midi2ControllerParamIDAssignment, Midi2ControllerParamIDAssignmentList,
 };
 #[cfg(test)]
@@ -41,8 +39,14 @@ use ::vst3::Steinberg::Vst::{
     IComponentHandler3, IComponentHandler3Trait, IContextMenu, IContextMenuItem,
     IContextMenuTarget, IContextMenuTargetTrait, IContextMenuTrait,
 };
+#[cfg(test)]
 use ::vst3::Steinberg::Vst::{
-    INoteExpressionController, INoteExpressionControllerTrait, NoteExpressionTypeInfo,
+    IMidiLearn2, IMidiLearn2Trait, Midi1ControllerParamIDAssignment,
+    Midi1ControllerParamIDAssignmentList,
+};
+use ::vst3::Steinberg::Vst::{
+    INoteExpressionController, INoteExpressionControllerTrait, NoteExpressionTypeIDs_,
+    NoteExpressionTypeInfo,
 };
 use ::vst3::Steinberg::Vst::{IUnitInfo, IUnitInfoTrait, ProgramListInfo, UnitInfo};
 use ::vst3::Steinberg::{
@@ -52,6 +56,7 @@ use ::vst3::Steinberg::{
 };
 use ::vst3::Steinberg::{FUnknown, IPluginFactory3Trait};
 use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
+use hapto_midi::Classification;
 
 use super::component::{Clock, Component};
 use super::events::{
@@ -61,6 +66,7 @@ use super::factory::Factory;
 use super::text::{copy_utf16, read_utf16};
 use crate::Plugin;
 use crate::engine::timer::pump;
+use crate::engine::{REPLY_BYTES, REPLY_ROOM};
 use crate::layout::Width;
 
 mod midi;
@@ -234,6 +240,100 @@ impl ParamInfo {
     }
 }
 
+/// A note expression as the host lists it, which
+/// [`TestHost::listed_note_expressions`] returns.
+///
+/// # Examples
+///
+/// ```
+#[doc = include_str!("../../doc/synth.rs")]
+/// use hapto_host::vst3::{NoteExpression, TestHost};
+///
+/// let of_midi_2 = |listed: &NoteExpression| {
+///     listed.registered.is_some() || listed.articulation.is_some()
+/// };
+/// // The synth names no controller of MIDI 2.0's for its notes, so it lists
+/// // VST3's own expressions alone.
+/// let host = TestHost::<Synth>::new();
+/// assert!(!host.listed_note_expressions(0, 0).iter().any(of_midi_2));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteExpression {
+    /// Its VST3 type.
+    pub kind: u32,
+    /// Its title.
+    pub title: String,
+    /// The number of MIDI 2.0's registered per-note controller that its type
+    /// stands for, if VST3 has the type for one.
+    pub registered: Option<u8>,
+    /// The classification of orchestral articulations whose note-on attribute
+    /// its type stands for, if VST3 has the type for one.
+    pub articulation: Option<Classification>,
+}
+
+impl NoteExpression {
+    fn new(info: &NoteExpressionTypeInfo) -> Self {
+        let within = |first: u32| {
+            let number = info.typeId.checked_sub(first)?;
+            u8::try_from(number).ok()
+        };
+        NoteExpression {
+            kind: info.typeId,
+            title: wide(&info.title),
+            registered: within(NoteExpressionTypeIDs_::kMidi2RegisteredPerNoteControllerStart),
+            articulation: within(NoteExpressionTypeIDs_::kMidi2NoteOnAttributeStart)
+                .and_then(Classification::from_attribute_type),
+        }
+    }
+}
+
+/// A MIDI 2.0 controller that the plugin maps to one of its parameters on
+/// one channel, which [`TestHost::midi2_controllers`] returns.
+///
+/// # Examples
+///
+/// ```
+#[doc = include_str!("../../doc/synth.rs")]
+/// use hapto_host::vst3::{MappedController, TestHost};
+///
+/// // The 3D sound controllers' azimuth, on any channel.
+/// let azimuth = |mapped: &MappedController| {
+///     mapped.registered && (mapped.bank, mapped.index) == (0x3D, 0)
+/// };
+/// // The synth ties no parameter to it.
+/// let host = TestHost::<Synth>::new();
+/// assert!(!host.midi2_controllers().iter().any(azimuth));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MappedController {
+    /// The event input bus, which carries the group of the same number.
+    pub bus: i32,
+    /// The channel, 0 to 15.
+    pub channel: u8,
+    /// Whether it's a registered controller rather than an assignable one.
+    pub registered: bool,
+    /// Its bank, 0 to 127.
+    pub bank: u8,
+    /// Its index in its bank, 0 to 127.
+    pub index: u8,
+    /// The parameter's host id.
+    pub id: u32,
+}
+
+impl MappedController {
+    fn new(assigned: &Midi2ControllerParamIDAssignment) -> Self {
+        let Midi2Controller { byte1, byte2 } = assigned.controller;
+        MappedController {
+            bus: assigned.busIndex,
+            channel: assigned.channel,
+            registered: is_registered(assigned.controller),
+            bank: byte1 & 0x7F,
+            index: byte2 & 0x7F,
+            id: assigned.pId,
+        }
+    }
+}
+
 /// How a [`TestHost`] makes its instance.
 ///
 /// # Examples
@@ -257,6 +357,17 @@ pub struct Options {
     /// Start its own timer, as in a host.
     /// [`TestHost::with_timer`] says what runs it.
     pub timer: bool,
+    /// Let the plugin reply to MIDI-CI itself, in the SysEx of its event
+    /// buses, as the C interface and the standalone app do, for experiments.
+    ///
+    /// A VST3 host handles MIDI-CI for its plugins, so no real host lets a
+    /// Hapto plugin do this, and the exporter ignores MIDI-CI without the
+    /// option. It does nothing for a plugin that names no
+    /// [`MIDI_CI`](crate::Plugin::MIDI_CI) identity or takes no MIDI. A
+    /// plugin that sends no MIDI gets an event output bus for the replies.
+    /// [`TestHost::set_midi_ci_in_band`] turns it off and on. With the option,
+    /// making the test host panics for an identity that the wire can't carry.
+    pub midi_ci_in_band: bool,
 }
 
 /// Where a [`TestHost`] passes the plugin its run loop, VST3's `IRunLoop`,
@@ -393,7 +504,7 @@ impl<P: Plugin> TestHost<P> {
         } else {
             |_| Clock::ByHand
         };
-        Self::through_factory(options.created_elsewhere, RunLoopIn::Factory, clock)
+        Self::through_factory(options, RunLoopIn::Factory, clock)
     }
 
     /// Creates and initializes an instance that ticks from the host's run
@@ -401,15 +512,15 @@ impl<P: Plugin> TestHost<P> {
     /// passes it.
     #[cfg(test)]
     pub(crate) fn on_run_loop(run_loop: RunLoopIn) -> Self {
-        Self::through_factory(false, run_loop, Clock::of_run_loop)
+        Self::through_factory(Options::default(), run_loop, Clock::of_run_loop)
     }
 
     /// Creates an instance through the plugin's factory, as a host does, on
-    /// another thread if `elsewhere`, with the host's run loop where
-    /// `run_loop_in` says and the clock that `clock` picks. Then initializes
-    /// it on this thread.
+    /// another thread and able to reply to MIDI-CI in-band if `options` say
+    /// so, with the host's run loop where `run_loop_in` says and the clock
+    /// that `clock` picks. Then initializes it on this thread.
     fn through_factory(
-        elsewhere: bool,
+        options: Options,
         run_loop_in: RunLoopIn,
         clock: fn(Option<ComPtr<IRunLoop>>) -> Clock,
     ) -> Self {
@@ -424,9 +535,14 @@ impl<P: Plugin> TestHost<P> {
                 // reference to if it takes it.
                 unsafe { factory.setHostContext(context.as_ptr()) };
             }
-            Component::<P>::wrap(factory.instance_clock(clock))
+            let clock = factory.instance_clock(clock);
+            if options.midi_ci_in_band {
+                Component::<P>::wrap_in_band(clock)
+            } else {
+                Component::<P>::wrap(clock)
+            }
         };
-        let component = if elsewhere {
+        let component = if options.created_elsewhere {
             std::thread::spawn(make)
                 .join()
                 .expect("created on another thread")
@@ -505,7 +621,7 @@ impl<P: Plugin> TestHost<P> {
             assert_eq!(controller.setComponentHandler(recorder), kResultOk);
         }
         TestHost {
-            blocks: Blocks::new(plugin.clone(), processor.clone()),
+            blocks: Blocks::new(plugin.clone(), processor.clone(), component.may_reply()),
             component,
             run_loop,
             run_loop_in,
@@ -526,6 +642,28 @@ impl<P: Plugin> TestHost<P> {
     /// purpose, which the check at drop then allows.
     pub fn expect_faults(&self, count: u64) {
         self.provoked.set(self.provoked.get() + count);
+    }
+
+    /// Sets whether the plugin replies to MIDI-CI in-band, in an instance
+    /// made with [`Options::midi_ci_in_band`], which starts with it on.
+    ///
+    /// Call it while the instance is inactive, because it can change the
+    /// event output buses, as [`event_outputs`](Self::event_outputs) shows.
+    /// While it's off, the instance is the one that every other VST3 host
+    /// gets, and the processor receives MIDI-CI as any other SysEx. A reply
+    /// that still waited for a block goes out once it's on again.
+    ///
+    /// # Panics
+    ///
+    /// For an instance made without the option, or whose plugin names no
+    /// MIDI-CI identity or takes no MIDI.
+    pub fn set_midi_ci_in_band(&self, on: bool) {
+        assert!(
+            self.component.set_in_band(on),
+            "{}: only a plugin with a MIDI-CI identity and MIDI in, in a host made with \
+             `Options::midi_ci_in_band`, replies in-band",
+            P::INFO.name
+        );
     }
 
     /// The component, for the exporter's own tests.
@@ -1080,6 +1218,33 @@ impl<P: Plugin> TestHost<P> {
             .collect()
     }
 
+    /// Returns the note expressions that the plugin lists on `channel` (0 to
+    /// 15) of event bus `bus`, in the plugin's order, each with its title and
+    /// with what MIDI 2.0 names it, as a host reads them through
+    /// `INoteExpressionController`.
+    /// [`note_expression_types`](Self::note_expression_types) returns their
+    /// types alone.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../../doc/synth.rs")]
+    /// use hapto_host::vst3::TestHost;
+    ///
+    /// let host = TestHost::<Synth>::new();
+    /// let listed = host.listed_note_expressions(0, 0);
+    /// // VST3's own six come first, and VST3 gives each a type of its own
+    /// // rather than MIDI 2.0's controller.
+    /// assert_eq!((listed[0].kind, listed[0].title.as_str()), (0, "Volume"));
+    /// assert_eq!(listed[0].registered, None);
+    /// ```
+    pub fn listed_note_expressions(&self, bus: i32, channel: i16) -> Vec<NoteExpression> {
+        self.expression_infos(bus, channel)
+            .iter()
+            .map(NoteExpression::new)
+            .collect()
+    }
+
     /// Returns the orchestral articulations that the plugin plays on
     /// `channel` (0 to 15) of event bus `bus`, as a host reads them through
     /// `NoteOnOrchestralArticulation::IInfo`: the number of variations of
@@ -1106,6 +1271,72 @@ impl<P: Plugin> TestHost<P> {
     pub fn articulation_table(&self, bus: i32, channel: i16) -> Option<[[u8; 16]; 17]> {
         let (answer, table) = self.articulation_info(bus, channel, true);
         (answer == kResultOk).then_some(table)
+    }
+
+    /// Returns the MIDI 2.0 controllers that the plugin maps to its
+    /// parameters on its event input buses, in the plugin's order, as a host
+    /// reads them through `IMidiMapping2`.
+    ///
+    /// The registered controllers in the plugin's
+    /// [`registered_controllers`](crate::PluginInfo::registered_controllers)
+    /// and its MIDI-CI profiles make the list, as
+    /// [`Plugin::profiles`](crate::Plugin::profiles) says, with the
+    /// assignable controllers that learn listens to.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin counts more controllers than it lists.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../../doc/synth.rs")]
+    /// use hapto_host::vst3::TestHost;
+    ///
+    /// // The synth ties no registered controller to a parameter.
+    /// let host = TestHost::<Synth>::new();
+    /// assert_eq!(host.midi2_controllers(), []);
+    /// ```
+    pub fn midi2_controllers(&self) -> Vec<MappedController> {
+        self.midi2_assignments(BusDirections_::kInput)
+            .iter()
+            .map(MappedController::new)
+            .collect()
+    }
+
+    /// Returns how many event input buses the plugin has, one for each group
+    /// of MIDI that it takes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../../doc/synth.rs")]
+    /// use hapto_host::vst3::TestHost;
+    ///
+    /// let host = TestHost::<Synth>::new();
+    /// assert_eq!((host.event_inputs(), host.event_outputs()), (1, 0));
+    /// ```
+    pub fn event_inputs(&self) -> usize {
+        self.event_bus_count(BusDirections_::kInput as BusDirection)
+    }
+
+    /// Returns how many event output buses the plugin has, one for each group
+    /// of MIDI that it sends.
+    ///
+    /// A plugin that sends no MIDI has one all the same while it replies to
+    /// MIDI-CI in-band, as [`Options::midi_ci_in_band`] says.
+    pub fn event_outputs(&self) -> usize {
+        self.event_bus_count(BusDirections_::kOutput as BusDirection)
+    }
+
+    fn event_bus_count(&self, direction: BusDirection) -> usize {
+        // SAFETY: the component is alive while this host holds its
+        // interfaces, and the call passes no pointer.
+        let count = unsafe {
+            self.plugin
+                .getBusCount(MediaTypes_::kEvent as int32, direction)
+        };
+        usize::try_from(count).unwrap_or(0)
     }
 
     /// Returns what the host's parameter menus saw.
@@ -1236,17 +1467,11 @@ impl<P: Plugin> TestHost<P> {
     /// MIDI 2.0 controllers in `direction`, read as a host reads it, in the
     /// list's order.
     #[cfg(test)]
-    pub(crate) fn midi2_registered(&self, direction: BusDirections) -> Vec<Registered> {
+    pub(crate) fn midi2_registered(&self, direction: BusDirections) -> Vec<MappedController> {
         self.midi2_assignments(direction)
             .iter()
-            .filter(|assigned| is_registered(assigned.controller))
-            .map(|assigned| Registered {
-                bus: assigned.busIndex,
-                channel: assigned.channel,
-                bank: assigned.controller.byte1 & 0x7F,
-                index: assigned.controller.byte2 & 0x7F,
-                id: assigned.pId,
-            })
+            .map(MappedController::new)
+            .filter(|mapped| mapped.registered)
             .collect()
     }
 
@@ -1262,7 +1487,6 @@ impl<P: Plugin> TestHost<P> {
 
     /// Returns `IMidiMapping2`'s list of MIDI 2.0 controllers in `direction`,
     /// read as a host reads it.
-    #[cfg(test)]
     fn midi2_assignments(&self, direction: BusDirections) -> Vec<Midi2ControllerParamIDAssignment> {
         let Some(mapping) = self.controller.cast::<IMidiMapping2>() else {
             return Vec::new();
@@ -1356,11 +1580,8 @@ impl<P: Plugin> TestHost<P> {
     /// reads them.
     #[cfg(test)]
     pub(crate) fn event_buses(&self, direction: BusDirection) -> Vec<(String, BusType)> {
-        let event = MediaTypes_::kEvent as MediaType;
-        // SAFETY: the component is alive while this host holds its
-        // interfaces, and the call passes no pointer.
-        let count = unsafe { self.plugin.getBusCount(event, direction) };
-        (0..count)
+        (0..)
+            .take(self.event_bus_count(direction))
             .filter_map(|index| self.event_bus(direction, index).ok())
             .collect()
     }
@@ -1559,12 +1780,17 @@ impl<P: Plugin> TestHost<P> {
     pub fn audio_side(&self) -> AudioSide<'_> {
         let mapping = self.controller.cast::<IMidiMapping>();
         AudioSide {
-            blocks: Blocks::new(self.plugin.clone(), self.processor.clone()),
+            blocks: Blocks::new(
+                self.plugin.clone(),
+                self.processor.clone(),
+                self.component.may_reply(),
+            ),
             midi: HostMidi::new(
                 P::INFO.midi_groups,
                 P::INFO.note_controllers,
                 |channel, controller| assignment(mapping.as_ref()?, 0, channel, controller),
                 P::INFO.registered_controllers,
+                sent_events(self.component.may_reply()),
             ),
             host: PhantomData,
         }
@@ -1674,13 +1900,15 @@ struct Blocks {
 }
 
 impl Blocks {
-    fn new(plugin: ComPtr<IComponent>, processor: ComPtr<IAudioProcessor>) -> Self {
+    /// Makes the lists, with room for MIDI-CI's replies among what the plugin
+    /// sends if it `replies` in-band.
+    fn new(plugin: ComPtr<IComponent>, processor: ComPtr<IAudioProcessor>, replies: bool) -> Self {
         Blocks {
             plugin,
             processor,
             changes: ComWrapper::new(Changes::new()),
-            events: ComWrapper::new(Events::new()),
-            sent: ComWrapper::new(Events::new()),
+            events: ComWrapper::new(Events::new(EVENTS, hapto_midi::BLOCK_SYSEX_BYTES)),
+            sent: ComWrapper::new(Events::new(sent_events(replies), sent_sysex(replies))),
             #[cfg(test)]
             sent_sysex: Vec::new(),
             inputs: Vec::with_capacity(16),
@@ -2850,6 +3078,18 @@ impl<'a> BusEvent<'a> {
 /// many as the engine takes in a block and as many as it sends.
 const EVENTS: usize = crate::engine::EVENTS;
 
+/// Returns the most events that a plugin sends in a block, with MIDI-CI's
+/// replies beside its own if it `replies` in-band.
+fn sent_events(replies: bool) -> usize {
+    EVENTS + if replies { REPLY_ROOM } else { 0 }
+}
+
+/// Returns the most bytes of SysEx that a plugin sends in a block, with
+/// MIDI-CI's replies beside its own if it `replies` in-band.
+fn sent_sysex(replies: bool) -> usize {
+    hapto_midi::BLOCK_SYSEX_BYTES + if replies { REPLY_BYTES } else { 0 }
+}
+
 /// A block's events on the event bus.
 struct Events {
     list: RefCell<Vec<Event>>,
@@ -2861,12 +3101,13 @@ struct Events {
 }
 
 impl Events {
-    fn new() -> Self {
+    /// Makes a list with room for `events` events and copies of `sysex` bytes
+    /// of SysEx, which is as much as the plugin's out path holds a block, so
+    /// a copy allocates nothing.
+    fn new(events: usize, sysex: usize) -> Self {
         Events {
-            list: RefCell::new(Vec::with_capacity(EVENTS)),
-            // As much as the plugin's out path holds a block, so a copy
-            // allocates nothing.
-            sysex: RefCell::new(Vec::with_capacity(hapto_midi::BLOCK_SYSEX_BYTES)),
+            list: RefCell::new(Vec::with_capacity(events)),
+            sysex: RefCell::new(Vec::with_capacity(sysex)),
         }
     }
 
@@ -3037,33 +3278,14 @@ impl IBStreamTrait for Stream {
     }
 }
 
-/// A registered controller that `IMidiMapping2` maps to one of the plugin's
-/// parameters on one channel of one event bus.
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Registered {
-    /// The event bus, which carries the group of the same number.
-    pub(crate) bus: i32,
-    /// The channel, 0 to 15.
-    pub(crate) channel: u8,
-    /// The controller's bank, 0 to 127.
-    pub(crate) bank: u8,
-    /// The controller's index in its bank, 0 to 127.
-    pub(crate) index: u8,
-    /// The parameter's id.
-    pub(crate) id: u32,
-}
-
 /// Returns whether `controller` is a registered one, which bit 7 of its
 /// first byte marks.
-#[cfg(test)]
 fn is_registered(controller: Midi2Controller) -> bool {
     controller.byte1 & 0x80 != 0
 }
 
 /// A blank MIDI 2.0 assignment, as a host's list holds before the plugin
 /// fills it.
-#[cfg(test)]
 fn blank_midi2() -> Midi2ControllerParamIDAssignment {
     Midi2ControllerParamIDAssignment {
         pId: 0,

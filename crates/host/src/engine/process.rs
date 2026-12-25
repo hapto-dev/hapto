@@ -514,6 +514,16 @@ impl Arrivals {
         }
     }
 
+    /// Makes room for `room` packets of any kind, with no part of it kept for
+    /// those that end a sound. Allocates.
+    #[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
+    pub(crate) fn with_room_for_any(room: usize, groups: u8) -> Self {
+        Arrivals {
+            ending: 0,
+            ..Arrivals::with_room(room, groups)
+        }
+    }
+
     /// Returns the block's room, less what waits.
     fn room(&self) -> usize {
         self.packets.capacity().saturating_sub(self.reserved)
