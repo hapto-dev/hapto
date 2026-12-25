@@ -4,10 +4,12 @@
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
 use std::thread;
+use std::time::Duration;
 
 use ::vst3::Steinberg::Vst::IComponentTrait;
 use ::vst3::Steinberg::kResultOk;
 
+use super::super::request::Request;
 use super::{Adder, Gain, Probe};
 use crate::vst3::{BusEvent, TestHost};
 use crate::{Parts, Plugin, PluginInfo, ProcessSetup};
@@ -106,5 +108,15 @@ fn a_tick_ends_the_wait_for_an_activation_and_lets_calls_wait_again() {
     assert!(engine.tickless.load(Ordering::Relaxed));
     host.tick();
     assert!(!engine.awaits_activation());
+    assert!(!engine.tickless.load(Ordering::Relaxed));
+}
+
+/// Otherwise a render's first blocks would run ahead of the next activation.
+#[test]
+fn a_wait_that_a_tick_ended_lets_the_next_call_wait() {
+    let host = TestHost::<Listening>::new();
+    let engine = host.component().engine().expect("initialized");
+    // As after a tick that did what was asked.
+    engine.await_tick(&Request::new(), Duration::ZERO);
     assert!(!engine.tickless.load(Ordering::Relaxed));
 }

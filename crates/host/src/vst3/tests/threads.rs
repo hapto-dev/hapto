@@ -4,6 +4,7 @@
 //! returns and the next tick activates. The last call wins, from whichever
 //! thread it came.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,7 +19,10 @@ use ::vst3::Steinberg::{int32, kResultOk};
 use super::super::TestHost;
 use super::{GAIN, Probe, ShapedProcessor, Table, probe};
 use crate::layout::StereoOut;
-use crate::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+use crate::{
+    Block, Parts, Plugin, PluginInfo, Preset, PresetLibrary, PresetRef, Presets, ProcessSetup,
+    Processor, Status,
+};
 
 /// The calls that a host makes, on any thread.
 #[derive(Clone)]
@@ -237,7 +241,7 @@ fn a_restart_from_another_thread_builds_one_processor_for_the_new_setup() {
 
 /// Deactivates and activates on another thread with no tick between, and
 /// ticks.
-fn restart(host: &TestHost<Probe>) {
+fn restart<P: Plugin>(host: &TestHost<P>) {
     let calls = Calls::of(host);
     thread::scope(|scope| {
         scope.spawn(|| {
@@ -290,6 +294,43 @@ fn a_restart_builds_a_processor_when_the_running_one_will_not_do() {
     host.tick();
     restart(&host);
     assert_eq!(rates().len(), 4, "a session came since it was built");
+}
+
+thread_local! {
+    static BUILDS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// A plugin that loads a preset once it has built its processor.
+struct Loading(PresetLibrary);
+
+impl Plugin for Loading {
+    const INFO: PluginInfo = Probe::INFO;
+    const PRESETS: Presets = Presets::new(&[Preset::new(
+        "Init",
+        r#"{"haptoStateVersion":1,"parameters":{"gain":0.0}}"#,
+    )]);
+    type Params = Table;
+    type Processor = ShapedProcessor;
+
+    fn new(_: Table, parts: Parts) -> Self {
+        Loading(parts.presets().clone())
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> ShapedProcessor {
+        BUILDS.set(BUILDS.get() + 1);
+        let init = PresetRef::Factory("Init".into());
+        self.0.load(&init).expect("loaded");
+        ShapedProcessor
+    }
+}
+
+#[test]
+fn a_restart_builds_a_processor_when_a_load_came_as_the_running_one_was_built() {
+    let host = TestHost::<Loading>::new();
+    host.setup(44_100.0, 4).expect("set up");
+    host.activate().expect("active");
+    restart(&host);
+    assert_eq!(BUILDS.get(), 2);
 }
 
 #[test]
