@@ -29,6 +29,7 @@ use crate::{
 };
 use hapto_testkit::sync::{Latch, PATIENCE, wait_until};
 
+mod shown;
 mod told;
 
 const PARAMS: &[ParamDecl] = &[
@@ -499,18 +500,10 @@ fn a_block_is_read_once_so_writing_its_count_changes_nothing_read() {
     let mut left = [5.0f32; 8];
     let outputs = [left.as_mut_ptr()];
     let mut block = HaptoProcess {
-        inputs: std::ptr::null(),
         outputs: outputs.as_ptr(),
-        input_count: 0,
         output_count: 1,
         frames: 8,
-        midi_in_count: 0,
-        midi_in: std::ptr::null(),
-        midi_out: std::ptr::null_mut(),
-        midi_out_count: std::ptr::null_mut(),
-        midi_out_capacity: 0,
-        flags: 0,
-        midi_in_dropped: 0,
+        ..HaptoProcess::NONE
     };
     block.midi_out_count = &raw mut block.frames;
     // SAFETY: the host's live instance, and a block whose one channel holds
@@ -528,18 +521,13 @@ fn null_midi_lists_with_counts_above_0_are_read_and_written_as_empty() {
     // Not 0, so a count left unwritten shows.
     let mut sent = u32::MAX;
     let block = HaptoProcess {
-        inputs: std::ptr::null(),
         outputs: outputs.as_ptr(),
-        input_count: 0,
         output_count: 1,
         frames: 8,
         midi_in_count: 4,
-        midi_in: std::ptr::null(),
-        midi_out: std::ptr::null_mut(),
         midi_out_count: &raw mut sent,
         midi_out_capacity: 4,
-        flags: 0,
-        midi_in_dropped: 0,
+        ..HaptoProcess::NONE
     };
     // SAFETY: the host's live instance, and a block whose one channel holds
     // its 8 frames and whose count is writable, until the call returns.
@@ -862,7 +850,7 @@ fn null_pointers_are_answered_not_followed() {
 fn the_header_declares_every_struct_and_asserts_its_layout() {
     let text = header();
     assert!(text.starts_with("// hapto.h"));
-    assert!(text.contains("#define HAPTO_ABI_VERSION 4u"));
+    assert!(text.contains("#define HAPTO_ABI_VERSION 5u"));
     assert!(text.contains("#define HAPTO_TAIL_INFINITE 4294967295u"));
     assert!(text.contains("const HaptoPlugin* hapto_plugin(void);"));
     // An array spells its length after the name, as C declares one.
@@ -901,8 +889,8 @@ fn the_header_declares_every_struct_and_asserts_its_layout() {
     );
     assert_eq!(
         std::mem::size_of::<super::HaptoPlugin>(),
-        8 * 20,
-        "a version, padded, then 19 calls"
+        8 * 21,
+        "a version, padded, then 20 calls"
     );
 }
 
@@ -1352,7 +1340,7 @@ impl Reentrant {
             perform_edit: Some(reentrant_perform),
             end_edit: Some(reentrant_end),
             restart: Some(reentrant_restart),
-            flags: 0,
+            ..HaptoHost::NONE
         }
     }
 }

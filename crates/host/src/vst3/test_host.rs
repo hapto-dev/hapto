@@ -1554,6 +1554,89 @@ impl<P: Plugin> TestHost<P> {
         self.blocks.silence
     }
 
+    /// Takes the output parameter changes of the last block, each as a host
+    /// id and a 0..1 value. They are the values that the plugin asks the host
+    /// to show and not to record, such as one that a tied controller or a
+    /// learned one moved.
+    ///
+    /// Each block starts a new list, so a value that no call here took before
+    /// the next block is gone.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../../doc/gain.rs")]
+    /// use hapto_host::vst3::TestHost;
+    /// use hapto_params::{AudioParams, ParamId};
+    ///
+    /// /// A gain whose processor turns itself up to +6 dB, as for a MIDI
+    /// /// message that the host records itself.
+    /// struct Loud(Parts);
+    ///
+    /// impl Plugin for Loud {
+    ///     const INFO: PluginInfo = Gain::INFO;
+    ///     type Params = GainParams;
+    ///     type Processor = TurnsUp;
+    ///
+    ///     fn new(_: GainParams, parts: Parts) -> Self {
+    ///         Loud(parts)
+    ///     }
+    ///
+    ///     fn activate(&mut self, _: &ProcessSetup) -> TurnsUp {
+    ///         let set = self.0.set();
+    ///         TurnsUp(set.audio(), set.id("gain").expect("declared"))
+    ///     }
+    /// }
+    ///
+    /// struct TurnsUp(AudioParams, ParamId);
+    ///
+    /// impl Processor for TurnsUp {
+    ///     type Layout = Stereo;
+    ///
+    ///     fn process(&mut self, _: Block<'_, Stereo>) -> Status {
+    ///         self.0.sync(self.1, 6.0);
+    ///         Status::Continue
+    ///     }
+    /// }
+    ///
+    /// let mut host = TestHost::<Loud>::new();
+    /// let id = host.parameter(0).expect("listed").id;
+    /// host.setup(48_000.0, 4)?;
+    /// host.activate()?;
+    /// host.start()?;
+    /// let (mut left, mut right) = ([0.0_f32; 4], [0.0_f32; 4]);
+    /// host.process_in_place(&mut [&mut left[..], &mut right[..]], 4, &[])?;
+    /// assert_eq!(host.output_changes(), [(id, 0.625)]);
+    /// # Ok::<(), hapto_host::vst3::Refused>(())
+    /// ```
+    pub fn output_changes(&self) -> Vec<(u32, f64)> {
+        self.blocks.output_changes()
+    }
+
+    /// Takes the output parameter changes of the last block, each as its
+    /// parameter's id, the frame of its last point and that point's value.
+    #[cfg(test)]
+    pub(crate) fn output_points(&self) -> Vec<(u32, i32, f64)> {
+        self.blocks.shown.take()
+    }
+
+    /// Has the host take at most `most` output parameter changes with a block
+    /// from now on, or give the plugin no list for them at all for `None`.
+    #[cfg(test)]
+    pub(crate) fn take_output_changes(&mut self, most: Option<usize>) {
+        self.blocks.lists_shown = most.is_some();
+        self.blocks.shown.lends.set(most.unwrap_or(0));
+        self.blocks.shown.refuses_points.set(false);
+    }
+
+    /// Has the host lend the plugin a queue for each output parameter change
+    /// from now on, and refuse every point.
+    #[cfg(test)]
+    pub(crate) fn refuse_output_points(&mut self) {
+        self.take_output_changes(Some(QUEUES));
+        self.blocks.shown.refuses_points.set(true);
+    }
+
     /// Returns a side of this host for its audio thread, which processes
     /// blocks on a thread of its own while this one goes on.
     pub fn audio_side(&self) -> AudioSide<'_> {
@@ -1660,6 +1743,10 @@ struct Blocks {
     plugin: ComPtr<IComponent>,
     processor: ComPtr<IAudioProcessor>,
     changes: ComWrapper<Changes>,
+    /// The parameter changes that the plugin sent in the last block.
+    shown: ComWrapper<Changes>,
+    /// Whether a block gives the plugin that list.
+    lists_shown: bool,
     events: ComWrapper<Events>,
     /// What the plugin sent in the last block.
     sent: ComWrapper<Events>,
@@ -1678,7 +1765,9 @@ impl Blocks {
         Blocks {
             plugin,
             processor,
-            changes: ComWrapper::new(Changes::new()),
+            changes: ComWrapper::new(Changes::new(0)),
+            shown: ComWrapper::new(Changes::new(QUEUES)),
+            lists_shown: true,
             events: ComWrapper::new(Events::new()),
             sent: ComWrapper::new(Events::new()),
             #[cfg(test)]
@@ -1687,6 +1776,12 @@ impl Blocks {
             outputs: Vec::with_capacity(16),
             silence: 0,
         }
+    }
+
+    /// Takes the parameter changes that the plugin sent in the last block.
+    fn output_changes(&self) -> Vec<(u32, f64)> {
+        let changes = self.shown.take().into_iter();
+        changes.map(|(id, _, value)| (id, value)).collect()
     }
 
     fn process(
@@ -1883,6 +1978,15 @@ impl Blocks {
             .as_com_ref::<IParameterChanges>()
             .expect("parameter changes")
             .as_ptr();
+        self.shown.clear();
+        let shown = if self.lists_shown {
+            self.shown
+                .as_com_ref::<IParameterChanges>()
+                .expect("parameter changes")
+                .as_ptr()
+        } else {
+            std::ptr::null_mut()
+        };
         let events = self
             .events
             .as_com_ref::<IEventList>()
@@ -1911,7 +2015,7 @@ impl Blocks {
                 std::ptr::null_mut()
             },
             inputParameterChanges: changes,
-            outputParameterChanges: std::ptr::null_mut(),
+            outputParameterChanges: shown,
             inputEvents: events,
             outputEvents: sent,
             processContext: std::ptr::null_mut(),
@@ -1920,10 +2024,9 @@ impl Blocks {
         // interfaces. `data` and its two buses, or none for a flush, live
         // through the call. Each bus's channel list holds `numChannels`
         // pointers into buffers that the callers above borrow for at least
-        // `frames` floats. The changes,
-        // their queues and the events are this side's objects, alive
-        // throughout, and the caller lends each SysEx message's bytes for the
-        // call.
+        // `frames` floats. The changes both ways, their queues and the events
+        // are this side's objects, alive throughout, and the caller lends each
+        // SysEx message's bytes for the call.
         let processed = unsafe { self.processor.process(&mut data) };
         self.silence = output.silenceFlags;
         Refused::check(processed)
@@ -1965,13 +2068,13 @@ pub struct AudioSide<'a> {
     host: PhantomData<&'a ()>,
 }
 
-// SAFETY: its changes object, its queues and the pool of points they share
-// are its own, and no other reference reaches them. The component sees them
-// only during a `process` call that this side makes, and every `Rc` of the
-// pool is inside the changes object, so moving the side moves all access to
-// them. Its pointer lists and its MIDI's data events are refilled at each
-// block and read only during it. Its interfaces are `ComPtr`s to a
-// component that is `Send` and `Sync`.
+// SAFETY: its two changes objects, the queues of each and the pool of points
+// that they share are its own, and no other reference reaches them. The
+// component sees them only during a `process` call that this side makes, and
+// every `Rc` of a pool is inside its changes object, so moving the side moves
+// all access to them. Its pointer lists and its MIDI's data events are
+// refilled at each block and read only during it. Its interfaces are
+// `ComPtr`s to a component that is `Send` and `Sync`.
 unsafe impl Send for AudioSide<'_> {}
 
 impl AudioSide<'_> {
@@ -2070,6 +2173,12 @@ impl AudioSide<'_> {
         self.midi.read(midi, changes);
         self.blocks
             .process_midi(inputs, outputs, frames, &mut self.midi, out)
+    }
+
+    /// Takes the output parameter changes of this side's last block, as
+    /// [`TestHost::output_changes`] does.
+    pub fn output_changes(&self) -> Vec<(u32, f64)> {
+        self.blocks.output_changes()
     }
 
     /// Returns the output bus's silence flags after this side's last block.
@@ -2377,6 +2486,9 @@ struct Queue {
     claimed: Cell<Option<int32>>,
     /// How many points the plugin requested.
     reads: Cell<usize>,
+    /// Whether the plugin may add points, as it may to a queue that a block's
+    /// output changes lent it.
+    lent: Cell<bool>,
 }
 
 impl Queue {
@@ -2387,6 +2499,7 @@ impl Queue {
             points: Cell::new((0, 0)),
             claimed: Cell::new(None),
             reads: Cell::new(0),
+            lent: Cell::new(false),
         }
     }
 }
@@ -2443,8 +2556,22 @@ impl IParamValueQueueTrait for Queue {
         kResultOk
     }
 
-    unsafe fn addPoint(&self, _offset: int32, _value: ParamValue, _index: *mut int32) -> tresult {
-        kResultFalse
+    /// Adds a point to a queue that was lent last, as long as the pool has
+    /// room, so it allocates nothing.
+    unsafe fn addPoint(&self, offset: int32, value: ParamValue, index: *mut int32) -> tresult {
+        let (start, end) = self.points.get();
+        let mut pool = self.pool.borrow_mut();
+        if !self.lent.get() || end != pool.len() || pool.len() == pool.capacity() {
+            return kResultFalse;
+        }
+        pool.push((offset, value));
+        self.points.set((start, end + 1));
+        // SAFETY: the SDK's contract: `index` is null or valid for writing
+        // one index during the call.
+        if let Some(index) = unsafe { index.as_mut() } {
+            *index = int32::try_from(end - start).unwrap_or(int32::MAX);
+        }
+        kResultOk
     }
 }
 
@@ -2453,12 +2580,18 @@ struct Changes {
     queues: RefCell<Vec<ComWrapper<Queue>>>,
     pool: Pool,
     count: Cell<usize>,
+    /// How many queues it lends the plugin to fill, 0 for a block's input
+    /// changes.
+    lends: Cell<usize>,
+    /// Whether the queues that it lends refuse every point.
+    refuses_points: Cell<bool>,
 }
 
 impl Changes {
     /// Room for [`QUEUES`] changes a block with [`POINTS`] points between
-    /// them, so a block within that allocates nothing.
-    fn new() -> Self {
+    /// them, so a block within that allocates nothing. It lends the plugin
+    /// `lends` of the queues.
+    fn new(lends: usize) -> Self {
         let pool = Rc::new(RefCell::new(Vec::with_capacity(POINTS)));
         Changes {
             queues: RefCell::new(
@@ -2468,7 +2601,33 @@ impl Changes {
             ),
             pool,
             count: Cell::new(0),
+            lends: Cell::new(lends),
+            refuses_points: Cell::new(false),
         }
+    }
+
+    fn clear(&self) {
+        self.pool.borrow_mut().clear();
+        self.count.set(0);
+    }
+
+    /// Takes each queue's id with its last point's frame and value, and leaves
+    /// none.
+    fn take(&self) -> Vec<(u32, i32, f64)> {
+        let queues = self.queues.borrow();
+        let values = {
+            let pool = self.pool.borrow();
+            let last = |queue: &ComWrapper<Queue>| {
+                let (start, end) = queue.points.get();
+                let points = pool.get(start..end)?;
+                let &(frame, value) = points.last()?;
+                Some((queue.id.get(), frame, value))
+            };
+            let queues = queues.iter().take(self.count.get());
+            queues.filter_map(last).collect()
+        };
+        self.clear();
+        values
     }
 
     fn fill<'a, S: Into<Queued<'a>>>(&self, sends: impl ExactSizeIterator<Item = S>) {
@@ -2514,12 +2673,31 @@ impl IParameterChangesTrait for Changes {
             .map_or(std::ptr::null_mut(), |queue| queue.as_ptr())
     }
 
+    /// Lends the plugin the next queue, with no point yet.
     unsafe fn addParameterData(
         &self,
-        _id: *const ParamID,
-        _index: *mut int32,
+        id: *const ParamID,
+        index: *mut int32,
     ) -> *mut IParamValueQueue {
-        std::ptr::null_mut()
+        let queues = self.queues.borrow();
+        let count = self.count.get();
+        // SAFETY: the SDK's contract: `id` is null or valid for reading and
+        // `index` null or valid for writing, both during the call.
+        let (id, index) = unsafe { (id.as_ref(), index.as_mut()) };
+        let queue = queues.get(count).filter(|_| count < self.lends.get());
+        let (Some(&id), Some(index), Some(queue)) = (id, index, queue) else {
+            return std::ptr::null_mut();
+        };
+        let end = self.pool.borrow().len();
+        queue.id.set(id);
+        queue.claimed.set(None);
+        queue.lent.set(!self.refuses_points.get());
+        queue.points.set((end, end));
+        *index = int32::try_from(count).unwrap_or(int32::MAX);
+        self.count.set(count + 1);
+        queue
+            .as_com_ref::<IParamValueQueue>()
+            .map_or(std::ptr::null_mut(), |queue| queue.as_ptr())
     }
 }
 

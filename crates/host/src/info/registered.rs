@@ -45,11 +45,9 @@ use hapto_params::ParamSet;
 /// proxies. A relative registered controller, and the MIDI that the plugin
 /// sends to its own processor, stay in the block and move nothing.
 ///
-/// - The engine writes the parameter as the plugin's own sync, so the host
-///   re-reads its values and records no automation, because it recorded the
-///   message. The re-read covers every parameter, so while tied controllers
-///   move, the host re-reads at most about six times a second, and once more
-///   when they stop.
+/// - The engine writes the parameter as the plugin's own
+///   [`sync`](hapto_params::AudioParams::sync), so the host shows the value
+///   and records no automation, because it recorded the message.
 /// - A learned controller of the same parameter writes after the route, so
 ///   learn's value wins in a block that holds both.
 /// - A tied controller that follows a Program Change keeps its value when

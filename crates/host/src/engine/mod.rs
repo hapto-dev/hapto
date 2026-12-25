@@ -53,9 +53,7 @@ use std::time::Duration;
 use hapto_ci::Offer;
 use hapto_learn::Learn;
 use hapto_midi::{Articulations, Channel, Group};
-#[cfg(hapto_hosted)]
-use hapto_params::ParamId;
-use hapto_params::{AudioParams, HostEvent, HostEventDrain, ParamSet};
+use hapto_params::{AudioParams, HostEvent, HostEventDrain, ParamId, ParamSet};
 use hapto_ump::Upgrade;
 
 use automation::Automation;
@@ -292,6 +290,20 @@ pub(crate) trait HostLink: Clone + 'static {
 
     /// Tells the host of one edit.
     fn tell(&self, set: &ParamSet, event: HostEvent);
+
+    /// Whether the host can be shown a value at the tick, with
+    /// [`show_value`](Self::show_value). A VST3 host can't. It takes them
+    /// with a block, through [`Engine::show_in_block`], so its shell keeps
+    /// this default.
+    fn shows_at_tick(&self) -> bool {
+        false
+    }
+
+    /// Shows the host the value that the parameter `id` has now,
+    /// `normalized`, for the host to display and not to record, because it
+    /// follows from MIDI that the host records itself. Only for a host that
+    /// [`shows_at_tick`](Self::shows_at_tick).
+    fn show_value(&self, _set: &ParamSet, _id: ParamId, _normalized: f64) {}
 
     /// Asks the host to re-read what `restart` names.
     fn restart(&self, restart: Restart);
@@ -578,7 +590,16 @@ impl<P: Plugin, H> Main<P, H> {
 ///   (VST3's `setProcessing`). The host then sends the same value through
 ///   `process`, in order with its automation. Writing it here as well could
 ///   land it after a newer one. A shell with no processing state (the C
-///   interface) never ignores one.
+///   interface) never ignores one for that.
+/// - **Shown values** are those that a learned controller wrote, and those
+///   that the plugin synced from the audio thread. The host shows them and
+///   records none, because it recorded the MIDI that they follow from. A
+///   shell shows them after a block ([`show_in_block`](Self::show_in_block))
+///   or at the tick ([`HostLink::show_value`]), whichever its format has for
+///   it. Values that no block has taken for half a second end in one
+///   re-read of every value. A host may write a shown value back through the
+///   controller a few blocks later, so a write that only repeats one is
+///   ignored, once and for half a second.
 /// - **Reset** may be asked for on any thread; the next block runs it first.
 /// - **Blocks.** A block that does not play (no processor, a processor that
 ///   panicked, or one an activation holds) is silence, which the shell
@@ -605,8 +626,8 @@ impl<P: Plugin, H> Main<P, H> {
 ///   saves the new state. A load is no such change, and drops the ones
 ///   before it; neither is a preset that the host chose, through its program
 ///   list, Audio Units' present preset or MIDI Program Change, nor a learned
-///   controller's write, which a host hears of a listed parameter only as an
-///   edit, while learn's relay is on.
+///   controller's write, which a host is shown, or hears as an edit while
+///   learn's relay is on.
 /// - **Faults** are counted and reported as the [`faults`](crate::faults)
 ///   module says. An instance's are reported in [`idle`](Self::idle) and
 ///   [`release`](Self::release).
@@ -902,10 +923,16 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// A host write through a controller: ignored while the host is
     /// processing, since it sends the same value through `process`, and
     /// while the relay tells the host of the parameter, since a VST3 host
-    /// sends each told value back. Any thread.
+    /// sends each told value back. One that only repeats a value that the
+    /// host was shown is ignored too, because the host writes each of those
+    /// back here, a few blocks later, when the parameter may have moved on.
+    /// Any thread.
     #[cfg(feature = "vst3")]
     pub(crate) fn controller_write(&self, id: ParamId, normalized: f64) {
-        if !self.processing.load(Ordering::Acquire) && !self.host.relaying(id) {
+        // First, so one that comes while the host is processing counts as
+        // written back.
+        let echo = self.set.take_echo(id, normalized);
+        if !echo && !self.processing.load(Ordering::Acquire) && !self.host.relaying(id) {
             self.host.host_write(id, normalized);
         }
     }
@@ -1495,8 +1522,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     }
 
     /// Tells the host of the edits the plugin made since the last call and of
-    /// the writes that the audio thread relayed, then of a sync's request to
-    /// re-read every value, a latency that moved, the controllers it routes
+    /// the writes that the audio thread relayed, and shows it the values that
+    /// it shouldn't record. Then tells it of a sync's request to re-read
+    /// every value, a latency that moved, the controllers it routes
     /// after the shell brought them in line with learn, articulations that
     /// changed, or what the plugin's profiles bring to the host's interfaces,
     /// all in one restart, and then of state it does not list that changed
@@ -1514,6 +1542,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             }
             self.answers.read(&*plugin)
         });
+        // After the edits, so a value that waited for one goes out now.
+        let unshown = self.show_values(main);
         // Taken only for a host to tell: with none linked yet, the request
         // waits for the tick after one is.
         let linked = Self::linked(main).is_some();
@@ -1523,8 +1553,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             (false, false)
         };
         let mut restart = Restart {
-            // Both are read, so neither waits behind the other.
-            values: linked && (self.set.take_rescan() | self.tied.rescan_due()) || preset,
+            values: linked && self.set.take_rescan() || unshown || preset,
             latency: false,
             controllers: linked && self.sync_controllers(main),
             articulations: false,
@@ -1555,6 +1584,28 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         {
             host.state_changed();
         }
+    }
+
+    /// Shows the host the values that it should display and not record, if it
+    /// can be shown them at a tick, and returns whether it must re-read every
+    /// value instead, because no block has shown what waits.
+    fn show_values(&self, main: &Main<P, H>) -> bool {
+        let Some(host) = Self::linked(main) else {
+            return false;
+        };
+        if host.shows_at_tick() {
+            self.set.show_values(|id, normalized| {
+                // Read for each call, as for an edit's.
+                let host = Self::linked(main);
+                if let Some(host) = &host {
+                    host.show_value(&self.set, id, normalized);
+                }
+                host.is_some()
+            });
+        }
+        main.drain
+            .try_borrow_mut()
+            .is_ok_and(|mut drain| drain.take_late())
     }
 
     /// Keeps the articulations that this tick read, if the plugin

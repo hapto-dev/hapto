@@ -270,7 +270,7 @@ in `new` with `parts.set().audio()` and gives each processor a clone. The host
 hears the change at the next tick as one gesture, so it can record it as
 automation. A change that follows from MIDI that the host records itself, such
 as a message that changes an instrument's setting, is an `AudioParams::sync`
-instead: the host re-reads the value and records nothing.
+instead. The host then shows the value and records nothing.
 
 ## 3. The plugin and its parts
 
@@ -541,9 +541,9 @@ block's MIDI before the processor. Learned writes then land before the
 parameters are read, in the block the controller arrived in, and the
 processor holds nothing of learn.
 
-The host doesn't hear what a controller writes, because most hosts map MIDI to
-parameters themselves, and the plugin's edits would compete with theirs. A
-plugin whose host should show the value, and record it as automation, sets
+The host shows what a controller writes and doesn't record it, because most
+hosts map MIDI to parameters themselves, and the plugin's edits would compete
+with theirs. A plugin whose host should record the value as automation sets
 `tell_host` in learn's [`Config`](../crates/learn/src/mappings.rs). Each
 movement then reaches the host as one gesture, as a user's drag does. Leave it
 off when the controller's MIDI is recorded too, because on playback the recorded

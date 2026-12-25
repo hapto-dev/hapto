@@ -1177,6 +1177,47 @@ fn a_learned_write_that_the_host_hears_and_the_quiet_ticks_after_it_do_not_alloc
     assert_eq!(host.faults(), 0);
 }
 
+/// A VST3 host is shown a learned value with each block, and writes one of
+/// them back after every block.
+#[cfg(all(feature = "vst3", feature = "test-host"))]
+#[test]
+fn a_learned_value_shown_with_each_block_and_written_back_does_not_allocate() {
+    use hapto_host::vst3::{BusEvent, TestHost};
+
+    let mut host = TestHost::<Learned>::new();
+    host.setup(48_000.0, 256).expect("set up");
+    host.activate().expect("active");
+    host.start().expect("started");
+    let volume = host.midi_mapping(0, 7).expect("mapped");
+    let gain = hapto_params::host_id("gain");
+    let events: [BusEvent<'_>; 0] = [];
+    let (mut left, mut right) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    let mut play = |host: &mut TestHost<Learned>, value: f64| {
+        let block = &mut [&mut left[..], &mut right[..]];
+        let points: &[(i32, f64)] = &[(0, value)];
+        host.process_events(block, 256, &events, &[(volume, points)])
+            .expect("played");
+    };
+    // Learn is armed, so it takes the first message as the mapping, which the
+    // tick keeps.
+    play(&mut host, 0.25);
+    host.tick();
+    host.calls();
+    play(&mut host, 0.5);
+    assert_eq!(host.output_changes().len(), 1);
+    assert_no_allocations("learned values shown with each block", || {
+        for step in 1..64_u8 {
+            play(&mut host, f64::from(step) / 64.0);
+            host.set_normalized(gain, 0.5).expect("written back");
+            host.tick();
+        }
+    });
+    let shown = host.output_changes();
+    assert_eq!(shown, [(gain, host.normalized(gain))], "the last block's");
+    assert_eq!(host.calls(), [], "and no re-read");
+    assert_eq!(host.faults(), 0);
+}
+
 #[cfg(all(feature = "cabi", feature = "test-host"))]
 #[test]
 fn midi_through_the_c_interface_with_learn_mapped_and_armed_does_not_allocate() {
@@ -1780,7 +1821,7 @@ fn registered_controllers_through_the_vst3_test_host_s_audio_side_do_not_allocat
 #[cfg(all(feature = "cabi", feature = "test-host"))]
 #[test]
 fn tied_controllers_through_the_c_interface_move_their_parameters_without_allocating() {
-    use hapto_host::cabi::{HaptoPacket, MidiBlock, TestHost};
+    use hapto_host::cabi::{HaptoPacket, HostCall, MidiBlock, TestHost};
     use hapto_ump::{ChannelMessage, ChannelVoice};
 
     let host = TestHost::<Tuned>::new();
@@ -1816,13 +1857,31 @@ fn tied_controllers_through_the_c_interface_move_their_parameters_without_alloca
             midi_in_dropped: 0,
         };
         host.process_with_midi(&mut [&mut left[..], &mut right[..]], 256, block);
+        // The tick shows the host both values.
+        host.idle();
     };
-    play();
-    assert_no_allocations("tied controllers through the C interface", || {
+    // Enough first that the test host's list of calls has room for the rest.
+    for _ in 0..40 {
+        play();
+    }
+    let shown = || {
+        let calls = host.calls();
+        let shown = calls
+            .iter()
+            .filter(|call| matches!(call, HostCall::Show(..)));
+        (shown.count(), calls)
+    };
+    let (warm, calls) = shown();
+    assert_eq!(warm, 80, "{calls:?}");
+    for _ in 0..40 {
+        play();
+    }
+    assert_no_allocations("tied controllers through the C interface, shown", || {
         for _ in 0..8 {
             play();
         }
     });
+    assert_eq!(shown().0, 96);
     // The last channel's value moved each tied parameter.
     let last = hapto_ump::scale::unit_of_32(15 << 27);
     for index in 0..2 {

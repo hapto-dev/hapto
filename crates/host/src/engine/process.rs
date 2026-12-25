@@ -28,6 +28,8 @@ use std::sync::atomic::Ordering;
 use hapto_learn::LearnAudio;
 use hapto_midi::controller::number;
 use hapto_midi::{Decoder, MidiList, MidiOut};
+#[cfg(any(feature = "vst3", feature = "cabi"))]
+use hapto_params::ParamId;
 use hapto_params::{AudioParams, audio_thread};
 use hapto_ump::{ChannelMessage, Midi1Message, SysEx7, Upgrade};
 
@@ -921,6 +923,21 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // SAFETY: this function's contract, passed on whole.
         let block = || unsafe { self.play(frames, inputs, outputs, automation, midi, sent) };
         self.faults.guard(Outcome::Silent, block)
+    }
+
+    /// Hands `show` each value that the host should show and not record, for a
+    /// shell whose host takes them with a block: VST3's as the block's output
+    /// parameter changes, and the C interface's in the block's list.
+    ///
+    /// The shell calls it after [`process`](Self::process), so a value that
+    /// the block moved goes out with that block. `show` returns whether the
+    /// host took the value, and one that it didn't take waits for the next
+    /// block. Thread: audio. It allocates nothing itself and never waits.
+    #[cfg(any(feature = "vst3", feature = "cabi"))]
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub(crate) fn show_in_block(&self, show: impl FnMut(ParamId, f64) -> bool) {
+        let _audio = audio_thread::enter();
+        self.faults.guard((), || self.set.show_values(show));
     }
 
     /// Does what [`process`](Self::process) does, for a host with several

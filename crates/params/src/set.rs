@@ -31,6 +31,7 @@ use crate::live::LiveValues;
 use crate::param::Naming;
 use crate::param::sealed::Token;
 use crate::program::ProgramParams;
+use crate::shown::Shown;
 use crate::ui::UiParams;
 use crate::{
     Kind, Origin, ParamDecl, ParamId, RangeError, Reading, RestoreClock, Writable, audio_thread,
@@ -400,6 +401,7 @@ impl ParamSetBuilder {
             .map(|(index, &id)| (id, ParamId::from_index(index)))
             .collect();
         let host = HostQueue::new(cells.len());
+        let shown = Shown::new(cells.len());
         Arc::new(ParamSet {
             cells,
             by_key,
@@ -407,6 +409,7 @@ impl ParamSetBuilder {
             by_host_id,
             bypass,
             host,
+            shown,
             ui_taken: AtomicBool::new(false),
             clock: RestoreClock::new(),
             live: LiveValues::default(),
@@ -515,6 +518,8 @@ pub struct ParamSet {
     by_host_id: HashMap<u32, ParamId>,
     bypass: Option<ParamId>,
     host: HostQueue,
+    /// The values that the host is shown and doesn't record.
+    shown: Shown,
     ui_taken: AtomicBool,
     clock: Arc<RestoreClock>,
     /// The plugin's live values, which each tick takes.
@@ -717,8 +722,8 @@ impl ParamSet {
         self.cell(id).changes()
     }
 
-    /// Returns whether a sync has asked the host to re-read every value
-    /// since the last call, clearing the request.
+    /// Returns whether a [`ProgramParams::sync`] has asked the host to re-read
+    /// every value since the last call, clearing the request.
     ///
     /// The exporter calls it where VST3's restart and CLAP's rescan may be
     /// made.
@@ -743,14 +748,6 @@ impl ParamSet {
     /// ```
     pub fn take_rescan(&self) -> bool {
         self.host.take_rescan()
-    }
-
-    /// Asks the host to re-read every value at the next tick, as a
-    /// [`sync`](AudioParams::sync) does, for writes that
-    /// [`sync_untold`](AudioParams::sync_untold) made. Any thread.
-    #[doc(hidden)]
-    pub fn request_rescan(&self) {
-        self.host.request_rescan();
     }
 
     /// Returns whether an edit has written a parameter this instance made at
@@ -879,6 +876,10 @@ impl ParamSet {
         &self.host
     }
 
+    pub(crate) fn shown(&self) -> &Shown {
+        &self.shown
+    }
+
     pub(crate) fn release_ui(&self) {
         self.ui_taken.store(false, Ordering::Release);
     }
@@ -904,11 +905,12 @@ impl ParamSet {
 /// The audio thread's handle to the parameters.
 ///
 /// Its writes are constant-time, and none blocks or allocates. The host hears
-/// the processor's own [`edit`](Self::edit) at the next tick, and re-reads its
-/// values after a [`sync`](Self::sync). It never hears
-/// [`host_write`](Self::host_write), which carries its own automation, or
-/// [`learned_write`](Self::learned_write). Drop it off the audio thread,
-/// because if it holds the set's last reference, dropping it frees the set.
+/// the processor's own [`edit`](Self::edit) at the next tick, and can record
+/// it. It shows a [`sync`](Self::sync) and a
+/// [`learned_write`](Self::learned_write), and records neither. It never hears
+/// [`host_write`](Self::host_write), which carries its own automation. Drop
+/// this off the audio thread, because if it holds the set's last reference,
+/// dropping it frees the set.
 ///
 /// # Examples
 ///
@@ -999,7 +1001,8 @@ impl AudioParams {
 
     /// Writes a learned controller's value, as its 0..1 after the mapping's
     /// curve, storing what [`ParamDecl::learned_value`] makes of it: NaN
-    /// writes nothing.
+    /// writes nothing. If that changes the value, the host shows it as it
+    /// shows a [`sync`](Self::sync), and records nothing.
     ///
     /// # Examples
     ///
@@ -1020,7 +1023,10 @@ impl AudioParams {
     /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn learned_write(&self, id: ParamId, normalized: f64) {
-        self.set.cell(id).learned_write(normalized);
+        let cell = self.set.cell(id);
+        if cell.learned_write(normalized) {
+            self.set.shown.wait(cell, id);
+        }
     }
 
     /// Writes a learned controller's value as
@@ -1111,8 +1117,8 @@ impl AudioParams {
     }
 
     /// Writes `value` as the plugin's own sync from the audio thread, so the
-    /// host re-reads its values at the next tick and records no automation.
-    /// Returns whether it changed the value, and takes `param` and `value` as
+    /// host shows the value and records no automation. Returns whether it
+    /// changed the value, and takes `param` and `value` as
     /// [`edit`](Self::edit) does.
     ///
     /// Use it for a change that follows from MIDI that the host records
@@ -1121,8 +1127,17 @@ impl AudioParams {
     /// [`edit`](Self::edit). A relayed value of the parameter that waits for
     /// the tick then goes untold, because the store no longer holds it.
     ///
-    /// The re-read covers every parameter, so a sync suits a setting that
-    /// changes now and then, not a value that moves in every block.
+    /// The host is told of this parameter alone, so a sync suits a value that
+    /// moves in every block too. A VST3 host is told in the block's output
+    /// parameter changes, and an Audio Units host at the main thread's next
+    /// tick. If no block runs for half a second, as while the host
+    /// doesn't process, a VST3 host is asked to re-read every value instead,
+    /// and it may record that. While the user holds the parameter, the host is
+    /// told once they let go.
+    ///
+    /// A plugin that moves its parameters on another thread, for a preset say,
+    /// uses [`ProgramParams::sync`], after which the host always re-reads
+    /// every value.
     ///
     /// Thread: any, the audio thread included.
     ///
@@ -1135,27 +1150,19 @@ impl AudioParams {
     /// # ])?;
     /// # let gain = set.id("gain").expect("declared");
     /// let mut drain = set.take_host_event_drain().expect("the first drain");
+    /// // A controller in the block set the gain.
     /// assert!(set.audio().sync(gain, -6.0));
+    /// assert_eq!(set.value(gain), -6.0);
     ///
-    /// // The host is asked to re-read every value, and told no gesture.
-    /// assert!(set.take_rescan());
+    /// // The host hears no gesture, which it would record, and it isn't
+    /// // asked to re-read every value.
     /// drain.drain(|event| panic!("no gesture: {event:?}"));
+    /// assert!(!set.take_rescan());
     /// # Ok::<(), hapto_params::DeclError>(())
     /// ```
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn sync<P: Writable>(&self, param: P, value: P::Value) -> bool {
         self.write_own(param, value, Own::Sync)
-    }
-
-    /// Writes `value` as [`sync`](Self::sync) does, but asks the host for no
-    /// re-read. The caller asks for one with
-    /// [`ParamSet::request_rescan`] when it chooses, as the engine does for
-    /// a controller that moves in every block, so the host doesn't re-read
-    /// every value at every tick.
-    #[doc(hidden)]
-    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn sync_untold<P: Writable>(&self, param: P, value: P::Value) -> bool {
-        self.write_own(param, value, Own::Untold)
     }
 
     /// Whether the host hears a relayed burst of the parameter now. A shell
@@ -1168,10 +1175,8 @@ impl AudioParams {
     }
 
     /// The plugin's own write from the audio thread: an edit, which the relay
-    /// tells the host, a sync, which asks it to re-read every value, or an
-    /// untold sync, which asks nothing.
+    /// tells the host, or a sync, which the host is shown.
     fn write_own<P: Writable>(&self, param: P, value: P::Value, own: Own) -> bool {
-        let edit = own == Own::Edit;
         let named = param.named(Token(()));
         let (cell, listed) = match named.0 {
             Naming::Id(id) => (self.set.cell(id), Some(id)),
@@ -1186,13 +1191,15 @@ impl AudioParams {
             return false;
         }
         let host = self.set.host();
-        let changes = cell.store_then_publish(value, Origin::Program, || match (listed, own) {
-            (Some(_), Own::Sync) => host.request_rescan(),
-            (None, Own::Edit) => host.mark_unlisted(),
-            _ => {}
+        let changes = cell.store_then_publish(value, Origin::Program, || {
+            if (listed, own) == (None, Own::Edit) {
+                host.mark_unlisted();
+            }
         });
-        if let (Some(id), true) = (listed, edit) {
-            host.relay(id, changes);
+        match (listed, own) {
+            (Some(id), Own::Edit) => host.relay(id, changes),
+            (Some(id), Own::Sync) => self.set.shown.wait(cell, id),
+            (None, _) => {}
         }
         true
     }
@@ -1203,10 +1210,8 @@ impl AudioParams {
 enum Own {
     /// The relay tells the host, as a gesture.
     Edit,
-    /// The host re-reads every value at the next tick.
+    /// The host shows it and records nothing.
     Sync,
-    /// The caller asks for the re-read itself.
-    Untold,
 }
 
 mod param_cell;

@@ -272,7 +272,8 @@ or `AnyLayout` at each width its plugin lists.
 A write from MIDI learn, with [`Origin::Learn`](../crates/params/src/origin.rs).
 It lands on the audio thread in the block its message arrived in, opens no
 gesture and records no undo step ([`LearnAudio`](../crates/learn/src/audio.rs)).
-The host hears it only through the [relay](#relay), when the plugin turns it on.
+The host shows it as a [shown value](#shown-value), or hears it as an edit
+through the [relay](#relay) when the plugin turns that on.
 
 ### Live value
 
@@ -474,6 +475,15 @@ moves, and a [remap](#remap) whose own controller it is still plays
 ([`SharedControllers`](../crates/learn/src/shared.rs)). A plugin names them in
 `Plugin::shared_controllers`.
 
+### Shown value
+
+A parameter's value that the host displays and doesn't record, because it
+follows from MIDI that the host records itself: a [learned
+write](#learned-write), a tied registered controller's, or an
+[`AudioParams::sync`](../crates/params/src/set.rs). A VST3 host gets it in a
+block's output parameter changes, and an Audio Units host as a value event at
+the tick ([shown.rs](../crates/params/src/shown.rs)).
+
 ### Slot (MIDI device)
 
 One of the 16 places that an open MIDI device holds among the app's inputs or
@@ -528,10 +538,10 @@ starves another ([watch](#watch)).
 
 A write that opens no gesture and asks the host to re-read values, for a preset
 recall or a randomise. [`ProgramParams::sync`](../crates/params/src/program.rs)
-runs on any thread but audio, and
-[`AudioParams::sync`](../crates/params/src/set.rs) on the audio thread. The
-engine writes the parameter of a tied registered controller as a sync too, and
-asks the host to re-read at most every 10 ticks while such controllers move.
+runs on any thread but audio. [`AudioParams::sync`](../crates/params/src/set.rs)
+runs on the audio thread, and the host only shows the value that it wrote (a
+[shown value](#shown-value)). The engine writes the parameter of a tied
+registered controller that way.
 
 ### Target
 

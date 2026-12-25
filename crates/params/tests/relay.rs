@@ -1,7 +1,8 @@
 //! The parameter writes made on the audio thread that the host hears: each
 //! burst one gesture, the newest value at each tick, nothing while the user
 //! holds the parameter, nothing that another write replaced, and a begin
-//! always before its end. And the audio thread's sync, which the host re-reads.
+//! always before its end. And the audio thread's sync, of which the host hears
+//! no gesture.
 
 use std::sync::Arc;
 
@@ -84,7 +85,7 @@ fn a_learned_edit_is_told_only_when_it_changes_the_value() {
     audio.learned_edit(gain, f64::NAN);
     assert_eq!(set.read(gain).origin, Origin::Learn);
     assert_eq!(tick(&mut drain), [HostEvent::Begin(gain), value(gain, 7.0)]);
-    // A learned write never reaches the host.
+    // A learned write is no gesture.
     audio.learned_write(gain, 0.1);
     assert_eq!(ticks(&mut drain, RELAY_IDLE_TICKS), [HostEvent::End(gain)]);
 }
@@ -313,7 +314,7 @@ fn a_relayed_value_that_another_write_replaced_is_not_told() {
 }
 
 #[test]
-fn a_sync_from_the_audio_thread_asks_for_a_re_read_and_records_nothing() {
+fn a_sync_from_the_audio_thread_is_no_gesture_and_asks_for_no_re_read() {
     let set = set_of(&["gain"]);
     let gain = set.id("gain").expect("declared");
     let mut drain = set.take_host_event_drain().expect("the first drain");
@@ -323,7 +324,6 @@ fn a_sync_from_the_audio_thread_asks_for_a_re_read_and_records_nothing() {
         (set.value(gain), set.read(gain).origin),
         (7.0, Origin::Program)
     );
-    assert!(set.take_rescan());
     assert!(!audio.sync(gain, 7.0), "no change");
     assert!(!audio.sync(gain, f32::NAN));
     assert!(!set.take_rescan());

@@ -633,12 +633,18 @@ Two tools cover what real threads cannot make happen on demand:
     own (`crates/learn/src/capture/tests.rs`,
     `crates/learn/tests/exclusive.rs`);
   - the parameters' host event queue: a drain racing a gesture hears one
-    balanced bracket (`crates/params/src/host_events.rs`);
+    balanced bracket, and the parameter counts as edited until the drain has
+    told the host of the end (`crates/params/src/host_events.rs`);
   - the same queue's relay: a drain racing the audio thread's edits of three
     parameters hears each one's newest value, and no parameter twice, and
     leaves the ring empty; two writers lose no parameter in a ring of two; and a
     drain made while the audio thread edits leaves the ring in step with the
     flags (`crates/params/src/host_events.rs`);
+  - the values that the host is shown: the audio thread's syncs race a thread
+    that shows them, and the host ends with the newest value; two threads that
+    show values at once show and remember each one once; and a value that the
+    host writes back as soon as it has it is recognised, once
+    (`crates/params/src/shown.rs`);
   - the parameters' count-then-value read: a read never has a count newer than
     its value (`crates/params/src/set/tests.rs`);
   - the parameters' store under two writers: a user's write on the UI thread
@@ -647,10 +653,10 @@ Two tools cover what real threads cannot make happen on demand:
     the race returns one writer's value with that writer's origin
     (`crates/params/src/set/tests.rs`);
   - the parameters' writes with a step between store and publish: a user's
-    write and a sync race a reader that compares counts, takes the re-read
-    request and drains the host queue. The reader never shows a count or a
-    request newer than the value, and the store always holds at least the value
-    the host heard (`crates/params/src/set/tests.rs`);
+    write and a `ProgramParams` sync race a reader that compares counts, takes
+    the re-read request and drains the host queue. The reader never shows a
+    count or a request newer than the value, and the store always holds at least
+    the value the host heard (`crates/params/src/set/tests.rs`);
   - the exporters' audio slot: a block racing an activation sees one whole
     processor. A panicking block racing one marks only its own processor
     (`crates/host/src/boundary/loom_models.rs`,

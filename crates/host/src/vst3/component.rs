@@ -99,6 +99,8 @@ impl Handler {
     }
 }
 
+/// The host is shown a value only in a block, as an output parameter change
+/// ([`add_change`]), so the defaults of `shows_at_tick` and `show_value` stay.
 impl HostLink for Handler {
     /// A host may have read the latency before activating, as JUCE's
     /// hosting does, so an activation's is told at the next tick.
@@ -558,7 +560,17 @@ impl<P: Plugin> Component<P> {
         // or an input handed again as its output in place. A host that broke
         // it would get wrong audio, not an unsound access: `Channels` gives
         // no two channels a float in common.
-        match unsafe { engine.process(frames, inputs, outputs, writes, midi, sent) } {
+        let outcome = unsafe { engine.process(frames, inputs, outputs, writes, midi, sent) };
+        // SAFETY: the SDK makes `outputParameterChanges` null or the host's
+        // `IParameterChanges`, alive with every queue it hands out until
+        // `process` returns. `ComRef` borrows it for no longer than that.
+        if let Some(changes) = unsafe { ComRef::from_raw(data.outputParameterChanges) } {
+            engine.show_in_block(|id, normalized| {
+                // SAFETY: as above.
+                unsafe { add_change(changes, engine.set().host_id(id), normalized) }
+            });
+        }
+        match outcome {
             Outcome::Empty => {}
             // SAFETY: as above, as `silence` requires.
             Outcome::Silent => unsafe { silence(data) },
@@ -632,6 +644,25 @@ unsafe fn read_changes(
             (read == kResultOk).then(|| (u32::try_from(offset).unwrap_or(0), value))
         });
     }
+}
+
+/// Adds `normalized` to the block's output parameter changes as the value of
+/// the parameter that hosts know as `id`, at the block's first frame, and
+/// returns whether the host took it.
+///
+/// A host displays such a change and doesn't record it, unlike an edit
+/// through `IComponentHandler` or a value that it re-reads.
+///
+/// # Safety
+///
+/// `changes` and the queue that it hands out are alive until this call
+/// returns, as the SDK promises for the changes `process` receives.
+unsafe fn add_change(changes: ComRef<'_, IParameterChanges>, id: ParamID, normalized: f64) -> bool {
+    let mut index = 0;
+    // SAFETY: the caller's contract, with `id` and `index` on this stack.
+    let queue = unsafe { ComRef::from_raw(changes.addParameterData(&id, &mut index)) };
+    // SAFETY: as above.
+    queue.is_some_and(|queue| unsafe { queue.addPoint(0, normalized, &mut index) == kResultOk })
 }
 
 impl<P: Plugin> Drop for Component<P> {

@@ -330,13 +330,14 @@ fn a_learned_mapping_is_told_and_what_its_controller_writes_is_not<S: Shell>() {
     host.tick();
     assert_eq!(host.heard(), NOTHING, "told once");
 
-    // Both controllers move: the values land, and the host hears nothing.
+    // Both controllers move: the values land, and the host hears of no change
+    // to save. It's only shown the listed parameter's value.
     controller(11, 127);
     controller(7, 127);
     assert_eq!(kit(|kit| (kit.gain.get(), kit.drive.get())), (10.0, 1.0));
     host.tick();
     host.tick();
-    assert_eq!(host.heard(), NOTHING);
+    assert_eq!(host.heard().state, 0);
 
     // A mapping removed is a change too.
     kit(|kit| {

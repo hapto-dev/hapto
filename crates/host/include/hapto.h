@@ -29,11 +29,12 @@
 //   reads or writes them meanwhile. Any two channels, in either list, are
 //   one buffer or share no float: an output may be an input's buffer, as
 //   in place. `midi_in` is null or valid for reading its count of
-//   packets, `midi_out` null or valid for writing its capacity, and
-//   `midi_out_count` null or valid for writing one count, until `process`
-//   returns. Nothing else reads or writes them meanwhile, and none shares
-//   a byte with another, with a channel or with the `HaptoProcess`, so
-//   MIDI is never processed in place.
+//   packets, `midi_out` and `shown` null or valid for writing their
+//   capacities, and `midi_out_count` and `shown_count` null or valid for
+//   writing one count, until `process` returns. Nothing else reads or
+//   writes them meanwhile, and none shares a byte with another, with a
+//   channel or with the `HaptoProcess`, so MIDI is never processed in
+//   place.
 // - A `HaptoHost`'s callbacks and context stay valid until `destroy`
 //   returns; `save`'s writer and its context, until `save` returns.
 //
@@ -53,7 +54,7 @@ extern "C" {
 // The interface's version: the adapter refuses a plugin built against
 // another. The header and the plugin are built from one commit, so it
 // moves only when the interface does.
-#define HAPTO_ABI_VERSION 4u
+#define HAPTO_ABI_VERSION 5u
 
 // A `HaptoProcess` flag for a caller that takes only MIDI 1.0 out, as
 // JUCE's `MidiBuffer` does.
@@ -123,8 +124,15 @@ extern "C" {
 // The parameter is the plugin's bypass, for the host to drive as such.
 #define HAPTO_PARAM_BYPASS 1u
 
-// The host should re-read every parameter's value: a sync changed
-// values without a gesture.
+// The host should re-read every parameter's value: a preset, or the
+// plugin's own sync from another thread than the audio thread, changed
+// values without a gesture. A `load` that the caller makes doesn't lead
+// to this, so the caller reads every value after it.
+//
+// The caller also gets this in place of the values that `HaptoHost`'s
+// `show_value` describes, at most about twice a second, while it takes
+// them neither there nor in a block's `shown`, or while `shown` has no
+// room for all of them.
 #define HAPTO_RESTART_VALUES 1u
 
 // The latency changed; read it again with `latency`.
@@ -220,6 +228,15 @@ typedef struct HaptoPacket {
     // packet shorter than four words leaves the rest 0.
     uint32_t words[4];
 } HaptoPacket;
+
+// A value that the host should show and not record, which a block hands
+// the caller in `HaptoProcess`'s `shown`.
+typedef struct HaptoShown {
+    // The parameter's index.
+    uint32_t index;
+    // The value that it has now, as 0..1.
+    double normalized;
+} HaptoShown;
 
 // One block of audio and MIDI.
 //
@@ -318,6 +335,24 @@ typedef struct HaptoProcess {
     // what they were, so a note-off may be among them. A caller that lost
     // none passes 0.
     uint32_t midi_in_dropped;
+    // How many values `shown` has room for. A value that has no room
+    // waits for the next block.
+    uint32_t shown_capacity;
+    // Room for the values that the host should show and not record, as
+    // `shown_capacity` of them, or null for none.
+    //
+    // It is for a caller that can pass such a value on only from the
+    // thread that processes, as a VST3 host takes it. `HaptoHost`'s
+    // `show_value` says what the values are, and a caller that passes
+    // this list leaves that callback null. The plugin writes each
+    // parameter that moved once, with the value that it has as the block
+    // ends. A caller gives it room for every parameter, because one that
+    // finds none may wait until the plugin calls `restart` for it. A
+    // block of 0 frames writes them too.
+    HaptoShown* shown;
+    // Where the plugin writes how many values it wrote to `shown` each
+    // block, or null if `shown` is.
+    uint32_t* shown_count;
 } HaptoProcess;
 
 // What the plugin calls back, only inside `idle` or `destroy`, on the
@@ -333,6 +368,23 @@ typedef struct HaptoHost {
     // The parameter at `index` now holds `normalized`, already stored:
     // tell the host, and do not write it back.
     void (*perform_edit)(void* context, uint32_t index, double normalized);
+    // The parameter at `index` now holds `normalized`, already stored,
+    // because of MIDI that the host records itself: a learned
+    // controller, a controller that the plugin ties to the parameter, or
+    // the plugin's own sync of that one parameter.
+    //
+    // Have the host show the value and record no automation of it. If it
+    // did record it, the project would hold the movement twice, and the
+    // automation would play against the controller. A parameter that
+    // moved several times since the last `idle` comes once, with its
+    // newest value, and never inside a gesture on it.
+    //
+    // Null for a caller that can't do so from `idle`. The plugin then
+    // writes these values to `HaptoProcess`'s `shown`. For a caller that
+    // takes them in neither way, or that isn't processing, it calls
+    // `restart` with `HAPTO_RESTART_VALUES` after half a second instead,
+    // and a host may record what it then re-reads.
+    void (*show_value)(void* context, uint32_t index, double normalized);
     // The gesture on the parameter at `index` ended.
     void (*end_edit)(void* context, uint32_t index);
     // `flags` holds `HAPTO_RESTART_VALUES` and `HAPTO_RESTART_LATENCY`,
@@ -409,6 +461,18 @@ typedef struct HaptoPlugin {
     // A host write of 0..1: the host's automation or a control.
     // Any thread, the audio thread included.
     void (*set)(HaptoInstance* instance, uint32_t index, double normalized);
+    // Whether a write of `normalized` that the host is about to make
+    // only sends back a value that it was shown in the last half second.
+    // It forgets that value, so it returns false for the same write a
+    // second time.
+    //
+    // A host may write each value that it is shown back a few blocks
+    // later, when the parameter may have moved on. So a caller calls this
+    // before `set`, and makes no write that it returns true for. It is
+    // only for a host that sends such values back, and never for
+    // automation, which must always land. Any thread, the audio thread
+    // included.
+    bool (*take_echo)(HaptoInstance* instance, uint32_t index, double normalized);
     // The text for `normalized`, written to `text` with a terminator, cut
     // at a character to fit `capacity`.
     //
@@ -487,7 +551,10 @@ HAPTO_LAYOUT(offsetof(HaptoLayout, outputs) == 4);
 HAPTO_LAYOUT(sizeof(HaptoPacket) == 20);
 HAPTO_LAYOUT(offsetof(HaptoPacket, frame) == 0);
 HAPTO_LAYOUT(offsetof(HaptoPacket, words) == 4);
-HAPTO_LAYOUT(sizeof(HaptoProcess) == 72);
+HAPTO_LAYOUT(sizeof(HaptoShown) == 16);
+HAPTO_LAYOUT(offsetof(HaptoShown, index) == 0);
+HAPTO_LAYOUT(offsetof(HaptoShown, normalized) == 8);
+HAPTO_LAYOUT(sizeof(HaptoProcess) == 88);
 HAPTO_LAYOUT(offsetof(HaptoProcess, inputs) == 0);
 HAPTO_LAYOUT(offsetof(HaptoProcess, outputs) == 8);
 HAPTO_LAYOUT(offsetof(HaptoProcess, input_count) == 16);
@@ -500,14 +567,18 @@ HAPTO_LAYOUT(offsetof(HaptoProcess, midi_out_count) == 48);
 HAPTO_LAYOUT(offsetof(HaptoProcess, midi_out_capacity) == 56);
 HAPTO_LAYOUT(offsetof(HaptoProcess, flags) == 60);
 HAPTO_LAYOUT(offsetof(HaptoProcess, midi_in_dropped) == 64);
-HAPTO_LAYOUT(sizeof(HaptoHost) == 48);
+HAPTO_LAYOUT(offsetof(HaptoProcess, shown_capacity) == 68);
+HAPTO_LAYOUT(offsetof(HaptoProcess, shown) == 72);
+HAPTO_LAYOUT(offsetof(HaptoProcess, shown_count) == 80);
+HAPTO_LAYOUT(sizeof(HaptoHost) == 56);
 HAPTO_LAYOUT(offsetof(HaptoHost, context) == 0);
 HAPTO_LAYOUT(offsetof(HaptoHost, begin_edit) == 8);
 HAPTO_LAYOUT(offsetof(HaptoHost, perform_edit) == 16);
-HAPTO_LAYOUT(offsetof(HaptoHost, end_edit) == 24);
-HAPTO_LAYOUT(offsetof(HaptoHost, restart) == 32);
-HAPTO_LAYOUT(offsetof(HaptoHost, flags) == 40);
-HAPTO_LAYOUT(sizeof(HaptoPlugin) == 160);
+HAPTO_LAYOUT(offsetof(HaptoHost, show_value) == 24);
+HAPTO_LAYOUT(offsetof(HaptoHost, end_edit) == 32);
+HAPTO_LAYOUT(offsetof(HaptoHost, restart) == 40);
+HAPTO_LAYOUT(offsetof(HaptoHost, flags) == 48);
+HAPTO_LAYOUT(sizeof(HaptoPlugin) == 168);
 HAPTO_LAYOUT(offsetof(HaptoPlugin, abi_version) == 0);
 HAPTO_LAYOUT(offsetof(HaptoPlugin, layout_count) == 8);
 HAPTO_LAYOUT(offsetof(HaptoPlugin, layout) == 16);
@@ -517,17 +588,18 @@ HAPTO_LAYOUT(offsetof(HaptoPlugin, param_count) == 40);
 HAPTO_LAYOUT(offsetof(HaptoPlugin, param_info) == 48);
 HAPTO_LAYOUT(offsetof(HaptoPlugin, get) == 56);
 HAPTO_LAYOUT(offsetof(HaptoPlugin, set) == 64);
-HAPTO_LAYOUT(offsetof(HaptoPlugin, text) == 72);
-HAPTO_LAYOUT(offsetof(HaptoPlugin, parse) == 80);
-HAPTO_LAYOUT(offsetof(HaptoPlugin, activate) == 88);
-HAPTO_LAYOUT(offsetof(HaptoPlugin, deactivate) == 96);
-HAPTO_LAYOUT(offsetof(HaptoPlugin, idle) == 104);
-HAPTO_LAYOUT(offsetof(HaptoPlugin, latency) == 112);
-HAPTO_LAYOUT(offsetof(HaptoPlugin, tail) == 120);
-HAPTO_LAYOUT(offsetof(HaptoPlugin, save) == 128);
-HAPTO_LAYOUT(offsetof(HaptoPlugin, load) == 136);
-HAPTO_LAYOUT(offsetof(HaptoPlugin, reset) == 144);
-HAPTO_LAYOUT(offsetof(HaptoPlugin, process) == 152);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, take_echo) == 72);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, text) == 80);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, parse) == 88);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, activate) == 96);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, deactivate) == 104);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, idle) == 112);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, latency) == 120);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, tail) == 128);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, save) == 136);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, load) == 144);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, reset) == 152);
+HAPTO_LAYOUT(offsetof(HaptoPlugin, process) == 160);
 #undef HAPTO_LAYOUT
 #else
 #error "this hapto.h asserts the layout of a 64-bit target"

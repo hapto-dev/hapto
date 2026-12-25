@@ -5,9 +5,8 @@
 //!   RPN, and the processor reads the new value in that block.
 //! - The message leaves the block, so the processor reads it only through the
 //!   parameter. Any other registered controller reaches the processor.
-//! - The host re-reads the values at the next tick, at most every few ticks
-//!   while a controller moves and once more when it rests, and hears of no
-//!   gesture, so it records no automation.
+//! - The host is shown the new value at the next tick and hears of no gesture
+//!   and no re-read, so it records no automation.
 //! - A stepped parameter takes an equal share of the 32 bits for each step,
 //!   as MIDI 2.0's bit scaling has it, and an on/off parameter its two halves.
 //! - A controller that the Piano Profile claims moves its parameter only on
@@ -21,7 +20,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use hapto_host::cabi::{HaptoPacket, HostCall, MidiBlock, RESTART_VALUES, TestHost};
+use hapto_host::cabi::{HaptoPacket, HostCall, MidiBlock, TestHost};
 use hapto_host::ci::{Identity, Offer, ProfileId};
 use hapto_host::layout::Width;
 use hapto_host::midi::{Channel, Group, Message};
@@ -262,18 +261,11 @@ fn index(host: &TestHost<Spatial>, key: &str) -> u32 {
         .expect("a parameter with that key")
 }
 
-/// Returns how many of `calls` ask the host to re-read the values.
-fn re_reads(calls: &[HostCall]) -> usize {
-    calls
-        .iter()
-        .filter(|call| matches!(call, HostCall::Restart(flags) if flags & RESTART_VALUES != 0))
-        .count()
-}
-
 #[test]
 fn a_tied_controller_moves_its_parameter_in_its_block_and_leaves_the_block() {
     let host = running();
     let azimuth = index(&host, "azimuth");
+    host.idle();
     let _ = host.calls();
     // The azimuth, and the coarse tuning (bank 0, index 2), which the plugin
     // ties to nothing.
@@ -287,16 +279,9 @@ fn a_tied_controller_moves_its_parameter_in_its_block_and_leaves_the_block() {
     assert!((read - 0.75).abs() < 1e-6, "read in the block: {read}");
     assert!((host.get(azimuth) - 0.75).abs() < 1e-6);
     assert_eq!(reached, [(0, 2)], "only the untied controller");
-    // The host re-reads the values at the tick, and hears of no gesture.
+    // The host is shown the value at the tick, and hears of nothing else.
     host.idle();
-    let calls = host.calls();
-    assert_eq!(re_reads(&calls), 1, "{calls:?}");
-    assert!(
-        !calls
-            .iter()
-            .any(|call| matches!(call, HostCall::Begin(_) | HostCall::Perform(..))),
-        "{calls:?}"
-    );
+    assert_eq!(host.calls(), [HostCall::Show(azimuth, host.get(azimuth))]);
     assert_eq!(host.faults(), 0);
 }
 
@@ -384,23 +369,22 @@ fn a_claimed_controller_moves_its_parameter_only_where_the_profile_is_on() {
 }
 
 #[test]
-fn a_sweep_asks_the_host_to_re_read_every_few_ticks_and_once_when_it_rests() {
+fn a_sweep_shows_the_host_one_value_a_tick_and_nothing_at_rest() {
     let host = running();
+    let azimuth = index(&host, "azimuth");
     host.idle();
     let _ = host.calls();
-    // A second of sweeping at a block a tick, and a tick at rest.
-    let mut asked = 0;
-    for step in 0..60_u32 {
+    // Two blocks a tick.
+    for step in 1..30_u32 {
         play(&host, &[registered(0, 0x3D, 0, step << 26)]);
+        play(&host, &[registered(0, 0x3D, 0, step << 27)]);
         host.idle();
-        asked += re_reads(&host.calls());
+        assert_eq!(host.calls(), [HostCall::Show(azimuth, host.get(azimuth))]);
     }
-    host.idle();
-    asked += re_reads(&host.calls());
-    // At once, then every ten ticks, then at rest.
-    assert_eq!(asked, 7);
-    host.idle();
-    assert_eq!(re_reads(&host.calls()), 0);
+    for _ in 0..30 {
+        host.idle();
+    }
+    assert_eq!(host.calls(), []);
 }
 
 #[test]

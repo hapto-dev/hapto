@@ -62,6 +62,12 @@ impl HostLink for Link {
 
     fn tell(&self, _set: &ParamSet, _event: HostEvent) {}
 
+    /// The app reads the values itself, so there is nothing to show it. The
+    /// tick still takes the values that wait, or it would ask for a re-read.
+    fn shows_at_tick(&self) -> bool {
+        true
+    }
+
     fn restart(&self, _restart: Restart) {}
 
     fn state_changed(&self) {}
