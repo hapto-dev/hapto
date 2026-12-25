@@ -641,7 +641,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   declaration's format and parse run on the thread of the host's call, so they
   must not read the plugin's state ([a parameter's own text][text]).
 - Which thread is main: VST3 builds the plugin at `initialize`, on the thread
-  that calls it, which stays its main thread, and the Audio Units exporter
+  that calls it, which stays its main thread. A `setActive` from another thread
+  is left to the next tick there (`engine/activation.rs`), as MuseScore Studio
+  needs. The Audio Units exporter
   builds it at `Open` the same way. When that thread is the process's main
   thread, an Audio Units `Initialize` or `Uninitialize` from another thread
   runs there, as macOS's out-of-process hosting needs. The C interface keeps a

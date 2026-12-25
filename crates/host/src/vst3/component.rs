@@ -830,25 +830,17 @@ impl<P: Plugin> IComponentTrait for Component<P> {
             let Some(engine) = self.engine() else {
                 return kNotInitialized;
             };
-            let Some(main) = engine.main() else {
-                return kResultFalse;
-            };
-            let done = if state != 0 {
+            let active = state != 0;
+            if active {
                 // The kept notes belong to the last activation.
                 self.notes.hold().clear();
                 self.midi_out.hold().clear();
-                let setup = main.setup().unwrap_or(Setup::FALLBACK);
-                let activated = engine.activate(&main, setup, engine.layout());
-                if activated {
-                    // The host may have read the latency before activating,
-                    // as JUCE's hosting does.
-                    engine.tell_latency(&main);
-                }
-                activated
+            }
+            if engine.set_active(active) {
+                kResultOk
             } else {
-                engine.deactivate(&main)
-            };
-            if done { kResultOk } else { kResultFalse }
+                kResultFalse
+            }
         })
     }
 
@@ -987,9 +979,6 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
             let Some(engine) = self.engine() else {
                 return kNotInitialized;
             };
-            let Some(main) = engine.main() else {
-                return kResultFalse;
-            };
             if setup.symbolicSampleSize != SymbolicSampleSizes_::kSample32 as int32 {
                 return kResultFalse;
             }
@@ -998,7 +987,7 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
             let Some(setup) = Setup::new(setup.sampleRate, max_frames) else {
                 return kInvalidArgument;
             };
-            main.set_setup(setup);
+            engine.set_setup(setup);
             kResultOk
         })
     }

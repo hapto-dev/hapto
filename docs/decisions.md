@@ -1828,6 +1828,19 @@ no plugin (no parameters, no latency, the first declared layout). Main-thread
 state is reached only on that thread, and a call that must run there and arrives
 elsewhere is refused and counted.
 
+`setupProcessing` and `setActive` are the exception (the owner's choice,
+2026-12-25). The SDK puts both on the main thread, but MuseScore Studio 4 makes
+them on its audio engine's thread at each start and stop of playback, and
+without them an instrument is silent there and an effect does nothing. A setup
+is only stored, so any thread stores it. An activation or a deactivation runs
+the plugin's own code, so the next tick does it on the main thread, and the last
+such call wins. An activation's call waits for that tick, for 100 ms at most, so
+that the host's first block plays. Past that no later call waits until a tick
+comes, because the main thread may be waiting for the caller. An instance that
+nothing ticks (D53) stays inactive in such a host. On Linux, MuseScore Studio
+offers a run loop only through the editor's frame, so an instance there stays
+inactive until its editor opens.
+
 This refines D51: the plugin still need not be `Send`, and the exporter checks
 the thread at run time rather than ask it to be. The bus layout, latency and
 tail are answered on any thread, from what the main thread last read. An
@@ -1962,11 +1975,14 @@ for any other platform the exporter does not build (D74).
 
 **Alternatives.** The alternative was a separate controller class, as JUCE built
 it, which needs a second copy of every value kept in step through the host; for
-the main thread, the thread that creates the instance. For a controller write
-while the host processes: ignoring every one, as Hapto did, which lost what the
-user set while no block ran; landing every one, which lets an old value replace
-newer automation; and keeping each until a block or a save, which would land an
-old value over a project loaded in between.
+the main thread, the thread that creates the instance. For an activation on
+another thread: refusing it, as Hapto did; activating on the calling thread,
+which only a plugin that is `Send` allows; and a queue of every such call, which
+the last one makes needless. For a controller write while the host processes:
+ignoring every one, as Hapto did, which lost what the user set while no block
+ran; landing every one, which lets an old value replace newer automation; and
+keeping each until a block or a save, which would land an old value over a
+project loaded in between.
 
 [History](decision-history.md#d59-the-shape-of-the-vst3-exporter)
 

@@ -55,6 +55,7 @@ mod presets;
 mod profiles;
 mod registered;
 mod run_loop;
+mod threads;
 mod told;
 
 const PARAMS: &[ParamDecl] = &[
@@ -781,18 +782,17 @@ fn a_main_thread_call_from_another_thread_is_refused() {
     let host = TestHost::<Probe>::new();
     // On the other thread; the host's check sees every thread's.
     host.expect_faults(1);
-    let (plugin, _, controller) = host.interfaces();
-    let (plugin, controller): (ComPtr<IComponent>, ComPtr<IEditController>) =
-        (plugin.clone(), controller.clone());
+    let controller: ComPtr<IEditController> = host.interfaces().2.clone();
     std::thread::scope(|scope| {
         scope.spawn(|| {
             let faults = thread_faults();
-            // SAFETY: the component is alive while `plugin` and
-            // `controller` hold their references, and no call passes a
-            // pointer; from this thread, which is not its main one, it must
-            // refuse the main-thread call without touching that state.
+            // SAFETY: the component is alive while `controller` holds its
+            // reference, and no call passes a pointer but a null one, which
+            // the SDK allows. From this thread, which is not its main one, it
+            // must refuse the main-thread call without touching that state.
             unsafe {
-                assert_eq!(plugin.setActive(1), kResultFalse);
+                let handler = controller.setComponentHandler(std::ptr::null_mut());
+                assert_eq!(handler, kResultFalse);
                 assert_eq!(thread_faults(), faults + 1);
                 assert_eq!(controller.getParameterCount(), 3, "no main-thread state");
                 assert_eq!(controller.getParamNormalized(GAIN), 0.5);
@@ -1507,16 +1507,14 @@ fn the_plugin_is_built_at_initialize_on_the_thread_that_calls_it() {
             .spawn(|| {
                 let faults = thread_faults();
                 // SAFETY: as above, from a thread that is not the main one.
-                let answers =
-                    unsafe { (plugin.initialize(std::ptr::null_mut()), plugin.setActive(1)) };
-                (answers, thread_faults() - faults)
+                let answer = unsafe { plugin.initialize(std::ptr::null_mut()) };
+                (answer, thread_faults() - faults)
             })
             .join()
             .expect("the other thread")
     });
-    assert_eq!(plugin, (kResultFalse, kResultFalse), "refused elsewhere");
-    assert_eq!(faults, 2);
-    assert_eq!(probe(|state| state.setups.len()), 0);
+    assert_eq!(plugin, kResultFalse, "refused elsewhere");
+    assert_eq!(faults, 1);
 }
 
 /// Activates a component, releases it on another thread, and answers the

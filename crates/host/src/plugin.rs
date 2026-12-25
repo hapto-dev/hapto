@@ -29,7 +29,8 @@ use crate::values::Values;
 ///
 /// - **Main thread:** every method here, and the plugin's drop. It is the
 ///   thread that initializes a VST3 instance or calls the C interface's
-///   `create`. A call that arrives on another thread is refused.
+///   `create`. A call that arrives on another thread is refused, except that
+///   a VST3 host's setup and activation there wait for the next tick here.
 /// - **Any thread, one call at a time:** a plugin that is `Send` has no main
 ///   thread through the C interface. Where a method says "Thread: main",
 ///   each call, and the drop, may come on a different thread. Two never run

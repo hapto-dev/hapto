@@ -713,11 +713,13 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/boundary.rs`: `MainThread`, `AudioSlot`
 - `crates/host/src/engine/automation.rs`: module, `Point`, `Points::queue`, `Points::apply`
 - `crates/host/src/engine/mod.rs`: module, `Engine`, `Engine::new`, `Engine::release`, `Engine::leave`, `Engine::controller_write`, `Engine::set_song_plays`, `Engine::stop_processing`, `Engine::tick`, `Engine::latency`, `Engine::tell_latency`
+- `crates/host/src/engine/activation.rs`: module, `Activation`, `Engine::set_setup`, `Engine::set_active`, `Engine::activate_asked`
 - `crates/host/src/engine/blocks.rs`: `Blocks::playing`
 - `crates/host/src/engine/module.rs`: `keep_loaded`
 - `crates/host/src/engine/timer.rs`: `Handle::detach`
 - `crates/host/src/vst3/component.rs`: module, `Component`, `Component::initialize`, `read_changes`
 - test `crates/host/src/vst3/tests/controller_writes.rs`: module
+- test `crates/host/src/vst3/tests/threads.rs`: module
 - test `crates/host/src/vst3/tests/latency.rs`: module
 - test `crates/host/src/engine/tests.rs`: module, `a_plugin_created_on_one_thread_runs_on_the_thread_that_calls_it_first`, `a_controller_write_while_the_song_plays_is_held_off_only_where_the_host_sends_it_again`, `created_on_one_thread_driven_from_a_second_and_played_on_a_third`
 - test `crates/host/src/vst3/tests.rs`: `the_plugin_is_built_at_initialize_on_the_thread_that_calls_it`, `a_release_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`, `a_processor_that_panics_as_it_drops_on_another_thread_is_caught_there`, `a_release_inside_a_tick_leaks_what_the_tick_still_uses`, `a_tick_nested_inside_a_tick_does_nothing`, `the_last_point_of_a_queue_wins`, `every_point_keeps_its_offset_and_each_queue_lands_its_last`
@@ -913,7 +915,8 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d73-what-an-activation-makes-of-an-open-setup)
 
 - `crates/host/src/cabi/mod.rs`: `activate`
-- `crates/host/src/engine/mod.rs`: `Setup::new`, `Setup::FALLBACK`, `Engine::activate`, `Engine::deactivate`, `Engine::take_back`, `Main::set_setup`
+- `crates/host/src/engine/activation.rs`: `Engine::set_setup`
+- `crates/host/src/engine/mod.rs`: `Setup::new`, `Setup::FALLBACK`, `Engine::activate`, `Engine::deactivate`, `Engine::take_back`
 - `crates/host/src/vst3/component.rs`: `setupProcessing`, `setActive`
 - test `crates/host/src/cabi/tests.rs`: `an_activation_with_no_block_size_takes_the_fallbacks`, `an_activation_drops_a_reset_asked_of_the_processor_it_replaces`
 - test `crates/host/src/engine/tests.rs`: `an_activation_while_active_rebuilds_and_recovers_a_panicked_processor`, `a_reset_runs_before_the_next_block_unless_an_activation_replaced_the_processor`

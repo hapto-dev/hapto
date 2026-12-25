@@ -10,6 +10,8 @@
 //! `Arc`, before anything holds its address. A shell frees it only when
 //! [`Engine::release`] says it may.
 
+#[cfg(feature = "vst3")]
+mod activation;
 mod automation;
 mod blocks;
 #[cfg(hapto_editor)]
@@ -462,10 +464,6 @@ pub(crate) struct Main<P: Plugin, H> {
     /// Read afresh for each call to the host: a release inside a tick
     /// clears it, so the tick calls the host no more.
     host: RefCell<Option<H>>,
-    /// The next activation's setup, for a shell whose host sets it apart
-    /// from activating (VST3's `setupProcessing`).
-    #[cfg(feature = "vst3")]
-    setup: Cell<Option<Setup>>,
     active: Cell<bool>,
     /// The upgrade of the host's MIDI 1.0 that a deactivation took back with
     /// the processor, for the next activation's processor to take.
@@ -544,20 +542,6 @@ impl<P: Plugin, H> Main<P, H> {
     pub(crate) fn active(&self) -> bool {
         self.active.get()
     }
-
-    /// The setup the next activation is built for, as the shell last set it.
-    pub(crate) fn setup(&self) -> Option<Setup> {
-        self.setup.get()
-    }
-
-    /// Sets the setup the next activation is built for. While active, the
-    /// running processor keeps its own until then, because some hosts set a
-    /// plugin up again and activate it with no deactivation between. Refused,
-    /// the setup would be lost, and that activation would build for the old
-    /// sample rate.
-    pub(crate) fn set_setup(&self, setup: Setup) {
-        self.setup.set(Some(setup));
-    }
 }
 
 /// One instance of a plugin, as every exporter drives it.
@@ -568,8 +552,9 @@ impl<P: Plugin, H> Main<P, H> {
 ///   authors, and `hapto.h` for C users, at `HaptoPlugin`). A shell builds the
 ///   engine bound to the calling thread ([`new`](Self::new)): VST3 at
 ///   `initialize`, the C interface at `create` for a plugin that is not `Send`.
-///   A main-thread call on any other thread is refused. For a `Send` plugin,
-///   the C interface builds the engine bound to no thread, for good
+///   A main-thread call on any other thread is refused, except a VST3 host's
+///   setup and activation ([`set_active`](Self::set_active)). For a `Send`
+///   plugin, the C interface builds the engine bound to no thread, for good
 ///   ([`new_unbound`](Self::new_unbound)). Each main-thread call then takes the
 ///   plugin on loan for its length, on whichever thread it arrives. One that
 ///   meets another thread's loan waits up to [`LOAN_WAIT`]
@@ -665,6 +650,10 @@ pub(crate) struct Engine<P: Plugin, H> {
     /// Set once the shell released the engine and it leaks: its tick does
     /// nothing more.
     released: AtomicBool,
+    /// What the host said about the next activation, for a shell whose host
+    /// sets a plugin up apart from activating it.
+    #[cfg(feature = "vst3")]
+    activation: activation::Activation,
     /// Whether a wait for a tick ran out, and none has come since
     /// ([`await_tick`](Self::await_tick)).
     #[cfg(hapto_native_format)]
@@ -819,8 +808,6 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             plugin: boxed,
             drain: RefCell::new(drain),
             host: RefCell::new(host),
-            #[cfg(feature = "vst3")]
-            setup: Cell::new(None),
             active: Cell::new(false),
             upgrade: Cell::new(None),
             ticking: Cell::new(false),
@@ -852,6 +839,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             reset: PendingReset::new(),
             blocks: Blocks::default(),
             released: AtomicBool::new(false),
+            #[cfg(feature = "vst3")]
+            activation: activation::Activation::new(),
             #[cfg(hapto_native_format)]
             tickless: AtomicBool::new(false),
             #[cfg(hapto_native_format)]
@@ -1289,6 +1278,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         #[cfg(hapto_native_format)]
         self.tickless.store(false, Ordering::Relaxed);
         self.midi_inbox.tick();
+        // Before the plugin is borrowed, which an activation does itself.
+        #[cfg(feature = "vst3")]
+        self.activate_asked(main);
         match main.plugin.try_borrow_mut() {
             Ok(mut plugin) => {
                 // First, so that the plugin's code reads what the page shows.

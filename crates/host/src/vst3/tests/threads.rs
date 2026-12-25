@@ -1,0 +1,140 @@
+//! A host that sets up and activates an instance on its audio thread, as
+//! `MuseScore` Studio does: a tick activates it on the instance's own thread
+//! while the call waits, so the first block plays. With no tick the call
+//! returns and the next tick activates. The last call wins, from whichever
+//! thread it came.
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ::vst3::ComPtr;
+use ::vst3::Steinberg::Vst::{
+    IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait, ProcessModes_,
+    ProcessSetup as VstSetup, SymbolicSampleSizes_,
+};
+use ::vst3::Steinberg::{int32, kResultOk};
+
+use super::super::TestHost;
+use super::{GAIN, Probe, probe};
+
+/// The calls that a host makes, on any thread.
+#[derive(Clone)]
+struct Calls {
+    component: ComPtr<IComponent>,
+    processor: ComPtr<IAudioProcessor>,
+}
+
+impl Calls {
+    fn of(host: &TestHost<Probe>) -> Self {
+        let (component, processor, _) = host.interfaces();
+        Calls {
+            component: component.clone(),
+            processor: processor.clone(),
+        }
+    }
+
+    fn set_up(&self, sample_rate: f64) {
+        let mut setup = VstSetup {
+            processMode: ProcessModes_::kRealtime as int32,
+            symbolicSampleSize: SymbolicSampleSizes_::kSample32 as int32,
+            maxSamplesPerBlock: 4,
+            sampleRate: sample_rate,
+        };
+        // SAFETY: the component is alive while `processor` holds its
+        // reference, and `setup` is valid for reading during the call.
+        let answer = unsafe { self.processor.setupProcessing(&mut setup) };
+        assert_eq!(answer, kResultOk);
+    }
+
+    fn activate(&self, active: bool) {
+        // SAFETY: the component is alive while `component` holds its
+        // reference, and the call passes no pointer.
+        let answer = unsafe { self.component.setActive(active.into()) };
+        assert_eq!(answer, kResultOk);
+    }
+}
+
+/// Returns the sample rate of each activation so far, which the plugin counts
+/// on the instance's own thread alone.
+fn rates() -> Vec<f64> {
+    probe(|state| state.setups.iter().map(|setup| setup.sample_rate).collect())
+}
+
+#[test]
+fn a_host_that_activates_on_its_audio_thread_plays_from_the_first_block() {
+    let host = TestHost::<Probe>::new();
+    let calls = Calls::of(&host);
+    let mut audio = host.audio_side();
+    let output = thread::scope(|scope| {
+        let engine = scope.spawn(|| {
+            calls.set_up(96_000.0);
+            calls.activate(true);
+            let (input, mut left, mut right) = ([1.0_f32; 4], [0.0_f32; 4], [0.0_f32; 4]);
+            let output = &mut [&mut left[..], &mut right[..]];
+            audio
+                .process(&[&input, &input], output, 4, &[(GAIN, 1.0)])
+                .map(|()| left)
+        });
+        while !engine.is_finished() {
+            thread::sleep(Duration::from_millis(5));
+            host.tick();
+        }
+        engine.join().expect("returned").expect("played")
+    });
+    assert_eq!(rates(), [96_000.0], "on its own thread");
+    assert_eq!(output, [25.0; 4], "the processor adds its gain");
+}
+
+#[test]
+fn an_activation_that_no_tick_meets_waits_once_and_comes_at_the_next_tick() {
+    let host = TestHost::<Probe>::new();
+    let calls = Calls::of(&host);
+    let waited = thread::scope(|scope| {
+        let engine = scope.spawn(|| {
+            [(); 3].map(|()| {
+                let start = Instant::now();
+                calls.set_up(48_000.0);
+                calls.activate(true);
+                start.elapsed()
+            })
+        });
+        engine.join().expect("returned")
+    });
+    assert!(rates().is_empty(), "none on the caller's thread");
+    host.tick();
+    assert_eq!(rates(), [48_000.0]);
+    let [first, second, third] = waited;
+    assert!(first >= Duration::from_millis(100), "{waited:?}");
+    assert!(second + third < Duration::from_millis(50), "{waited:?}");
+}
+
+#[test]
+fn a_restart_from_another_thread_builds_one_processor_for_the_new_setup() {
+    let host = TestHost::<Probe>::new();
+    host.setup(44_100.0, 4).expect("set up");
+    host.activate().expect("active");
+    let calls = Calls::of(&host);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            calls.activate(false);
+            calls.set_up(96_000.0);
+            calls.activate(true);
+        });
+    });
+    host.tick();
+    host.tick();
+    assert_eq!(rates(), [44_100.0, 96_000.0]);
+    assert_eq!(probe(|state| state.deactivations), 1);
+}
+
+#[test]
+fn a_deactivation_on_the_instance_s_thread_drops_an_activation_that_waits() {
+    let host = TestHost::<Probe>::new();
+    let calls = Calls::of(&host);
+    thread::scope(|scope| {
+        scope.spawn(|| calls.activate(true));
+    });
+    host.deactivate().expect("inactive");
+    host.tick();
+    assert!(rates().is_empty());
+}

@@ -1819,6 +1819,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   that is switched off in its host, or a script that sets a value after its
   render, gets no next block. Hapto now ignores the write only while blocks play
   the host's song.
+- A VST3 plugin plays in MuseScore Studio 4, which sets up and activates it on
+  its audio engine's thread. Hapto refused both calls there, so an instrument
+  was silent and an effect did nothing. The activation still runs on the
+  plugin's main thread, at the next tick, and the host's call waits for it. On
+  Linux, MuseScore gives a plugin a timer only while its editor is open, so
+  there it stays silent until the editor opens.
 - An offline render in VST3 and Audio Units plays the preset of a Program Change
   from the next block on, as playback does. The preset loads at the plugin's
   next tick, about 60 of which run in a second, and a render faster than real
