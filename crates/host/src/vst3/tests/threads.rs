@@ -17,7 +17,8 @@ use ::vst3::Steinberg::{int32, kResultOk};
 
 use super::super::TestHost;
 use super::{GAIN, Probe, ShapedProcessor, Table, probe};
-use crate::{Parts, Plugin, PluginInfo, ProcessSetup};
+use crate::layout::StereoOut;
+use crate::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
 
 /// The calls that a host makes, on any thread.
 #[derive(Clone)]
@@ -166,6 +167,53 @@ fn a_block_is_refused_until_the_tick_that_activates() {
     assert!(play(&mut host).is_err());
     host.tick();
     assert_eq!(play(&mut host), Ok(()));
+}
+
+/// A plugin with no audio input.
+struct Instrument;
+
+struct Tone;
+
+impl Processor for Tone {
+    type Layout = StereoOut;
+
+    fn process(&mut self, _: Block<'_, StereoOut>) -> Status {
+        Status::Continue
+    }
+}
+
+impl Plugin for Instrument {
+    const INFO: PluginInfo = PluginInfo {
+        midi_input: true,
+        layouts: &[],
+        ..Probe::INFO
+    };
+    type Params = Table;
+    type Processor = Tone;
+
+    fn new(_: Table, _: Parts) -> Self {
+        Instrument
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Tone {
+        Tone
+    }
+}
+
+/// `MuseScore` Studio keeps a refused block's notes for the next one.
+#[test]
+fn an_instrument_refuses_no_block_before_the_tick_that_activates() {
+    let mut host = TestHost::<Instrument>::new();
+    let calls = Calls::of(&host);
+    thread::scope(|scope| {
+        scope.spawn(|| calls.activate(true));
+    });
+    let engine = host.component().engine().expect("initialized");
+    assert!(engine.awaits_activation());
+    let (mut left, mut right) = ([1.0_f32; 4], [1.0_f32; 4]);
+    let output = &mut [&mut left[..], &mut right[..]];
+    assert_eq!(host.process(&[], output, 4, &[]), Ok(()));
+    assert_eq!((left, right), ([0.0; 4], [0.0; 4]));
 }
 
 #[test]

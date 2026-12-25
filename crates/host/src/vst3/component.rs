@@ -612,9 +612,11 @@ impl<P: Plugin> Component<P> {
             Outcome::Silent => {
                 // SAFETY: as above, as `silence` requires.
                 unsafe { silence(data) };
-                if engine.awaits_activation() {
+                if has_input::<P>() && engine.awaits_activation() {
                     // `MuseScore` Studio then plays an effect's channel
-                    // without the effect.
+                    // without the effect. It keeps a refused block's events
+                    // for the next one, so an instrument refuses none: it
+                    // would start with every note since.
                     return kResultFalse;
                 }
             }
