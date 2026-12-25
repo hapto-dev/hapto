@@ -4,6 +4,7 @@
 //! returns and the next tick activates. The last call wins, from whichever
 //! thread it came.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,8 @@ use ::vst3::Steinberg::Vst::{
 use ::vst3::Steinberg::{int32, kResultOk};
 
 use super::super::TestHost;
-use super::{GAIN, Probe, probe};
+use super::{GAIN, Probe, ShapedProcessor, Table, probe};
+use crate::{Parts, Plugin, PluginInfo, ProcessSetup};
 
 /// The calls that a host makes, on any thread.
 #[derive(Clone)]
@@ -25,7 +27,7 @@ struct Calls {
 }
 
 impl Calls {
-    fn of(host: &TestHost<Probe>) -> Self {
+    fn of<P: Plugin>(host: &TestHost<P>) -> Self {
         let (component, processor, _) = host.interfaces();
         Calls {
             component: component.clone(),
@@ -83,6 +85,46 @@ fn a_host_that_activates_on_its_audio_thread_plays_from_the_first_block() {
     });
     assert_eq!(rates(), [96_000.0], "on its own thread");
     assert_eq!(output, [25.0; 4], "the processor adds its gain");
+}
+
+/// Whether [`Slow`] has activated.
+static ACTIVATED: AtomicBool = AtomicBool::new(false);
+
+/// A plugin that takes longer to activate than a call waits for a tick.
+struct Slow;
+
+impl Plugin for Slow {
+    const INFO: PluginInfo = Probe::INFO;
+    type Params = Table;
+    type Processor = ShapedProcessor;
+
+    fn new(_: Table, _: Parts) -> Self {
+        Slow
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> ShapedProcessor {
+        thread::sleep(Duration::from_millis(150));
+        ACTIVATED.store(true, Ordering::Release);
+        ShapedProcessor
+    }
+}
+
+#[test]
+fn a_call_waits_longer_for_an_activation_that_a_tick_has_begun() {
+    let host = TestHost::<Slow>::new();
+    let calls = Calls::of(&host);
+    let activated = thread::scope(|scope| {
+        let engine = scope.spawn(|| {
+            calls.activate(true);
+            ACTIVATED.load(Ordering::Acquire)
+        });
+        while !engine.is_finished() {
+            thread::sleep(Duration::from_millis(5));
+            host.tick();
+        }
+        engine.join().expect("returned")
+    });
+    assert!(activated, "before the call returned");
 }
 
 #[test]

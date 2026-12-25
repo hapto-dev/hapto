@@ -290,8 +290,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     ///
     /// On the main thread no tick can come until the block returns, so the
     /// plugin's part of one runs here. It calls no host, which may hold a lock
-    /// around the block. On any other thread the call waits for a tick, for
-    /// [`PROGRAM_WAIT`] at most. Thread: the render's, after its block.
+    /// around the block. On any other thread the call
+    /// [waits](Self::await_tick) for a tick. Thread: the render's, after its
+    /// block.
     #[cfg(hapto_native_format)]
     pub(crate) fn await_program(&self) {
         let requested = &self.programs.requested;

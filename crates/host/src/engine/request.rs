@@ -23,6 +23,13 @@ const NONE: u32 = u32::MAX;
 /// A tick is doing what was asked for last.
 const DOING: u32 = NONE - 1;
 
+/// How much longer a call waits for a tick that has begun what it asked for,
+/// because the plugin's own code can take a while. It has an end, since that
+/// code may run the host's message loop, and the host may wait for the call
+/// there.
+#[cfg(hapto_native_format)]
+const BEGUN_WAIT: Duration = Duration::from_secs(1);
+
 /// What was asked for last, as a number of the asker's, until a tick has done
 /// it. A newer request replaces one that no tick has taken.
 #[derive(Debug)]
@@ -60,6 +67,12 @@ impl Request {
     pub(super) fn waits(&self) -> bool {
         self.0.load(Ordering::Acquire) != NONE
     }
+
+    /// Whether a tick is doing what was asked for last.
+    #[cfg(hapto_native_format)]
+    fn is_begun(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == DOING
+    }
 }
 
 /// Ends, as it drops, what a tick [took](Request::take) from the request,
@@ -77,7 +90,7 @@ impl Drop for Finish<'_> {
 #[cfg(hapto_native_format)]
 impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// Waits until a tick has done what `request` asks for, for `patience` at
-    /// most.
+    /// most, and for [`BEGUN_WAIT`] more if a tick has begun it by then.
     ///
     /// Past that, no later call waits until a tick comes, because the host's
     /// main thread may be waiting for the calling one. Thread: any but main.
@@ -85,12 +98,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         if self.tickless.load(Ordering::Relaxed) {
             return;
         }
-        let mut pace = Wait::new(patience);
-        while request.waits() {
-            if !pace.again() {
-                self.tickless.store(true, Ordering::Relaxed);
-                break;
-            }
+        let done_within = |patience| {
+            let mut pace = Wait::new(patience);
+            while request.waits() && pace.again() {}
+            !request.waits()
+        };
+        if !(done_within(patience) || request.is_begun() && done_within(BEGUN_WAIT)) {
+            self.tickless.store(true, Ordering::Relaxed);
         }
     }
 }

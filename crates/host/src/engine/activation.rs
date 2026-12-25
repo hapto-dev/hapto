@@ -53,9 +53,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// returns whether it did.
     ///
     /// On another thread than the instance's, the next tick does it, and the
-    /// call returns true. An activation waits there for that tick, for
-    /// [`ACTIVATION_WAIT`] at most, so that the host's first block plays.
-    /// Thread: any.
+    /// call returns true. An activation [waits](Self::await_tick) there for
+    /// that tick, so that the host's first block plays. Thread: any.
     pub(crate) fn set_active(&self, active: bool) -> bool {
         let asked = &self.activation.asked;
         let Some(main) = self.main.owned() else {

@@ -1836,14 +1836,15 @@ changes, and an instrument's `setActive` at each start and stop of playback.
 Without them an instrument is silent there and an effect does nothing. A setup
 is only stored, so any thread stores it. An activation or a deactivation runs
 the plugin's own code, so the next tick does it on the main thread, and the last
-such call wins. An activation's call waits for that tick, for 100 ms at most, so
-that the host's first block plays. Past that no later call waits until a tick
-comes, because the main thread may be waiting for the caller. An instance that
-nothing ticks (D53) stays inactive in such a host. On Linux, MuseScore Studio
-offers a run loop only through the editor's frame, so an instance there stays
-inactive until its editor opens. Until the tick a block answers `kResultFalse`,
-with which MuseScore leaves an effect's channel as it was. With `kResultOk` and
-silence it would mute the channel.
+such call wins. An activation's call waits for that tick, for 100 ms at most,
+and for a second more once the tick is activating the plugin, so that the host's
+first block plays. Past that no later call waits until a tick comes, because the
+main thread may be waiting for the caller. An instance that nothing ticks (D53)
+stays inactive in such a host. On Linux, MuseScore Studio offers a run loop only
+through the editor's frame, so an instance there stays inactive until its editor
+opens. Until the tick a block answers `kResultFalse`, with which MuseScore
+leaves an effect's channel as it was. With `kResultOk` and silence it would mute
+the channel.
 
 This refines D51: the plugin still need not be `Send`, and the exporter checks
 the thread at run time rather than ask it to be. The bus layout, latency and
