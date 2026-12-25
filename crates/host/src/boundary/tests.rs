@@ -82,7 +82,11 @@ fn denormals_flush_inside_and_not_after() {
         let flushed = std::hint::black_box(tiny) * std::hint::black_box(half);
         if cfg!(all(
             not(miri),
-            any(target_arch = "x86_64", target_arch = "aarch64")
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "arm64ec"
+            )
         )) {
             assert_eq!(flushed, 0.0);
         }
@@ -96,8 +100,15 @@ fn a_denormal_input_reads_as_zero_inside() {
     assert!(tiny.is_subnormal());
     let _flush = FlushDenormals::new();
     let product = std::hint::black_box(tiny) * std::hint::black_box(1.0e20f32);
-    if cfg!(all(not(miri), target_arch = "x86_64")) {
-        assert_eq!(product, 0.0, "DAZ, not only FTZ");
+    if cfg!(all(
+        not(miri),
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "arm64ec"
+        )
+    )) {
+        assert_eq!(product, 0.0, "a denormal input, not only a result");
     }
 }
 

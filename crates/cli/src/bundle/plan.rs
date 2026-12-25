@@ -1,6 +1,7 @@
 //! What one run of `cargo hapto build` lays out: every output that the crate
 //! declares, or the ones that `--format` narrows the run to, and the runs
-//! that are refused because they name an output that the crate has none of.
+//! that are refused because they name an output that the crate has none of,
+//! or a processor for an output that takes none.
 
 #[cfg(test)]
 mod tests;
@@ -10,6 +11,7 @@ use anyhow::{Result, bail};
 use super::Bundles;
 use super::format::Format;
 use super::layout::Folder;
+use super::windows::Processor;
 use crate::workspace::Plugin;
 
 /// One of the things that `cargo hapto build` lays out, as `--format` names
@@ -108,14 +110,49 @@ pub(super) fn refuse_install_of_the_app_alone(
     only: &[Output],
     install: Option<Folder>,
 ) -> Result<()> {
-    let app_alone = !only.is_empty() && only.iter().all(|&output| output == Output::Standalone);
-    if install.is_some() && app_alone {
+    if install.is_some() && app_alone(only) {
         bail!(
             "an install copies the plugin's bundles into the folders that hosts scan, and a \
              run narrowed to --format standalone lays out none"
         );
     }
     Ok(())
+}
+
+/// Refuses the processors that `--arch` names, `arch`, on a system whose
+/// modules aren't Windows', or for a run narrowed by `only` to the app alone,
+/// before anything is built.
+///
+/// # Errors
+///
+/// Says what the run builds for instead.
+pub(super) fn refuse_arch(arch: &[Processor], only: &[Output], format: Format) -> Result<()> {
+    if arch.is_empty() {
+        return Ok(());
+    }
+    match format {
+        Format::Pe => {}
+        Format::MachO => bail!(
+            "--arch picks the processors of a Windows bundle. A macOS module is always for both \
+             Apple silicon and Intel Macs"
+        ),
+        Format::Elf => bail!(
+            "--arch picks the processors of a Windows bundle. Here the module is for this \
+             computer's processor"
+        ),
+    }
+    if app_alone(only) {
+        bail!(
+            "--arch picks the processors of the VST3 bundle, and a run narrowed to --format \
+             standalone lays out none. The app is for this PC's processor"
+        );
+    }
+    Ok(())
+}
+
+/// Whether `only` narrows a run to the standalone app alone.
+fn app_alone(only: &[Output]) -> bool {
+    !only.is_empty() && only.iter().all(|&output| output == Output::Standalone)
 }
 
 /// Refuses a run that `only` narrows to the Audio Units component when

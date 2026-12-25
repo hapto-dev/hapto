@@ -41,6 +41,8 @@ impl WebEngine for WebView2 {
         .with_visible(false)
         .build_as_child(parent)
         .map_err(|error| format!("the WebView did not start: {error}"))?;
+        #[cfg(target_arch = "arm64ec")]
+        set_bounds_again(&webview, size, scale);
         // If showing fails, dropping `webview` destroys its window.
         webview
             .set_visible(true)
@@ -59,6 +61,8 @@ impl WebEngine for WebView2 {
 
     fn place(&self, size: Size, scale: f64) {
         let _ = self.0.set_bounds(bounds(size, scale));
+        #[cfg(target_arch = "arm64ec")]
+        set_bounds_again(&self.0, size, scale);
     }
 
     fn focus_host(&self) -> Result<(), String> {
@@ -77,10 +81,54 @@ impl WebEngine for WebView2 {
 /// Returns the WebView's bounds, which cover the host's window, in physical
 /// pixels.
 fn bounds(size: Size, scale: f64) -> Rect {
-    let pixels = |logical: u32| (f64::from(logical) * scale).round() as u32;
     Rect {
         position: PhysicalPosition::new(0, 0).into(),
-        size: PhysicalSize::new(pixels(size.width), pixels(size.height)).into(),
+        size: physical(size, scale).into(),
+    }
+}
+
+/// Returns `size` in physical pixels.
+fn physical(size: Size, scale: f64) -> PhysicalSize<u32> {
+    let pixels = |logical: u32| (f64::from(logical) * scale).round() as u32;
+    PhysicalSize::new(pixels(size.width), pixels(size.height))
+}
+
+/// Gives WebView2 the page's size a second time, because on Arm64EC the
+/// rectangle that wry passes to `SetBounds` can arrive wrong.
+///
+/// WebView2 is x86-64 code there, so a call to it goes through a thunk that
+/// moves the arguments to where x86-64 code expects them. The compiler names a
+/// thunk after the sizes of the arguments. It gives a call that takes a pointer
+/// and a `RECT` the same thunk as a call that takes a pointer and a `u128`,
+/// although the two calls pass their second argument in different registers.
+/// The linker keeps one of the two, so a module that makes both calls can pass
+/// the wrong rectangle. `SetBoundsAndZoomFactor` has a third argument, so its
+/// thunk has a name of its own. LLVM fixed the names on its main branch in
+/// November 2026, so this can go once Rust uses an LLVM with that fix.
+#[cfg(target_arch = "arm64ec")]
+#[allow(
+    unsafe_code,
+    reason = "WebView2's interface has only unsafe calls, and wry makes no other"
+)]
+fn set_bounds_again(webview: &WebView, size: Size, scale: f64) {
+    use wry::WebViewExtWindows as _;
+
+    let controller = webview.controller();
+    let size = physical(size, scale);
+    let mut bounds = Default::default();
+    let mut zoom = 0.0;
+    // SAFETY: the controller is alive, because this holds a reference to it,
+    // and this is the thread that made it, as `WebView` can't leave it. The
+    // first two calls write to live variables of the types that they name.
+    unsafe {
+        if controller.Bounds(&mut bounds).is_err() || controller.ZoomFactor(&mut zoom).is_err() {
+            return;
+        }
+        bounds.left = 0;
+        bounds.top = 0;
+        bounds.right = size.width as i32;
+        bounds.bottom = size.height as i32;
+        let _ = controller.SetBoundsAndZoomFactor(bounds, zoom);
     }
 }
 
