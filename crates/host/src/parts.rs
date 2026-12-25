@@ -654,9 +654,11 @@ impl Parts {
     ///
     /// On a mistake fixed in the plugin's source: a declaration refused, a
     /// bypass, a key the struct declares twice, or a plain table
-    /// ([`Declarer::extend`](hapto_params::Declarer::extend)). A struct the
-    /// derive wrote was checked while compiling, so it never panics here.
-    /// And while learn is on and borrowed, as [`learn`](Self::learn) says.
+    /// ([`Declarer::extend`](hapto_params::Declarer::extend)). A struct that
+    /// the derive wrote was checked while compiling, but a label that a
+    /// function returns ([`Labels::from_fn`](hapto_params::Labels::from_fn)) is
+    /// checked only here. And while learn is on and borrowed, as
+    /// [`learn`](Self::learn) says.
     ///
     /// # Examples
     ///

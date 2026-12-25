@@ -8,8 +8,8 @@
 hapto_testkit::install_alloc_gate!();
 
 use hapto_params::{
-    Bool, Changes, Choice, Choices, Float, HostEvent, HostEventDrain, Kind, LiveValue, ParamDecl,
-    ParamSet, ParamSetBuilder, Range, Value,
+    Bool, Changes, Choice, Choices, Float, HostEvent, HostEventDrain, Kind, Labels, LiveValue,
+    ParamDecl, ParamSet, ParamSetBuilder, Range, Value,
 };
 use hapto_testkit::alloc::assert_no_allocations;
 
@@ -22,7 +22,7 @@ fn host_and_learned_writes_do_not_allocate() {
         Kind::continuous(20.0, 20_000.0, 0.0, Some(1_000.0)),
         Kind::continuous(0.0, 10.0, 3.0, None),
         Kind::Bool,
-        Kind::Choice(&LABELS),
+        Kind::choice(&LABELS),
     ];
     let keys = ["freq", "steps", "on", "mode"];
     for (key, kind) in keys.into_iter().zip(kinds) {
@@ -67,10 +67,26 @@ fn host_and_learned_writes_do_not_allocate() {
 struct Letter(usize);
 
 impl Choices for Letter {
-    const LABELS: &'static [&'static str] = &LABELS;
+    const LABELS: Labels = Labels::new(&LABELS);
 
     fn from_index(index: usize) -> Self {
         Letter(index.min(LABELS.len() - 1))
+    }
+
+    fn index(self) -> usize {
+        self.0
+    }
+}
+
+/// A number of voices, whose labels a function writes.
+#[derive(Debug, Clone, Copy)]
+struct Voices(usize);
+
+impl Choices for Voices {
+    const LABELS: Labels = Labels::from_fn(8, |index| format!("{} voices", index + 1));
+
+    fn from_index(index: usize) -> Self {
+        Voices(index.min(7))
     }
 
     fn index(self) -> usize {
@@ -88,12 +104,14 @@ fn typed_reads_and_the_group_check_do_not_allocate() {
             20.0,
         ),
         ParamDecl::new("on", "on", Kind::Bool, 0.0),
-        ParamDecl::new("mode", "mode", Kind::Choice(&LABELS), 0.0),
+        ParamDecl::new("mode", "mode", Kind::choice(&LABELS), 0.0),
+        ParamDecl::new("voices", "voices", Kind::Choice(Voices::LABELS), 0.0),
     ])
     .expect("valid");
     let freq: Float = set.bind("freq").expect("continuous");
     let on: Bool = set.bind("on").expect("a bool");
     let mode: Choice<Letter> = set.bind("mode").expect("the same labels");
+    let voices: Choice<Voices> = set.bind("voices").expect("the same labels");
     let audio = set.audio();
     let mut group = Changes::new();
 
@@ -102,11 +120,13 @@ fn typed_reads_and_the_group_check_do_not_allocate() {
         for step in 0..64_u16 {
             audio.host_write(on.id(), f64::from(step % 2));
             audio.host_write(mode.id(), f64::from(step % 4) / 3.0);
+            audio.host_write(voices.id(), f64::from(step % 8) / 7.0);
             for _ in 0..2 {
-                if group.moved([&freq, &on, &mode]) {
+                if group.moved([&freq, &on, &mode, &voices]) {
                     sum += freq.get();
                     sum += f32::from(u8::from(on.get()));
                     sum += mode.get().index() as f32;
+                    sum += voices.get().index() as f32;
                 }
             }
         }

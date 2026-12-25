@@ -188,6 +188,15 @@ variant moved, or inserted before the last, needs a higher `SCHEMA_VERSION`
 and a `migrate` that maps the old index to the new (section 3), or an older
 project loads the wrong mode.
 
+A choice whose labels follow a rule, such as 1 to 64 voices, needs no enum. Make
+a type for its value, write [`Choices`](../crates/params/src/param.rs) for it by
+hand, and give its labels with
+[`Labels::from_fn`](../crates/params/src/labels.rs), which takes a count and a
+function that returns the label at an index. `cargo check` checks only the
+count, and building the set refuses a label that is empty or given twice. For a
+menu of keys or of MIDI channels, use `Choice<Key>` or `Choice<Channel>`, whose
+types are in `hapto_host::midi`.
+
 Each field is a [typed parameter](../crates/params/src/param.rs) that carries
 its store: `get` returns the gain in dB as an `f32`, the mode as a `Mode` and
 the bypass as a `bool`, on any thread, with no lookup or threshold. A clone is

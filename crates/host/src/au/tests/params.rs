@@ -1,6 +1,8 @@
 //! The parameters as the component publishes them, and the host's reads
 //! and writes of them.
 
+use std::ptr::NonNull;
+
 use hapto_params::{Kind, ParamDecl};
 use objc2_audio_toolbox::{
     AudioUnitParameterInfo, AudioUnitParameterOptions, AudioUnitParameterUnit,
@@ -9,6 +11,7 @@ use objc2_audio_toolbox::{
     kAudioUnitProperty_ParameterInfo, kAudioUnitProperty_ParameterList,
     kAudioUnitProperty_ParameterValueStrings,
 };
+use objc2_core_foundation::{CFArray, CFRetained, CFString};
 
 use super::{Effect, GAIN, GLOBAL, INPUT, MODE, OUTPUT, Refused, TestHost, text_of};
 use crate::au::params::info;
@@ -41,10 +44,15 @@ fn parameters_are_listed_in_declaration_order_with_their_ranges_and_units() {
         Err(Refused(kAudioUnitErr_InvalidProperty)),
         "a continuous parameter has no strings"
     );
-    assert!(
-        unit.info(kAudioUnitProperty_ParameterValueStrings, GLOBAL, MODE)
-            .is_ok()
-    );
+    let labels: *const CFArray<CFString> = unit
+        .get(kAudioUnitProperty_ParameterValueStrings, GLOBAL, MODE)
+        .expect("the labels");
+    let labels = NonNull::new(labels.cast_mut()).expect("an array");
+    // SAFETY: the property's copy rule hands the caller a reference, which
+    // this takes and releases, to an array of strings.
+    let labels = unsafe { CFRetained::from_raw(labels) };
+    let labels: Vec<String> = labels.iter().map(|label| label.to_string()).collect();
+    assert_eq!(labels, ["A", "B", "C"]);
     assert_eq!(unit.parameter(MODE), Ok(1.0));
     assert_eq!(unit.set_parameter(GAIN, -6.0), Ok(()));
     assert_eq!(unit.parameter(GAIN), Ok(-6.0), "read back at once");

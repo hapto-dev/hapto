@@ -39,7 +39,7 @@ const PARAMS: &[ParamDecl] = &[
         0.0,
     )
     .with_unit("dB"),
-    ParamDecl::new("mode", "Mode", Kind::Choice(&["A", "B", "C"]), 1.0),
+    ParamDecl::new("mode", "Mode", Kind::choice(&["A", "B", "C"]), 1.0),
     // In a group, which hosts list after the top level.
     ParamDecl::new("bypass", "Bypass", Kind::Bool, 0.0)
         .with_group("Out")
@@ -325,7 +325,7 @@ fn values_and_their_text_go_through_the_declarations() {
 #[test]
 fn text_is_cut_at_a_character() {
     const UNIT: &[ParamDecl] =
-        &[ParamDecl::new("level", "Level", Kind::Choice(&["éé", "b"]), 0.0).with_unit("µ")];
+        &[ParamDecl::new("level", "Level", Kind::choice(&["éé", "b"]), 0.0).with_unit("µ")];
     struct Unit;
     impl Params for Unit {
         fn declare(p: &mut Declarer) -> Self {

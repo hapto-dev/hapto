@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use hapto_params::{
-    BindError, Bool, Changes, Choice, Choices, Float, Kind, ParamDecl, ParamId, ParamSet,
+    BindError, Bool, Changes, Choice, Choices, Float, Kind, Labels, ParamDecl, ParamId, ParamSet,
     audio_thread,
 };
 
@@ -17,7 +17,7 @@ enum Mode {
 }
 
 impl Choices for Mode {
-    const LABELS: &'static [&'static str] = &["Clean", "Warm", "Hot"];
+    const LABELS: Labels = Labels::new(&["Clean", "Warm", "Hot"]);
 
     fn from_index(index: usize) -> Self {
         match index {
@@ -41,7 +41,7 @@ enum Renamed {
 }
 
 impl Choices for Renamed {
-    const LABELS: &'static [&'static str] = &["Clean", "Warm", "Loud"];
+    const LABELS: Labels = Labels::new(&["Clean", "Warm", "Loud"]);
 
     fn from_index(index: usize) -> Self {
         match index {
@@ -358,7 +358,7 @@ struct Pointer {
 }
 
 impl Choices for Pointer {
-    const LABELS: &'static [&'static str] = &["A", "B"];
+    const LABELS: Labels = Labels::new(&["A", "B"]);
 
     fn from_index(_: usize) -> Self {
         Pointer {

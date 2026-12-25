@@ -2747,6 +2747,29 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/saved_values.rs`: `Song`, `a_saved_value_at_the_limit_loads_on_a_stack_of_1_mib`
 - test `crates/host/tests/values.rs`: `a_fields_type_may_name_self`
 
+### D166. A choice's labels from a function
+
+[Record section](decisions.md#d166-a-choices-labels-from-a-function)
+
+- `crates/params/src/labels.rs`: module, `Labels`, `Labels::new`, `Labels::from_fn`, `Labels::len`, `Labels::get`, `Labels::iter`, `Labels::list`, `Source`, `MOST`, `counted`
+- `crates/params/src/decl.rs`: `Kind::Choice`, `Kind::choice`
+- `crates/params/src/param.rs`: `Choices`
+- `crates/params/src/declare/rules.rs`: `labels`, `function_labels`, `label_fault`, `LabelFault`
+- `crates/params/src/set.rs`: `returned_texts`, `ParamSetBuilder::check`
+- `crates/params/src/declare.rs`: `RunTime::store`
+- `crates/macros/src/choices.rs`: `choices`
+- `crates/midi/src/choices.rs`: module
+- `crates/midi/Cargo.toml`: `params`
+- test `crates/params/tests/labels.rs`: module
+- test `crates/params/tests/alloc_gate.rs`: `Voices`, `typed_reads_and_the_group_check_do_not_allocate`
+- test `crates/params/tests/run_time.rs`: `Clash`, `a_function_s_labels_are_checked_when_a_choice_is_made_at_run_time`
+- test `crates/params/src/declare/refusals.rs`: `OneLabelFromAFunction`
+- test `crates/host/tests/key_menu.rs`: module
+- test `crates/midi/src/choices.rs`: `a_key_s_labels_are_the_names_that_key_name_gives`, `a_channel_s_labels_count_from_1_to_16`, `an_index_and_its_value_lead_back_to_each_other`, `a_set_takes_the_labels_and_binds_the_types`
+- test `crates/host/src/au/tests/params.rs`: `parameters_are_listed_in_declaration_order_with_their_ranges_and_units`
+- test `crates/host/src/controllers/tests.rs`: `a_tied_controller_is_listed_as_its_parameter_is_and_stepped_as_the_engine_steps_it`
+- test `crates/standalone/src/page_bindings/tests.rs`: `MODES`, `the_bindings_hold_each_declaration_and_value`
+
 ## Parameters
 
 ### P1. One store per parameter

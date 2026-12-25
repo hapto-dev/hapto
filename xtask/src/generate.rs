@@ -157,7 +157,7 @@ pub fn page_test_params() -> Arc<ParamSet> {
             "mode",
             "Mode",
             "",
-            Kind::Choice(&["Clean", "Warm"]),
+            Kind::choice(&["Clean", "Warm"]),
             0.0,
             false,
         ),

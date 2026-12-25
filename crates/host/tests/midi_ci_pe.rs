@@ -53,7 +53,7 @@ use hapto_host::{
 };
 use hapto_host::{ListedController, NoteController, RegisteredController};
 use hapto_params::{
-    Bool, BoolDecl, Choice, ChoiceDecl, Choices, Declarer, Float, FloatDecl, Params,
+    Bool, BoolDecl, Choice, ChoiceDecl, Choices, Declarer, Float, FloatDecl, Labels, Params,
 };
 use hapto_ump::{Event, SysEx7, SysExJoin};
 use serde_json::{Value, json};
@@ -848,7 +848,7 @@ enum Lid {
 }
 
 impl Choices for Lid {
-    const LABELS: &'static [&'static str] = &["Closed", "Half", "Open"];
+    const LABELS: Labels = Labels::new(&["Closed", "Half", "Open"]);
 
     fn from_index(index: usize) -> Self {
         match index {

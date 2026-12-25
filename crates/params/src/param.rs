@@ -21,7 +21,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::set::ParamCell;
-use crate::{Kind, ParamId, ParamSet, audio_thread};
+use crate::{Kind, Labels, ParamId, ParamSet, audio_thread};
 
 /// A continuous parameter, read as its value in real units.
 ///
@@ -91,7 +91,7 @@ pub struct Bool(pub(crate) Arc<ParamCell>);
 /// # Examples
 ///
 /// ```
-/// use hapto_params::{Choice, Choices, Kind, ParamDecl, ParamSet};
+/// use hapto_params::{Choice, Choices, Kind, Labels, ParamDecl, ParamSet};
 ///
 /// #[derive(Debug, Clone, Copy, PartialEq)]
 /// enum Shape {
@@ -100,7 +100,7 @@ pub struct Bool(pub(crate) Arc<ParamCell>);
 /// }
 ///
 /// impl Choices for Shape {
-///     const LABELS: &'static [&'static str] = &["Sine", "Saw"];
+///     const LABELS: Labels = Labels::new(&["Sine", "Saw"]);
 ///
 ///     fn from_index(index: usize) -> Self {
 ///         match index {
@@ -342,7 +342,7 @@ impl<E> Hash for Choice<E> {
     }
 }
 
-/// An enum that names a choice's values, in label order.
+/// A type that names a choice's values, in label order, usually an enum.
 ///
 /// The declaration takes its labels from here, `Kind::Choice(E::LABELS)`, so
 /// the enum and the parameter cannot drift apart; [`ParamSet::bind`] refuses
@@ -351,7 +351,7 @@ impl<E> Hash for Choice<E> {
 /// # Examples
 ///
 /// ```
-/// use hapto_params::{Choices, Kind, ParamDecl};
+/// use hapto_params::{Choices, Kind, Labels, ParamDecl};
 ///
 /// #[derive(Debug, Clone, Copy, PartialEq)]
 /// enum Slope {
@@ -360,7 +360,7 @@ impl<E> Hash for Choice<E> {
 /// }
 ///
 /// impl Choices for Slope {
-///     const LABELS: &'static [&'static str] = &["12 dB/oct", "24 dB/oct"];
+///     const LABELS: Labels = Labels::new(&["12 dB/oct", "24 dB/oct"]);
 ///
 ///     fn from_index(index: usize) -> Self {
 ///         match index {
@@ -376,12 +376,13 @@ impl<E> Hash for Choice<E> {
 ///
 /// // The declaration takes the enum's labels, so the two are written once.
 /// const SLOPE: ParamDecl = ParamDecl::new("slope", "Slope", Kind::Choice(Slope::LABELS), 0.0);
-/// assert_eq!(SLOPE.kind, Kind::Choice(&["12 dB/oct", "24 dB/oct"]));
+/// assert_eq!(SLOPE.kind, Kind::choice(&["12 dB/oct", "24 dB/oct"]));
 /// assert_eq!(Slope::from_index(usize::MAX), Slope::Steep); // total
 /// ```
 pub trait Choices: Copy + 'static {
-    /// The labels hosts show, one per value, in index order.
-    const LABELS: &'static [&'static str];
+    /// The labels hosts show, one per value, in index order: a list, or a
+    /// count and a function ([`Labels::from_fn`]).
+    const LABELS: Labels;
 
     /// Returns the value at `index`.
     ///
@@ -882,7 +883,7 @@ mod tests {
     }
 
     impl Choices for Three {
-        const LABELS: &'static [&'static str] = &["A", "B", "C"];
+        const LABELS: Labels = Labels::new(&["A", "B", "C"]);
 
         fn from_index(index: usize) -> Self {
             match index {

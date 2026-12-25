@@ -72,7 +72,8 @@ pub(crate) fn choices(input: &DeriveInput) -> syn::Result<Tokens> {
     Ok(quote! {
         #[automatically_derived]
         impl ::hapto_params::Choices for #name {
-            const LABELS: &'static [&'static str] = &[#(#labels),*];
+            const LABELS: ::hapto_params::Labels =
+                ::hapto_params::Labels::new(&[#(#labels),*]);
 
             fn from_index(index: usize) -> Self {
                 match index {

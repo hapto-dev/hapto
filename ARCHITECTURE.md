@@ -30,7 +30,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   the [live values](docs/glossary.md#live-value) that the audio thread writes
   for a page (`live.rs`), each kept on the heap (`live/heap.rs`). `meta.rs`
   writes a parameter's text and reads typed text, through the declaration's
-  format and parse where it has them, and `text.rs` has common pairs.
+  format and parse where it has them, `text.rs` has common pairs, and
+  `labels.rs` holds a choice's labels, a list or a count and a function.
 - `crates/macros`: `#[derive(Params)]` and `#[derive(Choices)]`, which
   `params` re-exports under its `derive` feature, `#[commands]`, which `host`
   re-exports and which makes an impl block's methods a plugin's commands
@@ -101,7 +102,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   them (`tracker/channel.rs`), what a note plays at (`expression.rs`,
   `tuning.rs`) from what its channel and its key keep (`state.rs`), MPE's
   zones (`mpe.rs`), `Poly` and the `Voice` trait (`poly.rs`, `mod.rs`), and
-  the audio a voice renders into (`audio.rs`).
+  the audio a voice renders into (`audio.rs`). `choices.rs` makes a key and a
+  channel the values of a choice parameter, behind the feature `params`.
 - `crates/audio`: a block's audio as a processor sees it: the layouts, the
   channels a main bus has as a type (`layout.rs`); `Audio`, the channels a
   block lends, walked by frame or by channel (`audio.rs`, `frame.rs`); and

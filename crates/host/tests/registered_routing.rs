@@ -31,7 +31,7 @@ use hapto_host::{
 };
 use hapto_learn::{Config, Control, Mapping, Source};
 use hapto_params::{
-    Bool, BoolDecl, Choice, ChoiceDecl, Choices, Declarer, Float, FloatDecl, Params,
+    Bool, BoolDecl, Choice, ChoiceDecl, Choices, Declarer, Float, FloatDecl, Labels, Params,
 };
 use hapto_ump::scale::{extend_14_to_32, unit_of_32};
 use hapto_ump::{ChannelMessage, ChannelVoice};
@@ -61,13 +61,13 @@ enum Lid {
 }
 
 impl Choices for Lid {
-    const LABELS: &'static [&'static str] = &[
+    const LABELS: Labels = Labels::new(&[
         "Closed",
         "Short Stick",
         "Half Stick",
         "Full Stick",
         "Lid Off",
-    ];
+    ]);
 
     fn from_index(index: usize) -> Self {
         match index {

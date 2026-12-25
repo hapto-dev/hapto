@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use hapto_params::{
     Bool, BoolDecl, Changes, Choice, ChoiceDecl, Choices, DeclError, Declarer, Float, FloatDecl,
-    Kind, ParamDecl, ParamSet, ParamSetBuilder, Params, RangeError,
+    Kind, Labels, ParamDecl, ParamSet, ParamSetBuilder, Params, RangeError,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +18,7 @@ enum Mode {
 }
 
 impl Choices for Mode {
-    const LABELS: &'static [&'static str] = &["Clean", "Warm", "Hot"];
+    const LABELS: Labels = Labels::new(&["Clean", "Warm", "Hot"]);
 
     fn from_index(index: usize) -> Self {
         match index {
@@ -41,7 +41,7 @@ const LABEL_SETS: [&[&str]; 4] = [&["Only"], &[" ", "b"], &["a", "b "], &["Tape"
 struct Of<const N: usize>;
 
 impl<const N: usize> Choices for Of<N> {
-    const LABELS: &'static [&'static str] = LABEL_SETS[N];
+    const LABELS: Labels = Labels::new(LABEL_SETS[N]);
 
     fn from_index(_: usize) -> Self {
         Of
@@ -57,7 +57,7 @@ impl<const N: usize> Choices for Of<N> {
 struct Beyond;
 
 impl Choices for Beyond {
-    const LABELS: &'static [&'static str] = &["a", "b"];
+    const LABELS: Labels = Labels::new(&["a", "b"]);
 
     fn from_index(_: usize) -> Self {
         Beyond

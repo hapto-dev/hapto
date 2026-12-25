@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::decl::{same_format, same_parse};
 use crate::param::ParamRef;
 use crate::param::sealed::{Sealed, Token};
-use crate::set::{ParamCell, unit_shown_once};
+use crate::set::{ParamCell, returned_texts};
 use crate::{
     Bool, Choice, Choices, DeclError, Float, Kind, ParamDecl, ParamSet, ParamSetBuilder, Range,
 };
@@ -397,12 +397,14 @@ impl BoolDecl {
 /// Its default is a value of `E`. [`checked`](Self::checked) refuses the
 /// labels while compiling, but cannot ask the default for its index, since
 /// a `const fn` cannot call a trait method: [`Declarer::add`] refuses an
-/// index past the labels.
+/// index past the labels. For labels that a function returns
+/// ([`Labels::from_fn`](crate::Labels::from_fn)), `checked` checks only the
+/// count, and building the set refuses a bad label.
 ///
 /// # Examples
 ///
 /// ```
-/// use hapto_params::{Choice, ChoiceDecl, Choices, Declarer, ParamSet, Params};
+/// use hapto_params::{Choice, ChoiceDecl, Choices, Declarer, Labels, ParamSet, Params};
 ///
 /// #[derive(Debug, Clone, Copy, PartialEq)]
 /// enum Mode {
@@ -411,7 +413,7 @@ impl BoolDecl {
 /// }
 ///
 /// impl Choices for Mode {
-///     const LABELS: &'static [&'static str] = &["Clean", "Warm"];
+///     const LABELS: Labels = Labels::new(&["Clean", "Warm"]);
 ///
 ///     fn from_index(index: usize) -> Self {
 ///         match index {
@@ -972,7 +974,7 @@ impl RunTime {
     fn store(&mut self, decl: ParamDecl, refused: Option<DeclError>) -> Arc<ParamCell> {
         let key = decl.key;
         // No set's builder checks it, so this does.
-        let refused = refused.or_else(|| unit_shown_once(&decl).err());
+        let refused = refused.or_else(|| returned_texts(&decl).err());
         if let Some(error) = refused {
             panic!("{key:?}, made at run time, was refused: {error}");
         }

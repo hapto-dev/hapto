@@ -540,7 +540,7 @@ fn add_tied(
         }
         Kind::Choice(labels) => {
             entry.hint(TypeHint::ValueSelect);
-            add_labels(&mut entry, labels.iter().copied());
+            add_labels(&mut entry, labels.iter());
         }
         _ => {
             entry.hint(TypeHint::Continuous);
@@ -617,14 +617,14 @@ fn add_note_controller(list: &mut Controllers, note: &NoteController) {
 }
 
 /// Adds each of `labels` to `entry` at the value that selects it.
-fn add_labels<'a>(
+fn add_labels(
     entry: &mut ControllerBuilder<'_>,
-    labels: impl ExactSizeIterator<Item = &'a str>,
+    labels: impl ExactSizeIterator<Item = impl AsRef<str>>,
 ) {
     let steps = u32::try_from(labels.len()).unwrap_or(u32::MAX);
     for (step, label) in (0..).zip(labels) {
         if let Some(value) = step_value(step, steps) {
-            entry.label(value, label);
+            entry.label(value, label.as_ref());
         }
     }
 }

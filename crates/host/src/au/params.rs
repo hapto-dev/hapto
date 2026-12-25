@@ -190,7 +190,7 @@ pub(super) fn value_strings(decl: &ParamDecl) -> Option<CFRetained<CFArray<CFStr
     };
     let strings: Vec<CFRetained<CFString>> = labels
         .iter()
-        .map(|label| CFString::from_str(label))
+        .map(|label| CFString::from_str(&label))
         .collect();
     Some(CFArray::from_retained_objects(&strings))
 }
