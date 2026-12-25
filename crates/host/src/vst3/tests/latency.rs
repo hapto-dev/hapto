@@ -1,7 +1,7 @@
-//! The latency, told to a host that knows another one: inside the activation
-//! that changed it, so a render that no tick runs in is compensated, and
-//! never to a host that has read the new one. Also a host that restarts the
-//! plugin from inside that call.
+//! The latency, told to a host inside the activation that changed it, so a
+//! render that no tick runs in is compensated. Also what a host may do in
+//! answer: restart the plugin, inside the call or later, and ask for the bus
+//! layout again.
 
 use std::cell::RefCell;
 
@@ -49,31 +49,27 @@ impl Plugin for Limiter {
 const TOLD: HostCall = HostCall::Restart(RESTART_LATENCY);
 
 #[test]
-fn a_latency_read_before_each_activation_is_told_inside_it() {
+fn a_latency_that_an_activation_changed_is_told_inside_it_and_once() {
     let host = TestHost::<Limiter>::new();
     assert_eq!(host.setup(48_000.0, 64), Ok(()));
-    for _ in 0..2 {
-        assert_eq!(host.latency(), 0, "read before, as JUCE's hosting does");
-        assert_eq!(host.activate(), Ok(()));
-        assert_eq!(host.calls(), [TOLD], "with no tick");
-        assert_eq!(host.latency(), 240);
-        host.tick();
-        assert_eq!(host.calls(), [], "told once");
-        assert_eq!(host.deactivate(), Ok(()));
-    }
-}
-
-#[test]
-fn a_host_that_reads_the_latency_once_activated_is_told_nothing() {
-    let host = TestHost::<Limiter>::new();
-    assert_eq!(host.setup(48_000.0, 64), Ok(()));
-    for _ in 0..2 {
-        assert_eq!(host.activate(), Ok(()));
-        assert_eq!(host.latency(), 240);
-        host.tick();
-        assert_eq!(host.deactivate(), Ok(()));
-    }
+    assert_eq!(host.latency(), 0, "read before, as JUCE's hosting does");
+    assert_eq!(host.activate(), Ok(()));
+    assert_eq!(host.calls(), [TOLD], "with no tick");
+    // The host reads nothing, as one that ignores the call does.
+    host.tick();
+    host.tick();
     assert_eq!(host.calls(), []);
+
+    assert_eq!(host.deactivate(), Ok(()));
+    assert_eq!(host.latency(), 240, "of the next activation too");
+    assert_eq!(host.activate(), Ok(()));
+    assert_eq!(host.calls(), [], "so there is nothing to tell");
+
+    assert_eq!(host.deactivate(), Ok(()));
+    assert_eq!(host.setup(96_000.0, 64), Ok(()));
+    assert_eq!(host.activate(), Ok(()));
+    assert_eq!(host.calls(), [TOLD]);
+    assert_eq!(host.latency(), 480);
 }
 
 #[test]
@@ -155,10 +151,28 @@ fn a_host_that_restarts_the_plugin_as_it_is_told_does_so_once() {
     assert_eq!(host.setup(48_000.0, 64), Ok(()));
     assert_eq!(host.latency(), 0);
     assert_eq!(host.activate(), Ok(()));
-    assert_eq!(*restarter.read.borrow(), [240, 0, 240]);
+    assert_eq!(*restarter.read.borrow(), [240, 240, 240]);
     host.tick();
     assert_eq!(*restarter.calls.borrow(), [TOLD]);
     assert_eq!(host.faults(), 0);
     // The handler's reference to the instance goes before the host's.
     restarter.instance.borrow_mut().take();
+}
+
+/// The order that Steinberg gives for a host that hears of a latency:
+/// deactivate, read it, activate.
+#[test]
+fn a_host_that_restarts_the_plugin_after_the_call_does_so_once() {
+    let host = TestHost::<Limiter>::new();
+    assert_eq!(host.setup(48_000.0, 64), Ok(()));
+    assert_eq!(host.latency(), 0);
+    assert_eq!(host.activate(), Ok(()));
+    let mut restarts = 0;
+    while host.calls().contains(&TOLD) && restarts < 10 {
+        restarts += 1;
+        assert_eq!(host.deactivate(), Ok(()));
+        let _ = host.latency();
+        assert_eq!(host.activate(), Ok(()));
+    }
+    assert_eq!(restarts, 1);
 }

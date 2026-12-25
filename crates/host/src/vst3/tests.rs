@@ -544,6 +544,7 @@ fn layouts_follow_the_declaration() {
         Err(Refused(kResultFalse)),
         "not while active"
     );
+    assert_eq!(host.arrange(Width::MONO), Ok(()), "the one it has");
     assert_eq!(
         probe(|state| state.setups.last().map(|setup| setup.layout)),
         Some(Width::MONO)
@@ -1353,6 +1354,24 @@ fn a_64_bit_block_is_refused_unprocessed() {
 }
 
 #[test]
+fn a_latency_activation_sets_reaches_a_host_that_asked_before() {
+    let host = TestHost::<Probe>::new();
+    assert_eq!(host.setup(48_000.0, 64), Ok(()));
+    assert_eq!(
+        host.latency(),
+        0,
+        "asked before activating, as JUCE's hosting does"
+    );
+    probe(|state| state.latency = 64);
+    assert_eq!(host.activate(), Ok(()));
+    assert_eq!(host.latency(), 64, "answered at once");
+    host.tick();
+    assert_eq!(host.calls(), [HostCall::Restart(RESTART_LATENCY)]);
+    host.tick();
+    assert_eq!(host.calls(), [], "told once");
+}
+
+#[test]
 fn a_controller_write_after_deactivation_lands() {
     let host = running(64);
     assert_eq!(
@@ -1395,7 +1414,6 @@ fn a_setup_while_active_counts_at_the_next_activation() {
 fn layout_latency_and_tail_answer_on_any_thread() {
     let host = TestHost::<Probe>::new();
     assert_eq!(host.arrange(Width::MONO), Ok(()));
-    assert_eq!(host.latency(), 0);
     probe(|state| state.latency = 64);
     host.tick();
     assert_eq!(host.calls(), [HostCall::Restart(RESTART_LATENCY)]);

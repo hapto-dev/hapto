@@ -1800,10 +1800,14 @@ Nothing is released yet. Not built: the CLAP exporter.
 - A VST3 host hears of a latency that an activation changed inside that
   activation, where it was told at the next tick. A host that reads the latency
   before it activates and then renders with no tick, as Pedalboard does, played
-  the audio late by the whole latency. A host also hears of the latency at each
-  activation of a plugin that reports one only while active, not only at the
-  first. A host that has read the latency already isn't told of it, so one that
-  reads it after activating no longer restarts the plugin.
+  the audio out of time by the difference. In every format, the latency that a
+  host reads stays the activation's once the plugin is deactivated, until the
+  next tick. A host that reads it before it activates the plugin again then has
+  the right one from a plugin that reports none while inactive.
+- A VST3 host that asks for the bus layout that the plugin already has is
+  answered with success while the plugin is active too. WaveLab asks for it
+  when it is told of a latency, and is reported to turn off a plugin that
+  refuses it.
 - The standalone app hands its plugin a SysEx of up to 8 KiB from a MIDI
   device whole, the longest that a plugin reads. An input held half a block, so
   a synth's dump of more than about 5 KB arrived in parts when it came fast or

@@ -1027,7 +1027,6 @@ fn details_and_profile_specific_data_reach_the_plugin() {
 fn a_panic_in_a_profile_method_is_a_fault_and_the_host_is_still_told_what_the_tick_did() {
     let (host, _) = flexible::<7>();
     let _ = host.calls();
-    assert_eq!(host.latency(), 0);
     LATENCY[7].store(64, Ordering::Relaxed);
     PANIC[7].store(true, Ordering::Relaxed);
     host.idle();

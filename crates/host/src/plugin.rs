@@ -302,9 +302,9 @@ pub trait Plugin: Sized + 'static {
 
     /// Returns the processing delay, in frames, for the host to compensate.
     ///
-    /// The exporter reads it at creation, after each activation and each
-    /// deactivation, and at each [`idle`](Self::idle) tick, and tells the
-    /// host when it changes.
+    /// The exporter reads it at creation, after each activation and at each
+    /// [`idle`](Self::idle) tick, and tells the host when it changes. After a
+    /// deactivation, the host reads the activation's until the next tick.
     ///
     /// Thread: main.
     fn latency(&self) -> u32 {

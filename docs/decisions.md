@@ -1783,11 +1783,12 @@ bus widths the plugin runs at, the first by default, which the processor's
 layout gives unless it is `AnyLayout` (D112).
 
 `Plugin` gains `latency` and `tail`, read on the main thread (the exporter reads
-both at creation and at each activation, deactivation and tick, answers the host
-from that on any thread, and tells the host when the latency moves, an
-activation's included), and `deactivate`, which takes the processor back on the
-main thread so what it holds is never freed on the audio thread; only a host
-that releases an instance on another thread gets it dropped there instead (D59).
+both at creation and at each activation and tick, and the tail at each
+deactivation too, answers the host from that on any thread, and tells the host
+when the latency moves, an activation's included), and `deactivate`, which takes
+the processor back on the main thread so what it holds is never freed on the
+audio thread; only a host that releases an instance on another thread gets it
+dropped there instead (D59).
 
 `Processor::process` returns a `Status`, the process status a CLAP exporter
 is to read once one is built (D68); no built exporter acts on it, and VST3
@@ -1963,15 +1964,22 @@ bus (D133), and the engine drops one on a group past the plugin's.
 
 Edits reach the host right after each tick (C2), and so does a latency that
 moved, as `kLatencyChanged`. One that an activation changed reaches it inside
-`setActive`. A host may read the latency before it activates, as JUCE's hosting
-does, and one that renders offline may never run a tick, so Pedalboard's renders
-came out late by the whole latency. The engine keeps the latency that the host
-last read or was told of and tells it only of another, so a host that reads the
-latency once it has activated isn't asked to restart the plugin. D53's timer is
-a message-only window per instance on Windows. It asks for 15 ms, which the
-system clock's 15.6 ms tick gives: about 64 Hz, so learn's burst of 15 ticks
-lasts about 234 ms, not D53's 250. On macOS it is a run loop timer at 60 Hz, and
-for any other platform the exporter does not build (D74).
+`setActive`, as from a plugin built with JUCE. A host may read the latency
+before it activates, as JUCE's hosting does, and one that renders offline may
+never run a tick, so Pedalboard's renders came out of time by the difference.
+The component compares with the latency that it last told, not with what the
+host read. So a host that first reads it after activating hears of it once for
+nothing, and one that never read it still hears of each change. The latency
+stays the activation's until the first tick after a deactivation. A host told of
+a latency may deactivate, read it and activate, the order that Steinberg gives,
+and from a plugin that has none while inactive it would otherwise plan for none.
+Asking for the layout that it already has succeeds while active too, because
+WaveLab does so from inside that call and is reported to turn off a plugin that
+refuses it. D53's timer is a message-only window per instance on Windows. It
+asks for 15 ms, which the system clock's 15.6 ms tick gives: about 64 Hz, so
+learn's burst of 15 ticks lasts about 234 ms, not D53's 250. On macOS it is a
+run loop timer at 60 Hz, and for any other platform the exporter does not build
+(D74).
 
 **Alternatives.** The alternative was a separate controller class, as JUCE built
 it, which needs a second copy of every value kept in step through the host; for

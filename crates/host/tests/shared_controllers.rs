@@ -459,7 +459,6 @@ mod c_interface {
         // reading.
         host.set(2, 1.0);
         host.set(1, 0.0);
-        assert_eq!(host.latency(), 0);
         let _ = host.calls();
         host.idle();
         assert_eq!(host.faults(), 1);

@@ -1154,13 +1154,13 @@ fn deactivation_takes_the_processor_back_and_reads_the_answers() {
     assert_eq!(probe(|state| state.deactivations), 1);
     assert_eq!(
         (host.latency(), host.tail()),
-        (32, TAIL_INFINITE),
-        "read at deactivation, no tick needed"
+        (0, TAIL_INFINITE),
+        "the tail read at deactivation, the latency the activation's"
     );
     probe(|state| state.tail = Some(Tail::None));
     host.idle();
-    assert_eq!(host.tail(), TAIL_NONE);
-    assert_eq!(host.calls(), [], "the host has read the latency itself");
+    assert_eq!((host.latency(), host.tail()), (32, TAIL_NONE));
+    assert_eq!(host.calls(), [HostCall::Restart(RESTART_LATENCY)]);
     probe(|state| state.tail = Some(Tail::Frames(7)));
     host.idle();
     assert_eq!(host.tail(), 7);

@@ -179,7 +179,6 @@ fn a_latency_and_articulations_that_change_together_are_told_in_one_restart() {
     plays(STRINGS, STRINGS);
     LATENCY.set(0);
     let host = TestHost::<Sampler<true>>::new();
-    assert_eq!(host.latency(), 0);
     host.tick();
     assert_eq!(host.calls(), []);
     plays(LIBRARY, STRINGS);

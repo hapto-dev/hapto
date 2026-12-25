@@ -783,7 +783,7 @@ impl<P: Plugin> TestHost<P> {
     /// # Errors
     ///
     /// The [`Refused`] answer, for a layout the plugin does not declare, or
-    /// while it is active.
+    /// for another than it has while it is active.
     pub fn arrange(&self, layout: Width) -> Result<(), Refused> {
         let mut input = arrangement(layout.inputs);
         let mut output = arrangement(layout.outputs);

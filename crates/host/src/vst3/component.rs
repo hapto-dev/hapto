@@ -101,6 +101,9 @@ impl Handler {
 }
 
 impl HostLink for Handler {
+    /// A host may have read the latency before activating, as JUCE's
+    /// hosting does, so `setActive` tells it of a change.
+    const ACTIVATION_TELLS_LATENCY: bool = false;
     /// `process` brings the host's parameter changes as queues.
     const QUEUES: bool = true;
     /// The host reads them through `NoteOnOrchestralArticulation::IInfo`.
@@ -898,9 +901,6 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
             let Some(main) = engine.main() else {
                 return kResultFalse;
             };
-            if main.active() {
-                return kResultFalse;
-            }
             let expected_inputs = int32::from(has_input::<P>());
             if input_count != expected_inputs || output_count != 1 || outputs.is_null() {
                 return kResultFalse;

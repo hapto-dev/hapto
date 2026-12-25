@@ -245,6 +245,12 @@ impl BitOrAssign for Restart {
 /// The engine takes a clone for each call, so no borrow of its own is held
 /// while the host runs and calls back in.
 pub(crate) trait HostLink: Clone + 'static {
+    /// Whether the host reads the latency as an activation returns, so an
+    /// activation's latency counts as told. A host that may have asked
+    /// before activating is told of a change instead, by its shell inside
+    /// the activation or at the next tick.
+    const ACTIVATION_TELLS_LATENCY: bool;
+
     /// Whether the host sends its automation as queues of points with each
     /// block, which the engine then has room for.
     const QUEUES: bool;
@@ -342,8 +348,8 @@ pub(crate) enum Release {
 }
 
 /// What the host may read on any thread. The main thread keeps it up to
-/// date: at creation, at each activation and deactivation, at each tick,
-/// and when a shell arranges the bus layout.
+/// date: at creation, at each activation and tick, the tail at each
+/// deactivation too, and the layout when a shell arranges it.
 #[derive(Debug)]
 struct Answers {
     /// The main bus layout: inputs in the high half, outputs in the low.
@@ -351,23 +357,16 @@ struct Answers {
     latency: AtomicU32,
     /// As `tail` answers it.
     tail: AtomicU32,
-    /// The latency that the host last read or was told of, or
-    /// [`NEVER_READ`].
-    known_latency: AtomicU32,
     /// Whether an offer that the host last read claims an item of its
     /// format's interfaces ([`HostLink::claims`]).
     claims: AtomicBool,
 }
-
-/// What the host knows of the latency until it first reads it.
-const NEVER_READ: u32 = u32::MAX;
 
 impl Answers {
     fn new(layout: Width, plugin: &impl Plugin) -> Self {
         let answers = Answers {
             layout: AtomicU64::new(0),
             latency: AtomicU32::new(0),
-            known_latency: AtomicU32::new(NEVER_READ),
             claims: AtomicBool::new(false),
             tail: AtomicU32::new(TAIL_NONE),
         };
@@ -393,24 +392,18 @@ impl Answers {
         );
     }
 
-    /// Reads the plugin's latency and tail.
-    fn read(&self, plugin: &impl Plugin) {
+    /// Reads the plugin's latency and tail, returning the latency.
+    fn read(&self, plugin: &impl Plugin) -> u32 {
         let latency = plugin.latency();
-        let tail = tail_answer(plugin.tail());
+        self.read_tail(plugin);
         self.latency.store(latency, Ordering::Release);
-        self.tail.store(tail, Ordering::Release);
+        latency
     }
 
-    /// Whether the latency isn't the one the host knows, which it then
-    /// counts as told of. A host that never read one has nothing to correct.
-    fn take_latency_news(&self) -> bool {
-        let latency = self.latency.load(Ordering::Acquire);
-        let known = self.known_latency.load(Ordering::Acquire);
-        if known == NEVER_READ || known == latency {
-            return false;
-        }
-        self.known_latency.store(latency, Ordering::Release);
-        true
+    /// Reads the plugin's tail alone.
+    fn read_tail(&self, plugin: &impl Plugin) {
+        self.tail
+            .store(tail_answer(plugin.tail()), Ordering::Release);
     }
 }
 
@@ -468,6 +461,9 @@ pub(crate) struct Main<P: Plugin, H> {
     /// The upgrade of the host's MIDI 1.0 that a deactivation took back with
     /// the processor, for the next activation's processor to take.
     upgrade: Cell<Option<Upgrade>>,
+    /// The latency that the host was last told of, or the one that it could
+    /// read before that.
+    reported: Cell<u32>,
     /// The articulations that the plugin played on each channel of each of
     /// its groups, if its host reads them, as read at creation or at the
     /// last tick that had a host to tell.
@@ -534,13 +530,11 @@ impl<P: Plugin, H> Main<P, H> {
     pub(crate) fn holds_on_thread(&self) -> bool {
         self.on_thread.is_some()
     }
-}
 
-#[cfg(feature = "vst3")]
-impl<P: Plugin, H> Main<P, H> {
-    /// Whether a processor is built.
-    pub(crate) fn active(&self) -> bool {
-        self.active.get()
+    /// Whether `latency` isn't the one that the host was last told of, which
+    /// it then is.
+    fn latency_is_news(&self, latency: u32) -> bool {
+        self.reported.replace(latency) != latency
     }
 }
 
@@ -597,10 +591,11 @@ impl<P: Plugin, H> Main<P, H> {
 /// - **Live values** are taken once a tick, the newest that the processor
 ///   wrote. While the plugin isn't active, or once no block has played for
 ///   half a second ([`Blocks`]), it is each one's resting value.
-/// - **Latency** is told at a tick when it isn't the one the host last read
-///   or was told of. A shell whose host may be called from inside an
-///   activation tells it there too ([`tell_latency`](Self::tell_latency)). A
-///   host that never read the latency is told nothing until it does.
+/// - **Latency** is told at a tick when it moved since the host was last
+///   told, and a shell whose host may be called from inside an activation
+///   tells it there ([`tell_latency`](Self::tell_latency)). Whether an
+///   activation counts as told is the shell's
+///   [`HostLink::ACTIVATION_TELLS_LATENCY`].
 /// - **Articulations** are read at creation and at each tick, for a shell
 ///   whose host reads them ([`HostLink::READS_ARTICULATIONS`]) and a plugin
 ///   that takes MIDI input, and told at a tick when they changed while a
@@ -801,6 +796,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             .claims
             .store(H::claims(&profiles), Ordering::Release);
         let main = Main {
+            reported: Cell::new(answers.latency.load(Ordering::Acquire)),
             articulations: RefCell::new(played.clone()),
             fresh: RefCell::new(played),
             ci: RefCell::new(ci_main),
@@ -905,12 +901,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.answers.layout()
     }
 
-    /// The latency the main thread last read, for the host, which knows it
-    /// from then on. Any thread.
+    /// The latency the main thread last read. Any thread.
     pub(crate) fn latency(&self) -> u32 {
-        let latency = self.answers.latency.load(Ordering::Acquire);
-        self.answers.known_latency.store(latency, Ordering::Release);
-        latency
+        self.answers.latency.load(Ordering::Acquire)
     }
 
     /// The tail the main thread last read, in frames, [`TAIL_NONE`] or
@@ -1077,10 +1070,16 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// Sets the main bus layout for the next activation; false while active
-    /// or for a layout the plugin does not declare.
+    /// Sets the main bus layout for the next activation, true at once for the
+    /// one it already has. False while active, or for a layout the plugin does
+    /// not declare.
     #[cfg(feature = "vst3")]
     pub(crate) fn arrange(&self, main: &Main<P, H>, layout: Width) -> bool {
+        // WaveLab asks for this one from inside the call that tells it of a
+        // latency, and is reported to turn off a plugin that refuses it.
+        if layout == self.answers.layout() {
+            return true;
+        }
         if main.active.get() || !widths::<P>().contains(&layout) {
             return false;
         }
@@ -1145,7 +1144,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         );
         self.answers.set_layout(layout);
         main.active.set(true);
-        self.answers.read(&*plugin);
+        let latency = self.answers.read(&*plugin);
+        if H::ACTIVATION_TELLS_LATENCY {
+            main.reported.set(latency);
+        }
         true
     }
 
@@ -1158,13 +1160,12 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// whenever it is told can't recurse. The next tick tells what is left.
     #[cfg(feature = "vst3")]
     pub(crate) fn tell_latency(&self, main: &Main<P, H>) {
-        if main.ticking.get() {
+        if main.ticking.replace(true) {
             return;
         }
-        main.ticking.set(true);
         let _ticking = Clear(&main.ticking);
         if let Some(host) = Self::linked(main)
-            && self.answers.take_latency_news()
+            && main.latency_is_news(self.latency())
         {
             host.restart(Restart {
                 latency: true,
@@ -1192,7 +1193,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.take_back(main, &mut *plugin);
         // After the block that ran, which may have set it.
         self.set_song_plays(false);
-        self.answers.read(&*plugin);
+        // The latency stays the activation's until the next tick. A host that
+        // is told of a latency may restart the plugin and read it here,
+        // between the two calls. From a plugin that has none while it isn't
+        // active, it would otherwise plan for none.
+        self.answers.read_tail(&*plugin);
         true
     }
 
@@ -1598,12 +1603,11 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
         // The plugin's answers come before anything is taken or kept, so a
         // panic in one of them leaves the rest for the next tick.
-        let answered = main.plugin.try_borrow().is_ok_and(|plugin| {
+        let latency = main.plugin.try_borrow().ok().map(|plugin| {
             if let Ok(mut fresh) = main.fresh.try_borrow_mut() {
                 read_articulations(&*plugin, &mut fresh);
             }
-            self.answers.read(&*plugin);
-            true
+            self.answers.read(&*plugin)
         });
         // Taken only for a host to tell: with none linked yet, the request
         // waits for the tick after one is.
@@ -1616,7 +1620,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let mut restart = Restart {
             // Both are read, so neither waits behind the other.
             values: linked && (self.set.take_rescan() | self.tied.rescan_due()) || preset,
-            latency: linked && self.answers.take_latency_news(),
+            latency: false,
             controllers: linked && self.sync_controllers(main),
             articulations: false,
             note_expressions: false,
@@ -1625,7 +1629,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // Kept only for a host to tell, as the values are, so a host that
         // links later is told at its first tick.
         if linked {
-            restart |= self.tell_lists(main, answered);
+            restart.latency = latency.is_some_and(|latency| main.latency_is_news(latency));
+            restart |= self.tell_lists(main, latency.is_some());
         }
         if restart != Restart::default()
             && let Some(host) = Self::linked(main)

@@ -466,7 +466,8 @@ Read these in order to change what happens to a block.
 `HostLink` (`engine/mod.rs`) is how a shell tells the engine what its host is
 like. `QUEUES` says whether the host sends automation as queues with each
 block. VST3 does, and the C interface and Audio Units don't.
-`READS_ARTICULATIONS` says whether the host reads which
+`ACTIVATION_TELLS_LATENCY` says whether the host reads the latency as an
+activation returns. `READS_ARTICULATIONS` says whether the host reads which
 orchestral articulations the plugin plays, which only VST3's does.
 `READS_PROFILES` says whether the host reads anything that the plugin's
 MIDI-CI profiles bring to its format's own interfaces, which only VST3's does,
