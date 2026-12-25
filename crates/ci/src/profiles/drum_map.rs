@@ -26,7 +26,8 @@ pub const ID: ProfileId = ProfileId::standard(0x20, 0x03, 0x01, level::MINIMUM);
 /// The profile puts its details at target 0x01, which MIDI-CI keeps for
 /// registered data, as [`profiles`](super) explains. A device also sends the
 /// reply without an inquiry, as a notification, when the notes that have a
-/// sound change, such as after a program change.
+/// sound change, such as after a program change. This crate's responder does
+/// so at its tick.
 pub const DETAILS: u8 = 0x01;
 
 /// The lowest note that the map names.

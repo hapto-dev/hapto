@@ -117,6 +117,20 @@ Nothing is released yet. Not built: the CLAP exporter.
   none. So a plugin's test that reads the replies to its first exchange of
   MIDI-CI finds the Discovery after them, and one that plays blocks with
   `HAPTO_MIDI_CI` but never ticks sees no block sleep.
+- A plugin that offers the Default Drum Note Map Profile sends its details
+  when they change, such as after a Program Change loads another kit, as the
+  profile asks. The engine calls `Plugin::profile_details` for that
+  profile's target at each tick, and sends a Reply to Profile Details Inquiry
+  to each initiator that announced Profile Configuration at MIDI-CI version
+  1.2 or later. The details of an offer that comes count as changed too, as
+  when a program with drums follows one without. The plugin needs no other code
+  for it, and any other device gets the same from `hapto_ci::Responder::tick`.
+  An initiator that is known only from its reply to the plugin's own Discovery
+  gets the details too.
+- `hapto_ci::Responder` keeps the largest SysEx that a Reply to Discovery
+  announces, as it does from a Discovery. So a device that only replied to the
+  plugin's Discovery gets replies up to that size, where the responder assumed
+  512 bytes.
 - `hapto_ci::Responder` sends a Discovery from its new MUID after it resolves
   a collision with an Invalidate MUID of its own. It acts on an Invalidate
   MUID for its MUID from that same MUID, which JUCE 8.0.12's device sends.
