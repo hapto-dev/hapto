@@ -2,7 +2,11 @@
 //! Program Change on the audio thread names, and the wait for the tick that
 //! does it.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(loom)]
+use loom::sync::atomic::AtomicU32;
+#[cfg(not(loom))]
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering;
 #[cfg(hapto_native_format)]
 use std::time::Duration;
 
@@ -25,7 +29,7 @@ const DOING: u32 = NONE - 1;
 pub(super) struct Request(AtomicU32);
 
 impl Request {
-    pub(super) const fn new() -> Self {
+    pub(super) fn new() -> Self {
         Request(AtomicU32::new(NONE))
     }
 
@@ -59,7 +63,7 @@ impl Request {
     }
 
     /// Whether something waits for a tick, or a tick is doing it.
-    #[cfg(hapto_native_format)]
+    #[cfg(any(hapto_native_format, all(test, loom)))]
     pub(super) fn waits(&self) -> bool {
         self.0.load(Ordering::Acquire) != NONE
     }
@@ -83,5 +87,59 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 break;
             }
         }
+    }
+}
+
+#[cfg(all(test, loom))]
+mod loom_models {
+    use loom::sync::Arc;
+    use loom::sync::atomic::{AtomicU32, Ordering};
+
+    use super::Request;
+
+    /// A request, and what a tick did for it, as a preset's load writes a
+    /// parameter.
+    struct Asked {
+        request: Request,
+        done: AtomicU32,
+    }
+
+    impl Asked {
+        fn new() -> Arc<Self> {
+            Arc::new(Asked {
+                request: Request::new(),
+                done: AtomicU32::new(0),
+            })
+        }
+
+        fn tick(&self) {
+            if let Some(what) = self.request.take() {
+                self.done.store(what, Ordering::Relaxed);
+            }
+            self.request.finish();
+        }
+    }
+
+    /// A caller asks and waits while ticks run on the main thread, whichever
+    /// step of a tick its request meets. A tick does it, the wait ends, and
+    /// the caller then reads what the tick did.
+    #[test]
+    fn loom_a_wait_ends_once_a_tick_has_done_what_was_asked() {
+        loom::model(|| {
+            let asked = Asked::new();
+            let caller = Arc::clone(&asked);
+            let caller = loom::thread::spawn(move || {
+                caller.request.ask(7);
+                while caller.request.waits() {
+                    loom::thread::yield_now();
+                }
+                assert_eq!(caller.done.load(Ordering::Relaxed), 7);
+            });
+            while asked.done.load(Ordering::Relaxed) == 0 {
+                asked.tick();
+                loom::thread::yield_now();
+            }
+            caller.join().expect("the caller's thread");
+        });
     }
 }

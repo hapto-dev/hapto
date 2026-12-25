@@ -793,6 +793,8 @@ mod before_activation;
 mod handoff;
 mod live_values;
 mod relay;
+#[cfg(feature = "vst3")]
+mod requests;
 mod sent_midi;
 mod text;
 mod told;

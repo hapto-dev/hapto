@@ -477,7 +477,7 @@ audio thread's entry points. These carry it, in `hapto-host`:
 - the C interface's `process`, `get`, `set` and `reset`
   (`crates/host/src/cabi/mod.rs`), the reads and writes of a block's MIDI below
   its `process` (`crates/host/src/cabi/midi.rs`) and the VST3 exporter's
-  `process` and `setProcessing` (`crates/host/src/vst3/component.rs`). The
+  `process_block` and `setProcessing` (`crates/host/src/vst3/component.rs`). The
   lane's allocation gates play the example EQ and gain through the VST3
   exporter's test host, so the exporter's marks run under the sanitizer too;
 - the Audio Units exporter's `render` (`crates/host/src/au/render.rs`), which
@@ -658,6 +658,9 @@ Two tools cover what real threads cannot make happen on demand:
   - the exporters' reset request: a reset asked once a block ran on the
     processor an activation installs is kept, since the activation clears the
     old request while it holds the slot (`crates/host/src/engine/process.rs`);
+  - what another thread asks of the next tick: a tick does it at whichever step
+    of a tick the request comes, and the caller's wait ends once it is done and
+    not before (`crates/host/src/engine/request.rs`);
   - the inbox of what a plugin sends to its own processor: an activation empties
     it while it holds the slot, so a block on the old processor takes all of
     what was sent before and one on the new processor takes none, and the inbox

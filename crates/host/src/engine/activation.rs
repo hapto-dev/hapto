@@ -30,7 +30,7 @@ pub(super) struct Activation {
 }
 
 impl Activation {
-    pub(super) const fn new() -> Self {
+    pub(super) fn new() -> Self {
         Activation {
             setup: Mutex::new(None),
             asked: Request::new(),
