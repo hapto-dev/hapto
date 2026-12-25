@@ -910,11 +910,11 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d73-what-an-activation-makes-of-an-open-setup)
 
 - `crates/host/src/cabi/mod.rs`: `activate`
-- `crates/host/src/engine/mod.rs`: `Setup::new`, `Setup::FALLBACK`, `Engine::activate`, `Engine::deactivate`, `Engine::take_back`
+- `crates/host/src/engine/mod.rs`: `Setup::new`, `Setup::FALLBACK`, `Engine::activate`, `Engine::deactivate`, `Engine::take_back`, `Main::set_setup`
 - `crates/host/src/vst3/component.rs`: `setupProcessing`, `setActive`
 - test `crates/host/src/cabi/tests.rs`: `an_activation_with_no_block_size_takes_the_fallbacks`, `an_activation_drops_a_reset_asked_of_the_processor_it_replaces`
 - test `crates/host/src/engine/tests.rs`: `an_activation_while_active_rebuilds_and_recovers_a_panicked_processor`, `a_reset_runs_before_the_next_block_unless_an_activation_replaced_the_processor`
-- test `crates/host/src/vst3/tests.rs`: `a_setup_with_no_block_size_keeps_its_rate_and_one_past_the_limit_is_built_for_the_limit`
+- test `crates/host/src/vst3/tests.rs`: `a_setup_with_no_block_size_keeps_its_rate_and_one_past_the_limit_is_built_for_the_limit`, `a_setup_while_active_counts_at_the_next_activation`
 
 ### D74. What export_vst3! refuses to build
 
@@ -1056,7 +1056,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/cabi/test_host.rs`: `Refused`, `Refused::check`, `TestHost::activate`, `TestHost::load`
 - `crates/host/src/au/test_host.rs`: `Refused`, `Refused::check`, `REFUSALS`, `TestHost::load`
 - test `crates/host/src/engine/tests.rs`: `Shell::Refused`, `a_block_padded_with_nuls_loads_and_one_followed_by_anything_else_fails`
-- test `crates/host/src/vst3/tests.rs`: `the_host_writes_through_process_and_through_the_controller`, `layouts_follow_the_declaration`, `a_panicking_entry_point_answers_an_error`, `state_round_trips_through_streams_on_any_thread`, `setup_is_refused_while_active`, `a_setup_with_no_block_size_keeps_its_rate_and_one_past_the_limit_is_built_for_the_limit`
+- test `crates/host/src/vst3/tests.rs`: `the_host_writes_through_process_and_through_the_controller`, `layouts_follow_the_declaration`, `a_panicking_entry_point_answers_an_error`, `state_round_trips_through_streams_on_any_thread`, `a_setup_with_no_block_size_keeps_its_rate_and_one_past_the_limit_is_built_for_the_limit`
 - test `crates/host/src/cabi/tests.rs`: `activation_builds_a_processor_for_the_setup_and_layout`, `a_panic_in_activate_or_idle_is_answered`, `the_saved_block_round_trips_and_a_stranger_changes_nothing`, `an_instrument_plays_with_no_input_or_a_narrower_one`
 
 ### D89. How plugin code names a parameter

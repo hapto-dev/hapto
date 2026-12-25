@@ -287,8 +287,7 @@ impl<P: Plugin> Shell for crate::vst3::TestHost<P> {
     }
 
     fn activate(&mut self) -> Result<(), Self::Refused> {
-        // Refused while active, as the SDK has it; the setup stays.
-        let _ = self.setup(SAMPLE_RATE, 64);
+        self.setup(SAMPLE_RATE, 64)?;
         crate::vst3::TestHost::activate(self)
     }
 

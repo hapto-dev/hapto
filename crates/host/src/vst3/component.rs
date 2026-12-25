@@ -987,11 +987,8 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
             let Some(setup) = Setup::new(setup.sampleRate, max_frames) else {
                 return kInvalidArgument;
             };
-            if engine.set_setup(&main, setup) {
-                kResultOk
-            } else {
-                kResultFalse
-            }
+            main.set_setup(setup);
+            kResultOk
         })
     }
 

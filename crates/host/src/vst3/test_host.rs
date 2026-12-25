@@ -821,12 +821,12 @@ impl<P: Plugin> TestHost<P> {
         )
     }
 
-    /// Calls `setupProcessing`, realtime and 32-bit.
+    /// Calls `setupProcessing`, realtime and 32-bit. While the plugin is
+    /// active, the setup counts at the next activation.
     ///
     /// # Errors
     ///
-    /// The [`Refused`] answer, for a rate that is not a positive number or
-    /// while the plugin is active, say.
+    /// The [`Refused`] answer, for a rate that is not a positive number, say.
     pub fn setup(&self, sample_rate: f64, max_frames: usize) -> Result<(), Refused> {
         let mut setup = VstSetup {
             processMode: ProcessModes_::kRealtime as int32,

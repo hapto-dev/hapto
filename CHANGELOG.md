@@ -1717,6 +1717,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   that is in a window, when the view first moves into one, and a view that a
   host never puts in a window opens no editor. The view is freed when the host
   lets it go, though the page's WebView holds the view that it opens in.
+- A VST3 plugin plays at the right sample rate in a host that sets it up again
+  while it is active and then activates it with no deactivation between.
+  Pedalboard does so for a file of another rate with `reset=False`, and a host
+  built with JUCE up to 7.0.2 when it prepares a plugin twice. The plugin
+  refused that setup, and the activation then built the processor for the old
+  rate and said that all was well. The setup now counts at that activation.
 - Undoing a change to a plain value that follows a gesture goes back to the
   value that the change replaced. When `Value::set_from` wrote a host's or
   learned value during the gesture, after the gesture's own last write, undo

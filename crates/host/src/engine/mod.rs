@@ -534,6 +534,15 @@ impl<P: Plugin, H> Main<P, H> {
     pub(crate) fn setup(&self) -> Option<Setup> {
         self.setup.get()
     }
+
+    /// Sets the setup the next activation is built for. While active, the
+    /// running processor keeps its own until then, because some hosts set a
+    /// plugin up again and activate it with no deactivation between. Refused,
+    /// the setup would be lost, and that activation would build for the old
+    /// sample rate.
+    pub(crate) fn set_setup(&self, setup: Setup) {
+        self.setup.set(Some(setup));
+    }
 }
 
 /// One instance of a plugin, as every exporter drives it.
@@ -1046,17 +1055,6 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             self.faults
                 .report(&format!("{} (instance {})", P::INFO.name, self.number));
         }
-    }
-
-    /// Sets the setup the next activation is built for; false while active,
-    /// when it would not apply.
-    #[cfg(feature = "vst3")]
-    pub(crate) fn set_setup(&self, main: &Main<P, H>, setup: Setup) -> bool {
-        if main.active.get() {
-            return false;
-        }
-        main.setup.set(Some(setup));
-        true
     }
 
     /// Sets the main bus layout for the next activation; false while active

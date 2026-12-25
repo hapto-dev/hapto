@@ -1379,21 +1379,30 @@ fn a_controller_write_after_deactivation_lands() {
 }
 
 #[test]
-fn setup_is_refused_while_active() {
+fn a_setup_while_active_counts_at_the_next_activation() {
+    // Pedalboard plays a file of another rate in this order, and so does a
+    // host built with JUCE up to 7.0.2 that prepares a plugin twice.
     let host = TestHost::<Probe>::new();
     assert_eq!(host.setup(48_000.0, 64), Ok(()));
     assert_eq!(host.activate(), Ok(()));
-    assert_eq!(host.setup(96_000.0, 32), Err(Refused(kResultFalse)));
+    assert_eq!(host.setup(96_000.0, 32), Ok(()));
+    let built = || {
+        probe(|state| {
+            let setups = state.setups.iter();
+            setups
+                .map(|setup| (setup.sample_rate, setup.max_frames))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(built(), [(48_000.0, 64)], "the running processor stays");
+    assert_eq!(host.activate(), Ok(()), "with no deactivation first");
+    assert_eq!(built(), [(48_000.0, 64), (96_000.0, 32)]);
+
+    assert_eq!(host.setup(44_100.0, 16), Ok(()));
+    assert!(host.setup(0.0, 8).is_err(), "changes nothing");
     assert_eq!(host.deactivate(), Ok(()));
-    assert_eq!(host.activate(), Ok(()));
-    let setups = probe(|state| {
-        state
-            .setups
-            .iter()
-            .map(|setup| (setup.sample_rate, setup.max_frames))
-            .collect::<Vec<_>>()
-    });
-    assert_eq!(setups, [(48_000.0, 64), (48_000.0, 64)]);
+    assert_eq!(host.activate(), Ok(()), "after a deactivation");
+    assert_eq!(built()[2..], [(44_100.0, 16)]);
 }
 
 #[test]

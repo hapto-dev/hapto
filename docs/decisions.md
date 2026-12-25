@@ -109,7 +109,7 @@ comments never cite an id: they state the reason in words, and
 | D70 | [How does learn read MIDI 1.0's paired controllers and parameter numbers where MIDI 1.0 leaves room? (L2, L3, D30)](#d70-learns-reading-of-midi-10-pairs) | Per group and channel, each NRPN address byte replaces its own and keeps the other, so the two come in either order or one at a time, 127 with 127 selects nothing, and data increment and decrement are never learned. A controller 32 to 63 right after the controller 32 below it learns that one as a 7-bit controller. A learned pair plays at 7 bits: 14-bit controller playback is open, to be built when an exporter delivers MIDI. | decided |
 | D71 | [What does learn route after a restore whose `midiLearn` section it cannot read? (L9, D14, H2)](#d71-learn-after-an-unreadable-midilearn-section) | Nothing from before it. Learn ends the arm, clears every mapping and held entry and publishes the empty table, then closes open bursts (D82) and fails the apply, so the session keeps the section. | decided |
 | D72 | [How much may a host ask of an instance? (H2, D59, D62)](#d72-how-much-a-host-may-ask) | Fixed limits: a processor is built for at most 65,536 frames a block, a setup that promises more being built for that many, a saved block is at most 64 MiB, and a block's automation has room for 8 points per parameter on average, shared by its queues. | decided |
-| D73 | [What does an activation make of what the host's setup leaves open? (D58, D59, D62)](#d73-what-an-activation-makes-of-an-open-setup) | An activation while active hands the processor back to the plugin and then builds a fresh one, in every exporter. A setup whose block size is 0, or negative in VST3, takes 1,024 frames. | decided |
+| D73 | [What does an activation make of what the host's setup leaves open? (D58, D59, D62)](#d73-what-an-activation-makes-of-an-open-setup) | An activation while active hands the processor back to the plugin and then builds a fresh one, in every exporter. A setup whose block size is 0, or negative in VST3, takes 1,024 frames. A VST3 setup that comes while the plugin is active counts at the next activation. | decided |
 | D74 | [Which plugins and platforms does `export_vst3!` refuse to build? (D53, D58, D119, D120)](#d74-what-export_vst3-refuses-to-build) | A main bus wider than stereo, any platform but Windows, macOS and Linux, a plugin that declares no layout, and a crate built with `panic = "abort"`. | decided |
 | D75 | [How does a fault the exporters catch become visible outside a test? (D60)](#d75-making-a-caught-fault-visible) | It is counted, and its kind reported once. Each instance counts its faults from every thread, wait-free, and the first fault of each kind in an instance is written as one line. | decided |
 | D76 | [What does a panic leave queued while the exporter tells the host of edits? (P9, P11)](#d76-a-panic-while-edits-are-told-to-the-host) | Everything not yet told: the parameter keeps the flags whose events it had not handed out and the queue is marked to be scanned again, so the host still hears a balanced bracket. | decided |
@@ -2543,10 +2543,17 @@ playing in pieces either way; one whose rate is not positive and finite is
 refused. A VST3 activation never given a setup builds for 44.1 kHz and 1,024
 frames.
 
+A VST3 setup that comes while the plugin is active counts at the next
+activation, and the running processor plays on as it was built. The SDK allows
+the call only while the plugin is inactive, but Pedalboard, and JUCE's host up
+to 7.0.2, set a plugin up again and activate it with no deactivation between.
+Refusing the setup made that activation build for the old sample rate and
+answer that all is well.
+
 **Alternatives.** The alternatives were an activation while active that does
 nothing, one that builds the new processor before the old one goes back, which
-plays on meanwhile but leaves the plugin without what it moved in there, and a
-setup with no block size refused.
+plays on meanwhile but leaves the plugin without what it moved in there, a
+setup with no block size refused, and a setup while active refused.
 
 [History](decision-history.md#d73-what-an-activation-makes-of-an-open-setup)
 
