@@ -12188,10 +12188,20 @@ block, so a plugin's migration upgrades an old one.
   guards, so while none is in effect any choice loads. The first program that
   a host sets after its `setState` loads nothing, as clap-wrapper adopts it,
   because a host may send back the value that it stored with the project,
-  which would replace the state that it just restored. A preset that doesn't
-  load answers `kResultFalse`. The processor ignores its queue in `process`,
-  as JUCE's, iPlug2's and DPF's wrappers do, so nothing runs on the audio
-  thread for it. After a preset load, the next tick calls
+  which would replace the state that it just restored. One owner chose on
+  2026-12-25 that this ends after 60 ticks with blocks playing, about a
+  second. With no end, the user's first choice after a project opens loaded
+  nothing, however late it came, in a host that sends no value back, as
+  JUCE's hosting sends none. Ticks with no block playing don't count, because
+  a host may take long to open the rest of a project. A choice within that
+  second still loads nothing, and a host that sends its value back later
+  replaces the state. The alternatives were no end, as clap-wrapper has none,
+  and adopting only a value equal to the place that the block recorded, which
+  a host that stored the value that it set rather than the one that it read
+  gets wrong. A preset that doesn't load answers `kResultFalse`. The processor
+  ignores its queue in `process`, as JUCE's, iPlug2's and DPF's wrappers do,
+  so nothing runs on the audio thread for it. After a preset load, the next
+  tick calls
   `restartComponent(kParamValuesChanged)`, so the host reads the parameters
   and the program again, and after one that the host didn't choose, from the
   page or the plugin's code, or a save or rename of the current user's
@@ -12370,14 +12380,6 @@ To confirm, the choices made beyond the owners':
   and a user's preset with a menu entry that loads nothing, iPlug2's and
   DPF's load at every set, which a host that sends the value back replaces a
   project with, and a modified factory preset that the same choice reloads.
-- the first program that a host sets after its `setState` adopted without a
-  load, as clap-wrapper does, until that set comes. In a host that sends no
-  value back, the user's first choice from the menu after a project opens
-  then loads nothing. The alternatives were adopting only a value equal to
-  the place that the block recorded, which a host that stored the value that
-  it set rather than the one that it read gets wrong, and adopting only until
-  a few ticks have passed, which a host that sends the value later gets
-  wrong.
 - the host told that its project changed (`setDirty` in VST3, the class
   info's listeners in Audio Units) after a preset that the page or the
   plugin's code loaded, and after a save or rename of the current user's

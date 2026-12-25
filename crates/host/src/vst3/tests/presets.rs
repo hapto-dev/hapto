@@ -10,7 +10,8 @@
 //! The program shows the factory preset in effect by its name, so a newer
 //! list shows it at its new place. While none is in effect, on a fresh
 //! instance or with a user's preset, any choice loads. The first program
-//! that a host sets after it loads the state loads nothing.
+//! that a host sets after it loads the state loads nothing, until blocks have
+//! played for a second.
 
 use std::cell::RefCell;
 
@@ -345,6 +346,33 @@ fn the_first_program_after_a_hosts_load_loads_nothing() {
 
     other.select_program(1).expect("chosen");
     assert_eq!(gain(&other), 12.0, "the user chose Loud");
+}
+
+/// A host may take long to open the rest of a project, so a tick counts only
+/// while blocks play.
+#[test]
+fn once_blocks_have_played_for_a_second_the_first_program_after_a_load_loads() {
+    let first = TestHost::<Three>::new();
+    first.select_program(1).expect("chosen");
+    let saved = first.save().expect("saved");
+    for (ticks, expected) in [(59, 12.0), (60, -12.0)] {
+        let mut host = TestHost::<Three>::new();
+        host.load(&saved).expect("loaded");
+        for _ in 0..61 {
+            host.tick();
+        }
+        host.setup(48_000.0, 4).expect("set up");
+        host.activate().expect("active");
+        host.start().expect("started");
+        for _ in 0..ticks {
+            let (mut left, mut right) = ([0.0_f32; 4], [0.0_f32; 4]);
+            let block = &mut [&mut left[..], &mut right[..]];
+            host.process_events(block, 4, &[], &[]).expect("played");
+            host.tick();
+        }
+        host.select_program(2).expect("taken");
+        assert_eq!(gain(&host), expected, "after {ticks} ticks");
+    }
 }
 
 #[test]

@@ -2602,8 +2602,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/editor.rs`: `EditorParts::presets`
 - `crates/session/src/session.rs`: `Session::changes_except`, `Claim::changes`, `State::end`
 - `crates/session/src/ui.rs`: `SessionUi::capture_held_up`, `SessionUi::take_failed_apply`
-- `crates/host/src/engine/presets.rs`: module, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::select_program`, `Engine::load_factory`, `Engine::select_requested`, `Engine::forget_requested`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
-- `crates/host/src/engine/mod.rs`: `Restart::preset`, `Engine::load_saved`, `Engine::tell_host`, `Engine::tick`
+- `crates/host/src/engine/presets.rs`: module, `ADOPT_TICKS`, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::count_adopt_tick`, `Engine::select_program`, `Engine::load_factory`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
+- `crates/host/src/engine/mod.rs`: `Restart::preset`, `Engine::tell_host`, `Engine::tick`, `Engine::select_requested`, `Engine::forget_requested`, `Engine::load_saved`
 - `crates/host/src/engine/process.rs`: `Engine::play`
 - `crates/host/src/faults.rs`: `Faults::report_refused_preset`
 - `crates/host/src/vst3/component/program.rs`: module, `PROGRAM`, `programs`, `routes_program_change`, `fill_program`, `Component::getUnitByBus`, `Component::getProgramListInfo`

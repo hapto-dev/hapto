@@ -2,8 +2,6 @@
 //! that a host's program list loads, and a program that MIDI Program Change
 //! asks for on the audio thread, which the next tick selects.
 
-#[cfg(feature = "vst3")]
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 use hapto_ci::BankPc;
@@ -16,6 +14,12 @@ use crate::presets::{PresetError, PresetRef, load_factory};
 /// No program asked for.
 const NONE: u32 = u32::MAX;
 
+/// How many ticks with blocks playing a VST3 host has, after it loads the
+/// state, to send back the program that it stored: about a second's, enough
+/// for a host that sends it as it opens the project.
+#[cfg(feature = "vst3")]
+const ADOPT_TICKS: u32 = 60;
+
 /// The engine's state of the plugin's programs.
 #[derive(Debug)]
 pub(super) struct Programs {
@@ -27,11 +31,12 @@ pub(super) struct Programs {
     /// channel`, which a Program Change that names no bank stays in. Only
     /// the audio thread reads and writes it.
     banks: [AtomicU16; 256],
-    /// Set when a VST3 host loads the state, until it next sets the
-    /// program: that program is taken as the host's own stored value sent
-    /// back, and loads nothing.
+    /// How many of [`ADOPT_TICKS`] are left since a VST3 host loaded the
+    /// state, or 0 once it has set the program. While any are, the program
+    /// that it sets is taken as its own stored value sent back, and loads
+    /// nothing.
     #[cfg(feature = "vst3")]
-    adopt: AtomicBool,
+    adopt: AtomicU32,
     /// How many presets loaded as the host chose them, through its program
     /// list, Audio Units' present preset or MIDI Program Change.
     host_loads: AtomicU64,
@@ -43,7 +48,7 @@ impl Default for Programs {
             requested: AtomicU32::new(NONE),
             banks: std::array::from_fn(|_| AtomicU16::new(0)),
             #[cfg(feature = "vst3")]
-            adopt: AtomicBool::new(false),
+            adopt: AtomicU32::new(0),
             host_loads: AtomicU64::new(0),
         }
     }
@@ -82,18 +87,30 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     }
 
     /// Takes the next program that the host sets as its stored value sent
-    /// back, which loads nothing, as a host's load of the state asks. Any
-    /// thread but audio.
+    /// back, which loads nothing, as a host's load of the state asks, until
+    /// [`ADOPT_TICKS`] have passed. Any thread but audio.
     #[cfg(feature = "vst3")]
     pub(crate) fn adopt_program(&self) {
-        self.programs.adopt.store(true, Ordering::Release);
+        self.programs.adopt.store(ADOPT_TICKS, Ordering::Release);
+    }
+
+    /// Counts a tick with blocks playing toward [`ADOPT_TICKS`]. Thread:
+    /// main.
+    #[cfg(feature = "vst3")]
+    pub(super) fn count_adopt_tick(&self) {
+        self.programs
+            .adopt
+            .update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                left.saturating_sub(1)
+            });
     }
 
     /// Loads the factory preset at `index`, as a host's choice in its
-    /// program list, unless the choice is the first since the host loaded
-    /// the state, or the factory preset in effect. While none is in effect,
-    /// any choice loads. A preset that doesn't load writes its reason once,
-    /// as a refused load of the host's does. Any thread but audio.
+    /// program list, unless the choice is taken as the host's stored value
+    /// sent back, or is the factory preset in effect. While none is in
+    /// effect, any other choice loads. A preset that doesn't load writes its
+    /// reason once, as a refused load of the host's does. Any thread but
+    /// audio.
     #[cfg(feature = "vst3")]
     pub(crate) fn select_program(&self, index: u32) -> Chosen {
         let Some(place) = usize::try_from(index)
@@ -102,7 +119,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         else {
             return Chosen::Refused;
         };
-        if self.programs.adopt.swap(false, Ordering::AcqRel)
+        if self.programs.adopt.swap(0, Ordering::AcqRel) > 0
             || self.program_in_effect() == Some(index)
         {
             return Chosen::Kept;

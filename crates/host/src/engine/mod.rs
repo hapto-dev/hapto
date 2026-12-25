@@ -1264,6 +1264,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 // First, so that the plugin's code reads what the page shows.
                 let playing = main.active.get() && self.blocks.tick();
                 self.set.tick_live(playing);
+                #[cfg(feature = "vst3")]
+                if playing {
+                    self.count_adopt_tick();
+                }
                 // Before the parts' tick, which applies the sections of a
                 // preset that the program loads.
                 let selected = self.select_requested(&mut plugin);
