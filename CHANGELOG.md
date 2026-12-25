@@ -1746,6 +1746,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 - A `select` marked `data-hapto-keys` keeps the keyboard after a pick, as its
   mark asks, so the arrow keys step through it. It gave the keyboard back to the
   host after the first step.
+- `Play::render` plays a note that the plugin sent itself, however long
+  `Play::tick_until` waited before it. A wait of more than 30 ticks, about 50
+  ms, dropped the note, so a test could pass on a fast machine and fail on a
+  slow one.
 - A plugin whose processor is large no longer overflows the stack when a host
   activates it. The engine held several copies of the processor on the stack, so
   a processor of about 90 KB could overflow the main thread of a Windows

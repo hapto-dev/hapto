@@ -964,6 +964,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         Some(f(&mut plugin))
     }
 
+    /// Has the next block take the notes that the plugin sent, however many
+    /// ticks ago.
+    #[cfg(feature = "test-host")]
+    pub(crate) fn forget_ticks(&self) {
+        self.midi_inbox.forget_ticks();
+    }
+
     /// Returns what `read` makes of the profiles that the plugin offered and
     /// the articulations that it played on each channel of each group, as
     /// read at creation or at the last tick that had a host to tell. Returns

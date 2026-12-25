@@ -5760,9 +5760,11 @@ closure with the plugin on its main thread, and `tick_until` ticks the plugin
 until its work is done or the play's patience runs out, which is 10 seconds
 unless `with_patience` sets it. A test of learn, or of the MIDI that a command
 sends the processor, then has the engine run learn and that MIDI in their
-places. `with_plugin` takes the play by `&mut`, so the closure can't reach the
-play again. `tick_until` fails the test when a tick had a fault, as a render
-does for a block.
+places. A render plays the notes that the plugin sent before it however many
+ticks ago, because a play ticks about ten times faster than a host, whose block
+drops a note after 30. `with_plugin` takes the play by `&mut`, so the closure
+can't reach the play again. `tick_until` fails the test when a tick had a fault,
+as a render does for a block.
 
 An effect's test plays through `Play` as well. `render_through` takes a slice
 for each input channel of the play's layout and plays them in the play's

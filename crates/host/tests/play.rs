@@ -126,6 +126,27 @@ fn a_note_that_the_plugin_sends_itself_plays_in_the_next_render() {
     );
 }
 
+/// A block drops the notes that waited for more than 30 ticks, half a second
+/// in a host, and a play's ticks come faster.
+#[test]
+fn a_note_sent_before_or_after_a_wait_of_many_ticks_plays_in_the_next_render() {
+    let mut play = Play::<Taught>::new(48_000.0).with_blocks(&[64]);
+    play.with_plugin(|taught| taught.press(Key::A4));
+    play.tick_until("40 ticks", |taught| taught.ticks >= 40);
+    play.with_plugin(|taught| taught.press(Key::C4));
+    let read = sent(play.render(128).sent());
+    assert!(
+        matches!(
+            read[..],
+            [
+                (0, ChannelMessage::NoteOn { note: 69, .. }),
+                (0, ChannelMessage::NoteOn { note: 60, .. })
+            ]
+        ),
+        "{read:?}"
+    );
+}
+
 #[test]
 fn learn_armed_on_the_plugin_takes_the_next_controller_and_keeps_it_at_a_tick() {
     let mut play = Play::<Taught>::new(48_000.0).with_blocks(&[64]);
