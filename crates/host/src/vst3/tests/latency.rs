@@ -159,6 +159,47 @@ fn a_host_that_restarts_the_plugin_as_it_is_told_does_so_once() {
     restarter.instance.borrow_mut().take();
 }
 
+/// Has a new latency at each activation, up to the twentieth.
+struct Drifting {
+    latency: u32,
+}
+
+impl Plugin for Drifting {
+    const INFO: PluginInfo = Probe::INFO;
+    type Params = ();
+    type Processor = ShapedProcessor;
+
+    fn new((): (), _: Parts) -> Self {
+        Drifting { latency: 0 }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> ShapedProcessor {
+        self.latency = (self.latency + 1).min(20);
+        ShapedProcessor
+    }
+
+    fn latency(&self) -> u32 {
+        self.latency
+    }
+}
+
+#[test]
+fn a_restart_inside_the_call_is_told_of_its_own_latency_after_it() {
+    let host = TestHost::<Drifting>::new();
+    let restarter = ComWrapper::new(Restarter::default());
+    let handler = restarter
+        .to_com_ptr::<IComponentHandler>()
+        .expect("a handler");
+    link(&host, Some(&handler));
+    *restarter.instance.borrow_mut() = Some(host.interfaces().0.clone());
+
+    assert_eq!(host.activate(), Ok(()));
+    assert_eq!(*restarter.calls.borrow(), [TOLD], "not from inside itself");
+    host.tick();
+    assert_eq!(*restarter.calls.borrow(), [TOLD, TOLD]);
+    restarter.instance.borrow_mut().take();
+}
+
 /// The order that Steinberg gives for a host that hears of a latency:
 /// deactivate, read it, activate.
 #[test]
