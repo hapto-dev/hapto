@@ -469,7 +469,7 @@ impl<P: Plugin> Component<P> {
         // `process` returns.
         let context = unsafe { data.processContext.as_ref() };
         engine.set_song_plays(
-            context.is_some_and(|context| context.state & StatesAndFlags_::kPlaying as u32 != 0),
+            context.is_some_and(|context| context.state & StatesAndFlags_::kPlaying as uint32 != 0),
         );
         let changes = data.inputParameterChanges;
         // A host may move every hidden proxy in a block, before the

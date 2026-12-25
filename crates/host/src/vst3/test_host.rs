@@ -49,7 +49,7 @@ use ::vst3::Steinberg::Vst::{IUnitInfo, IUnitInfoTrait, ProgramListInfo, UnitInf
 use ::vst3::Steinberg::{
     FIDString, IBStream, IBStreamTrait, IPluginBaseTrait, TBool, int8, int32, int64,
     kInternalError, kInvalidArgument, kNoInterface, kNotImplemented, kNotInitialized, kOutOfMemory,
-    kResultFalse, kResultOk, kResultTrue, tresult,
+    kResultFalse, kResultOk, kResultTrue, tresult, uint32,
 };
 use ::vst3::Steinberg::{FUnknown, IPluginFactory3Trait};
 use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
@@ -1916,7 +1916,7 @@ impl Blocks {
         // zero is a value.
         let mut context: ProcessContext = unsafe { std::mem::zeroed() };
         if self.song_plays {
-            context.state = StatesAndFlags_::kPlaying as u32;
+            context.state = StatesAndFlags_::kPlaying as uint32;
         }
         let mode = if self.offline {
             ProcessModes_::kOffline

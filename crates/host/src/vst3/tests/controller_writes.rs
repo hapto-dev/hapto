@@ -5,6 +5,7 @@
 
 use ::vst3::Steinberg::Vst::IProcessContextRequirements_::Flags_::kNeedTransportState;
 use ::vst3::Steinberg::Vst::IProcessContextRequirementsTrait;
+use ::vst3::Steinberg::uint32;
 
 use super::super::TestHost;
 use super::{GAIN, Probe, running};
@@ -90,5 +91,5 @@ fn the_host_is_asked_whether_its_song_plays() {
     let host = running(64);
     // SAFETY: the call passes no pointer.
     let needs = unsafe { host.component().getProcessContextRequirements() };
-    assert_eq!(needs, kNeedTransportState as u32);
+    assert_eq!(needs, kNeedTransportState as uint32);
 }
