@@ -664,7 +664,8 @@ fn the_blocks_that_carry_property_exchange_and_its_chunked_replies_do_not_alloca
 
 /// A plugin like [`Profiled`] whose factory presets MIDI Program Change
 /// loads, so it serves `ProgramList`, and which names two controllers, so it
-/// serves the controller lists.
+/// serves the controller lists. Neither has a default, one because the plugin
+/// removes it at each read.
 #[cfg(all(feature = "cabi", feature = "test-host"))]
 struct Programs;
 
@@ -689,7 +690,9 @@ impl Plugin for Programs {
     .with_program_change();
     const CONTROLLERS: &'static [hapto_host::ListedController] = &[
         hapto_host::ListedController::control_change(64, "Sustain").momentary(),
-        hapto_host::ListedController::control_change(80, "Room").with_labels(&["Small", "Hall"]),
+        hapto_host::ListedController::control_change(80, "Room")
+            .with_labels(&["Small", "Hall"])
+            .without_default(),
     ];
     type Params = Gain;
     type Processor = Silent;
@@ -700,6 +703,12 @@ impl Plugin for Programs {
 
     fn activate(&mut self, _: &ProcessSetup) -> Silent {
         Silent
+    }
+
+    fn controllers(&self, controllers: &mut hapto_ci::Controllers) {
+        if let Some(mut sustain) = controllers.edit(0) {
+            sustain.without_default();
+        }
     }
 }
 

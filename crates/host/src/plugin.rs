@@ -903,7 +903,12 @@ pub trait Plugin: Sized + 'static {
     /// add the controls of a patch that it loaded, with
     /// [`ListedController::add_to`](crate::ListedController::add_to) or
     /// [`Controllers::push`](ci::Controllers::push), to drop those that it
-    /// doesn't read now, or to clear the list and write its own. The engine
+    /// doesn't read now, to change one that
+    /// [`Controllers::place_of`](ci::Controllers::place_of) finds with
+    /// [`Controllers::edit`](ci::Controllers::edit), or to clear the list and
+    /// write its own. A controller of a profile that is off isn't in the
+    /// list, so `place_of` can return `None` for one that the plugin
+    /// declares. The engine
     /// calls it whenever the responder reads the controllers, as
     /// [`Device::controllers`](ci::Device::controllers) says, so it should
     /// change the list from what the plugin already holds and not read a

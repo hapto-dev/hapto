@@ -86,12 +86,16 @@ fn a_change_of_any_one_thing_that_a_controller_says_notifies_both_lists() {
     assert_eq!(notified(&mut link), Vec::<String>::new());
     // The device lists the filter mode at 0, the sustain at 1, the volume
     // at 2 and the pressure at 3.
-    let changes: [(&str, usize, Change); 9] = [
+    let changes: [(&str, usize, Change); 10] = [
         ("priority", 2, |volume| {
             volume.priority(3);
         }),
         ("default", 2, |volume| {
             volume.default_value(1);
+        }),
+        // The sustain rests at 0, which isn't the same as no default.
+        ("no default", 1, |sustain| {
+            sustain.without_default();
         }),
         ("steps", 0, |mode| {
             mode.steps(4);

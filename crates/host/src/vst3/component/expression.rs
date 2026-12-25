@@ -243,7 +243,9 @@ impl From<&NoteController> for Expression {
                 index,
             ),
         };
-        let default = controller.default();
+        // The pitch has none, and one of VST3's own expressions stands for
+        // it, so the component never lists this one.
+        let default = controller.default().unwrap_or(0.0);
         let flags = if default == 0.5 {
             NoteExpressionTypeFlags_::kIsBipolar as int32
         } else {
