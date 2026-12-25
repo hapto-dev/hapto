@@ -117,7 +117,7 @@ function(hapto_add_juce_plugin target)
         set(archive "${cargo_dir}/release/${HAPTO_LIB_NAME}.lib")
         # What rustc lists as the library's native dependencies
         # (`--print native-static-libs`).
-        set(system kernel32 ntdll userenv ws2_32 dbghelp)
+        set(system kernel32 ntdll userenv ws2_32 dbghelp synchronization)
         set(build COMMAND ${cargo})
     else()
         set(archive "${cargo_dir}/release/lib${HAPTO_LIB_NAME}.a")
