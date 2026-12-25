@@ -1,28 +1,40 @@
-//! `--arch` picks the processors that a Windows bundle holds modules for,
-//! and an Arm PC gets a module for each kind of host there without it.
+//! `--arch` picks the processors that a Windows bundle holds modules for.
+//! Without it an Arm PC gets an Arm64 and an Arm64EC module, and `validate`
+//! gets the module that pluginval loads there.
 
 use std::path::Path;
 
 use clap::ValueEnum as _;
 
-use super::{Processor, chosen, missing_arm_targets};
-
-const X64_PC: &str = "x86_64-pc-windows-msvc";
-const ARM_PC: &str = "aarch64-pc-windows-msvc";
+use super::{Processor, Purpose, chosen, missing_arm_targets};
 
 #[test]
 fn the_named_processors_are_built_once_each_in_their_order() {
     use Processor::{Arm64, Arm64Ec, X64};
-    for host in [X64_PC, ARM_PC] {
-        assert_eq!(chosen(&[Arm64Ec, X64], host), [Arm64Ec, X64]);
-        assert_eq!(chosen(&[X64, Arm64, X64], host), [X64, Arm64]);
+    for on_arm in [false, true] {
+        let chosen = |named: &[Processor]| chosen(Purpose::Author(named), || on_arm);
+        assert_eq!(chosen(&[Arm64Ec, X64]), [Arm64Ec, X64]);
+        assert_eq!(chosen(&[X64, Arm64, X64]), [X64, Arm64]);
     }
 }
 
 #[test]
-fn a_run_that_names_none_builds_for_both_kinds_of_host_on_an_arm_pc_alone() {
-    assert_eq!(chosen(&[], X64_PC), []);
-    assert_eq!(chosen(&[], ARM_PC), Processor::ARM);
+fn a_run_that_names_none_builds_for_both_arm_processors_on_an_arm_pc_alone() {
+    assert_eq!(chosen(Purpose::Author(&[]), || false), []);
+    assert_eq!(chosen(Purpose::Author(&[]), || true), Processor::ARM);
+}
+
+#[test]
+fn pluginval_gets_the_x64_module_on_an_arm_pc() {
+    assert_eq!(chosen(Purpose::Validation, || false), []);
+    assert_eq!(chosen(Purpose::Validation, || true), [Processor::X64]);
+}
+
+#[test]
+fn a_run_that_names_processors_doesn_t_ask_what_this_pc_is() {
+    let asked = || unreachable!("asked");
+    let named = [Processor::Arm64];
+    assert_eq!(chosen(Purpose::Author(&named), asked), named);
 }
 
 #[test]

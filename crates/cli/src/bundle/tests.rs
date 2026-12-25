@@ -9,8 +9,8 @@ use anyhow::anyhow;
 
 use super::format::Arch;
 use super::{
-    Folder, Format, InstallError, Layout, Options, Output, Processor, Profile, Resources, RootCopy,
-    Site, copy_error, file_name, joined, mirror, module_of, needs_root, quoted,
+    Folder, Format, InstallError, Layout, Options, Output, Processor, Profile, Purpose, Resources,
+    RootCopy, Site, copy_error, file_name, joined, mirror, module_of, needs_root, quoted,
 };
 use crate::tests::temp;
 use crate::tool::Artifact;
@@ -309,6 +309,16 @@ fn a_bundle_moves_into_place_only_once_it_is_whole() {
 }
 
 #[test]
+fn a_validated_bundle_leaves_the_author_s_alone() {
+    let target = Path::new("target");
+    let author = Purpose::Author(&[]).root(target);
+    assert_eq!(author, target.join("bundle"));
+    let validation = Purpose::Validation.root(target);
+    assert!(!validation.starts_with(&author), "{}", validation.display());
+    assert!(validation.starts_with(target.join("hapto")));
+}
+
+#[test]
 fn a_bundle_holds_a_module_for_each_processor_and_none_from_an_earlier_build() {
     let (site, module) = site_with_module("lay-out-processors");
     let layout = Layout::of(Format::Pe);
@@ -334,6 +344,9 @@ fn a_bundle_holds_a_module_for_each_processor_and_none_from_an_earlier_build() {
         folders(&laid.path),
         [held("arm64ec-win", "arm"), held("x86_64-win", "new")]
     );
+    // Nor does it hold one from a build that failed.
+    let failed = site.lay_out(layout, &both, |_| Err(anyhow!("a later step failed")));
+    assert!(failed.is_err());
     let laid = site
         .lay_out(layout, &both[..1], |_| Ok(()))
         .expect("laid out");
