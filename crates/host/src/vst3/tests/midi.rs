@@ -552,7 +552,9 @@ fn every_channel_s_controllers_map_to_hidden_proxies_listed_after_the_plugin_s_o
 #[test]
 fn every_controller_s_proxy_has_a_title_that_ardour_leaves_out() {
     let host = running();
-    for index in 0..16 * 130 {
+    // Under Miri, one controller of each channel, never the same one twice.
+    let stride = if cfg!(miri) { 131 } else { 1 };
+    for index in (0..16 * 130).step_by(stride) {
         let title = host.parameter(index).expect("listed").title;
         assert!(title.contains("MIDI CC "), "{title}");
     }
