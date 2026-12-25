@@ -109,12 +109,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         if self.tickless.load(Ordering::Relaxed) {
             return;
         }
-        let done_within = |patience| {
-            let mut pace = Wait::new(patience);
+        let mut pace = Wait::new(patience);
+        while request.waits() && pace.again() {}
+        if request.is_begun() {
+            let mut pace = Wait::new(BEGUN_WAIT);
             while request.waits() && pace.again() {}
-            !request.waits()
-        };
-        if !(done_within(patience) || request.is_begun() && done_within(BEGUN_WAIT)) {
+        }
+        if request.waits() {
             self.tickless.store(true, Ordering::Relaxed);
         }
     }
