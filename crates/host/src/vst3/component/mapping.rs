@@ -12,7 +12,9 @@
 //! `restartComponent(kMidiCCAssignmentChanged)`, which a tick sends after the
 //! pool changed or the profiles moved a registered controller. Its read of
 //! the MIDI 2.0 list frees the slots that the pool let go, since the host no
-//! longer sends to them.
+//! longer sends to them. It also has the host shown each value that it writes
+//! to a registered controller's parameter from then on, because Cubase sends
+//! the controller there and leaves its own display as it was.
 
 use ::vst3::Steinberg::Vst::{
     BusDirections, BusDirections_, BusIndex, CtrlNumber, IMidiLearn2Trait, IMidiMapping2Trait,
@@ -95,6 +97,9 @@ impl<P: Plugin> IMidiMapping2Trait for Component<P> {
             let written = unsafe { write_list(list.map, list.count, &assignments) };
             if written == kResultTrue && maps_input::<P>(direction) {
                 self.pool.read();
+                if let Some(engine) = self.engine() {
+                    engine.controllers_mapped();
+                }
             }
             written
         })

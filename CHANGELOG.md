@@ -22,8 +22,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   learned controller. A VST3 host may write a shown value back a few blocks
   later, when the parameter has moved on, so the exporter ignores a write
   through the controller that only repeats a value shown in the last half
-  second. Presets, loaded states, undo and `ProgramParams::sync` reach the host
-  as before, and so does learn while `hapto_learn::Config::tell_host` is on.
+  second. Cubase sends a tied controller to its parameter itself and leaves its
+  own display as it was, so a host that has read the list of tied controllers is
+  shown each value that it writes to such a parameter in a block.
+  `hapto_params::Origin` gains `Mapped` for that write. Presets, loaded states,
+  undo and `ProgramParams::sync` reach the host as before, and so does learn
+  while `hapto_learn::Config::tell_host` is on.
 - **Breaking.** The C interface's caller shows those values, so
   `HAPTO_ABI_VERSION` is 5. `HaptoHost` gains `show_value`, which the plugin
   calls from `idle` for each value that the host should show and not record. A

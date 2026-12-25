@@ -1691,6 +1691,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.faults.record(Fault::PoolFull);
     }
 
+    /// Notes that the host has read the list of the plugin's registered
+    /// controllers, so it may write their parameters from its MIDI itself.
+    /// From then on it's shown each value that it writes to one in a block.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn controllers_mapped(&self) {
+        self.tied.map();
+    }
+
     /// Takes whether state a save writes changed, since the last call, with
     /// no edit told to the host for it: an edit to a parameter made at run
     /// time, or a change the saved state took.

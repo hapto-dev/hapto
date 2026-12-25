@@ -1,5 +1,6 @@
 //! The values that the host shows and doesn't record: a sync from the audio
-//! thread and a learned write, each parameter once with its newest value,
+//! thread, a learned write and the write of a host that maps a controller to
+//! the parameter itself, each parameter once with its newest value,
 //! after the gesture that the host hears on it. A value that nothing shows has
 //! the host re-read every value, and a value that the host writes back is
 //! known as an echo.
@@ -7,7 +8,7 @@
 use std::sync::Arc;
 
 use hapto_params::{
-    Declarer, FloatDecl, HostEvent, HostEventDrain, Kind, ParamDecl, ParamId, ParamSet,
+    Declarer, FloatDecl, HostEvent, HostEventDrain, Kind, Origin, ParamDecl, ParamId, ParamSet,
     ParamSetBuilder, RELAY_IDLE_TICKS,
 };
 
@@ -75,6 +76,34 @@ fn a_sync_and_a_learned_write_are_shown_once_with_the_newest_value() {
         assert!(audio.sync(b, real));
         assert_eq!(shown(&set), [(a, real), (b, real)], "round {round}");
     }
+}
+
+#[test]
+fn a_write_by_a_host_that_maps_the_controller_is_shown_when_it_changes_the_value() {
+    let set = set_of(&["a"]);
+    let a = set.id("a").expect("declared");
+    let audio = set.audio();
+    let changes = set.changes(a);
+    audio.mapped_write(a, 0.72);
+    let written = set.read(a);
+    assert_eq!((written.value, written.origin), (7.0, Origin::Mapped));
+    assert!(written.changes > changes, "a write as any other");
+    assert_eq!(shown(&set), [(a, 7.0)], "snapped, as the plugin holds it");
+    // What the host writes back late is known, once.
+    assert!(set.take_echo(a, 0.7));
+    assert!(!set.take_echo(a, 0.7));
+
+    // The same value again, as a host sends one in every block.
+    audio.mapped_write(a, 0.72);
+    assert_eq!(shown(&set), []);
+    // One that the host's automation or its own control replaced.
+    audio.mapped_write(a, 0.2);
+    audio.host_write(a, 0.4);
+    assert_eq!(shown(&set), []);
+    // Two before anything shows them, and one that isn't finite.
+    audio.mapped_write(a, 0.6);
+    audio.mapped_write(a, f64::NAN);
+    assert_eq!(shown(&set), [(a, 0.0)]);
 }
 
 #[test]

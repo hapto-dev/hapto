@@ -185,7 +185,7 @@ comments never cite an id: they state the reason in words, and
 | D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the profile modules, and the responder, the initiator and the conformance suite for management, Profile Configuration, Property Exchange and Process Inquiry are built. | to confirm |
 | D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives an initiator's Set Profile On or Off through `Processor::profile` at the request's frame where the engine replies in-band, and any other change before `process` in the block after the tick that read it, and writes a MIDI Message Report through `Processor::report` (D156). Built through the C interface, and VST3's own signal to its host through the VST3 exporter (D154), apart from the details that a profile sends as notifications and another format's signal, such as a CLAP host's extension. | to confirm |
 | D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, asks for a MIDI Message Report, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
-| D150 | [Which MIDI 2.0 registered controllers does a host send to a plugin's parameters? (D22, D130, D133)](#d150-the-registered-controllers-a-plugin-ties-to-its-parameters) | Those that the plugin declares in `PluginInfo::registered_controllers`, each a `RegisteredController` of a bank, an index and a parameter's key. The VST3 exporter lists each through `IMidiMapping2` on every channel of each of the plugin's event buses unless a profile that the plugin offers claims it (D154), before the pool's proxies, so a host that reads the list can send it to the parameter at full resolution. An RPN through the grid reaches the plugin's MIDI at 14 bits. Wherever the controller reaches the plugin's MIDI from the host, in every format, the engine moves the parameter in its block as the plugin's own sync, which the host shows and doesn't record (D167), with M2-115's bins for a stepped parameter, and takes the message out of the block. A bank or an index past 127, the null function, MPE's bipolar pressure and third dimension, an empty key, a plugin without MIDI input, a controller declared twice and two controllers on one parameter fail the build, and a key that names no parameter builds no instance. Open: no host has been checked to send a registered controller to a listed parameter. | to confirm |
+| D150 | [Which MIDI 2.0 registered controllers does a host send to a plugin's parameters? (D22, D130, D133)](#d150-the-registered-controllers-a-plugin-ties-to-its-parameters) | Those that the plugin declares in `PluginInfo::registered_controllers`, each a `RegisteredController` of a bank, an index and a parameter's key. The VST3 exporter lists each through `IMidiMapping2` on every channel of each of the plugin's event buses unless a profile that the plugin offers claims it (D154), before the pool's proxies, so a host that reads the list can send it to the parameter at full resolution. An RPN through the grid reaches the plugin's MIDI at 14 bits. Wherever the controller reaches the plugin's MIDI from the host, in every format, the engine moves the parameter in its block as the plugin's own sync, which the host shows and doesn't record (D167), with M2-115's bins for a stepped parameter, and takes the message out of the block. A bank or an index past 127, the null function, MPE's bipolar pressure and third dimension, an empty key, a plugin without MIDI input, a controller declared twice and two controllers on one parameter fail the build, and a key that names no parameter builds no instance. Cubase 16 sends an RPN to its listed parameter itself, and is shown the value (D167). Open: no host has been checked to send a MIDI 2.0 registered controller there at full resolution, and Logic's MIDI 2.0 delivers an RPN in a form that moves nothing. | to confirm |
 | D154 | [What does a plugin's MIDI-CI profile bring to VST3, which lists no profiles? (D24, D130, D132, D147, D150)](#d154-what-a-plugins-profiles-bring-to-vst3) | The items that the profile's specification defines and the plugin declares, listed through VST3's own interfaces only where an offer of the profile that is on reaches: the Orchestral Articulation Profile's articulations, their note-on attribute types, playing position and the mute's controllers, the Piano Profile's positions and bank 0x41, the Drawbar Organ's bank 0x40 and the Rotary Speaker's bank 0x60. An item that no offer claims lists as before, a profile with no counterpart lists nothing, and a change restarts the component once, with the flags of the lists that it moved. | to confirm |
 | D155 | [Which controllers can a plugin keep working beside the user's learned mappings, as a profile requires? (D142, D143, D147)](#d155-controllers-that-learn-shares) | Those that `Plugin::shared_controllers` names, by group and channel, which the engine reads at creation and at each tick, so the list follows a profile as it turns on and off. A shared message moves its target and stays in the block, a remap whose own controller is shared plays from both controllers, and a shared message that plays a remap on another controller is followed by a copy as that remap, so a shared controller taught to a pedal plays both. Learn captures and maps a shared message as it does any other, and the list is empty by default. | to confirm |
 | D156 | [How does a plugin reply to MIDI-CI's MIDI Message Report with its state? (D24, D146, D147)](#d156-the-midi-message-report) | A plugin declares the kinds that it reports in `Plugin::MIDI_REPORT`, and its processor writes its state through `Processor::report` into a `MidiReport`, in any order. The responder replies at the tick, and the next block calls `report` before `process` and sends the report whole, at frame 0 after the replies and ahead of the plugin's own MIDI, to the port that asked: the beginning, the messages that the request covers in MIDI-CI's order with a note-off after each note-on, and the end. A report that never fits the replies' room gets a NAK, and one that doesn't fit beside the block's other replies waits for the next block. Built through the C interface, the standalone app and the dev host. | to confirm |
@@ -198,7 +198,7 @@ comments never cite an id: they state the reason in words, and
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
 | D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Guard tests run each path with a large value on a small stack, and CI checks the stack frames of the functions that those tests instantiate. Where a plain value is kept is [a separate decision](#d165-where-a-plain-value-is-kept). | to confirm |
 | D165 | [Where does Hapto keep a plain value, so that a large one doesn't overflow the stack? (D139, D164)](#d165-where-a-plain-value-is-kept) | Inline, and `Value::new` doesn't compile for a value of more than 8 KiB, with a build error that says to keep its longest array in a `Vec`. Undo's commits keep the values that the writes replace, so no write clones the value. serde's `rc` feature is on. | to confirm |
-| D167 | [How does a host show a value that MIDI moved, without recording automation of it? (D1, D28, D65, D144, D150, H4)](#d167-a-value-that-the-host-shows-and-doesnt-record) | A learned controller's write, a tied registered controller's and `AudioParams::sync` have the host show the value: VST3 in the block's output parameter changes, Audio Units as a value event at the tick, and the C interface through `show_value` or a list in the block. Cubase 16 and Logic Pro 12.2 show these and record none, where Cubase records a request to re-read every value. Once no block has run for half a second, a VST3 host is asked for that re-read instead. A host's write that only repeats a value shown in the last half second is ignored once. | to confirm |
+| D167 | [How does a host show a value that MIDI moved, without recording automation of it? (D1, D28, D65, D144, D150, H4)](#d167-a-value-that-the-host-shows-and-doesnt-record) | A learned controller's write, a tied registered controller's and `AudioParams::sync` have the host show the value: VST3 in the block's output parameter changes, Audio Units as a value event at the tick, and the C interface through `show_value` or a list in the block. Cubase 16 and Logic Pro 12.2 show these and record none, where Cubase records a request to re-read every value. A VST3 host that sends a tied controller to its parameter itself, as Cubase does, is shown the value too. Once no block has run for half a second, a VST3 host is asked for that re-read instead. A host's write that only repeats a value shown in the last half second is ignored once. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -10075,12 +10075,14 @@ C++.
   proxies (D22). A controller that a profile claims lists only where the
   profile is on, once the plugin offers it, so the declared part changes
   only when the plugin's profiles move one, and the component then restarts
-  with `kMidiCCAssignmentChanged` (D154). Cubase reads the list (D22), but
-  no host has been checked to send a registered controller to a listed
-  parameter or to record one. A host that
-  does is expected to send the controller's 32-bit value over its full scale
-  as the parameter's 0 to 1, which the parameter takes as automation. So 0 is
-  the range's start, full scale its end, and MIDI 2.0's centre
+  with `kMidiCCAssignmentChanged` (D154). Cubase reads the list (D22). On 25
+  December 2026, Cubase 16 sent the RPN of a MIDI file to the listed parameter
+  itself, among the block's parameter changes, each 7-bit value `n` as `n /
+  127`, and recorded no automation of the parameter. It didn't update its own
+  display, so the exporter has it shown the value (D167). A host that sends a
+  MIDI 2.0 controller there is expected to send its 32-bit value over its full
+  scale as the parameter's 0 to 1, which the parameter takes as automation. So 0
+  is the range's start, full scale its end, and MIDI 2.0's centre
   (`0x8000_0000`) just past the normalized middle, which is the centre of a
   linear range and the skew centre of a skewed one. The value keeps the
   precision of the parameter's `f32`, past MIDI 1.0's 14 bits.
@@ -10308,6 +10310,15 @@ the SDK's truncation matches.
   would change which slot learn takes next.
 
 [History](decision-history.md#d150-the-registered-controllers-a-plugin-ties-to-its-parameters)
+
+Open:
+
+- No host has been checked to send a MIDI 2.0 registered controller to a listed
+  parameter at its full resolution.
+- Logic Pro 12.2 with its MIDI 2.0 setting on. It passes each byte message of an
+  RPN on as a MIDI 2.0 control change of its own, which the block's upgrade
+  doesn't join, so the controller doesn't move its parameter there. It drops a
+  registered controller that a device sends it as one MIDI 2.0 message.
 
 ### D154. What a plugin's profiles bring to VST3
 
@@ -13316,6 +13327,10 @@ and Audio Units one value event for each parameter at the tick.
   | a gesture | shows it and records it | shows it and records it |
   | nothing | shows the old value | shows the old value |
 
+  On 25 December 2026 the finished exporters ran in the same modes. Both hosts
+  showed a learned controller, a sync and a tied controller, and recorded none
+  of them. In Logic the tied controller was seen in Touch alone, because few of
+  its messages arrive (D150).
 - **Which writes.** A learned controller's write while learn's
   `Config::tell_host` is off, a tied registered controller's (D150), and
   `AudioParams::sync`. So the rule is that a sync of one parameter shows that
@@ -13338,6 +13353,17 @@ and Audio Units one value event for each parameter at the tick.
   value back for good. A gesture that opens on the main thread at the moment
   that a block shows a value can still have it inside. A value that the user,
   the host or a load has replaced since isn't shown.
+- **A tied controller that the host sends itself.** The VST3 exporter lists each
+  tied controller with its parameter, and Cubase 16 sends one there itself,
+  among the block's parameter changes (D150). It records no automation of it and
+  leaves its own display as it was. So once a host has read the list, it's shown
+  each value that it writes to a tied parameter in a block, if the write changed
+  the value (`AudioParams::mapped_write`, with an origin of its own,
+  `Origin::Mapped`). The host doesn't say whether the controller, automation or
+  its user wrote the value, so it's shown the last two as well. In Cubase 16,
+  automation of such a parameter played back smoothly, and a drag of the
+  parameter's slider in Cubase's own window was followed and recorded as before.
+  A host that hasn't read the list is shown none of its own writes.
 - **While no block runs.** A VST3 host takes output parameter changes only
   during `process`. Once no block has taken what waits for 30 ticks, half a
   second, the tick drops it and asks the host to re-read every value, once. That
@@ -13389,12 +13415,12 @@ and Audio Units one value event for each parameter at the tick.
 
 Tests run a learned write and a sync through the VST3, Audio Units and C
 interface test hosts, and a tied controller through the C interface. The VST3
-one also writes the values back late, stops processing, gives the plugin no
-list, refuses the values and takes only some of them. `loom` models race a sync
-against a thread that shows it, two threads that show values, a block against
-the end of a gesture, and a host that writes a value back at once against a
-tick. Allocation tests cover a block that shows a value and the write that comes
-back.
+one also sends a tied controller to its parameter itself, writes the values back
+late, stops processing, gives the plugin no list, refuses the values and takes
+only some of them. `loom` models race a sync against a thread that shows it, two
+threads that show values, a block against the end of a gesture, and a host that
+writes a value back at once against a tick. Allocation tests cover a block that
+shows a value and the write that comes back.
 
 To confirm, chosen by one owner on 24 December 2026:
 
@@ -13419,6 +13445,9 @@ To confirm, each chosen in the implementation:
 - a held parameter's value shown only after the gesture
 - the block's list and `take_echo` in the C interface, beside the callback
 - nothing shown in Pro Tools through the JUCE adapter
+- a VST3 host that has read the list of controllers shown each value that it
+  writes to a tied parameter in a block, its own automation included (added on
+  25 December 2026, after Cubase 16 didn't show one)
 
 Open:
 
@@ -13458,7 +13487,11 @@ its re-read, with a second call for a value to show, but every plugin that moves
 a setting from MIDI would need to know that Cubase records the first one.
 `ProgramParams::sync` could have shown its values too, but it writes a whole
 preset at once, where a re-read costs the host one request, and it runs on
-threads where no block follows.
+threads where no block follows. A tied parameter that the host moves itself
+could have been left out of the list, so that the engine's route moves it, but
+the value would then have 14 bits at most. The VST3 shell could have sent the
+host's own value straight back, but the store then wouldn't know it when the
+host writes it back late.
 
 ## How to read this
 

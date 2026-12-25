@@ -2753,14 +2753,17 @@ move its line here; when a decision gains code, add one.
 
 - `crates/params/src/shown.rs`: module, `LATE_TICKS`, `ECHO_TICKS`, `ECHOES`, `Shown`, `Waiting`, `ParamSet::show_values`, `ParamSet::take_echo`, `Echoes`, `packed`, `shown_at`, `ShownTicks`
 - `crates/params/src/ring.rs`: module, `Ring`
-- `crates/params/src/set.rs`: `AudioParams::sync`, `AudioParams::learned_write`, `AudioParams::write_own`
+- `crates/params/src/set.rs`: `AudioParams::sync`, `AudioParams::learned_write`, `AudioParams::mapped_write`, `AudioParams::write_own`
 - `crates/params/src/set/param_cell.rs`: `ParamCell::learned_write`, `ParamCell::wait`, `ParamCell::stop_waiting`
 - `crates/params/src/host_events.rs`: `HEARS`, `Hears`, `HostQueue::set_hears`, `HostQueue::is_editing`, `HostEventDrain::tick`, `HostEventDrain::take_late`
 - `crates/params/src/origin.rs`: `Origin`
 - `crates/host/src/engine/mod.rs`: `HostLink::shows_at_tick`, `HostLink::show_value`, `Engine`, `Engine::controller_write`, `Engine::tell_host`, `Engine::show_values`
 - `crates/host/src/engine/process.rs`: `Engine::show_in_block`
-- `crates/host/src/engine/tied.rs`: `Tied::apply`, `Tied::after_program`
+- `crates/host/src/engine/mod.rs`: `Engine::controllers_mapped`
+- `crates/host/src/engine/automation.rs`: `Points::show_tied`, `write`
+- `crates/host/src/engine/tied.rs`: `Tied::apply`, `Tied::after_program`, `Tied::map`, `Tied::mapped`, `Tied::moves`
 - `crates/host/src/vst3/component.rs`: `add_change`
+- `crates/host/src/vst3/component/mapping.rs`: `Component::getMidi2ControllerAssignments`
 - `crates/host/src/au/host.rs`: `Host`
 - `crates/host/src/standalone.rs`: `Link`
 - `crates/host/src/cabi/abi.rs`: `ABI_VERSION`, `RESTART_VALUES`, `HaptoShown`, `HaptoProcess`, `HaptoHost`, `HaptoPlugin`
@@ -2778,6 +2781,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/params/tests/relay.rs`: `a_sync_from_the_audio_thread_is_no_gesture_and_asks_for_no_re_read`
 - test `crates/host/src/engine/tests/shown.rs`: module, `a_host_that_writes_shown_values_back_late_never_steps_the_parameter_back`, `values_written_back_after_a_stop_are_ignored_and_a_user_s_are_not`, `automation_of_a_value_that_was_just_shown_lands`, `a_value_that_the_host_never_wrote_back_is_the_user_s_after_half_a_second`, `values_that_no_block_takes_end_in_one_re_read`, `a_value_that_the_host_has_no_room_for_goes_out_with_the_next_block`, `a_flush_without_buses_shows_values_too`
 - test `crates/host/src/engine/tied/tests.rs`: `the_host_is_shown_a_tied_controller_s_newest_value_once_and_records_nothing`
+- test `crates/host/src/engine/automation.rs`: `every_way_to_write_a_tied_parameter_has_the_host_shown_its_value`
+- test `crates/host/src/vst3/tests/registered.rs`: `a_host_that_read_the_list_is_shown_what_it_writes_to_a_tied_parameter`, `a_controller_that_the_host_sends_to_its_parameter_is_shown_and_never_stepped_back`
 - test `crates/host/src/cabi/tests/shown.rs`: module, `a_block_s_list_takes_the_values_it_has_room_for_and_the_rest_wait`, `a_caller_that_takes_no_values_is_asked_to_re_read_them`, `a_write_of_a_value_that_the_host_was_shown_is_an_echo_once`
 - test `crates/host/tests/registered_routing.rs`: `a_sweep_shows_the_host_one_value_a_tick_and_nothing_at_rest`
 - test `crates/host/tests/alloc_gate.rs`: `a_learned_value_shown_with_each_block_and_written_back_does_not_allocate`, `tied_controllers_through_the_c_interface_move_their_parameters_without_allocating`

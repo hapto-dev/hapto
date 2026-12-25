@@ -23,6 +23,12 @@
 //! channels where an offer of that profile is on, which the main thread
 //! keeps up to date ([`Tied::follow`]).
 //!
+//! A VST3 host that reads the plugin's list of controllers may send one to
+//! its parameter itself, as Cubase does, among the block's parameter changes.
+//! Such a host records the controller and may not display the value, so once
+//! it has read the list ([`Tied::map`]), it's shown each value that it writes
+//! to a tied parameter in a block.
+//!
 //! [tied]: crate::PluginInfo::registered_controllers
 //! [`RegisteredController`]: crate::RegisteredController
 
@@ -112,6 +118,9 @@ pub(super) struct Tied {
     /// Set from a block that holds a Program Change until the tick that
     /// loads its preset.
     program: AtomicBool,
+    /// Whether the host has read the list of these controllers, so it may
+    /// write their parameters from its MIDI itself.
+    mapped: AtomicBool,
 }
 
 impl Tied {
@@ -120,6 +129,7 @@ impl Tied {
         Tied {
             routes,
             program: AtomicBool::new(false),
+            mapped: AtomicBool::new(false),
         }
     }
 
@@ -137,6 +147,31 @@ impl Tied {
             })
             .collect();
         Tied::with(routes)
+    }
+
+    /// Returns a list of one controller, which moves the parameter `id` of
+    /// `kind`.
+    #[cfg(test)]
+    pub(super) fn to(id: ParamId, kind: Kind) -> Tied {
+        Tied::with(Box::new([Route::new(0x3D, 0, id, kind)]))
+    }
+
+    /// Notes that the host has read the list of these controllers, for as
+    /// long as the instance lives. Thread: any.
+    #[cfg(feature = "vst3")]
+    pub(super) fn map(&self) {
+        self.mapped.store(true, Ordering::Relaxed);
+    }
+
+    /// Returns the list if the host has read it. Thread: any.
+    pub(super) fn mapped(&self) -> Option<&Tied> {
+        let mapped = !self.routes.is_empty() && self.mapped.load(Ordering::Relaxed);
+        mapped.then_some(self)
+    }
+
+    /// Returns whether one of the controllers moves the parameter `id`.
+    pub(super) fn moves(&self, id: ParamId) -> bool {
+        self.routes.iter().any(|route| route.id == id)
     }
 
     /// Moves the parameter of each tied controller in `events`, in order, so

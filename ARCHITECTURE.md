@@ -460,7 +460,10 @@ Read these in order to change what happens to a block.
    second, as while a VST3 host doesn't process, the tick asks the host to
    re-read every value instead. A VST3 host writes each shown value back through
    the controller a few blocks later, so the engine ignores a write that only
-   repeats one (`ParamSet::take_echo`).
+   repeats one (`ParamSet::take_echo`). Cubase sends a tied controller to its
+   parameter itself, among the block's parameter changes, so a host that has
+   read the list of them is shown what it writes there (`Tied::mapped`,
+   `AudioParams::mapped_write`).
 7. What the processor shows the page, such as a level, waits for the tick too.
    The processor writes it to a `LiveWriter` (`crates/params/src/live.rs`), and
    the next tick takes the newest for the page. While the plugin isn't active,

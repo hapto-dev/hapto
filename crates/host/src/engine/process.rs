@@ -987,6 +987,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         {
             let mut room = self.automation.try_hold();
             let mut points = Points::new(room.as_deref_mut(), &self.host);
+            points.show_tied(self.tied.mapped());
             automation(&mut points);
             points.apply();
         }

@@ -999,6 +999,22 @@ impl AudioParams {
         cell.store_then_publish(value, Origin::Host, || {});
     }
 
+    /// Writes a host's value as [`host_write`](Self::host_write) does, for a
+    /// parameter that the host may move by a MIDI controller which it maps to
+    /// the parameter itself. If that changes the value, the host shows it as
+    /// it shows a [`sync`](Self::sync), and records nothing.
+    #[doc(hidden)]
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn mapped_write(&self, id: ParamId, normalized: f64) {
+        let cell = self.set.cell(id);
+        let value = cell.decl().host_value(normalized);
+        let before = cell.value();
+        cell.store_then_publish(value, Origin::Mapped, || {});
+        if value.to_bits() != before.to_bits() {
+            self.set.shown.wait(cell, id);
+        }
+    }
+
     /// Writes a learned controller's value, as its 0..1 after the mapping's
     /// curve, storing what [`ParamDecl::learned_value`] makes of it: NaN
     /// writes nothing. If that changes the value, the host shows it as it
