@@ -947,8 +947,8 @@ mod coremidi {
         MIDIUMPEndpoint, MIDIUMPEndpointManager, MIDIUMPFunctionBlock,
         MIDIUMPFunctionBlockDirection as Way, MIDIUMPFunctionBlockMIDI1Info as Midi1,
         MIDIUMPFunctionBlockUIHint as Hint, MIDIUMPMutableEndpoint, MIDIUMPMutableFunctionBlock,
-        kMIDIPropertyDisplayName, kMIDIPropertyName, kMIDIPropertyOffline, kMIDIPropertyPrivate,
-        kMIDIPropertyUniqueID,
+        kMIDINotPermitted, kMIDIPropertyDisplayName, kMIDIPropertyName, kMIDIPropertyOffline,
+        kMIDIPropertyPrivate, kMIDIPropertyUniqueID,
     };
     use objc2_foundation::{NSArray, NSError, NSString};
 
@@ -1756,9 +1756,7 @@ mod coremidi {
             let receive = ignore();
             let endpoint = mutable_endpoint(name, id, MIDIProtocolID::Protocol_2_0, &receive)
                 .expect("another app's endpoint");
-            // SAFETY: the endpoint is whole, made on this thread.
-            autoreleasepool(|_| unsafe { endpoint.setEnabled_error(true) })
-                .expect("another app's endpoint turns on");
+            turn_on(&endpoint).expect("another app's endpoint turns on");
             pump_until("CoreMIDI's manager to list another app's endpoint", || {
                 listed(name, id).is_some()
             });
@@ -1783,6 +1781,29 @@ mod coremidi {
         }
     }
 
+    /// Turns `endpoint` on, and returns what the last try returned. CoreMIDI
+    /// sometimes refuses the call with `kMIDINotPermitted`, as on macOS 15 just
+    /// after another endpoint dropped. After that refusal alone, this tries
+    /// again while the run loop runs, for ten seconds at most.
+    fn turn_on(endpoint: &MIDIUMPMutableEndpoint) -> Result<(), Retained<NSError>> {
+        let start = std::time::Instant::now();
+        let mut tries = 0;
+        let mut result = Ok(());
+        waited(|| {
+            tries += 1;
+            // SAFETY: the endpoint is whole, made on this thread.
+            result = autoreleasepool(|_| unsafe { endpoint.setEnabled_error(true) });
+            !matches!(&result, Err(error) if error.code() == kMIDINotPermitted as isize)
+        });
+        if tries > 1 {
+            // The library tries again for two seconds, so a longer time here
+            // is one that it would give up in.
+            let took = start.elapsed();
+            println!("CoreMIDI refused to turn an endpoint on at first: {tries} tries in {took:?}");
+        }
+        result
+    }
+
     /// Returns a block that does nothing with what reaches an endpoint.
     fn ignore() -> Receive {
         RcBlock::new(|_: NonNull<MIDIEventList>, _: *mut c_void| {})
@@ -1799,8 +1820,7 @@ mod coremidi {
         else {
             return false;
         };
-        // SAFETY: the endpoint is whole, made on this thread.
-        if autoreleasepool(|_| unsafe { endpoint.setEnabled_error(true) }).is_err() {
+        if turn_on(&endpoint).is_err() {
             return false;
         }
         let comes_to = |shown: bool| {
@@ -2101,7 +2121,7 @@ mod coremidi {
                 Err(error) => format!("not registered, {}", reason(&error)),
             }
         };
-        let turn_on = || {
+        let turn_on_once = || {
             // SAFETY: the endpoint is whole, made on this thread.
             match unsafe { endpoint.setEnabled_error(true) } {
                 Ok(()) => "turned on".to_owned(),
@@ -2124,14 +2144,14 @@ mod coremidi {
                 unsafe { endpoint.setMutableFunctionBlocks(&list) };
                 steps.push("set".to_owned());
             }
-            Registration::After { .. } => steps.push(turn_on()),
+            Registration::After { .. } => steps.push(turn_on_once()),
         }
         if let Registration::After { fixed } = variant.registration {
             steps.push(register(fixed));
             steps.push(held(&endpoint, blocks.len()));
         } else {
             steps.push(held(&endpoint, blocks.len()));
-            steps.push(turn_on());
+            steps.push(turn_on_once());
         }
         // SAFETY: as for registering.
         if unsafe { endpoint.isEnabled() } {
