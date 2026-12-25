@@ -62,8 +62,9 @@ impl NoteTracker {
         match index {
             // A semitone each way.
             1 => state.fine = Centred::from_unit(value).get(),
-            // Whole semitones, 64 each way.
-            2 => state.coarse = (Centred::from_unit(value).get() * 64.0).round(),
+            // Whole semitones in the top 7 bits, with 64 for none. The bits
+            // below them are undefined.
+            2 => state.coarse = (value * 128.0).floor().min(127.0) - 64.0,
             // Semitones in 7.25 fixed point, so the top 7 bits are whole ones.
             7 => state.note_bend_range = value * 128.0,
             _ => {}

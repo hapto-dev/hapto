@@ -4,12 +4,15 @@
 //! - A note of the plugin's own beside the host's.
 //! - A SysEx, whole or not at all.
 //! - The bend range at its edges.
+//! - A registered controller that holds a number, such as the coarse tuning.
 //! - Refusing a controller that could never be read.
 //! - A parameter number, as its own message and as four controllers.
 
-use hapto_midi::controller::Controller;
-use hapto_midi::{Channel, Decoder, Group, Key, Message, MidiOut, NoteId, NoteKey, NoteOn, Pitch};
-use hapto_ump::{Downgrade, Event, EventList, Midi1Message};
+use hapto_midi::controller::{COARSE_TUNING, Controller};
+use hapto_midi::{
+    Centred, Channel, Decoder, Group, Key, Message, MidiOut, NoteId, NoteKey, NoteOn, Pitch,
+};
+use hapto_ump::{ChannelMessage, Downgrade, Event, EventList, Midi1Message};
 
 /// Returns the lines of what `send` sent, decoded again, and its drops.
 fn sent(room: usize, send: impl FnOnce(&mut MidiOut<'_>)) -> (Vec<String>, u32) {
@@ -195,6 +198,49 @@ fn to_midi_1(messages: &[Message<'_>]) -> Vec<(u8, u8)> {
             _ => None,
         })
         .collect()
+}
+
+/// Returns the 32 bits that `message`, a registered controller, goes out with.
+fn registered_bits(message: Message<'_>) -> u32 {
+    let mut packets = EventList::with_capacity(4);
+    MidiOut::new(&mut packets).send(0, message);
+    match packets.as_slice()[0].channel_voice().map(|v| v.message) {
+        Some(ChannelMessage::RegisteredController { value, .. }) => value,
+        other => panic!("not a registered controller: {other:?}"),
+    }
+}
+
+/// MIDI 2.0 reads the coarse tuning, the tuning program and bank and MPE's
+/// member channels from the top 7 bits alone.
+#[test]
+fn a_registered_controller_that_holds_a_number_goes_out_with_it_in_its_top_7_bits() {
+    let (group, channel) = (Group::FIRST, Channel::FIRST);
+    for index in 2..=7 {
+        for number in 0..128_u8 {
+            let bits = registered_bits(Message::Registered {
+                group,
+                channel,
+                bank: 0,
+                index,
+                value: f32::from(number) / 128.0,
+            });
+            assert_eq!(bits, u32::from(number) << 25, "controller {index}");
+        }
+    }
+    let semitones =
+        |semitones: f32| COARSE_TUNING.message(group, channel, Centred::new(semitones / 64.0));
+    assert_eq!(registered_bits(semitones(-64.0)) >> 25, 0);
+    assert_eq!(registered_bits(semitones(63.0)) >> 25, 127);
+    assert_eq!(
+        registered_bits(semitones(64.0)) >> 25,
+        127,
+        "held to the most"
+    );
+    // An octave up, to a MIDI 1.0 synth: data entry 64 + 12, and nothing below.
+    assert_eq!(
+        to_midi_1(&[semitones(12.0)]),
+        [(101, 0), (100, 2), (6, 76), (38, 0)]
+    );
 }
 
 #[test]

@@ -112,7 +112,7 @@ fn channel_message(message: &Message<'_>) -> Option<ChannelMessage> {
         } => ChannelMessage::RegisteredController {
             bank,
             index,
-            value: bits(value),
+            value: registered(bank, index, value),
         },
         Message::Assignable {
             bank, index, value, ..
@@ -135,6 +135,18 @@ fn channel_message(message: &Message<'_>) -> Option<ChannelMessage> {
 /// Returns a value from 0 to 1 as 32 bits, clamped.
 fn bits(value: f32) -> u32 {
     scale::unit_to_32(f64::from(value))
+}
+
+/// Returns a registered controller's value from 0 to 1 as 32 bits, clamped.
+///
+/// Controllers 2 to 7, such as the coarse tuning, hold a number in their top 7
+/// bits, so 1 of 128 is 2^25 there. On [`bits`]' scale, whose 1 is 2^32 - 1, a
+/// number above 64 would come out just below itself.
+fn registered(bank: u8, index: u8, value: f32) -> u32 {
+    match (bank, index) {
+        (0, 2..=7) => (f64::from(value) * 4_294_967_296.0) as u32,
+        _ => bits(value),
+    }
 }
 
 /// Returns a value from 0 to 1 as 16 bits, clamped.

@@ -1750,6 +1750,13 @@ Nothing is released yet. Not built: the CLAP exporter.
   scaling requires, where it used Min-Center-Max, which put noise in the low
   bits of a value above the centre. `hapto-midi` sends the pitch bend range
   the same way. A value read back at 14 bits is unchanged.
+- `hapto-midi` sends a coarse tuning at the semitone that the plugin set. It
+  scaled the number of semitones so that every tuning from 1 to 63 semitones up
+  reached another instrument a semitone flat, and an octave up arrived as 11
+  semitones. MIDI tuning programs and banks above 64 arrived one lower the same
+  way. `Poly` and `NoteTracker` now read a coarse tuning as the whole semitones
+  in its top 7 bits, where a MIDI 1.0 sender's data entry low byte could round
+  it up to the next one.
 - A new crate's page, the example gain's and `@hapto/page` use Vite 8.3.7,
   past the advisory GHSA-p4f5-76q4-ffq7, under which a development server
   that listens on the network lets anyone who reaches it run code. Vite 8.3.0

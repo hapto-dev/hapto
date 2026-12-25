@@ -599,6 +599,28 @@ fn the_pitch_adds_the_bends_and_tunings_to_the_key_s_pitch() {
     );
 }
 
+/// MIDI 2.0 leaves the 25 bits below the semitones undefined, and a MIDI 1.0
+/// sender may fill them with a data entry low byte.
+#[test]
+fn a_coarse_tuning_is_its_whole_semitones_whatever_the_bits_below_them() {
+    let mut voices = poly(1);
+    let mut tuned = |value: f32| {
+        let coarse = Message::Registered {
+            group: Group::FIRST,
+            channel: Channel::FIRST,
+            bank: 0,
+            index: 2,
+            value,
+        };
+        send(&mut voices, &[coarse, on(60, 1)]);
+        playing(&mut voices, 1).pitch
+    };
+    assert_eq!(tuned(76.0 / 128.0), 72.0);
+    assert_eq!(tuned((76.0 + 100.0 / 128.0) / 128.0), 72.0);
+    assert_eq!(tuned(0.0), 60.0 - 64.0);
+    assert_eq!(tuned(1.0), 60.0 + 63.0);
+}
+
 #[test]
 fn a_pitch_of_the_note_s_own_overrides_the_tuning() {
     let mut voices = poly(2).with_tuning(Tuning::from_fn(|key| {

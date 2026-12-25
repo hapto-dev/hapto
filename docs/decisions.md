@@ -5544,11 +5544,14 @@ id, so its host knows it as the note it came from; its note-off and its own
 messages move with it, or MIDI 1.0, which ends a note by its key, leaves it
 sounding. A note it sends beside one it read, a chord's say, takes an id of its
 own, `NoteId::own`, which never meets a host's or one the decoder makes up.
-`Controller::registered` refuses 0/0, the bend range, which would never read. A
-note-off keeps its attribute, which Hapto doesn't read, in a private field with
-an accessor, as a note-on does, so a note-off sent on carries it back. `NoteKey`
-is non-exhaustive and made with `NoteKey::new`, so both types can gain a field
-without breaking a plugin.
+`Controller::registered` refuses 0/0, the bend range, which would never read.
+Registered controllers 0/2 to 0/7, such as the coarse tuning, hold a number in
+their top 7 bits, so their value goes out as a share of 2^32 and every other
+controller's as a share of 2^32 - 1, on which a number above 64 lands just below
+itself. A note-off keeps its attribute, which Hapto doesn't read, in a private
+field with an accessor, as a note-on does, so a note-off sent on carries it
+back. `NoteKey` is non-exhaustive and made with `NoteKey::new`, so both types
+can gain a field without breaking a plugin.
 
 A SysEx comes whole once its last packet does, from a buffer the decoder made.
 A 7-bit SysEx comes whole up to `SYSEX_BYTES`, 8,192 bytes, which admits a
@@ -5681,17 +5684,18 @@ expression for that note. A message with a host's id is for the newest note
 with that id on its key, a releasing one included when it is the newest,
 because a host may give a new note the id of one still in its release.
 
-`Expression` is what a note plays at, worked out for each span. Its pitch
-starts from its key in equal temperament, or from its note-on's pitch
-attribute, or from its own pitch message, and adds its own bend times the
-per-note bend range (registered controller 0/7, 48 semitones until set, as
-MPE's notes have), the channel's bend times its range, and the channel's fine
-and coarse tuning. Pressure, timbre (controller 74) and pan (controller 10)
-are the note's own once it has had one, its channel's until then, and `get`
-reads any control change the same way, falling back to the controller's
-default. A voice reads a parameter with the parameter's own `get`, so
-`hapto-midi` depends on no parameter crate. Polyphonic modulation, which CLAP
-sends and Hapto's other formats don't, waits for the CLAP exporter.
+`Expression` is what a note plays at, worked out for each span. Its pitch starts
+from its key in equal temperament, or from its note-on's pitch attribute, or
+from its own pitch message, and adds its own bend times the per-note bend range
+(registered controller 0/7, 48 semitones until set, as MPE's notes have), the
+channel's bend times its range, and the channel's fine and coarse tuning, the
+coarse one as the whole semitones in its top 7 bits, because MIDI 2.0 leaves the
+bits below them undefined. Pressure, timbre (controller 74) and pan (controller
+10) are the note's own once it has had one, its channel's until then, and `get`
+reads any control change the same way, falling back to the controller's default.
+A voice reads a parameter with the parameter's own `get`, so `hapto-midi`
+depends on no parameter crate. Polyphonic modulation, which CLAP sends and
+Hapto's other formats don't, waits for the CLAP exporter.
 
 A voice renders into a `VoiceAudio`, the span's audio in the processor's own
 layout with a gain for each channel from the note's pan, at constant power:
