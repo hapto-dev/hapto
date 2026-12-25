@@ -4394,11 +4394,18 @@ lockfile pins the crates it builds.
   which the page's bindings hold too (D128). A
   kind's file replaces a shared file at the same path, and a template file's
   `{{#page}}` lines are written only with the page and its `{{^page}}` lines
-  only without it. The kinds share the JUCE settings' test. A test, in the
-  full CI run on Windows, Linux and macOS, writes each kind with its page and
-  without it, with this checkout's crates, builds it with warnings denied,
+  only without it. The kinds share the JUCE settings' test. The crate's release
+  profile sets Cargo's `trim-paths` to `"object"`, because Rust otherwise writes
+  the paths of the author's folders into the plugin, for the messages of panics,
+  and a path in the home folder holds the user's name. The setting needs Rust
+  1.101, so that is Hapto's minimum. Open: on Linux, the page's helper is built
+  by the release profile of the workspace that `hapto-webview` comes from,
+  which for one from a registry is Cargo's own, without the setting. A test, in
+  the full CI run on Windows, Linux and macOS, writes each kind with its page
+  and without it, with this checkout's crates, builds it with warnings denied,
   checks it against rustfmt and runs its tests, and checks a page's parameter
-  map against its declarations.
+  map against its declarations. Another checks that a new effect's release build
+  holds no path in the crate, the checkout or the home folder.
 - **`dev`** runs the plugin while its author edits it (D110): its standalone
   binary, a `bin` target that needs the crate's `standalone` feature, in debug
   by default. It refuses at once, before any build, on a system where the app
@@ -4548,7 +4555,11 @@ kind, such as `--instrument`, which a new kind would add to, and questions
 asked in a terminal when `init` has no arguments, a second way to give the
 same answers. A kind's values in a `kind.toml`, read when `init` runs, would
 turn a mistake in Hapto's own source into an error at run time, where Rust
-data fails to compile. For `info`, the alternative was `tauri info`'s form,
+data fails to compile. For the paths in a release build, the alternative was
+`cargo hapto build` passing `--remap-path-prefix` to rustc, which works on an
+older Rust. A plain `cargo build` or the JUCE adapter's build would then keep
+the paths, and the flags would replace the ones that the author sets in
+`RUSTFLAGS`. For `info`, the alternative was `tauri info`'s form,
 which always succeeds, so a setup script couldn't stop at what is missing.
 
 [History](decision-history.md#d109-the-plugin-authors-command)

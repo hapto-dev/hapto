@@ -407,6 +407,21 @@ fn a_new_crate_s_debug_build_is_optimised_a_little() {
     }
 }
 
+/// `a_new_effect_s_release_build_names_no_folder_of_its_author_s` shows what it
+/// does.
+#[test]
+fn a_new_crate_s_release_build_trims_its_paths() {
+    for template in templates() {
+        let manifest = new_crate("my-plugin", template).render(COMMON[0].1);
+        let release = manifest.split("\n[profile.release]\n").nth(1);
+        let release = release.and_then(|rest| rest.split("\n[").next());
+        assert!(
+            release.is_some_and(|keys| keys.contains("\ntrim-paths = \"object\"\n")),
+            "{template:?}: {manifest}"
+        );
+    }
+}
+
 #[test]
 fn a_page_s_sections_are_written_with_the_page_alone() {
     let text = "a\n{{#page}}\nwith\n{{/page}}\n{{^page}}\nwithout\n{{/page}}\nb\n";
@@ -994,6 +1009,55 @@ fn a_new_effect_loads_the_deepest_plain_value_at_the_limit() {
     let test = written.dir.join("tests/deep_value.rs");
     std::fs::write(test, deep_value()).expect("written");
     written.passes().expect("the crate with a deep value");
+}
+
+/// The module of a new effect's release build holds none of the paths that
+/// Rust writes into a panic's message by default: the crate's own folder,
+/// this checkout's, and the home folder, which holds Cargo's copies of the
+/// dependencies.
+///
+/// It builds without the release profile's fat LTO and single codegen unit,
+/// which take most of the build's time and change no path.
+#[test]
+#[ignore = "builds a whole plugin crate"]
+fn a_new_effect_s_release_build_names_no_folder_of_its_author_s() {
+    let effect = Template {
+        kind: Kind::Effect,
+        page: true,
+    };
+    let written = Written::new("trimmed", "my-trimmed", effect);
+    let mut build = written.cargo(&["build", "--lib", "--release"]);
+    build
+        .env("CARGO_PROFILE_RELEASE_LTO", "off")
+        .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16");
+    let artifacts = crate::tool::build(&mut build).expect("the release build");
+    let module = artifacts
+        .iter()
+        .filter(|artifact| artifact.is("my_trimmed", "cdylib"))
+        .flat_map(|artifact| &artifact.files)
+        .find(|file| {
+            file.extension()
+                .is_some_and(|extension| extension == std::env::consts::DLL_EXTENSION)
+        })
+        .expect("the module");
+    let module = std::fs::read(module).expect("the module's bytes");
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent();
+    let checkout = crates.and_then(Path::parent).expect("the checkout");
+    let home = std::env::home_dir().expect("a home folder");
+    for folder in [written.dir.as_path(), checkout, &home] {
+        let native = folder.to_string_lossy().into_owned();
+        let slashed = native.replace('\\', "/");
+        for path in [native, slashed] {
+            assert!(!holds(&module, path.as_bytes()), "the module holds {path}");
+        }
+    }
+}
+
+/// Returns whether `bytes` holds `text`, in any mix of ASCII cases.
+fn holds(bytes: &[u8], text: &[u8]) -> bool {
+    bytes
+        .windows(text.len())
+        .any(|window| window.eq_ignore_ascii_case(text))
 }
 
 /// A new effect whose manifest says that its app ships gets the app from

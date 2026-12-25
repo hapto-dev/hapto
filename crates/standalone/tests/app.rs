@@ -359,23 +359,25 @@ mod on_linux {
         command.spawn().expect("the app starts")
     }
 
-    /// Returns the page's helper, which the build puts in the target folder,
-    /// the folder above this test's binary.
+    /// Returns the page's helper, which the build puts in the target folder.
+    /// How deep the target folder holds this test's binary depends on Cargo's
+    /// version, so this looks in every folder above the binary.
     #[cfg(hapto_dev_host)]
     fn helper() -> std::path::PathBuf {
         let binary = std::env::current_exe().expect("this test's binary");
-        let helper = binary
-            .parent()
-            .and_then(Path::parent)
-            .expect("the target folder")
-            .join(hapto_webview::HELPER);
-        assert!(
-            helper.is_file(),
-            "the dev host needs the page's helper at {}, which a build with \
-             hapto-webview's helper feature puts there",
-            helper.display()
-        );
-        helper
+        binary
+            .ancestors()
+            .skip(1)
+            .map(|folder| folder.join(hapto_webview::HELPER))
+            .find(|helper| helper.is_file())
+            .unwrap_or_else(|| {
+                panic!(
+                    "the dev host needs the page's helper in the target folder, \
+                     above {}, and a build with hapto-webview's helper feature \
+                     puts it there",
+                    binary.display()
+                )
+            })
     }
 
     /// Returns the X server's authority file as the test found it. The app's

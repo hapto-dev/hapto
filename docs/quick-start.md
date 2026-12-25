@@ -8,7 +8,7 @@ guide](first-plugin.md), which each step links.
 ## Before you start
 
 - A checkout of Hapto, in a folder named `hapto` here.
-- Rust 1.99 or newer, from [rustup](https://rustup.rs).
+- Rust 1.101 or newer, from [rustup](https://rustup.rs).
 - [Node.js](https://nodejs.org) with npm, for the plugin's page.
 - On Linux, a C compiler, which Debian and Ubuntu package as
   `build-essential`.

@@ -1720,6 +1720,12 @@ clang-sys does. They also found floors written twice, and that most of the
 code that read the machine was untested. All were fixed, and the machine is
 now read through a trait that the tests answer for.
 
+Changed on 2026-12-24, when Rust 1.101 stabilised Cargo's `trim-paths`. On
+Windows, the release build of the example gain held the path of the user's home
+folder 71 times without the setting and never with it, at the same size. One
+owner chose to raise the minimum Rust version from 1.99 for it, and the other
+owner has not confirmed it.
+
 ### D110. The standalone exporter and app
 
 [The decision](decisions.md#d110-the-standalone-exporter-and-app)

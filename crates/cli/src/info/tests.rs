@@ -164,7 +164,7 @@ fn set_up_windows() -> Fake {
     Fake::default()
         .answers(
             "rustc -vV",
-            &rustc_about("1.99.1", "x86_64-pc-windows-msvc"),
+            &rustc_about("1.101.0", "x86_64-pc-windows-msvc"),
         )
         .answers(&vswhere("x86_64"), "18.13.12503.80\r\n")
         .answers(
@@ -191,7 +191,7 @@ fn set_up_linux() -> Fake {
     Fake::default()
         .answers(
             "rustc -vV",
-            &rustc_about("1.99.1", "x86_64-unknown-linux-gnu"),
+            &rustc_about("1.101.0", "x86_64-unknown-linux-gnu"),
         )
         .answers("cc --version", "cc (Ubuntu 15.2.0-4ubuntu4) 15.2.0\n")
         .answers("node --version", "v22.14.0\n")
@@ -210,7 +210,7 @@ fn set_up_linux() -> Fake {
 /// Returns a Mac that has everything that Hapto needs.
 fn set_up_mac() -> Fake {
     Fake::default()
-        .answers("rustc -vV", &rustc_about("1.99.1", "aarch64-apple-darwin"))
+        .answers("rustc -vV", &rustc_about("1.101.0", "aarch64-apple-darwin"))
         .answers("rustc --print sysroot", "/rust\n")
         .holds("/rust/lib/rustlib/aarch64-apple-darwin/lib/libstd.rlib")
         .holds("/rust/lib/rustlib/x86_64-apple-darwin/lib/libstd.rlib")
@@ -251,8 +251,8 @@ fn each(names: &[&'static str], status: &str) -> Vec<(&'static str, String)> {
 
 #[test]
 fn a_version_is_the_first_word_that_starts_with_numbers_joined_by_dots() {
-    let rustc = rustc_about("1.99.1", "x86_64-pc-windows-msvc");
-    assert_eq!(first_version(&rustc), Some("1.99.1"));
+    let rustc = rustc_about("1.101.0", "x86_64-pc-windows-msvc");
+    assert_eq!(first_version(&rustc), Some("1.101.0"));
     assert_eq!(host(&rustc), Some("x86_64-pc-windows-msvc"));
     assert_eq!(first_version("v22.14.0\n"), Some("22.14.0"), "node");
     assert_eq!(
@@ -271,7 +271,7 @@ fn a_version_is_the_first_word_that_starts_with_numbers_joined_by_dots() {
 
 #[test]
 fn a_version_keeps_its_first_three_numbers_and_writes_a_patch_only_when_it_has_one() {
-    assert_eq!(Version::parse("1.99.1"), Some(Version::new(1, 99, 1)));
+    assert_eq!(Version::parse("1.101.0"), Some(Version::new(1, 101, 0)));
     assert_eq!(Version::parse("14.0"), Some(Version::new(14, 0, 0)));
     assert_eq!(Version::parse("26"), Some(Version::new(26, 0, 0)));
     assert_eq!(
@@ -281,7 +281,7 @@ fn a_version_keeps_its_first_three_numbers_and_writes_a_patch_only_when_it_has_o
     for text in ["", ".1", "1.", "1..2", "v1.2", "1.2-beta"] {
         assert_eq!(Version::parse(text), None, "{text}");
     }
-    assert_eq!(Version::new(1, 99, 0).to_string(), "1.99");
+    assert_eq!(Version::new(1, 101, 0).to_string(), "1.101");
     assert_eq!(Version::new(14, 0, 0).to_string(), "14.0");
     assert_eq!(Version::new(0, 3, 49).to_string(), "0.3.49");
 }
@@ -339,8 +339,8 @@ fn says(need: &Need, found: Found, status: &str, hint: &str) {
 #[test]
 fn a_tool_s_line_says_whether_it_is_there_new_enough_and_usable_and_what_to_do() {
     let rust = needs::rust();
-    says(&rust, version("1.99.1"), "ok", "");
-    says(&rust, version("1.98.0"), "too old", "Rust 1.99 or later");
+    says(&rust, version("1.101.0"), "ok", "");
+    says(&rust, version("1.100.1"), "too old", "Rust 1.101 or later");
     says(&rust, Found::Missing, "missing", "https://rustup.rs");
     let failed = Found::Unusable("It failed with \"no default toolchain\".".to_owned());
     says(
@@ -638,21 +638,23 @@ fn rust_that_is_too_old_names_rustup_s_toolchain_and_rust_that_fails_says_why() 
         "{hint}"
     );
 
-    let broken = set_up_linux().fails("rustc -vV", "error: toolchain '1.99.1' is not installed");
+    let broken = set_up_linux().fails("rustc -vV", "error: toolchain '1.101.0' is not installed");
     let lines = check(System::Linux, &broken);
     let rust = line(&lines, "rust");
     assert_eq!(rust.verdict.status(), "unusable");
     let hint = rust.verdict.hint().expect("unusable");
     assert!(
-        hint.contains("toolchain '1.99.1' is not installed"),
+        hint.contains("toolchain '1.101.0' is not installed"),
         "{hint}"
     );
 }
 
 #[test]
 fn windows_needs_the_msvc_toolchain_its_build_tools_and_an_sdk_for_the_processor() {
-    let gnu =
-        set_up_windows().answers("rustc -vV", &rustc_about("1.99.1", "x86_64-pc-windows-gnu"));
+    let gnu = set_up_windows().answers(
+        "rustc -vV",
+        &rustc_about("1.101.0", "x86_64-pc-windows-gnu"),
+    );
     let lines = check(System::Windows, &gnu);
     let msvc = line(&lines, "msvc");
     assert_eq!(msvc.verdict.status(), "unusable");
@@ -681,7 +683,7 @@ fn windows_needs_the_msvc_toolchain_its_build_tools_and_an_sdk_for_the_processor
     let arm = set_up_windows()
         .answers(
             "rustc -vV",
-            &rustc_about("1.99.1", "aarch64-pc-windows-msvc"),
+            &rustc_about("1.101.0", "aarch64-pc-windows-msvc"),
         )
         .answers(&vswhere("aarch64"), "18.13.12503.80\r\n");
     let lines = check(System::Windows, &arm);
@@ -923,7 +925,7 @@ fn the_report_aligns_its_columns_and_says_what_to_do_below_each_line_that_is_not
     };
     let hint = |text: &str| text.to_owned();
     let lines = [
-        line("rust", Some("1.99.1"), Verdict::Ok, None),
+        line("rust", Some("1.101.0"), Verdict::Ok, None),
         line(
             "pkg-config",
             None,
@@ -950,7 +952,7 @@ fn the_report_aligns_its_columns_and_says_what_to_do_below_each_line_that_is_not
         ),
     ];
     let windows = "\
-rust        1.99.1   ok
+rust        1.101.0  ok
 pkg-config           missing
             Install it.
 alsa                 not checked
@@ -964,7 +966,7 @@ pipewire             missing (optional)
     // What failed or couldn't be checked goes in the install line, but not
     // what only some commands need.
     let linux = "\
-rust        1.99.1   ok
+rust        1.101.0  ok
 pkg-config           missing
             Install it. On Debian and Ubuntu, its package is pkg-config.
 alsa                 not checked
