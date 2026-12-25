@@ -1,7 +1,7 @@
 //! The values that the host shows and doesn't record: a learned controller's,
-//! while learn doesn't tell the host of them as edits, and the plugin's own
-//! syncs from the audio thread. Both follow from MIDI that the host records
-//! itself.
+//! while learn doesn't tell the host of them as edits, the plugin's own syncs
+//! from the audio thread, and a tied controller's that the host sends to its
+//! parameter itself. They follow from MIDI that the host records itself.
 //!
 //! The write puts its parameter in a ring, and the exporter takes the
 //! parameters that wait with [`ParamSet::show_values`], at the end of a block
@@ -162,7 +162,10 @@ impl ParamSet {
                 continue;
             }
             let reading = self.read(id);
-            if !matches!(reading.origin, Origin::Learn | Origin::Program) {
+            if !matches!(
+                reading.origin,
+                Origin::Learn | Origin::Program | Origin::Mapped
+            ) {
                 continue;
             }
             let normalized = self.decl(id).kind.normalize(reading.value);

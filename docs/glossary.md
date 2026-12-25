@@ -482,7 +482,9 @@ follows from MIDI that the host records itself: a [learned
 write](#learned-write), a tied registered controller's, or an
 [`AudioParams::sync`](../crates/params/src/set.rs). A VST3 host gets it in a
 block's output parameter changes, and an Audio Units host as a value event at
-the tick ([shown.rs](../crates/params/src/shown.rs)).
+the tick ([shown.rs](../crates/params/src/shown.rs)). A VST3 host that sends a
+tied controller to its parameter itself, as Cubase does, is shown that value
+too.
 
 ### Slot (MIDI device)
 

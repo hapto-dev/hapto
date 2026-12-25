@@ -5,7 +5,8 @@
 //! resolution, with MIDI 2.0's centre at a skewed range's skew centre. An RPN
 //! through the controller proxies still reaches the plugin's MIDI, and the
 //! engine moves the parameter from it at 14 bits, and keys that name no
-//! parameter build no instance.
+//! parameter build no instance. A host that has read the list is shown each
+//! value that it writes to such a parameter, and no other host is.
 
 use ::vst3::Steinberg::IPluginBaseTrait;
 use ::vst3::Steinberg::Vst::{BusDirections, BusDirections_, IComponent};
@@ -87,6 +88,27 @@ impl Plugin for Spatial {
 
     fn new(_: Placed, _parts: Parts) -> Self {
         Spatial
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Quiet {
+        Quiet
+    }
+}
+
+/// A plugin with the same parameters that ties the azimuth alone.
+struct Azimuth;
+
+impl Plugin for Azimuth {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Azimuth",
+        registered_controllers: &[RegisteredController::new(0x3D, 0, "azimuth")],
+        ..Spatial::INFO
+    };
+    type Params = Placed;
+    type Processor = Quiet;
+
+    fn new(_: Placed, _parts: Parts) -> Self {
+        Azimuth
     }
 
     fn activate(&mut self, _: &ProcessSetup) -> Quiet {
@@ -218,6 +240,83 @@ fn a_registered_controller_sent_through_the_list_moves_its_parameter_at_full_res
     // The plugin reads it through the parameter alone, not in its MIDI too.
     assert_eq!(registered_heard(&host), []);
     assert_eq!(host.normalized(host_id("fine")), 0.5, "the other rests");
+}
+
+/// Plays a block of 16 frames in which `host` changes parameters, and returns
+/// the values that the plugin has it show.
+fn shown_for<P: Plugin>(host: &mut TestHost<P>, changes: &[(u32, f64)]) -> Vec<(u32, f64)> {
+    let (mut left, mut right) = ([0.0_f32; 16], [0.0_f32; 16]);
+    let channels = &mut [&mut left[..], &mut right[..]];
+    assert_eq!(host.process_in_place(channels, 16, changes), Ok(()));
+    host.output_changes()
+}
+
+#[test]
+fn a_host_that_read_the_list_is_shown_what_it_writes_to_a_tied_parameter() {
+    let mut host = playing::<Azimuth>();
+    let [azimuth, fine] = ["azimuth", "fine"].map(host_id);
+    // A host that hasn't read the list can't have sent a controller there,
+    // so its write is its own automation.
+    assert_eq!(shown_for(&mut host, &[(azimuth, 0.25)]), []);
+
+    assert!(!host.midi2_registered(INPUT).is_empty());
+    assert_eq!(
+        shown_for(&mut host, &[(azimuth, 0.75), (fine, 0.75)]),
+        [(azimuth, 0.75)],
+        "the tied one alone"
+    );
+    assert_eq!(host.normalized(fine), 0.75, "the other is written too");
+    // Once for each value, however often the host sends it.
+    assert_eq!(shown_for(&mut host, &[(azimuth, 0.75)]), []);
+    assert_eq!(shown_for(&mut host, &[]), []);
+    // Shown in blocks, so the host is never asked to re-read every value.
+    for _ in 0..60 {
+        host.tick();
+    }
+    assert_eq!(host.calls(), []);
+}
+
+#[test]
+fn a_controller_that_the_host_sends_to_its_parameter_is_shown_and_never_stepped_back() {
+    let host = playing::<Spatial>();
+    assert!(!host.midi2_registered(INPUT).is_empty());
+    let azimuth = host_id("azimuth");
+    let (mut left, mut right) = ([0.0_f32; 16], [0.0_f32; 16]);
+    let input = [0.0_f32; 16];
+    let mut out = crate::EventList::with_capacity(crate::MAX_EVENTS);
+    let mut side = host.audio_side();
+    let mut sweep = Vec::new();
+    for value in [0x4000_0000, 0x6000_0000, 0xC000_0000] {
+        let sent = ChannelVoice {
+            group: 0,
+            channel: 3,
+            message: ChannelMessage::RegisteredController {
+                bank: 0x3D,
+                index: 0,
+                value,
+            },
+        };
+        let outputs = &mut [&mut left[..], &mut right[..]];
+        side.process_midi(
+            &[&input, &input],
+            outputs,
+            16,
+            &[],
+            &[sent.event(5)],
+            &mut out,
+        )
+        .expect("processed");
+        let shown = side.output_changes();
+        assert_eq!(shown, [(azimuth, host.normalized(azimuth))]);
+        sweep.extend(shown);
+    }
+    // The host stops, and only then writes back what it was shown.
+    assert_eq!(host.stop(), Ok(()));
+    let newest = host.normalized(azimuth);
+    for (id, value) in sweep {
+        assert_eq!(host.set_normalized(id, value), Ok(()));
+        assert_eq!(host.normalized(azimuth), newest, "{value} written back");
+    }
 }
 
 #[test]
