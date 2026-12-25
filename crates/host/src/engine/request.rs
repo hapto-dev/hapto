@@ -1,0 +1,87 @@
+//! What another thread asks of the next tick, such as the program that a MIDI
+//! Program Change on the audio thread names, and the wait for the tick that
+//! does it.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(hapto_native_format)]
+use std::time::Duration;
+
+#[cfg(hapto_native_format)]
+use super::{Engine, HostLink};
+#[cfg(hapto_native_format)]
+use crate::Plugin;
+#[cfg(hapto_native_format)]
+use crate::boundary::Wait;
+
+/// Nothing asked for.
+const NONE: u32 = u32::MAX;
+
+/// A tick is doing what was asked for last.
+const DOING: u32 = NONE - 1;
+
+/// What was asked for last, as a number of the asker's, until a tick has done
+/// it. A newer request replaces one that no tick has taken.
+#[derive(Debug)]
+pub(super) struct Request(AtomicU32);
+
+impl Request {
+    pub(super) const fn new() -> Self {
+        Request(AtomicU32::new(NONE))
+    }
+
+    /// Asks the next tick for `what`, any number but the top two, and takes no
+    /// lock. Thread: any.
+    pub(super) fn ask(&self, what: u32) {
+        debug_assert!(what < DOING, "a number that means something else");
+        self.0.store(what, Ordering::Release);
+    }
+
+    /// Returns what was asked for since the last call, if anything. It still
+    /// counts as waiting until [`finish`](Self::finish). Thread: main.
+    pub(super) fn take(&self) -> Option<u32> {
+        if self.0.load(Ordering::Relaxed) >= DOING {
+            return None;
+        }
+        Some(self.0.swap(DOING, Ordering::Acquire))
+    }
+
+    /// Ends what [`take`](Self::take) began, unless something newer was asked
+    /// for by then. Thread: main.
+    pub(super) fn finish(&self) {
+        let _newer = self
+            .0
+            .compare_exchange(DOING, NONE, Ordering::Release, Ordering::Relaxed);
+    }
+
+    /// Drops what was asked for, for a newer call of the host's. Thread: main.
+    pub(super) fn forget(&self) {
+        self.0.store(NONE, Ordering::Release);
+    }
+
+    /// Whether something waits for a tick, or a tick is doing it.
+    #[cfg(hapto_native_format)]
+    pub(super) fn waits(&self) -> bool {
+        self.0.load(Ordering::Acquire) != NONE
+    }
+}
+
+#[cfg(hapto_native_format)]
+impl<P: Plugin, H: HostLink> Engine<P, H> {
+    /// Waits until a tick has done what `request` asks for, for `patience` at
+    /// most.
+    ///
+    /// Past that, no later call waits until a tick comes, because the host's
+    /// main thread may be waiting for the calling one. Thread: any but main.
+    pub(super) fn await_tick(&self, request: &Request, patience: Duration) {
+        if self.tickless.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut pace = Wait::new(patience);
+        while request.waits() {
+            if !pace.again() {
+                self.tickless.store(true, Ordering::Relaxed);
+                break;
+            }
+        }
+    }
+}

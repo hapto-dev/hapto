@@ -58,7 +58,7 @@ macro_rules! presets_plugin {
         presets_plugin!($name, $presets, 1);
     };
     ($name:ident, $presets:expr, $groups:expr) => {
-        struct $name;
+        pub(super) struct $name;
 
         impl Plugin for $name {
             // MIDI in, which a host routes Program Change through.
@@ -127,7 +127,7 @@ fn folder(test: &str) -> std::path::PathBuf {
 }
 
 /// Returns the gain's value in dB, as the host reads it.
-fn gain<P: Plugin>(host: &TestHost<P>) -> f64 {
+pub(super) fn gain<P: Plugin>(host: &TestHost<P>) -> f64 {
     let id = host.parameter(0).expect("listed").id;
     host.plain(id, host.normalized(id))
 }

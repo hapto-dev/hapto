@@ -1819,6 +1819,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   that is switched off in its host, or a script that sets a value after its
   render, gets no next block. Hapto now ignores the write only while blocks play
   the host's song.
+- An offline render in VST3 and Audio Units plays the preset of a Program Change
+  from the next block on, as playback does. The preset loads at the plugin's
+  next tick, about 60 of which run in a second, and a render faster than real
+  time was many notes further by then, or finished.
 - In a VST3 host, the first preset that the user picks in the host's program
   list after a project opens loads once audio has played for about a second.
   It loaded nothing, however late it came, unless the host had sent back the

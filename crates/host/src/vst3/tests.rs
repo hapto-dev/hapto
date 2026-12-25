@@ -50,6 +50,7 @@ mod learn;
 mod midi;
 mod midi_out;
 mod note_controllers;
+mod offline;
 mod presets;
 mod profiles;
 mod registered;

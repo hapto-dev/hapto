@@ -16,6 +16,7 @@ mod blocks;
 mod editor;
 mod midi_ci;
 mod presets;
+mod request;
 mod tied;
 
 #[cfg(feature = "vst3")]
@@ -664,6 +665,10 @@ pub(crate) struct Engine<P: Plugin, H> {
     /// Set once the shell released the engine and it leaks: its tick does
     /// nothing more.
     released: AtomicBool,
+    /// Whether a wait for a tick ran out, and none has come since
+    /// ([`await_tick`](Self::await_tick)).
+    #[cfg(hapto_native_format)]
+    tickless: AtomicBool,
     /// The running timer's handle, which detaches it from any thread.
     #[cfg(hapto_native_format)]
     timer_handle: Mutex<Option<Handle>>,
@@ -847,6 +852,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             reset: PendingReset::new(),
             blocks: Blocks::default(),
             released: AtomicBool::new(false),
+            #[cfg(hapto_native_format)]
+            tickless: AtomicBool::new(false),
             #[cfg(hapto_native_format)]
             timer_handle: Mutex::new(None),
             automation: AudioSlot::new(automation),
@@ -1260,11 +1267,27 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// host's callbacks does nothing. The outer tick is still running, and the
     /// next one runs as usual.
     pub(crate) fn tick(&self, main: &Main<P, H>) {
-        if main.ticking.get() || self.released.load(Ordering::Acquire) {
+        let Some(_ticking) = self.tick_plugin(main) else {
             return;
+        };
+        self.tell_host(main);
+        #[cfg(hapto_editor)]
+        self.tick_editors(main);
+    }
+
+    /// The tick up to where the host is told of it, which calls no host.
+    ///
+    /// Returns what keeps another tick from running until it drops, or
+    /// `None` when this one didn't run: inside another tick, once the
+    /// instance is released, or while the plugin is busy.
+    fn tick_plugin<'a>(&self, main: &'a Main<P, H>) -> Option<Clear<'a>> {
+        if main.ticking.get() || self.released.load(Ordering::Acquire) {
+            return None;
         }
         main.ticking.set(true);
-        let _ticking = Clear(&main.ticking);
+        let ticking = Clear(&main.ticking);
+        #[cfg(hapto_native_format)]
+        self.tickless.store(false, Ordering::Relaxed);
         self.midi_inbox.tick();
         match main.plugin.try_borrow_mut() {
             Ok(mut plugin) => {
@@ -1315,14 +1338,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 // After MIDI-CI's part, so what learn shares follows a profile
                 // that an initiator turned on or off in this tick.
                 self.read_shared(main, &*plugin);
+                self.programs.requested.finish();
+                Some(ticking)
             }
             // A host's callback into the plugin from inside one of its own:
             // the next tick runs instead.
-            Err(_) => return,
+            Err(_) => None,
         }
-        self.tell_host(main);
-        #[cfg(hapto_editor)]
-        self.tick_editors(main);
     }
 
     /// Replies to the MIDI-CI that came since the last tick and passes what

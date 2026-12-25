@@ -889,6 +889,12 @@ impl<P: Plugin> TestHost<P> {
         self.blocks.song_plays = plays;
     }
 
+    /// Says in every later block of this host's own that it renders offline.
+    #[cfg(test)]
+    pub(crate) fn render_offline(&mut self) {
+        self.blocks.offline = true;
+    }
+
     /// Processes `frames` frames from separate input buffers into separate
     /// output buffers, after `changes`.
     ///
@@ -1679,6 +1685,8 @@ struct Blocks {
     silence: u64,
     /// What each block says of the host's song: whether it plays.
     song_plays: bool,
+    /// Whether each block says that the host renders offline.
+    offline: bool,
 }
 
 impl Blocks {
@@ -1695,6 +1703,7 @@ impl Blocks {
             outputs: Vec::with_capacity(16),
             silence: 0,
             song_plays: false,
+            offline: false,
         }
     }
 
@@ -1909,8 +1918,13 @@ impl Blocks {
         if self.song_plays {
             context.state = StatesAndFlags_::kPlaying as u32;
         }
+        let mode = if self.offline {
+            ProcessModes_::kOffline
+        } else {
+            ProcessModes_::kRealtime
+        };
         let mut data = ProcessData {
-            processMode: ProcessModes_::kRealtime as int32,
+            processMode: mode as int32,
             symbolicSampleSize: SymbolicSampleSizes_::kSample32 as int32,
             numSamples: int32::try_from(frames).unwrap_or(int32::MAX),
             numInputs: if buses { input_buses } else { 0 },
@@ -1989,6 +2003,26 @@ pub struct AudioSide<'a> {
 unsafe impl Send for AudioSide<'_> {}
 
 impl AudioSide<'_> {
+    /// Says in every later block of this side that the host renders offline.
+    #[cfg(test)]
+    pub(crate) fn render_offline(&mut self) {
+        self.blocks.offline = true;
+    }
+
+    /// As [`TestHost::process_events`], on this side's thread.
+    #[cfg(test)]
+    pub(crate) fn process_events(
+        &mut self,
+        channels: &mut [&mut [f32]],
+        frames: usize,
+        events: &[BusEvent<'_>],
+        queues: &[(u32, &[(i32, f64)])],
+    ) -> Result<(), Refused> {
+        let on_first = events.iter().map(|event| (0, *event));
+        self.blocks
+            .process_events(channels, frames, on_first, queues)
+    }
+
     /// As [`TestHost::process`], on this side's thread.
     ///
     /// # Errors

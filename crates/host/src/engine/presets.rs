@@ -2,17 +2,24 @@
 //! that a host's program list loads, and a program that MIDI Program Change
 //! asks for on the audio thread, which the next tick selects.
 
-use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+#[cfg(feature = "vst3")]
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+#[cfg(hapto_native_format)]
+use std::time::Duration;
 
 use hapto_ci::BankPc;
 use hapto_midi::{Message, Midi};
 
+use super::request::Request;
 use super::{Engine, HostLink, Main};
 use crate::Plugin;
 use crate::presets::{PresetError, PresetRef, load_factory};
 
-/// No program asked for.
-const NONE: u32 = u32::MAX;
+/// How long an offline render waits for a tick to select its program: far
+/// longer than ticks are apart, for a host whose main thread is busy.
+#[cfg(hapto_native_format)]
+const PROGRAM_WAIT: Duration = Duration::from_secs(1);
 
 /// How many ticks with blocks playing a VST3 host has, after it loads the
 /// state, to send back the program that it stored: about a second's, enough
@@ -24,9 +31,9 @@ const ADOPT_TICKS: u32 = 60;
 #[derive(Debug)]
 pub(super) struct Programs {
     /// The bank and the program that MIDI Program Change asked for last, as
-    /// `bank << 7 | program`, until the next tick selects it. The audio
-    /// thread writes it, and nothing waits.
-    requested: AtomicU32,
+    /// `bank << 7 | program`. The audio thread asks, and only an offline
+    /// render waits.
+    pub(super) requested: Request,
     /// The bank that each group's channel selected last, at `group * 16 +
     /// channel`, which a Program Change that names no bank stays in. Only
     /// the audio thread reads and writes it.
@@ -45,7 +52,7 @@ pub(super) struct Programs {
 impl Default for Programs {
     fn default() -> Self {
         Programs {
-            requested: AtomicU32::new(NONE),
+            requested: Request::new(),
             banks: std::array::from_fn(|_| AtomicU16::new(0)),
             #[cfg(feature = "vst3")]
             adopt: AtomicU32::new(0),
@@ -209,14 +216,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 None => selected.load(Ordering::Relaxed),
             };
             let requested = u32::from(bank & 0x3FFF) << 7 | u32::from(program.wire() & 0x7F);
-            self.programs.requested.store(requested, Ordering::Release);
+            self.programs.requested.ask(requested);
         }
     }
 
     /// Forgets the program that MIDI Program Change asked for, if the next
     /// tick hasn't selected it yet. Thread: any but audio.
     pub(super) fn forget_requested(&self) {
-        self.programs.requested.store(NONE, Ordering::Release);
+        self.programs.requested.forget();
     }
 
     /// Selects the program that MIDI Program Change asked for, if any: it
@@ -229,10 +236,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// Returns `None` when no Program Change asked for a program since the
     /// last call, and otherwise whether a preset loaded.
     pub(super) fn select_requested(&self, plugin: &mut P) -> Option<bool> {
-        let requested = self.programs.requested.swap(NONE, Ordering::Acquire);
+        let requested = self.programs.requested.take()?;
         let bank = u16::try_from(requested >> 7).unwrap_or(u16::MAX);
         let program = u8::try_from(requested & 0x7F).unwrap_or(0);
-        let bank_pc = BankPc::new(bank, program).filter(|_| requested != NONE)?;
+        let bank_pc = BankPc::new(bank, program)?;
         let factory = self.saved.marks().current_factory(&P::PRESETS);
         let mut load = None;
         let _panicked = self.faults.caught(|| {
@@ -249,6 +256,26 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             }
         });
         Some(load.is_some_and(|index| self.load_factory(index)))
+    }
+
+    /// Has the program that an offline render's block asked for selected
+    /// before the next block, which would play the old preset otherwise,
+    /// because such a render runs ahead of the ticks.
+    ///
+    /// On the main thread no tick can come until the block returns, so the
+    /// plugin's part of one runs here. It calls no host, which may hold a lock
+    /// around the block. On any other thread the call waits for a tick, for
+    /// [`PROGRAM_WAIT`] at most. Thread: the render's, after its block.
+    #[cfg(hapto_native_format)]
+    pub(crate) fn await_program(&self) {
+        let requested = &self.programs.requested;
+        if !requested.waits() {
+            return;
+        }
+        match self.main.owned() {
+            Some(main) => self.guard((), || drop(self.tick_plugin(main))),
+            None => self.await_tick(requested, PROGRAM_WAIT),
+        }
     }
 
     /// Returns whether the instance named a preset since the last call, so

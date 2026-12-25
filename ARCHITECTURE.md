@@ -616,7 +616,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   other than Windows, macOS and Linux. There nothing would tick it: no edit
   would reach the host, and a load would never apply session sections to their
   participants ([what ticks a plugin][tick], [when a restore applies][applies]).
-- Audio: owns the processor and learn's audio side, and never waits. A host
+- Audio: owns the processor and learn's audio side, and never waits, except that
+  an offline render waits after a block with a Program Change until a tick has
+  loaded its preset ([factory presets][presets-record]). A host
   write may arrive here, and so may the C interface's `get`, which the JUCE
   adapter's parameter reads call there ([the C interface][cabi]). The audio
   thread reads parameter values straight from the set's atomic cells, and
@@ -702,6 +704,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 [header]: docs/decisions.md#d63-keeping-the-c-header-true
 [heap]: docs/decisions.md#d164-where-a-live-value-is-kept
 [live]: docs/decisions.md#d140-values-that-the-processor-writes
+[presets-record]: docs/decisions.md#d160-factory-presets-and-the-hosts-program-list
 [load]: docs/decisions.md#d39-a-load-between-a-replays-check-and-its-write
 [mark]: docs/decisions.md#d67-checking-the-audio-thread-locking-rule
 [migration]: docs/decisions.md#d80-upgrading-an-older-saved-block

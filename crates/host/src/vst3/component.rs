@@ -38,8 +38,8 @@ use ::vst3::Steinberg::Vst::{
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, IProcessContextRequirements,
     IProcessContextRequirements_::Flags_::kNeedTransportState, IProcessContextRequirementsTrait,
     IUnitInfo, IoMode, MediaType, MediaTypes_, NoteOnOrchestralArticulation, ParamID,
-    ProcessContext_::StatesAndFlags_, ProcessData, ProcessSetup as VstSetup, RestartFlags_,
-    RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_, kInfiniteTail, kNoTail,
+    ProcessContext_::StatesAndFlags_, ProcessData, ProcessModes_, ProcessSetup as VstSetup,
+    RestartFlags_, RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_, kInfiniteTail, kNoTail,
 };
 use ::vst3::Steinberg::{
     FIDString, FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, int32, kInternalError,
@@ -455,6 +455,7 @@ impl<P: Plugin> Component<P> {
     /// valid for reads and writes until it returns. Its buses, channel
     /// buffers, parameter changes and events are valid as the VST3 SDK
     /// promises for that call. The host touches none of them meanwhile.
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     unsafe fn process_block(&self, data: *mut ProcessData) -> tresult {
         // SAFETY: the caller's contract, and `data` is used only inside this
         // call.
@@ -1019,13 +1020,20 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
         }
     }
 
-    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
         // SAFETY: the SDK's contract for `process`: `data` is null or the
         // host's process data for this call. Its buses and changes are valid
         // until it returns and untouched by the host meanwhile, which is
         // `process_block`'s contract.
-        self.guard(kInternalError, || unsafe { self.process_block(data) })
+        let result = self.guard(kInternalError, || unsafe { self.process_block(data) });
+        // SAFETY: as above.
+        let mode = unsafe { data.as_ref() }.map(|data| data.processMode);
+        if mode == Some(ProcessModes_::kOffline as int32)
+            && let Some(engine) = self.engine()
+        {
+            engine.await_program();
+        }
+        result
     }
 
     unsafe fn getTailSamples(&self) -> uint32 {

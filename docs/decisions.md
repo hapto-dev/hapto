@@ -1794,9 +1794,9 @@ is to read once one is built (D68); no built exporter acts on it, and VST3
 ignores it. What every exporter does without being asked: a declared bypass
 parameter is the host's bypass and no exporter adds a hidden one (JUCE's VST3
 wrapper did); one program, none offered to choose; 32-bit float only. Deferred:
-whether the host is rendering offline or in real time. `ProcessSetup` has no
-field for it and VST3's `processMode` is ignored; it is settled with CLAP and
-the C interface.
+telling the plugin whether the host is rendering offline or in real time.
+`ProcessSetup` has no field for it, and only a Program Change's preset follows
+VST3's `processMode` (D160); it is settled with CLAP and the C interface.
 
 **Alternatives.** The alternatives were format-specific category strings in
 `PluginInfo`, or a hidden bypass parameter as JUCE adds.
@@ -12178,7 +12178,19 @@ block, so a plugin's migration upgrades an old one.
   VST3's program list, so what the player changed in it stays when a DAW
   sends a track's Program Change at each start of playback. A host's load
   that comes before that tick is newer, so the Program Change then selects
-  nothing. VST3 has no Program Change event of its own, but a legacy controller
+  nothing.
+
+  An offline render runs ahead of the ticks, so in VST3 and Audio Units its
+  block with a Program Change returns once the preset has loaded, and the next
+  block plays it (the owner's choice, 2026-12-25). A render on a thread of its
+  own waits for the tick, up to a second. Past that no later block waits until
+  a tick comes, since the host's main thread may be waiting for the render. A
+  render on the main thread, where no tick can come until the block returns,
+  runs the plugin's part of a tick itself and leaves telling the host to the
+  next one, because the host may hold a lock around the block. A block in real
+  time never waits.
+
+  VST3 has no Program Change event of its own, but a legacy controller
   event (`kCtrlProgramChange`) carries one, which hosts built on JUCE send and
   which reaches the engine like any MIDI. A VST3 host may also route Program
   Change to the program parameter below.
@@ -12377,6 +12389,11 @@ To confirm, the choices made beyond the owners':
   preset is in effect, though the player changed it. The alternative was loading
   it again, which brings the untouched preset back but undoes the player's
   changes at each start of playback, and a preset load clears undo.
+- an offline render that waits for a Program Change's preset. The alternatives
+  were naming the limit in the docs, under which a bounce played whole notes on
+  the old preset that the same track played right in real time, and loading the
+  preset on the audio thread, which allocates and runs the plugin's own code
+  there. Open: the C interface has no way to say that its host renders offline.
 - Program Change read on every channel and group of the plugin. The
   alternative was the first channel alone, or a channel per program list, as
   a multitimbral plugin needs.

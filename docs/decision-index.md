@@ -2604,7 +2604,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/editor.rs`: `EditorParts::presets`
 - `crates/session/src/session.rs`: `Session::changes_except`, `Claim::changes`, `State::end`
 - `crates/session/src/ui.rs`: `SessionUi::capture_held_up`, `SessionUi::take_failed_apply`
-- `crates/host/src/engine/presets.rs`: module, `ADOPT_TICKS`, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::count_adopt_tick`, `Engine::select_program`, `Engine::load_factory`, `Engine::select_requested`, `Engine::forget_requested`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
+- `crates/host/src/engine/request.rs`: module, `Request`, `Engine::await_tick`
+- `crates/host/src/engine/presets.rs`: module, `ADOPT_TICKS`, `PROGRAM_WAIT`, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::count_adopt_tick`, `Engine::select_program`, `Engine::load_factory`, `Engine::select_requested`, `Engine::await_program`, `Engine::forget_requested`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
 - `crates/host/src/engine/mod.rs`: `Restart::preset`, `Engine::load_saved`, `Engine::tell_host`, `Engine::tick`
 - `crates/host/src/engine/process.rs`: `Engine::play`
 - `crates/host/src/faults.rs`: `Faults::report_refused_preset`
@@ -2634,6 +2635,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/program_change.rs`: module
 - test `crates/host/tests/alloc_gate.rs`: `a_block_with_a_program_change_does_not_allocate`, `an_idle_tick_with_a_preset_loaded_does_not_allocate`
 - test `crates/host/src/vst3/tests/presets.rs`: module
+- test `crates/host/src/vst3/tests/offline.rs`: module
 - test `crates/host/src/au/tests/presets.rs`: module
 - test `crates/session/tests/changed.rs`: `the_count_of_changes_leaves_out_the_keys_named_and_outlives_a_registration`, `held_up_participants_are_captured_without_an_apply_pass`
 - test `crates/bridge/tests/presets.rs`: module

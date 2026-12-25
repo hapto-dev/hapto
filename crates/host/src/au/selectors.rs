@@ -564,10 +564,14 @@ unsafe extern "C-unwind" fn render<P: Plugin>(
     let Some(engine) = instance.engine() else {
         return kAudioUnitErr_Uninitialized;
     };
-    engine.guard(kAudioUnitErr_Uninitialized, || {
+    let status = engine.guard(kAudioUnitErr_Uninitialized, || {
         // SAFETY: the caller's, passed on.
         unsafe { render::render(instance, engine, flags, time, bus, frames, io) }
-    })
+    });
+    if instance.shared.offline.load(Ordering::Acquire) {
+        engine.await_program();
+    }
+    status
 }
 
 /// Has the next render reset the processor first, and forget what the MIDI

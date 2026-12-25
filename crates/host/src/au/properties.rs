@@ -357,7 +357,9 @@ impl<P: Plugin> Instance<P> {
                 let list = presets::factory_presets::<P>();
                 out.write(handed(list.ok_or(kAudioUnitErr_InvalidPropertyValue)?));
             }
-            Property::OfflineRender => out.write(u32::from(self.state().offline)),
+            Property::OfflineRender => {
+                out.write(u32::from(self.shared.offline.load(Ordering::Acquire)))
+            }
             Property::MidiProtocol => out.write(self.midi_protocol().id()),
             Property::MidiOutputs => midi_out::write_outputs(out),
             Property::MidiOutputBufferSizeHint => {
@@ -468,7 +470,7 @@ impl<P: Plugin> Instance<P> {
             }
             Property::OfflineRender => {
                 let offline = data.read::<u32>()? != 0;
-                changed(std::mem::replace(&mut self.state().offline, offline) != offline)
+                changed(self.shared.offline.swap(offline, Ordering::AcqRel) != offline)
             }
             Property::HostMidiProtocol => {
                 let ProtocolSet { host, reported } = self.set_host_protocol(data)?;
