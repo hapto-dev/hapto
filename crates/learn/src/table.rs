@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use hapto_params::{ParamId, ParamRef};
 
+use crate::last_write::LastWrite;
 use crate::parse::Message;
 use crate::remap::Fates;
 use crate::source::key;
@@ -47,6 +48,8 @@ pub(crate) enum Route {
 struct Slot {
     key: u64,
     route: Route,
+    /// Where the audio thread keeps the last value that it writes.
+    last: Arc<LastWrite>,
     curve: Curve,
     coarse: bool,
 }
@@ -64,15 +67,16 @@ pub(crate) struct Table {
 
 impl Table {
     pub(crate) fn new<'a>(
-        mappings: impl IntoIterator<Item = (Route, &'a Mapping)>,
+        mappings: impl IntoIterator<Item = (Route, Arc<LastWrite>, &'a Mapping)>,
         fates: Fates,
         shared: SharedControllers,
     ) -> Self {
         let mut slots: Vec<Slot> = mappings
             .into_iter()
-            .map(|(route, mapping)| Slot {
+            .map(|(route, last, mapping)| Slot {
                 key: mapping.source.key(),
                 route,
+                last,
                 curve: mapping.curve,
                 coarse: mapping.coarse,
             })
@@ -101,9 +105,16 @@ impl Table {
     }
 
     /// Hands every mapping `message` drives to `write`, with the target's
-    /// 0..1: four binary searches, one per way a source can name the
-    /// message's group and channel. Allocation-free.
-    pub(crate) fn dispatch(&self, message: &Message, mut write: impl FnMut(&Route, f64)) {
+    /// 0..1, and keeps that as the target's last value, one that follows
+    /// `program_changes` Program Changes. It takes four binary searches, one
+    /// per way a source can name the message's group and channel.
+    /// Allocation-free.
+    pub(crate) fn dispatch(
+        &self,
+        message: &Message,
+        program_changes: u64,
+        mut write: impl FnMut(&Route, f64),
+    ) {
         if self.slots.is_empty() {
             return;
         }
@@ -116,7 +127,9 @@ impl Table {
                 .take_while(|slot| slot.key == key)
             {
                 if let Some(value) = message.value.normalized(slot.coarse) {
-                    write(&slot.route, slot.curve.apply(value));
+                    let value = slot.curve.apply(value);
+                    slot.last
+                        .keep(value, program_changes, || write(&slot.route, value));
                 }
             }
         }
@@ -220,11 +233,13 @@ mod tests {
                 .zip(&sources)
                 .map(|(id, &source)| (id, Mapping::new(source)))
                 .collect();
-            let routes = mappings.iter().map(|(id, mapping)| (Route::Param(*id), mapping));
+            let routes = mappings
+                .iter()
+                .map(|(id, mapping)| (Route::Param(*id), Arc::default(), mapping));
             let table = Table::new(routes, Fates::default(), SharedControllers::new());
             let message = Message { control, group, channel, value: Value::Seven(127) };
             let mut found = Vec::new();
-            table.dispatch(&message, |route, value| {
+            table.dispatch(&message, 0, |route, value| {
                 assert_eq!(value, 1.0);
                 let Route::Param(target) = route else {
                     panic!("only parameters here");

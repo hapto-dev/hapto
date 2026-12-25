@@ -621,6 +621,13 @@ Two tools cover what real threads cannot make happen on demand:
   adds a line:
   - learn's staging slot: the newest staged value is the last one taken
     (`crates/learn/src/target.rs`);
+  - learn's last value of a target, which the main thread writes again after a
+    Program Change's preset loads: while a block moves the target, the target
+    ends at the block's newest value, and an older write of the host's never
+    makes the main thread forget it. The first fails if the block writes the
+    target before it keeps the value, or if the main thread doesn't look for a
+    newer value after its write, and the second if nothing marks a value whose
+    write is still on its way (`crates/learn/src/last_write.rs`);
   - learn's capture staging: a poll racing two blocks, an NRPN high byte and
     then its low byte, never settles the high byte as coarse, and weakening the
     block counts' or the staged word's release or acquire fails it

@@ -133,6 +133,12 @@ pub(crate) fn parse(event: &Event) -> Option<Message> {
     })
 }
 
+/// Returns whether `event` is a Program Change, which learn never binds.
+pub(crate) fn is_program_change(event: &Event) -> bool {
+    let message = event.channel_voice().map(|voice| voice.message);
+    matches!(message, Some(ChannelMessage::ProgramChange { .. }))
+}
+
 #[cfg(test)]
 mod tests {
     use hapto_ump::{EventList, Midi1Message, Midi1Voice, Upgrade};

@@ -53,7 +53,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   capture and dispatch words are packed by `field.rs`, the controllers a plugin
   reserves are in `reservation.rs`, those that the user may replace with others
   are in `remap.rs`, those that it shares with the plugin are in `shared.rs`,
-  and the section it saves is `mappings/session.rs`.
+  what it writes again after a Program Change's preset loads is in
+  `last_write.rs`, and the section it saves is `mappings/session.rs`.
 - `crates/ump`: Universal MIDI Packets, the event list MIDI travels in, and
   MIDI 2.0's channel voice messages, which everything above the exporters
   reads (`voice.rs`). An exporter translates MIDI 1.0's (`midi1.rs`) up on the
@@ -152,7 +153,10 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   engine's `engine/presets.rs` keeps the last Program Change on the audio
   thread and has `Plugin::select_program` select it at the next tick, and
   `engine/tied.rs` moves the parameter of each registered controller that
-  the plugin ties to one, in the block that it arrives in. Replies
+  the plugin ties to one, in the block that it arrives in. Once the preset of
+  a Program Change has loaded, the tick writes again what a tied or a learned
+  controller wrote after the Program Change, unless something newer has
+  written the parameter since. Replies
   that don't fit a block's room wait on the main thread, and each message
   goes to its destination's port
   (`engine/midi_ci/outbox.rs`). `engine/midi_ci/take.rs` takes MIDI-CI out
@@ -502,9 +506,10 @@ with automation that overflows the room. The allocation gates (`alloc_gate.rs`
 in `crates/host/tests` and `examples/eq/tests`) fail on an allocation in the
 block. The loom models
 check the hand-offs (`scripts/run-loom.py`): the parameter cell, the host event
-drain and its relay's ring, learn's staged value and its capture staging, and in
-`boundary/loom_models.rs` the main-thread state, the processor slot and the
-queue that MIDI from other threads waits in.
+drain and its relay's ring, learn's staged value, its capture staging and the
+last value that it writes again, and in `boundary/loom_models.rs` the
+main-thread state, the processor slot and the queue that MIDI from other threads
+waits in.
 [docs/testing.md](docs/testing.md) says what each proves and how to run it, and
 which audio-path modules deny the lints that refuse indexing, `unwrap` and
 unchecked arithmetic.

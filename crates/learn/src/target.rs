@@ -248,10 +248,11 @@ pub struct CustomId(pub(crate) u64);
 /// [`Origin::Learn`](hapto_params::Origin::Learn), and any gesture open on
 /// the value is the user's.
 ///
-/// Learn calls a target only while it holds itself mutably, inside `poll` or
-/// a mapping change. A target that reaches the [`Learn`](crate::Learn) that
-/// owns it cannot change its mappings from inside the call: the borrow
-/// refuses.
+/// Learn calls a target only while it holds itself mutably, inside `poll`, a
+/// mapping change, or the write after a Program Change's preset has loaded,
+/// which may be the target's second value in one tick. A target that reaches
+/// the [`Learn`](crate::Learn) that owns it cannot change its mappings from
+/// inside the call: the borrow refuses.
 ///
 /// # Examples
 ///

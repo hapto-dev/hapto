@@ -224,12 +224,21 @@ fn the_host_re_reads_at_once_then_every_few_ticks_while_they_move_and_once_at_re
     assert!(tied.rescan_due());
 }
 
+/// Loads `value` into the parameter `key`, as a preset does, after `tied`
+/// has looked for newer writes, and has it write again what follows the last
+/// Program Change.
+fn load(set: &Arc<ParamSet>, tied: &Tied, key: &str, value: f32) {
+    let id = set.id(key).expect("declared");
+    tied.forget_replaced(set);
+    set.program().load().restore(id, value);
+    tied.after_program(&set.audio(), tied.program_changes());
+}
+
 #[test]
 fn a_tied_controller_after_a_program_change_is_written_again_after_the_load() {
     let set = set();
     let tied = lid_and_level(&set);
     let audio = set.audio();
-    let lid = set.id("lid").expect("declared");
     let level = set.id("level").expect("declared");
     // The lid before a Program Change, and the level after it.
     let mut events = block(&[
@@ -244,10 +253,7 @@ fn a_tied_controller_after_a_program_change_is_written_again_after_the_load() {
         "the Program Change stays"
     );
     assert!(tied.rescan_due(), "told of the block's moves");
-    // The tick loads the preset, which moves both.
-    audio.host_write(level, 0.5);
-    audio.host_write(lid, 0.75);
-    tied.after_program(&audio, true);
+    load(&set, &tied, "level", 0.5);
     assert_eq!(
         set.value(level),
         1.0,
@@ -255,41 +261,60 @@ fn a_tied_controller_after_a_program_change_is_written_again_after_the_load() {
     );
     // The write after the load is owed to the host, told once it rests.
     assert_eq!((tied.rescan_due(), tied.rescan_due()), (false, true));
+    load(&set, &tied, "lid", 3.0);
+    let lid = set.id("lid").expect("declared");
     assert_eq!(set.value(lid), 3.0, "the lid came before it");
-    // Once written, a later Program Change writes nothing again.
-    audio.host_write(level, 0.5);
-    tied.after_program(&audio, true);
+    // A preset that no Program Change of the host's asked for.
+    set.program().load().restore(level, 0.5);
+    tied.after_program(&audio, 0);
     assert_eq!(set.value(level), 0.5);
     // A message before a Program Change in a later block counts for nothing.
     tied.apply(&mut block(&[registered(0, 0, 0, 1, 0)]), &audio);
     tied.apply(&mut block(&[program_change()]), &audio);
-    audio.host_write(level, 0.5);
-    tied.after_program(&audio, true);
+    load(&set, &tied, "level", 0.5);
     assert_eq!(set.value(level), 0.5);
     // A Program Change in one block and the message in the next, both before
     // the tick: the message counts.
     tied.apply(&mut block(&[program_change()]), &audio);
     tied.apply(&mut block(&[registered(0, 0, 0, 1, 0)]), &audio);
-    audio.host_write(level, 0.5);
-    tied.after_program(&audio, true);
+    load(&set, &tied, "level", 0.5);
     assert_eq!(set.value(level), 0.0);
-    // A Program Change that loads nothing leaves the host's value, and
-    // forgets the message.
-    tied.apply(&mut block(&[program_change()]), &audio);
-    tied.apply(&mut block(&[registered(0, 0, 0, 1, u32::MAX)]), &audio);
-    audio.host_write(level, 0.5);
-    tied.after_program(&audio, false);
-    assert_eq!(set.value(level), 0.5);
-    tied.after_program(&audio, true);
-    assert_eq!(set.value(level), 0.5);
     // A second Program Change before the tick forgets what followed the
     // first.
     let mut events = block(&[program_change(), registered(0, 0, 0, 1, u32::MAX)]);
     tied.apply(&mut events, &audio);
     tied.apply(&mut block(&[program_change()]), &audio);
-    audio.host_write(level, 0.5);
-    tied.after_program(&audio, true);
+    load(&set, &tied, "level", 0.5);
     assert_eq!(set.value(level), 0.5);
+}
+
+#[test]
+fn a_write_that_is_newer_than_the_tied_controller_stands() {
+    let set = set();
+    let tied = lid_and_level(&set);
+    let audio = set.audio();
+    let level = set.id("level").expect("declared");
+    let play = || {
+        let mut events = block(&[program_change(), registered(0, 0, 0, 1, u32::MAX)]);
+        tied.apply(&mut events, &audio);
+    };
+    // Between the block and the load.
+    play();
+    audio.host_write(level, 0.25);
+    load(&set, &tied, "level", 0.5);
+    assert_eq!(set.value(level), 0.5, "the preset's, not the controller's");
+    // The same value from the host is as good as the controller's.
+    play();
+    audio.host_write(level, 1.0);
+    load(&set, &tied, "level", 0.5);
+    assert_eq!(set.value(level), 1.0);
+    // Between the load and the write.
+    play();
+    tied.forget_replaced(&set);
+    set.program().load().restore(level, 0.5);
+    audio.host_write(level, 0.25);
+    tied.after_program(&audio, tied.program_changes());
+    assert_eq!(set.value(level), 0.25, "the host's");
 }
 
 #[test]

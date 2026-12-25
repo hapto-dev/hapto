@@ -10137,7 +10137,8 @@ C++.
     loads arrives at the next tick: the tick that takes the Program Change
     writes the controller's last value again once the preset has loaded
     (`Tied::after_program`), and one that came before the Program Change
-    gives way to the preset.
+    gives way to the preset. A newer write of something else stands, as it
+    does for a learned controller (D160).
   - **Values.** A bool, a choice, or a linear range whose steps run evenly
     to its end, at most 4,096, takes M2-115's bins (section 5.2): of `n`
     steps, step `k` is every value from `k * 2^32 / n` up to the next. Any
@@ -12125,11 +12126,30 @@ block, so a plugin's migration upgrades an old one.
   that its channel selected last, or bank 0, as the UMP specification says.
   The next tick finds the program among the plugin's programs and selects it
   through `Plugin::select_program`, whose default loads the factory preset
-  of that number (D157), and the processor still gets the message. VST3 has
-  no Program Change event of its own, but a legacy controller event
-  (`kCtrlProgramChange`) carries one, which hosts built on JUCE send and
-  which reaches the engine like any MIDI. A VST3 host may also route Program
-  Change to the program parameter below.
+  of that number (D157), and the processor still gets the message.
+  A learned controller that follows the Program Change in the host's MIDI has
+  moved its target before that tick, so the tick writes the value again once
+  the preset has loaded and its sections have applied
+  (`Learn::write_again_after`), as it does for a tied controller (D150). One
+  that came before the Program Change gives way to the preset. Learn counts
+  the Program Changes that it reads, and keeps each target's last value with
+  the count at the time, and the tick's request carries the count, so only
+  the values after that Program Change are written. The write covers a listed
+  parameter, which the host hears as usual while learn's `Config::tell_host`
+  is on, a parameter made at run time, and a target that learn writes on the
+  main thread.
+  A write that is newer than the controller stands. The load hides who wrote
+  a parameter last, so just before it learn forgets each value whose
+  parameter the user, the host's automation, a tied controller or another
+  load has changed since (`Learn::forget_replaced`). The tick writes the
+  values before it runs the page's commands and the handles' closures, so
+  what those write stays too. Learn can't tell who wrote a target of the
+  plugin's own last. It writes such a target at the tick in any case, over
+  what the user did since the block, as it does without a Program Change.
+  VST3 has no Program Change event of its own, but a legacy
+  controller event (`kCtrlProgramChange`) carries one, which hosts built on
+  JUCE send and which reaches the engine like any MIDI. A VST3 host may also
+  route Program Change to the program parameter below.
 - **VST3.** The component implements `IUnitInfo` with one unit, the root, and
   for a plugin with two or more factory presets one program list, "Factory
   Presets", whose id is the program parameter's. A plugin with one has nothing
@@ -12311,6 +12331,25 @@ To confirm, the choices made beyond the owners':
 - MIDI Program Change off until a plugin turns it on, and the processor still
   given the message. The alternatives were on for every plugin with presets,
   and the message taken out of the block once it loads a preset.
+- a learned controller after a Program Change written again once the preset
+  loads, for every kind of target. The alternatives were leaving the preset's
+  value until the controller moves again, as before, writing again only a
+  listed parameter, and asking the load to keep what learn had moved, which
+  would reach into each part of the saved block's load.
+- a learned controller written again only after a Program Change that came
+  from the host. Learn doesn't read what the plugin sends to itself, so it
+  can't tell which controllers follow such a Program Change, and the preset's
+  values stay. The same goes for a program that a host chooses through its own
+  list, because the choice doesn't come in the block's MIDI.
+- a newer write left as the load leaves it. The preset still replaces an
+  edit or automation that came between the Program Change and the tick, as it
+  did before learn's write, unless it keeps that parameter. The alternative
+  was writing the newest value again whoever wrote it, which would mean
+  keeping every writer's last value.
+- when a learned and a tied controller move one parameter after a Program
+  Change, the value that the parameter had before the load. In one block
+  learn's comes last, whatever the order of the messages, and in two blocks
+  the later one's does.
 - Program Change read on every channel and group of the plugin. The
   alternative was the first channel alone, or a channel per program list, as
   a multitimbral plugin needs.
@@ -12445,6 +12484,26 @@ Open, recorded rather than built:
   together, which a plugin can't tell apart.
 - a preset's load writes the instance's block as text and parses it again to
   take the kept state from it, which a large block makes slow.
+- a learned parameter made at run time that the preset's own load makes again
+  takes the preset's value, even when its controller followed the Program
+  Change, because learn knows it as another parameter.
+- a controller of a parameter made at run time that arrives while the preset
+  loads isn't written again, because learn doesn't route it from the restore
+  of its mappings until the parameters made at run time have theirs back.
+- a VST3 host that routes a Program Change to the program parameter doesn't
+  say where it falls among the block's controllers, so the preset's values
+  stay there.
+- a VST3 host that sends a Program Change as an event and a controller at the
+  same frame gets the preset's value, because the exporter puts what comes in
+  parameter queues before the events of the same frame.
+- a project or another preset that loads between the block of a Program Change
+  and the tick is replaced by the Program Change's preset, although it's
+  newer.
+- a section whose participant is busy at the tick applies at a later one, over
+  a value that learn wrote again.
+- the host's automation may write a parameter between the tick's last look at
+  it and its write. The controller's value then replaces it until the host's
+  next point.
 
 **Alternatives.** Leaving presets to each plugin, as JUCE and nih-plug do, keeps
 the framework small, but every synth then builds the same list, the same

@@ -102,6 +102,7 @@ mod audio;
 mod capture;
 mod curve;
 mod field;
+mod last_write;
 mod mappings;
 mod parse;
 mod remap;
@@ -117,6 +118,8 @@ mod target;
 pub use audio::LearnAudio;
 pub use capture::{Learned, Takes};
 pub use curve::{Curve, CurveError};
+#[doc(hidden)]
+pub use last_write::LastWrite;
 pub use mappings::{Config, DEFAULT_MAX_MAPPINGS, Learn, LearnError, Mapping};
 pub use remap::Remap;
 pub use reservation::{CcReservation, NrpnReservation, ReservationError};
