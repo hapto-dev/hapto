@@ -799,7 +799,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d65-what-a-host-sees-through-juce)
 
 - `.github/workflows/juce-adapter.yml`: module
-- `adapters/juce/HaptoPluginProcessor.cpp`: `PluginProcessor::prepareToPlay`, `PluginProcessor::processBlockBypassed`, `PluginProcessor::reportLatency`, `PluginProcessor::timerCallback`, `getValueForText`
+- `adapters/juce/HaptoPluginProcessor.cpp`: `PluginProcessor::processBlockBypassed`, `PluginProcessor::reportLatency`, `PluginProcessor::timerCallback`, `getValueForText`
 - `adapters/juce/HaptoPluginProcessor.h`: module, `getProgramName`
 - `crates/host/src/cabi/juce.rs`: `juce_param_id`
 - `crates/host/src/plugin.rs`: `Plugin`

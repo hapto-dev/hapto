@@ -2292,12 +2292,13 @@ a bypass starts it asks the plugin's reset, which the first block after the
 bypass runs, because the plugin's `process` does not run while bypassed and so
 misses the note-offs the host sends meanwhile.
 
-A host may call `prepareToPlay` on a thread of its own, as an Audio Units host
-does. A plugin that is not `Send` refuses to activate there, and any plugin
-refuses while a long tick holds it. The adapter then activates it at the next
-tick, once, because a layout that the plugin does not run with is refused at
-every tick. Until then its last processor plays, or silence if it has none, so
-an offline render that starts before the tick begins with silence.
+Open: a host may call `prepareToPlay` on a thread of its own, as an Audio Units
+host does. A plugin that is not `Send` refuses to activate there, and any plugin
+refuses while a long tick holds it. The processor that runs then plays on, at
+its old sample rate if that changed, and a plugin that has none stays silent
+until the host prepares it on the message thread. Activating it at the next tick
+instead takes a processor that may be the right one away in the middle of a
+render.
 
 JUCE hands the host's 0..1 values over as `float`, so a host write reaches Hapto
 rounded to `f32` where Hapto's own exporters pass the host's `double`, and its

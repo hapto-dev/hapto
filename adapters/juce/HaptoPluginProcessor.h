@@ -15,9 +15,7 @@
 //     host creates the plugin on. Where that is not the message thread,
 //     every tick is refused and reported as a fault.
 //  2. prepareToPlay activates it for the host's rate, block size and main
-//     bus layout, and reports the latency the activation set. When the plugin
-//     refuses, as on a thread that it cannot move to, the next tick tries
-//     again. Until then its last processor plays, or silence if it has none.
+//     bus layout, and reports the latency the activation set.
 //  3. processBlock hands each block over in place. The host's automation
 //     reaches the plugin before it, through Parameter::setValue, which JUCE's
 //     wrappers call on the audio thread; Hapto flushes denormals itself.
@@ -59,7 +57,7 @@ public:
     PluginProcessor();
     ~PluginProcessor() override;
 
-    // Message thread, though some hosts prepare on another.
+    // Message thread.
     void prepareToPlay (double sampleRate, int maximumExpectedSamplesPerBlock) override;
     void releaseResources() override;
     // Any thread: the next block resets first.
@@ -105,10 +103,6 @@ private:
     // Message thread: the tick.
     void timerCallback() override;
 
-    // Activates the plugin and makes room for its blocks. Returns false when
-    // the plugin refuses.
-    bool prepare (double sampleRate, int maximumExpectedSamplesPerBlock);
-
     // The plugin's callbacks, inside idle or the instance's destruction, on
     // the message thread. None may throw: they are called from Rust.
     static void onBeginEdit (void* context, std::uint32_t index) noexcept;
@@ -136,9 +130,6 @@ private:
     // Null when the plugin was built against another version of hapto.h, or
     // refused to start: the processor then plays silence.
     HaptoInstance* instance_ = nullptr;
-    // Whether the plugin refused the host's last prepareToPlay, for the next
-    // tick to try again.
-    std::atomic<bool> refused_ { false };
     // In the plugin's order; owned by the AudioProcessor.
     std::vector<Parameter*> parameters_;
     Parameter* bypass_ = nullptr;
