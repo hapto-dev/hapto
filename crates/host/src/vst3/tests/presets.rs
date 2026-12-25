@@ -355,15 +355,18 @@ fn once_blocks_have_played_for_a_second_the_first_program_after_a_load_loads() {
     let first = TestHost::<Three>::new();
     first.select_program(1).expect("chosen");
     let saved = first.save().expect("saved");
-    for (ticks, expected) in [(59, 12.0), (60, -12.0)] {
+    let cases = [(59, 12.0), (60, -12.0), (61, -12.0)];
+    // Miri takes a minute for all three.
+    let cases = if cfg!(miri) { &cases[1..2] } else { &cases[..] };
+    for &(ticks, expected) in cases {
         let mut host = TestHost::<Three>::new();
         host.load(&saved).expect("loaded");
-        for _ in 0..61 {
-            host.tick();
-        }
         host.setup(48_000.0, 4).expect("set up");
         host.activate().expect("active");
         host.start().expect("started");
+        for _ in 0..61 {
+            host.tick();
+        }
         for _ in 0..ticks {
             let (mut left, mut right) = ([0.0_f32; 4], [0.0_f32; 4]);
             let block = &mut [&mut left[..], &mut right[..]];
@@ -373,6 +376,22 @@ fn once_blocks_have_played_for_a_second_the_first_program_after_a_load_loads() {
         host.select_program(2).expect("taken");
         assert_eq!(gain(&host), expected, "after {ticks} ticks");
     }
+}
+
+/// A refused load expects no program, and the program in effect counts as the
+/// one sent back, so the user's next choice loads after both.
+#[test]
+fn a_choice_after_a_refused_load_or_after_the_program_in_effect_loads() {
+    let host = TestHost::<Three>::new();
+    host.load(b"no block").expect_err("refused");
+    host.select_program(1).expect("chosen");
+    assert_eq!(gain(&host), 12.0, "after a refused load");
+
+    let saved = host.save().expect("saved");
+    host.load(&saved).expect("loaded");
+    host.select_program(1).expect("sent back");
+    host.select_program(2).expect("chosen");
+    assert_eq!(gain(&host), -12.0, "after the program in effect");
 }
 
 #[test]

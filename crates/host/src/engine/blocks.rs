@@ -9,8 +9,15 @@ const STOPPED: u32 = 30;
 /// How many ticks have run since a block last played.
 ///
 /// It counts ticks because the audio thread never reads a clock.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Blocks(AtomicU32);
+
+impl Default for Blocks {
+    /// Returns a count that says stopped until the first block plays.
+    fn default() -> Self {
+        Blocks(AtomicU32::new(STOPPED))
+    }
+}
 
 impl Blocks {
     /// Notes that a block played.
@@ -46,6 +53,7 @@ mod tests {
     #[test]
     fn blocks_have_stopped_once_none_has_played_for_half_a_second() {
         let blocks = Blocks::default();
+        assert!(!blocks.tick(), "none has played yet");
         for _ in 0..2 {
             blocks.played();
             for tick in 0..STOPPED {
