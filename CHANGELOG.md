@@ -1698,6 +1698,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- On Linux, a page keeps a width or a height of less than 200 pixels. GTK made
+  the shorter side 200 pixels a few milliseconds after the page opened or
+  changed its size, though not every time. That could happen to a small editor
+  and to the dev host's bar, which is 36 pixels high.
 - A VST3 instrument that declares no orchestral articulations no longer crashes
   Cubase 16.0.10 as it is added to an instrument track. Cubase asks such a
   plugin for its table of articulations and crashes when the table is empty,
