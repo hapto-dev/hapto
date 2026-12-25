@@ -13396,9 +13396,12 @@ confirm, each chosen in the implementation:
 Open:
 
 - No DAW on an Arm PC has loaded a Hapto plugin or opened its page yet.
-- The compiler's fault behind the page's size. Nobody has reported it to Rust or
-  LLVM. It can also affect a plugin's own calls to x86-64 code, when one passes
-  a pointer and then a structure of 16 bytes by value.
+- The compiler's fault behind the page's size. LLVM fixed it on its main branch
+  on 2026-11-10 (llvm/llvm-project#238613), but LLVM 23, which Rust 1.101 uses,
+  doesn't have the fix. The second setting of the size can go once Hapto's
+  minimum Rust has it. Until then the fault can also affect a plugin's own calls
+  to x86-64 code, when one passes a pointer and then a structure of 16 bytes by
+  value.
 - Whether each DAW on Arm loads the Arm64EC module when the bundle also holds an
   x86-64 one. In early 2025 a developer reported that REAPER took the x86-64
   one.
