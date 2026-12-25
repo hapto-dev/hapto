@@ -597,11 +597,13 @@ impl<P: Plugin, H> Main<P, H> {
 ///   clear. A panic in the plugin's `deactivate` there counts as a fault, and
 ///   the activation goes on.
 /// - **Host writes** from the audio thread always land. A write through a
-///   controller lands too, except while the host says it is processing
-///   (VST3's `setProcessing`). The host then sends the same value through
-///   `process`, in order with its automation. Writing it here as well could
-///   land it after a newer one. A shell with no processing state (the C
-///   interface) never ignores one.
+///   controller lands too, except while the host plays its song, as its last
+///   block said (VST3's process context). The host then sends the same value
+///   through `process`, in order with its automation. Writing it here as well
+///   could land it after a newer one. With the song stopped, or once no block
+///   has played for half a second, no automation is newer and no block may
+///   come to bring the value, so it lands. A shell whose blocks don't tell of
+///   the song (the C interface) never ignores one.
 /// - **Reset** may be asked for on any thread; the next block runs it first.
 /// - **Blocks.** A block that does not play (no processor, a processor that
 ///   panicked, or one an activation holds) is silence, which the shell
@@ -653,9 +655,8 @@ pub(crate) struct Engine<P: Plugin, H> {
     /// Host-shaped writes, from the audio thread and from controllers.
     host: AudioParams,
     answers: Answers,
-    /// Between the host's start and stop of processing, or the deactivation
-    /// that ends it too.
-    processing: AtomicBool,
+    /// Whether the host's song plays, as its last block said.
+    song_plays: AtomicBool,
     /// A reset asked for, which the next block runs first.
     reset: PendingReset,
     /// Whether blocks play, which the plugin's live values follow.
@@ -842,7 +843,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             set,
             saved,
             answers,
-            processing: AtomicBool::new(false),
+            song_plays: AtomicBool::new(false),
             reset: PendingReset::new(),
             blocks: Blocks::default(),
             released: AtomicBool::new(false),
@@ -930,13 +931,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.host.host_write(id, normalized);
     }
 
-    /// A host write through a controller: ignored while the host is
-    /// processing, since it sends the same value through `process`, and
+    /// A host write through a controller: ignored while blocks play the
+    /// host's song, since the host sends the same value through `process`, and
     /// while the relay tells the host of the parameter, since a VST3 host
     /// sends each told value back. Any thread.
     #[cfg(feature = "vst3")]
     pub(crate) fn controller_write(&self, id: ParamId, normalized: f64) {
-        if !self.processing.load(Ordering::Acquire) && !self.host.relaying(id) {
+        let song_plays = self.song_plays.load(Ordering::Relaxed) && self.blocks.playing();
+        if !song_plays && !self.host.relaying(id) {
             self.host.host_write(id, normalized);
         }
     }
@@ -952,14 +954,18 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// The host starts or stops processing. A stop asks the next block to
-    /// reset the processor. Any thread: only atomics.
+    /// Notes whether the host's song plays, as a block says before it plays.
+    /// Any thread: only an atomic.
+    pub(crate) fn set_song_plays(&self, plays: bool) {
+        self.song_plays.store(plays, Ordering::Relaxed);
+    }
+
+    /// The host stops processing, which asks the next block to reset the
+    /// processor. Any thread: only atomics.
     #[cfg(feature = "vst3")]
-    pub(crate) fn set_processing(&self, processing: bool) {
-        self.processing.store(processing, Ordering::Release);
-        if !processing {
-            self.request_reset();
-        }
+    pub(crate) fn stop_processing(&self) {
+        self.set_song_plays(false);
+        self.request_reset();
     }
 
     /// Asks the next block to reset the processor first. Any thread.
@@ -1174,21 +1180,22 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// Takes the processor back from the audio thread, once a running block
     /// finishes, and hands it to the plugin.
     ///
-    /// Deactivating ends processing, though a host may not have said so. False
-    /// when the plugin is busy in a call that reached the host, which counts as
-    /// a fault.
+    /// The host's song counts as stopped then, whatever its last block said.
+    /// False when the plugin is busy in a call that reached the host, which
+    /// counts as a fault.
     pub(crate) fn deactivate(&self, main: &Main<P, H>) -> bool {
         if !main.active.get() {
             // An activation that panicked while active leaves it set.
-            self.processing.store(false, Ordering::Release);
+            self.set_song_plays(false);
             return true;
         }
         let Ok(mut plugin) = main.plugin.try_borrow_mut() else {
             self.faults.record(Fault::Reentered);
             return false;
         };
-        self.processing.store(false, Ordering::Release);
         self.take_back(main, &mut *plugin);
+        // After the block that ran, which may have set it.
+        self.set_song_plays(false);
         self.answers.read(&*plugin);
         true
     }
@@ -1262,7 +1269,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         match main.plugin.try_borrow_mut() {
             Ok(mut plugin) => {
                 // First, so that the plugin's code reads what the page shows.
-                let playing = main.active.get() && self.blocks.tick();
+                // The count goes on while inactive, so that a host's writes
+                // land even if it still sends blocks, which play nothing.
+                let playing = self.blocks.tick() && main.active.get();
                 self.set.tick_live(playing);
                 #[cfg(feature = "vst3")]
                 if playing {

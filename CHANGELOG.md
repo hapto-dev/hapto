@@ -1812,6 +1812,13 @@ Nothing is released yet. Not built: the CLAP exporter.
   behind. A helper that was removing its own folder at that moment failed
   with "Directory not empty", though the checking helper still removed the
   folder, so only one of the helper's tests saw the error.
+- A parameter that the user moves in a VST3 host's own panel keeps its value
+  while the host sends no blocks, and the host's next save has it. Hapto ignored
+  each such write from the host's `setProcessing(true)` to its
+  `setProcessing(false)`, as the next block brings the same value, but a plugin
+  that is switched off in its host, or a script that sets a value after its
+  render, gets no next block. Hapto now ignores the write only while blocks play
+  the host's song.
 - In a VST3 host, the first preset that the user picks in the host's program
   list after a project opens loads once audio has played for about a second.
   It loaded nothing, however late it came, unless the host had sent back the

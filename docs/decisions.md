@@ -1859,15 +1859,24 @@ The host's automation reaches the core as queues of points, each at its sample
 offset: the core carries every point it has room for (D72), in the host's order,
 and applies each queue's last point before the block, as JUCE's wrapper does, so
 the processor still sees one value per parameter per block. `process` and
-`setProcessing` run under the audio-thread mark (D67). A host write through the
-controller lands at once while the host is not processing.
+`setProcessing` run under the audio-thread mark (D67).
 
-While it is, from `setProcessing(true)` to `setProcessing(false)` or
-deactivation, the write is ignored, since the host sends the same value through
-`process` in order with its automation. JUCE's wrapper applies it at once unless
-the transport plays, so a host that reads the value straight back sees the new
-one there and the old one here until its next block. A block longer than the
-setup promised plays in pieces.
+A host write through the controller lands at once, except while the host's song
+plays (the owner's choice, 2026-12-25). While it does, automation may already
+have moved the parameter past the value, and the host sends the same value
+through `process`, in order with that automation, so the write is ignored. With
+the song stopped the write is the user's own, made in the host's panel. A host
+that sends no block then would never bring the value another way, and its save
+would miss it. JUCE's hosting is such a host between `prepareToPlay` and
+`releaseResources`, whenever no block runs. The song plays when the last block's
+process context said so, and no longer once no block has played for half a
+second, or at `setProcessing(false)` or a deactivation, since a host may stop
+its blocks and never say that the song stopped. The exporter asks for the
+transport's state through `IProcessContextRequirements`, for a host that fills
+in only what a plugin asks for. A block with no context counts as the song
+stopped.
+
+A block longer than the setup promised plays in pieces.
 
 **MIDI.** For a plugin that takes MIDI, the host's events become MIDI 2.0
 packets (C5): a note-on and a note-off, each with its attribute (D131), a note's
@@ -1953,7 +1962,11 @@ for any other platform the exporter does not build (D74).
 
 **Alternatives.** The alternative was a separate controller class, as JUCE built
 it, which needs a second copy of every value kept in step through the host; for
-the main thread, the thread that creates the instance.
+the main thread, the thread that creates the instance. For a controller write
+while the host processes: ignoring every one, as Hapto did, which lost what the
+user set while no block ran; landing every one, which lets an old value replace
+newer automation; and keeping each until a block or a save, which would land an
+old value over a project loaded in between.
 
 [History](decision-history.md#d59-the-shape-of-the-vst3-exporter)
 

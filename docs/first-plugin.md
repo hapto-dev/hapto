@@ -604,9 +604,11 @@ what a host can reach: it sets up, activates and starts the host, each call
 answering `Ok(())` or the plugin's refusal, then calls `process_in_place` with
 changes given by host id, in the host's 0 to 1 (`normalize` converts dB first),
 reads the modes' names through `parameter` and `text`, and carries the saved
-block through `save` and `load`. Once the host has started, a test passes a
-change with a block, because `set_normalized` is the write of a host's
-controller, which Hapto ignores while the host processes.
+block through `save` and `load`. A test passes a change with a block, as a host
+sends its automation. `set_normalized` is the write of a host's controller, as
+its own panel makes one. It lands at once, because the test host's song never
+plays: while a song does, Hapto ignores such a write, since the host sends the
+value with a block too.
 
 Learn and undo are driven on the plugin itself, since a host cannot reach
 them. The test builds the plugin as an exporter does,

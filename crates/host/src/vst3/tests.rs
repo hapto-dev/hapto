@@ -43,6 +43,7 @@ use crate::{
 
 mod articulations;
 mod attributes;
+mod controller_writes;
 mod groups;
 mod latency;
 mod learn;
@@ -454,6 +455,7 @@ fn text_and_values_convert_through_the_declaration() {
 #[test]
 fn the_host_writes_through_process_and_through_the_controller() {
     let mut host = running(64);
+    host.play_song(true);
     let (mut left, mut right) = ([0.0f32; 8], [0.0f32; 8]);
     assert_eq!(
         host.process_in_place(
@@ -472,7 +474,7 @@ fn the_host_writes_through_process_and_through_the_controller() {
     assert_eq!(host.normalized(MODE), 1.0, "a flush of parameters");
     assert_eq!(probe(|state| state.blocks.len()), 1, "with no block");
 
-    // While processing, a controller write is ignored: the host sends the
+    // While the song plays, a controller write is ignored: the host sends the
     // same value through `process`.
     assert_eq!(host.set_normalized(GAIN, 0.5), Ok(()));
     assert_eq!(host.normalized(GAIN), 0.75);

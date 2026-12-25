@@ -712,12 +712,14 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/vst3/tests/midi.rs`: `a_note_reaches_the_plugin_as_midi_2_named_by_the_hosts_id`, `a_note_on_s_tuning_is_its_pitch_and_its_expressions_name_it`, `pan_vibrato_and_expression_reach_the_plugin_on_their_controllers`, `a_volume_expression_reads_on_controller_7_s_curve`, `a_sysex_reaches_the_plugin_whole`, `every_channel_offers_the_note_expressions_a_plugin_reads`, `a_note_expression_from_before_an_activation_names_no_note`, `a_note_s_expressions_after_its_note_off_reach_the_plugin_under_its_id`, `a_chord_held_under_many_later_notes_keeps_its_ids`, `past_the_exporter_s_room_the_oldest_sounding_note_gives_its_place_up`, `an_id_used_again_names_its_new_note`, `an_expression_for_an_id_never_seen_is_dropped_uncounted`, `a_legacy_controller_event_reaches_the_plugin_as_the_midi_1_it_carries`, `a_note_on_at_velocity_0_ends_the_note_sounding_on_its_key`, `a_stale_note_off_ends_the_key_s_sounding_note_in_the_exporter_s_table_too`
 - `crates/host/src/boundary.rs`: `MainThread`, `AudioSlot`
 - `crates/host/src/engine/automation.rs`: module, `Point`, `Points::queue`, `Points::apply`
-- `crates/host/src/engine/mod.rs`: module, `Engine`, `Engine::new`, `Engine::release`, `Engine::leave`, `Engine::controller_write`, `Engine::set_processing`, `Engine::tick`, `Engine::latency`, `Engine::tell_latency`
+- `crates/host/src/engine/mod.rs`: module, `Engine`, `Engine::new`, `Engine::release`, `Engine::leave`, `Engine::controller_write`, `Engine::set_song_plays`, `Engine::stop_processing`, `Engine::tick`, `Engine::latency`, `Engine::tell_latency`
+- `crates/host/src/engine/blocks.rs`: `Blocks::playing`
 - `crates/host/src/engine/module.rs`: `keep_loaded`
 - `crates/host/src/engine/timer.rs`: `Handle::detach`
 - `crates/host/src/vst3/component.rs`: module, `Component`, `Component::initialize`, `read_changes`
+- test `crates/host/src/vst3/tests/controller_writes.rs`: module
 - test `crates/host/src/vst3/tests/latency.rs`: module
-- test `crates/host/src/engine/tests.rs`: module, `a_plugin_created_on_one_thread_runs_on_the_thread_that_calls_it_first`, `a_controller_write_while_processing_is_held_off_only_where_the_host_sends_it_again`, `created_on_one_thread_driven_from_a_second_and_played_on_a_third`
+- test `crates/host/src/engine/tests.rs`: module, `a_plugin_created_on_one_thread_runs_on_the_thread_that_calls_it_first`, `a_controller_write_while_the_song_plays_is_held_off_only_where_the_host_sends_it_again`, `created_on_one_thread_driven_from_a_second_and_played_on_a_third`
 - test `crates/host/src/vst3/tests.rs`: `the_plugin_is_built_at_initialize_on_the_thread_that_calls_it`, `a_release_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`, `a_processor_that_panics_as_it_drops_on_another_thread_is_caught_there`, `a_release_inside_a_tick_leaks_what_the_tick_still_uses`, `a_tick_nested_inside_a_tick_does_nothing`, `the_last_point_of_a_queue_wins`, `every_point_keeps_its_offset_and_each_queue_lands_its_last`
 
 ### D60. A panic inside a host's call

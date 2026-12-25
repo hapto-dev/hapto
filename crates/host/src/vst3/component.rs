@@ -36,8 +36,9 @@ use ::vst3::Steinberg::Vst::{
     IComponentHandler2Trait, IComponentHandler3, IComponentHandlerTrait, IComponentTrait,
     IEditController, IMidiLearn2, IMidiMapping, IMidiMapping2, INoteExpressionController,
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, IProcessContextRequirements,
-    IProcessContextRequirementsTrait, IUnitInfo, IoMode, MediaType, MediaTypes_,
-    NoteOnOrchestralArticulation, ParamID, ProcessData, ProcessSetup as VstSetup, RestartFlags_,
+    IProcessContextRequirements_::Flags_::kNeedTransportState, IProcessContextRequirementsTrait,
+    IUnitInfo, IoMode, MediaType, MediaTypes_, NoteOnOrchestralArticulation, ParamID,
+    ProcessContext_::StatesAndFlags_, ProcessData, ProcessSetup as VstSetup, RestartFlags_,
     RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_, kInfiniteTail, kNoTail,
 };
 use ::vst3::Steinberg::{
@@ -463,6 +464,12 @@ impl<P: Plugin> Component<P> {
         let Some(engine) = self.engine() else {
             return kNotInitialized;
         };
+        // SAFETY: the SDK makes `processContext` null or valid for reads until
+        // `process` returns.
+        let context = unsafe { data.processContext.as_ref() };
+        engine.set_song_plays(
+            context.is_some_and(|context| context.state & StatesAndFlags_::kPlaying as u32 != 0),
+        );
         let changes = data.inputParameterChanges;
         // A host may move every hidden proxy in a block, before the
         // plugin's own parameters.
@@ -1003,7 +1010,9 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
         let _audio = audio_thread::enter();
         match self.engine() {
             Some(engine) => {
-                engine.set_processing(state != 0);
+                if state == 0 {
+                    engine.stop_processing();
+                }
                 kResultOk
             }
             None => kNotInitialized,
@@ -1025,8 +1034,9 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
 }
 
 impl<P: Plugin> IProcessContextRequirementsTrait for Component<P> {
+    /// The transport's state, which tells a block whether the song plays.
     unsafe fn getProcessContextRequirements(&self) -> uint32 {
-        0
+        kNeedTransportState as uint32
     }
 }
 

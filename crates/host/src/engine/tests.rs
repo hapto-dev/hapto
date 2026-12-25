@@ -201,13 +201,13 @@ trait Shell {
     /// What the host is answered for a deactivation in which the plugin's
     /// `deactivate` panicked.
     const PANICKED_DEACTIVATION: Result<(), Self::Refused>;
-    /// Whatever the shell's host says as it starts processing.
+    /// Whatever the shell's host says as it starts processing and its song.
     fn start(&mut self);
     /// Whatever the shell's host does to ask for a reset.
     fn ask_reset(&mut self);
-    /// Whether the shell has a processing state that holds controller
-    /// writes off.
-    const HOLDS_WRITES_WHILE_PROCESSING: bool;
+    /// Whether the shell's blocks tell of the host's song, which holds
+    /// controller writes off while it plays.
+    const HOLDS_WRITES_WHILE_THE_SONG_PLAYS: bool;
     /// Whether the shell's host routes MIDI controllers to the plugin one
     /// by one, so it reads them again when learn's mappings of them move.
     const ROUTES_CONTROLLERS: bool;
@@ -279,7 +279,7 @@ impl<P: Plugin> Elsewhere for crate::vst3::TestHost<P> {
 #[cfg(feature = "vst3")]
 impl<P: Plugin> Shell for crate::vst3::TestHost<P> {
     type Refused = crate::vst3::Refused;
-    const HOLDS_WRITES_WHILE_PROCESSING: bool = true;
+    const HOLDS_WRITES_WHILE_THE_SONG_PLAYS: bool = true;
     const ROUTES_CONTROLLERS: bool = true;
 
     fn create() -> Self {
@@ -305,6 +305,7 @@ impl<P: Plugin> Shell for crate::vst3::TestHost<P> {
 
     fn start(&mut self) {
         assert_eq!(crate::vst3::TestHost::start(self), Ok(()));
+        self.play_song(true);
     }
 
     fn ask_reset(&mut self) {
@@ -423,7 +424,7 @@ impl<P: Plugin + Send> Elsewhere for crate::cabi::TestHost<P> {
 #[cfg(feature = "cabi")]
 impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
     type Refused = crate::cabi::Refused;
-    const HOLDS_WRITES_WHILE_PROCESSING: bool = false;
+    const HOLDS_WRITES_WHILE_THE_SONG_PLAYS: bool = false;
     const ROUTES_CONTROLLERS: bool = false;
 
     fn create() -> Self {
@@ -548,7 +549,7 @@ impl<P: Plugin> Shell for crate::cabi::TestHost<P> {
 #[cfg(hapto_au)]
 impl<P: Plugin> Shell for crate::au::TestHost<P> {
     type Refused = crate::au::Refused;
-    const HOLDS_WRITES_WHILE_PROCESSING: bool = false;
+    const HOLDS_WRITES_WHILE_THE_SONG_PLAYS: bool = false;
     const ROUTES_CONTROLLERS: bool = false;
 
     fn create() -> Self {
@@ -802,7 +803,7 @@ through_every_shell!(
     an_activation_while_active_rebuilds_and_recovers_a_panicked_processor,
     a_block_with_no_processor_is_silent,
     a_reset_runs_before_the_next_block_unless_an_activation_replaced_the_processor,
-    a_controller_write_while_processing_is_held_off_only_where_the_host_sends_it_again,
+    a_controller_write_while_the_song_plays_is_held_off_only_where_the_host_sends_it_again,
     a_fault_on_the_audio_path_is_reported_at_the_next_tick_once_per_instance_and_kind,
     the_block_runs_marked_as_the_audio_thread_and_no_processor_drops_there,
     a_panic_in_deactivate_is_a_fault_and_the_processor_drops_once,
@@ -892,12 +893,15 @@ fn a_reset_runs_before_the_next_block_unless_an_activation_replaced_the_processo
     );
 }
 
-fn a_controller_write_while_processing_is_held_off_only_where_the_host_sends_it_again<S: Shell>() {
+fn a_controller_write_while_the_song_plays_is_held_off_only_where_the_host_sends_it_again<
+    S: Shell,
+>() {
     let mut host = S::create();
     assert_eq!(host.activate(), Ok(()));
     host.start();
+    host.play(0.0);
     host.write(0.25);
-    let expected = if S::HOLDS_WRITES_WHILE_PROCESSING {
+    let expected = if S::HOLDS_WRITES_WHILE_THE_SONG_PLAYS {
         0.0
     } else {
         0.25
@@ -905,7 +909,7 @@ fn a_controller_write_while_processing_is_held_off_only_where_the_host_sends_it_
     assert_eq!(host.gain(), expected);
     host.deactivate();
     host.write(0.75);
-    assert_eq!(host.gain(), 0.75, "deactivation ends processing");
+    assert_eq!(host.gain(), 0.75, "a deactivation ends it");
 }
 
 fn a_fault_on_the_audio_path_is_reported_at_the_next_tick_once_per_instance_and_kind<S: Shell>() {

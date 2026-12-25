@@ -26,8 +26,9 @@ use ::vst3::Steinberg::Vst::{
     IParamValueQueue, IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait,
     LegacyMIDICCOutEvent, MediaTypes_, NoteExpressionIntValueEvent, NoteExpressionValueEvent,
     NoteOffEvent, NoteOnEvent, ParamID, ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_,
-    PolyPressureEvent, ProcessData, ProcessModes_, ProcessSetup as VstSetup, SpeakerArr,
-    SpeakerArrangement, String128, SymbolicSampleSizes_,
+    PolyPressureEvent, ProcessContext, ProcessContext_::StatesAndFlags_, ProcessData,
+    ProcessModes_, ProcessSetup as VstSetup, SpeakerArr, SpeakerArrangement, String128,
+    SymbolicSampleSizes_,
 };
 #[cfg(test)]
 use ::vst3::Steinberg::Vst::{
@@ -758,17 +759,15 @@ impl<P: Plugin> TestHost<P> {
     /// Sets a parameter as a host's own controller would, through
     /// `setParamNormalized`.
     ///
-    /// The exporter ignores the write in two cases, and the call still
-    /// returns `Ok`:
+    /// The write lands at once, because this host's song never plays. While a
+    /// host's song does, the exporter ignores such a write, because the host
+    /// sends the value with a block too, as a test does with
+    /// [`process_in_place`](Self::process_in_place).
     ///
-    /// - From [`start`](Self::start) until [`stop`](Self::stop) or
-    ///   [`deactivate`](Self::deactivate), because a host that is processing
-    ///   sends the value with a block. A test passes the change to a
-    ///   `process` call that takes changes, such as
-    ///   [`process_in_place`](Self::process_in_place).
-    /// - While Hapto tells the host of a change that the plugin made to the
-    ///   parameter itself, because a VST3 host sends each value that it is
-    ///   told back.
+    /// The exporter also ignores the write, and the call still returns `Ok`,
+    /// while Hapto tells the host of a change that the plugin made to the
+    /// parameter itself, because a VST3 host sends each value that it is told
+    /// back.
     ///
     /// # Errors
     ///
@@ -881,6 +880,13 @@ impl<P: Plugin> TestHost<P> {
         // SAFETY: the component is alive while this host holds its
         // interfaces, and the call passes no pointer.
         Refused::check(unsafe { self.processor.setProcessing(0) })
+    }
+
+    /// Says in every later block whether the host's song plays. It doesn't
+    /// until this is called.
+    #[cfg(test)]
+    pub(crate) fn play_song(&mut self, plays: bool) {
+        self.blocks.song_plays = plays;
     }
 
     /// Processes `frames` frames from separate input buffers into separate
@@ -1671,6 +1677,8 @@ struct Blocks {
     outputs: Vec<*mut f32>,
     /// The output bus's silence flags after the last block.
     silence: u64,
+    /// What each block says of the host's song: whether it plays.
+    song_plays: bool,
 }
 
 impl Blocks {
@@ -1686,6 +1694,7 @@ impl Blocks {
             inputs: Vec::with_capacity(16),
             outputs: Vec::with_capacity(16),
             silence: 0,
+            song_plays: false,
         }
     }
 
@@ -1894,6 +1903,12 @@ impl Blocks {
             .as_com_ref::<IEventList>()
             .expect("events")
             .as_ptr();
+        // SAFETY: every field is a number or a struct of numbers, for which
+        // zero is a value.
+        let mut context: ProcessContext = unsafe { std::mem::zeroed() };
+        if self.song_plays {
+            context.state = StatesAndFlags_::kPlaying as u32;
+        }
         let mut data = ProcessData {
             processMode: ProcessModes_::kRealtime as int32,
             symbolicSampleSize: SymbolicSampleSizes_::kSample32 as int32,
@@ -1914,16 +1929,15 @@ impl Blocks {
             outputParameterChanges: std::ptr::null_mut(),
             inputEvents: events,
             outputEvents: sent,
-            processContext: std::ptr::null_mut(),
+            processContext: &raw mut context,
         };
         // SAFETY: the component is alive while this side holds its
-        // interfaces. `data` and its two buses, or none for a flush, live
-        // through the call. Each bus's channel list holds `numChannels`
-        // pointers into buffers that the callers above borrow for at least
-        // `frames` floats. The changes,
-        // their queues and the events are this side's objects, alive
-        // throughout, and the caller lends each SysEx message's bytes for the
-        // call.
+        // interfaces. `data`, its context and its two buses, or none for a
+        // flush, live through the call. Each bus's channel list holds
+        // `numChannels` pointers into buffers that the callers above borrow for
+        // at least `frames` floats. The changes, their queues and the events
+        // are this side's objects, alive throughout, and the caller lends each
+        // SysEx message's bytes for the call.
         let processed = unsafe { self.processor.process(&mut data) };
         self.silence = output.silenceFlags;
         Refused::check(processed)

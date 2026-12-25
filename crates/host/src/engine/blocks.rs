@@ -20,6 +20,14 @@ impl Blocks {
         self.0.store(0, Ordering::Relaxed);
     }
 
+    /// Returns whether a block has played in the last half second.
+    ///
+    /// Thread: any.
+    #[cfg(feature = "vst3")]
+    pub(super) fn playing(&self) -> bool {
+        self.0.load(Ordering::Relaxed) < STOPPED
+    }
+
     /// Counts a tick, and returns whether a block has played in the last
     /// half second.
     ///
