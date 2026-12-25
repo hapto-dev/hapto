@@ -1160,11 +1160,7 @@ fn deactivation_takes_the_processor_back_and_reads_the_answers() {
     probe(|state| state.tail = Some(Tail::None));
     host.idle();
     assert_eq!(host.tail(), TAIL_NONE);
-    assert_eq!(
-        host.calls(),
-        [HostCall::Restart(RESTART_LATENCY)],
-        "the host last read the activation's"
-    );
+    assert_eq!(host.calls(), [], "the host has read the latency itself");
     probe(|state| state.tail = Some(Tail::Frames(7)));
     host.idle();
     assert_eq!(host.tail(), 7);

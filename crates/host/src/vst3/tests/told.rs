@@ -71,7 +71,7 @@ impl Plugin for Noted {
 }
 
 /// Links `handler` as the host's, or unlinks it with `None`.
-fn link(host: &TestHost<Noted>, handler: Option<&ComPtr<IComponentHandler>>) {
+pub(super) fn link<P: Plugin>(host: &TestHost<P>, handler: Option<&ComPtr<IComponentHandler>>) {
     let (_, _, controller) = host.interfaces();
     let pointer = handler.map_or(std::ptr::null_mut(), ComPtr::as_ptr);
     // SAFETY: the component is alive while the host holds its interfaces,

@@ -1940,11 +1940,16 @@ host deactivated, with a SysEx counted once. Each packet goes out on its group's
 bus (D133), and the engine drops one on a group past the plugin's.
 
 Edits reach the host right after each tick (C2), and so does a latency that
-moved, an activation's included, as `kLatencyChanged`. D53's timer is a
-message-only window per instance on Windows. It asks for 15 ms, which the system
-clock's 15.6 ms tick gives: about 64 Hz, so learn's burst of 15 ticks lasts
-about 234 ms, not D53's 250. On macOS it is a run loop timer at 60 Hz, and for
-any other platform the exporter does not build (D74).
+moved, as `kLatencyChanged`. One that an activation changed reaches it inside
+`setActive`. A host may read the latency before it activates, as JUCE's hosting
+does, and one that renders offline may never run a tick, so Pedalboard's renders
+came out late by the whole latency. The engine keeps the latency that the host
+last read or was told of and tells it only of another, so a host that reads the
+latency once it has activated isn't asked to restart the plugin. D53's timer is
+a message-only window per instance on Windows. It asks for 15 ms, which the
+system clock's 15.6 ms tick gives: about 64 Hz, so learn's burst of 15 ticks
+lasts about 234 ms, not D53's 250. On macOS it is a run loop timer at 60 Hz, and
+for any other platform the exporter does not build (D74).
 
 **Alternatives.** The alternative was a separate controller class, as JUCE built
 it, which needs a second copy of every value kept in step through the host; for

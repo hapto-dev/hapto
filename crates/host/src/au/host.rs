@@ -126,9 +126,6 @@ impl Host {
 }
 
 impl HostLink for Host {
-    /// A host reads the latency as a property when it chooses, so a change
-    /// is announced at the next tick to the latency's listeners.
-    const ACTIVATION_TELLS_LATENCY: bool = false;
     /// The host sets each parameter on its own, not in queues with a block.
     const QUEUES: bool = false;
     /// Audio Units has no property that carries them.

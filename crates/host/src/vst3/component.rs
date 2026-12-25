@@ -100,9 +100,6 @@ impl Handler {
 }
 
 impl HostLink for Handler {
-    /// A host may have read the latency before activating, as JUCE's
-    /// hosting does, so an activation's is told at the next tick.
-    const ACTIVATION_TELLS_LATENCY: bool = false;
     /// `process` brings the host's parameter changes as queues.
     const QUEUES: bool = true;
     /// The host reads them through `NoteOnOrchestralArticulation::IInfo`.
@@ -153,7 +150,7 @@ impl HostLink for Handler {
             flags |= RestartFlags_::kNoteExpressionChanged;
         }
         // SAFETY: as in `tell`: a live handler, called on the main thread
-        // inside a tick, with no borrow held.
+        // inside a tick or `setActive`, with no borrow held.
         unsafe { self.host.restartComponent(flags) };
     }
 
@@ -833,7 +830,13 @@ impl<P: Plugin> IComponentTrait for Component<P> {
                 self.notes.hold().clear();
                 self.midi_out.hold().clear();
                 let setup = main.setup().unwrap_or(Setup::FALLBACK);
-                engine.activate(&main, setup, engine.layout())
+                let activated = engine.activate(&main, setup, engine.layout());
+                if activated {
+                    // The host may have read the latency before activating,
+                    // as JUCE's hosting does.
+                    engine.tell_latency(&main);
+                }
+                activated
             } else {
                 engine.deactivate(&main)
             };

@@ -24,8 +24,6 @@ pub(super) struct Callbacks(pub(super) HaptoHost);
 unsafe impl Send for Callbacks {}
 
 impl HostLink for Callbacks {
-    /// The host reads the latency as `activate` returns.
-    const ACTIVATION_TELLS_LATENCY: bool = true;
     /// The host writes its automation through `set`, on any thread.
     const QUEUES: bool = false;
     /// The C interface has no call that reads them.

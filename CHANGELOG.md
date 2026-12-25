@@ -1796,6 +1796,13 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto_host::play::Sound::sent` gives each packet at its frame of its own
   render, as its docs say. A render after a play's first gave the frame of the
   whole play, so a packet's frame didn't index the render's samples.
+- A VST3 host hears of a latency that an activation changed inside that
+  activation, where it was told at the next tick. A host that reads the latency
+  before it activates and then renders with no tick, as Pedalboard does, played
+  the audio late by the whole latency. A host also hears of the latency at each
+  activation of a plugin that reports one only while active, not only at the
+  first. A host that has read the latency already isn't told of it, so one that
+  reads it after activating no longer restarts the plugin.
 - On Linux, the page's helper no longer makes a lock file in another
   helper's temporary data folder as it checks whether that folder was left
   behind. A helper that was removing its own folder at that moment failed

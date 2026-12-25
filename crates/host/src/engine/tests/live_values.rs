@@ -208,7 +208,6 @@ fn the_values_rest_once_the_processor_has_panicked<S: Shell>() {
 struct Deaf;
 
 impl HostLink for Deaf {
-    const ACTIVATION_TELLS_LATENCY: bool = true;
     const QUEUES: bool = false;
     const READS_ARTICULATIONS: bool = false;
     const READS_PROFILES: bool = false;
