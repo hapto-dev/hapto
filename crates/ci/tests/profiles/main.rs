@@ -9,7 +9,8 @@
 //! - `mpe`: the MPE Profile's details reply, its channel response, and the
 //!   negotiation of channels in its Appendix A.
 //! - `drawbar_organ`: the Drawbar Organ Profile's levels and details reply.
-//! - `cc_map`: the Default Control Change Mapping Profile's reset values.
+//! - `cc_map`: the Default Control Change Mapping Profile's reset values, and
+//!   the controllers that it defines.
 //! - `ids`: the IDs of the Default Control Change Mapping, Rotary Speaker and
 //!   both General MIDI 2 profiles, which define no details and no data, that
 //!   the nine profiles' IDs differ, and General MIDI 2 at the function block.

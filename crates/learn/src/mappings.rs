@@ -1,5 +1,6 @@
 //! The one authoritative mapping table, on the UI thread.
 
+mod reassigned;
 mod remaps;
 mod session;
 

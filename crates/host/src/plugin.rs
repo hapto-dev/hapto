@@ -542,6 +542,18 @@ pub trait Plugin: Sized + 'static {
     /// Mapping, the Default Drum Note Map and both General MIDI 2 profiles
     /// use controllers that the plugin lists whatever its profiles.
     ///
+    /// A plugin with MIDI learn that offers the Default Control Change Mapping
+    /// Profile lists it as off while the user's mappings keep it from meeting
+    /// [the profile's map](crate::ci::profiles::cc_map). Learn's
+    /// [`reassigned_controllers`](hapto_learn::Learn::reassigned_controllers)
+    /// returns the controllers that they reassign, and the second example uses
+    /// it. The engine turns no offer off by itself.
+    ///
+    /// Open: whether a controller that keeps its function and gets another one
+    /// too, as one does that learn maps without
+    /// [`exclusive`](hapto_learn::Config::exclusive), must turn that profile
+    /// off. The profile doesn't say. The second example turns it off.
+    ///
     /// Thread: main.
     ///
     /// # Examples
@@ -623,6 +635,125 @@ pub trait Plugin: Sized + 'static {
     /// piano.profiles(&mut offers);
     /// assert!(offers[0].on);
     /// ```
+    ///
+    /// A synth with MIDI learn that offers the Default Control Change Mapping
+    /// Profile on channel 1, off while the user has reassigned one of its
+    /// controllers there. The profile requires a device to go back to its map
+    /// at a Set Profile On. This synth refuses the request instead, so the
+    /// user's mappings stay, and it turns the profile on once the user forgets
+    /// them. A plugin that follows the profile unmaps each target that
+    /// `reassigned_controllers` returns, in [`set_profile`](Self::set_profile).
+    ///
+    /// The engine reads [`shared_controllers`](Self::shared_controllers) only
+    /// after it has answered a request. So a plugin that shares a remap's own
+    /// controller while the profile is on also passes the new list to
+    /// [`Learn::set_shared`](hapto_learn::Learn::set_shared) in `set_profile`,
+    /// or it answers a Set Profile On with a Profile Disabled Report:
+    ///
+    /// ```
+    /// use hapto_host::ci::profiles::cc_map;
+    /// use hapto_host::ci::{Identity, Muid, Offer, ProfileChange};
+    /// use hapto_host::midi::{Channel, Group};
+    /// use hapto_host::{Parts, Plugin, ProcessSetup};
+    /// use hapto_learn::{Config, Control, Mapping, Remap, Source};
+    /// # use hapto_host::layout::StereoOut;
+    /// # use hapto_host::{AuCodes, Block, Category, PluginInfo, Processor, Status};
+    /// #
+    /// # struct Voices;
+    /// #
+    /// # impl Processor for Voices {
+    /// #     type Layout = StereoOut;
+    /// #
+    /// #     fn process(&mut self, _block: Block<'_, StereoOut>) -> Status {
+    /// #         Status::Sleep
+    /// #     }
+    /// # }
+    ///
+    /// const SUSTAIN: Remap = Remap::new("sustain", 64);
+    ///
+    /// struct Synth {
+    ///     parts: Parts,
+    ///     /// Whether the profile is on while none of its controllers is
+    ///     /// reassigned.
+    ///     cc_map: bool,
+    /// }
+    ///
+    /// impl Plugin for Synth {
+    /// #   const INFO: PluginInfo = PluginInfo {
+    /// #       name: "Synth",
+    /// #       vendor: "Example",
+    /// #       url: "",
+    /// #       email: "",
+    /// #       description: "",
+    /// #       version: "0.1.0",
+    /// #       id: "dev.example.synth",
+    /// #       vst3_class_id: [0; 16],
+    /// #       au_codes: AuCodes { subtype: *b"synt", manufacturer: *b"Exmp" },
+    /// #       category: Category::Instrument,
+    /// #       features: &[],
+    /// #       layouts: &[],
+    /// #       midi_input: true,
+    /// #       midi_output: false,
+    /// #       midi_groups: 1,
+    /// #       note_controllers: &[],
+    /// #       registered_controllers: &[],
+    /// #   };
+    /// #   type Params = ();
+    /// #   type Processor = Voices;
+    /// #
+    /// #   const MIDI_CI: Option<Identity> = Some(Identity {
+    /// #       manufacturer: [0x7D, 0, 0],
+    /// #       family: 1,
+    /// #       model: 1,
+    /// #       revision: [0, 1, 0, 0],
+    /// #   });
+    ///     const REMAPS: &'static [Remap] = &[SUSTAIN];
+    ///
+    ///     fn new(_: (), mut parts: Parts) -> Self {
+    ///         parts.midi_learn(Config::default());
+    ///         Synth { parts, cc_map: true }
+    ///     }
+    ///
+    ///     fn profiles(&self, offers: &mut Vec<Offer>) {
+    ///         let learn = self.parts.learn();
+    ///         let mut reassigned = learn.reassigned_controllers(Group::FIRST, Channel::FIRST);
+    ///         let kept = !reassigned.any(|(_, controller)| cc_map::is_defined(controller));
+    ///         offers.push(Offer::channel(cc_map::ID, 0, 0, self.cc_map && kept));
+    ///     }
+    ///
+    ///     fn set_profile(&mut self, change: &ProfileChange) {
+    ///         self.cc_map = change.on;
+    ///     }
+    /// #
+    /// #   fn activate(&mut self, _: &ProcessSetup) -> Voices {
+    /// #       Voices
+    /// #   }
+    /// }
+    ///
+    /// let ((), parts) = Parts::for_plugin::<Synth>()?;
+    /// let mut synth = Synth::new((), parts);
+    /// let offer = |synth: &Synth| {
+    ///     let mut offers = Vec::new();
+    ///     synth.profiles(&mut offers);
+    ///     offers[0]
+    /// };
+    /// assert!(offer(&synth).on);
+    ///
+    /// // The user teaches the sustain pedal controller 4, so 64 does nothing.
+    /// synth.parts.learn().map(SUSTAIN, Mapping::new(Source::any(Control::Cc(4))))?;
+    /// assert!(!offer(&synth).on);
+    ///
+    /// // An initiator asks for the profile, and the mapping stays.
+    /// let from = Muid::from_random(1);
+    /// let request = |offer, on| ProfileChange { offer, requested: cc_map::ID, on, channels: 1, from };
+    /// synth.set_profile(&request(offer(&synth), true));
+    /// assert!(!offer(&synth).on);
+    ///
+    /// // The user gives the pedal its own controller back.
+    /// synth.parts.learn().reset(SUSTAIN);
+    /// assert!(offer(&synth).on);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     fn profiles(&self, offers: &mut Vec<Offer>) {
         let _ = offers;
     }
@@ -634,7 +765,10 @@ pub trait Plugin: Sized + 'static {
     /// that refuses it leaves the offer as it was, and a plugin that grants
     /// fewer channels than `change.channels` lists the number that it
     /// grants. A plugin that turns another profile off to turn this one on,
-    /// because the two can't play together, lists both as they are.
+    /// because the two can't play together, lists both as they are. The MPE
+    /// Profile allows no two of its zones to share a channel, so for a zone
+    /// that overlaps one that is on, a plugin either refuses the request or
+    /// turns the other zone off.
     ///
     /// The processor has usually taken the request already, at its frame
     /// ([`Processor::profile`]), so a refusal reaches it as a second change

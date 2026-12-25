@@ -2257,7 +2257,7 @@ move its line here; when a decision gains code, add one.
 - `crates/ci/src/profiles/drum_map.rs`: module, `ID`, `DETAILS`, `EXCLUSIVE`, `NAMES`, `PANS`, `Features`, `Sounds`, `Details`
 - `crates/ci/src/profiles/mpe.rs`: module, `ID`, `DETAILS`, `Features`, `Support`, `Details`, `Response`
 - `crates/ci/src/profiles/drawbar_organ.rs`: module, `ID`, `LEVEL_EXTENDED`, `DETAILS`, `Features`, `Details`
-- `crates/ci/src/profiles/cc_map.rs`: module, `ID`, `Reset`, `RESET`
+- `crates/ci/src/profiles/cc_map.rs`: module, `ID`, `Reset`, `RESET`, `is_defined`
 - `crates/ci/src/profiles/rotary_speaker.rs`: module, `ID`
 - `crates/ci/src/profiles/gm2.rs`: module, `ID`
 - `crates/ci/src/profiles/gm2_channel.rs`: module, `ID`
@@ -2287,7 +2287,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/ci/tests/profiles/mpe.rs`: `the_id_and_target_are_the_profile_s_table_4_and_table_6`, `the_features_reply_reads_as_tables_7_and_8_and_writes_back`, `the_channel_response_reads_as_table_5_and_writes_back`, `appendix_a_negotiates_the_channels_with_target_0x00`, `reserved_values_are_kept_and_a_short_reply_does_not_read`
 - test `crates/ci/tests/profiles/drawbar_organ.rs`: `the_id_levels_and_target_are_the_profile_s_table_4_and_section_4_2`, `the_features_reply_reads_as_table_5_and_writes_back`, `reserved_bits_and_a_later_revision_s_bytes_are_kept_or_ignored`
 - test `crates/ci/tests/profiles/ids.rs`: `each_id_is_its_profile_s_table_of_five_bytes`, `the_nine_ids_name_nine_profiles_each_at_level_1`, `general_midi_2_is_listed_at_the_function_block_with_device_id_0x7f`
-- test `crates/ci/tests/profiles/cc_map.rs`: `the_reset_values_are_appendix_a_s_last_column`, `the_appendix_sets_26_values_keeps_35_and_leaves_67_to_the_device`
+- test `crates/ci/tests/profiles/cc_map.rs`: `the_reset_values_are_appendix_a_s_last_column`, `the_appendix_sets_26_values_keeps_35_and_leaves_67_to_the_device`, `the_appendix_gives_a_function_to_73_controllers`, `a_number_past_127_is_no_control_change_so_it_is_not_defined`
 - `fuzz/fuzz_targets/ci_messages.rs`: `profiles`
 
 ### D147. The profiles a plugin offers
@@ -2301,12 +2301,16 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/midi_ci/take.rs`: `Found`, `SHORT`, `keep`
 - `crates/host/src/engine/process.rs`: `pieces`, `Active::new`
 - `crates/host/src/engine/mod.rs`: `Engine::tick_ci`, `Engine::activate`
+- `crates/learn/src/mappings/reassigned.rs`: module, `Learn::reassigned_controllers`
+- `crates/ci/src/profiles/cc_map.rs`: `is_defined`
 - `examples/midi-probe/src/lib.rs`: `MidiProbe`
 - test `crates/host/src/engine/midi_ci/tests.rs`: `the_first_offer_at_each_place_is_kept_and_one_off_the_wire_is_removed`, `a_profile_turned_on_or_off_recounted_while_on_or_removed_while_on_is_passed`, `a_profile_that_stays_off_is_listed_or_gone_and_reaches_no_processor`, `the_take_keeps_a_short_message_whole_at_its_last_packet_s_frame`, `the_take_keeps_no_message_that_is_longer_lost_a_packet_or_finds_no_room`, `the_take_keeps_no_other_short_message_nor_packets_that_no_start_began`, `the_tick_sends_the_offer_at_each_passed_place_as_it_stands_and_keeps_one_that_doesn_t_fit`, `a_change_that_doesn_t_fit_the_queue_is_passed_at_the_next_tick`, `a_tick_inside_a_block_passes_a_granted_request_once_and_undoes_a_refused_one`, `the_take_keeps_no_message_shorter_than_four_bytes_after_a_set_profile`, `a_place_that_settle_sent_isn_t_undone_when_the_tick_s_own_copy_doesn_t_fit`
 - test `crates/host/src/engine/midi_ci/told/tests.rs`: module
 - test `crates/host/src/engine/midi_ci/tests/protocol.rs`: module
 - test `crates/host/src/engine/midi_ci/loom_models.rs`: module
-- test `crates/host/tests/midi_ci.rs`: module, `the_processor_receives_each_change_before_process_and_the_replies_leave_a_plugin_that_sends_no_midi`, `a_change_of_channels_and_a_removed_profile_reach_the_processor`, `details_and_profile_specific_data_reach_the_plugin`, `a_panic_in_a_profile_method_is_a_fault_and_the_host_is_still_told_what_the_tick_did`, `two_offers_at_one_place_reach_the_processor_as_the_first`
+- test `crates/host/tests/midi_ci.rs`: module, `the_processor_receives_each_change_before_process_and_the_replies_leave_a_plugin_that_sends_no_midi`, `a_change_of_channels_and_a_removed_profile_reach_the_processor`, `details_and_profile_specific_data_reach_the_plugin`, `a_panic_in_a_profile_method_is_a_fault_and_the_host_is_still_told_what_the_tick_did`, `two_offers_at_one_place_reach_the_processor_as_the_first`, `a_learned_controller_turns_the_default_map_off_until_the_user_forgets_it`, `only_a_controller_of_the_default_map_on_its_channel_turns_it_off`, `a_plugin_that_shares_a_controller_while_the_profile_is_on_grants_the_request`
+- test `crates/learn/tests/reassigned.rs`: module
+- test `crates/learn/tests/alloc_gate.rs`: `reading_the_reassigned_controllers_does_not_allocate`
 - test `crates/host/tests/alloc_gate.rs`: `midi_ci_through_the_c_interface_and_the_tick_that_replies_do_not_allocate`
 - test `crates/host/tests/profile_at_frame.rs`: module
 - test `crates/host/tests/profile_at_frame_settles.rs`: module
