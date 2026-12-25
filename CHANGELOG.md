@@ -1803,6 +1803,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   activation of a plugin that reports one only while active, not only at the
   first. A host that has read the latency already isn't told of it, so one that
   reads it after activating no longer restarts the plugin.
+- The standalone app hands its plugin a SysEx of up to 8 KiB from a MIDI
+  device whole, the longest that a plugin reads. An input held half a block, so
+  a synth's dump of more than about 5 KB arrived in parts when it came fast or
+  another keyboard played meanwhile, and the plugin got none of it.
 - On Linux, the page's helper no longer makes a lock file in another
   helper's temporary data folder as it checks whether that folder was left
   behind. A helper that was removing its own folder at that moment failed

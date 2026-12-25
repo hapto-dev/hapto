@@ -1651,8 +1651,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi-devices/src/thread.rs`: module
 - `crates/midi-devices/build.rs`: module
 - `crates/midi-devices/src/windows_backend/signal.rs`: module, `Signal`, `Timer::wait`, `raise_priority`
-- `crates/standalone/src/midi.rs`: module, `Midi::streams`, `Midi::stop`, `Midi::watch`, `Midi::tick`, `listed`, `follow`, `none_passes`, `say_none`, `drop_lines`, `look_at_drops`, `Said`, `Retry`, `LEFT_WAIT`, `RETRY`, `DROPS_LOOK`, `OUT_ROOM`
-- test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`, `a_device_kept_out_after_it_left_is_neither_listed_nor_named`, `a_device_that_another_app_holds_is_tried_until_it_opens`, `a_direction_whose_filter_passes_no_device_says_so_and_names_them`, `a_refused_device_is_tried_a_second_later_until_every_one_opens`, `each_kind_of_drop_is_said_once_until_its_count_moves`, `the_drops_are_looked_at_once_a_second_at_most`
+- `crates/standalone/src/midi.rs`: module, `ROOM`, `Midi::streams`, `Midi::stop`, `Midi::watch`, `Midi::tick`, `listed`, `follow`, `none_passes`, `say_none`, `drop_lines`, `look_at_drops`, `Said`, `Retry`, `LEFT_WAIT`, `RETRY`, `DROPS_LOOK`, `OUT_ROOM`
+- test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`, `an_input_holds_whole_the_longest_sysex_that_a_plugin_reads`, `a_device_kept_out_after_it_left_is_neither_listed_nor_named`, `a_device_that_another_app_holds_is_tried_until_it_opens`, `a_direction_whose_filter_passes_no_device_says_so_and_names_them`, `a_refused_device_is_tried_a_second_later_until_every_one_opens`, `each_kind_of_drop_is_said_once_until_its_count_moves`, `the_drops_are_looked_at_once_a_second_at_most`
 - `crates/standalone/src/app.rs`: `start_audio`, `App::silence`
 - `crates/standalone/src/routing.rs`: `Filters`, `plan`
 - `crates/standalone/src/lib.rs`: `App`
@@ -2602,8 +2602,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/editor.rs`: `EditorParts::presets`
 - `crates/session/src/session.rs`: `Session::changes_except`, `Claim::changes`, `State::end`
 - `crates/session/src/ui.rs`: `SessionUi::capture_held_up`, `SessionUi::take_failed_apply`
-- `crates/host/src/engine/presets.rs`: module, `ADOPT_TICKS`, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::count_adopt_tick`, `Engine::select_program`, `Engine::load_factory`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
-- `crates/host/src/engine/mod.rs`: `Restart::preset`, `Engine::tell_host`, `Engine::tick`, `Engine::select_requested`, `Engine::forget_requested`, `Engine::load_saved`
+- `crates/host/src/engine/presets.rs`: module, `ADOPT_TICKS`, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::count_adopt_tick`, `Engine::select_program`, `Engine::load_factory`, `Engine::select_requested`, `Engine::forget_requested`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
+- `crates/host/src/engine/mod.rs`: `Restart::preset`, `Engine::load_saved`, `Engine::tell_host`, `Engine::tick`
 - `crates/host/src/engine/process.rs`: `Engine::play`
 - `crates/host/src/faults.rs`: `Faults::report_refused_preset`
 - `crates/host/src/vst3/component/program.rs`: module, `PROGRAM`, `programs`, `routes_program_change`, `fill_program`, `Component::getUnitByBus`, `Component::getProgramListInfo`
