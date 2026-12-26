@@ -60,6 +60,7 @@ mod swap;
 mod test_host;
 #[cfg(test)]
 mod tests;
+mod transport;
 mod view;
 
 use crate::{Category, Plugin};

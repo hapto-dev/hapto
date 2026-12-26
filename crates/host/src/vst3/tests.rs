@@ -53,6 +53,7 @@ mod profiles;
 mod registered;
 mod run_loop;
 mod told;
+mod transport;
 
 const PARAMS: &[ParamDecl] = &[
     ParamDecl::new(

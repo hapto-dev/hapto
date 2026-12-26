@@ -13,6 +13,7 @@ mod properties;
 mod record;
 mod render;
 mod state;
+mod transport;
 mod view;
 
 use std::cell::RefCell;

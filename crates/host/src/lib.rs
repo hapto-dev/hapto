@@ -160,6 +160,7 @@ mod presets;
 mod report;
 mod spans;
 mod state;
+mod transport;
 mod typescript;
 mod values;
 
@@ -599,6 +600,7 @@ pub use presets::{
 };
 pub use report::MidiReport;
 pub use state::{LoadError, MAX_STATE_BYTES, STATE_VERSION, SavedState};
+pub use transport::{LoopPoints, TimeSignature, Transport};
 
 /// Not for plugins: the items that the code written by [`commands`] and
 /// [`ValueFields`] calls, and the trait that an editor binds a plugin's values

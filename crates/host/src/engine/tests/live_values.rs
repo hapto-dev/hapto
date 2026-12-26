@@ -9,9 +9,9 @@ use std::rc::Rc;
 use hapto_params::{HostEvent, LiveValue, LiveWriter, ParamSet};
 
 use super::{Gain, Probe, Shell};
-use crate::engine::{Engine, HostLink, Release, Restart, Setup};
+use crate::engine::{Engine, HostBlock, HostLink, Release, Restart, Setup};
 use crate::layout::{Stereo, Width};
-use crate::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status};
+use crate::{Block, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status, Transport};
 #[cfg(hapto_editor)]
 use crate::{Editor, EditorParts};
 
@@ -227,9 +227,15 @@ fn block(engine: &Bare, frames: usize, level: f32) {
     let (mut left, mut right) = ([level; 8], [level; 8]);
     let channels = [left.as_mut_ptr(), right.as_mut_ptr()];
     assert!(frames <= left.len());
+    let block = HostBlock {
+        frames,
+        inputs: &channels,
+        outputs: &channels,
+        transport: Transport::default(),
+    };
     // SAFETY: each channel points to an array of 8 floats, which is at least
     // `frames`, and nothing else reaches either array until the call returns.
-    unsafe { engine.process(frames, &channels, &channels, |_| {}, |_| {}, |_| {}) };
+    unsafe { engine.process(block, |_| {}, |_| {}, |_| {}) };
 }
 
 /// Activates `engine`, plays a block of 0.5 and ticks it.

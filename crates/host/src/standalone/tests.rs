@@ -12,12 +12,12 @@ use raw_window_handle::{
 };
 
 use super::{LoadRefused, MAX_CHANNELS, OpenError, Refused, Standalone, StandaloneBlock};
-use crate::engine::Outcome;
+use crate::engine::{HostBlock, Outcome};
 use crate::faults::{thread_faults, written};
 use crate::layout::{AnyLayout, NoAudio, Stereo, Width};
 use crate::{
     AuCodes, Block, Category, Editor, EditorParts, Event, LoadError, ParentWindow, Parts, Plugin,
-    PluginInfo, ProcessSetup, Processor, Size, Status, Tail,
+    PluginInfo, ProcessSetup, Processor, Size, Status, Tail, Transport,
 };
 
 /// What the stub editor was asked to do, in order.
@@ -972,9 +972,12 @@ fn a_panic_in_what_hands_the_plugin_its_midi_silences_the_block_alone() {
     // during the call, and no inputs.
     let outcome = unsafe {
         audio.engine.process(
-            8,
-            &[],
-            &outputs,
+            HostBlock {
+                frames: 8,
+                inputs: &[],
+                outputs: &outputs,
+                transport: Transport::default(),
+            },
             |_| {},
             |_| panic!("the exporter's code"),
             |_| unreachable!("a block that did not play sends nothing"),
@@ -993,6 +996,30 @@ fn a_panic_in_what_hands_the_plugin_its_midi_silences_the_block_alone() {
         (Some(Status::Continue), 1),
         "the processor was not faulted"
     );
+}
+
+#[test]
+fn an_app_s_song_reaches_the_processor_and_an_app_without_one_says_nothing() {
+    use crate::transport::tests::follower::{Follower, heard};
+    use crate::transport::tests::song;
+
+    let app = Standalone::<Follower>::new();
+    assert_eq!(app.activate(48_000.0, 8, Width::STEREO), Ok(()));
+    let mut audio = app.audio();
+    let silence = [0.0_f32; 8];
+    let (mut left, mut right) = ([0.0_f32; 8], [0.0_f32; 8]);
+    let inputs = [&silence[..], &silence[..]];
+    let mut play = |transport: Option<Transport>| {
+        let mut outputs = [&mut left[..], &mut right[..]];
+        let mut block = StandaloneBlock::new(&inputs, &mut outputs);
+        if let Some(transport) = transport {
+            block = block.with_transport(transport);
+        }
+        audio.process(block, |_| {});
+    };
+    play(None);
+    play(Some(song()));
+    assert_eq!(heard(), [Transport::default(), song()]);
 }
 
 #[test]

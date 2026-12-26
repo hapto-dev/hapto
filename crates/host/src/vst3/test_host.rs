@@ -26,8 +26,8 @@ use ::vst3::Steinberg::Vst::{
     IParamValueQueue, IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait,
     LegacyMIDICCOutEvent, MediaTypes_, NoteExpressionIntValueEvent, NoteExpressionValueEvent,
     NoteOffEvent, NoteOnEvent, ParamID, ParamValue, ParameterInfo, ParameterInfo_::ParameterFlags_,
-    PolyPressureEvent, ProcessData, ProcessModes_, ProcessSetup as VstSetup, SpeakerArr,
-    SpeakerArrangement, String128, SymbolicSampleSizes_,
+    PolyPressureEvent, ProcessContext, ProcessData, ProcessModes_, ProcessSetup as VstSetup,
+    SpeakerArr, SpeakerArrangement, String128, SymbolicSampleSizes_,
 };
 #[cfg(test)]
 use ::vst3::Steinberg::Vst::{
@@ -53,15 +53,15 @@ use ::vst3::Steinberg::{
 use ::vst3::Steinberg::{FUnknown, IPluginFactory3Trait};
 use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
 
-use super::component::{Clock, Component};
+use super::component::{Clock, Component, transport};
 use super::events::{
     DATA, EXPRESSION, INT_EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
 use super::factory::Factory;
 use super::text::{copy_utf16, read_utf16};
-use crate::Plugin;
 use crate::engine::timer::pump;
 use crate::layout::Width;
+use crate::{Plugin, Transport};
 
 mod midi;
 mod run_loop;
@@ -883,6 +883,44 @@ impl<P: Plugin> TestHost<P> {
         Refused::check(unsafe { self.processor.setProcessing(0) })
     }
 
+    /// Sets what this host says of its song in each later block, through
+    /// VST3's process context. The blocks carry no context until this is
+    /// called.
+    ///
+    /// The song stands still between blocks, so a test that plays on sets the
+    /// next block's place itself. A context always says whether the song
+    /// plays, records and loops and its place in samples, so where `transport`
+    /// has `None` there, the plugin reads `Some(false)` and `Some(0)`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../../doc/gain.rs")]
+    /// use hapto_host::Transport;
+    /// use hapto_host::vst3::TestHost;
+    ///
+    /// let mut host = TestHost::<Gain>::new();
+    /// host.setup(48_000.0, 4)?;
+    /// host.activate()?;
+    /// host.start()?;
+    /// let mut transport = Transport::default();
+    /// transport.playing = Some(true);
+    /// transport.tempo = Some(96.0);
+    /// host.set_transport(transport);
+    /// // The processor reads the tempo from this block.
+    /// let (mut left, mut right) = ([1.0_f32; 4], [1.0_f32; 4]);
+    /// host.process_in_place(&mut [&mut left[..], &mut right[..]], 4, &[])?;
+    /// # Ok::<(), hapto_host::vst3::Refused>(())
+    /// ```
+    pub fn set_transport(&mut self, transport: Transport) {
+        self.set_context(transport::write(&transport));
+    }
+
+    /// Sets the process context that each later block carries.
+    pub(crate) fn set_context(&mut self, context: ProcessContext) {
+        self.blocks.context = Some(context);
+    }
+
     /// Processes `frames` frames from separate input buffers into separate
     /// output buffers, after `changes`.
     ///
@@ -1555,11 +1593,15 @@ impl<P: Plugin> TestHost<P> {
     }
 
     /// Returns a side of this host for its audio thread, which processes
-    /// blocks on a thread of its own while this one goes on.
+    /// blocks on a thread of its own while this one goes on. Its blocks have
+    /// the song that this host has now, until
+    /// [`AudioSide::set_transport`] sets another.
     pub fn audio_side(&self) -> AudioSide<'_> {
         let mapping = self.controller.cast::<IMidiMapping>();
+        let mut blocks = Blocks::new(self.plugin.clone(), self.processor.clone());
+        blocks.context = self.blocks.context;
         AudioSide {
-            blocks: Blocks::new(self.plugin.clone(), self.processor.clone()),
+            blocks,
             midi: HostMidi::new(
                 P::INFO.midi_groups,
                 P::INFO.note_controllers,
@@ -1671,6 +1713,9 @@ struct Blocks {
     outputs: Vec<*mut f32>,
     /// The output bus's silence flags after the last block.
     silence: u64,
+    /// What each block says of the host's song, or `None` for a host that
+    /// passes no process context.
+    context: Option<ProcessContext>,
 }
 
 impl Blocks {
@@ -1686,6 +1731,7 @@ impl Blocks {
             inputs: Vec::with_capacity(16),
             outputs: Vec::with_capacity(16),
             silence: 0,
+            context: None,
         }
     }
 
@@ -1914,13 +1960,16 @@ impl Blocks {
             outputParameterChanges: std::ptr::null_mut(),
             inputEvents: events,
             outputEvents: sent,
-            processContext: std::ptr::null_mut(),
+            processContext: self
+                .context
+                .as_mut()
+                .map_or(std::ptr::null_mut(), std::ptr::from_mut),
         };
         // SAFETY: the component is alive while this side holds its
-        // interfaces. `data` and its two buses, or none for a flush, live
-        // through the call. Each bus's channel list holds `numChannels`
-        // pointers into buffers that the callers above borrow for at least
-        // `frames` floats. The changes,
+        // interfaces. `data`, its two buses, or none for a flush, and its
+        // process context, if it has one, live through the call. Each bus's
+        // channel list holds `numChannels` pointers into buffers that the
+        // callers above borrow for at least `frames` floats. The changes,
         // their queues and the events are this side's objects, alive
         // throughout, and the caller lends each SysEx message's bytes for the
         // call.
@@ -1975,6 +2024,11 @@ pub struct AudioSide<'a> {
 unsafe impl Send for AudioSide<'_> {}
 
 impl AudioSide<'_> {
+    /// As [`TestHost::set_transport`], for the later blocks of this side alone.
+    pub fn set_transport(&mut self, transport: Transport) {
+        self.blocks.context = Some(transport::write(&transport));
+    }
+
     /// As [`TestHost::process`], on this side's thread.
     ///
     /// # Errors

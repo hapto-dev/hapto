@@ -53,9 +53,9 @@ pub use juce::{juce_param_id, juce_settings};
 pub use test_host::{AudioSide, BoundTestHost, HostCall, MidiBlock, ParamInfo, Refused, TestHost};
 
 use crate::boundary::guard;
-use crate::engine::{LOAN_WAIT, Outcome, Release, Setup};
+use crate::engine::{HostBlock, LOAN_WAIT, Outcome, Release, Setup};
 use crate::layout::Width;
-use crate::{Plugin, widths};
+use crate::{Plugin, Transport, widths};
 use instance::{Callbacks, Instance, lent, silence, status_code};
 
 /// Returns a table for `P` whose instances keep the thread that calls `create`
@@ -648,9 +648,13 @@ unsafe extern "C" fn process<P: Plugin>(
     // one buffer or share no float.
     let outcome = unsafe {
         instance.process(
-            block.frames as usize,
-            inputs,
-            outputs,
+            HostBlock {
+                frames: block.frames as usize,
+                inputs,
+                outputs,
+                // The interface carries nothing of the host's song.
+                transport: Transport::default(),
+            },
             |_| {},
             |into| midi::read_in(midi_in, block.midi_in_dropped, into),
             // Inside this `unsafe` block, the header's contract for

@@ -48,7 +48,8 @@ Three senses:
 - **A block**: one `process` call's audio and MIDI.
   [`Block`](../crates/host/src/audio.rs) holds its
   [`Audio`](../crates/audio/src/audio.rs) in place, in the processor's
-  [layout](#layout), its MIDI in, decoded, and its MIDI out.
+  [layout](#layout), its MIDI in, decoded, its MIDI out, and what the host
+  says of its song, a [`Transport`](../crates/host/src/transport.rs).
 - **The saved block**: the plugin's saved state, the JSON object a host stores
   and hands back ([`SavedState`](../crates/host/src/state.rs)). It names two
   versions: `haptoStateVersion`, of the frame Hapto gives it, and
@@ -483,6 +484,13 @@ reads, and the writer can send to the output in one slot
 uses the word in other senses too: an entry of a lock-free ring or queue, the
 audio slot that holds the processor (`AudioSlot`), and the editor's slot
 (`EditorSlot`).
+
+### Song
+
+What the host plays or records while it runs the plugin, which a DAW calls a
+project, a session or a timeline. A block holds what the host says of it at the
+block's first frame ([`Transport`](../crates/host/src/transport.rs)): whether it
+plays, its tempo and its place.
 
 ### Span
 

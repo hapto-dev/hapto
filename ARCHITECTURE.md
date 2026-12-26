@@ -299,6 +299,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   [docs/first-plugin.md](docs/first-plugin.md) walks through it.
 - `examples/eq`: the example EQ, the reference for performance and parity, as a
   VST3 module or a static library for the adapter.
+- `examples/delay`: the example delay, an echo that is a note apart at the
+  host's tempo, which it reads from its block's `Transport`.
 - `examples/synth`: the example synth, an instrument of sine voices on
   `hapto-midi`'s `Poly`, whose tests play it with no host in every form that
   `Play` sends MIDI and at every block size. Its three factory presets are
@@ -402,7 +404,10 @@ Read these in order to change what happens to a block.
    the activation's `MidiList` (`crates/midi`), and `pieces` calls
    `Processor::process` with a `Block` (`crates/host/src/audio.rs`) in
    [pieces](docs/glossary.md#piece) of at most the activation's `max_frames`,
-   each with its share of the messages as `block.midi`. The responder's
+   each with its share of the messages as `block.midi` and with the host's
+   tempo and place at its own start as `block.transport` (`transport.rs`),
+   which the exporter read from the host (`vst3/component/transport.rs`,
+   `au/transport.rs`). The responder's
    replies go out first, at frame 0, up to the shell's budget of reply
    packets for a block, and each change to the plugin's profiles from the
    tick reaches `Processor::profile` before the first piece, where it
@@ -682,6 +687,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   timer-support extension. Open: a CLAP host may lack timer support. Its
   preset discovery factory will offer the factory presets as presets inside
   the plugin and the user's folder as a location of files.
+- The host's song through the C interface, whose record of a block has no room
+  for it yet. Until then a plugin in the JUCE adapter reads `None` in each part
+  of its `Transport`.
 - Presets through the C interface, which the JUCE adapter would offer as
   JUCE's programs, and a preset menu of the standalone app's own.
 - Learn's snapshot fallback: should a later `triple_buffer` break what the

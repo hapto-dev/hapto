@@ -16,9 +16,9 @@ use std::thread::ThreadId;
 use hapto_params::ParamSet;
 use objc2::MainThreadMarker;
 use objc2_audio_toolbox::{
-    AudioComponentInstance, AudioComponentPlugInInterface, HostCallbackInfo,
-    kAudioUnitErr_CannotDoInCurrentContext, kAudioUnitErr_FailedInitialization,
-    kAudioUnitErr_Initialized, kAudioUnitErr_InvalidPropertyValue,
+    AudioComponentInstance, AudioComponentPlugInInterface, kAudioUnitErr_CannotDoInCurrentContext,
+    kAudioUnitErr_FailedInitialization, kAudioUnitErr_Initialized,
+    kAudioUnitErr_InvalidPropertyValue,
 };
 use objc2_core_audio_types::kAudio_ParamError;
 
@@ -31,6 +31,7 @@ use super::properties::Property;
 use super::render::{Buffers, Notify};
 use super::selectors;
 use super::swap::Swap;
+use super::transport::HostCallbacks;
 use crate::boundary::queue::Queue;
 use crate::boundary::{AudioSlot, guard};
 use crate::engine::timer::Source as TimerSource;
@@ -121,9 +122,6 @@ pub(super) struct State {
     pub(super) named_at: u64,
     /// Whether the host renders offline, as it does for a bounce.
     pub(super) offline: bool,
-    /// The host's callbacks for its tempo and transport, as the bytes of the
-    /// `HostCallbackInfo` that it set.
-    pub(super) host_callbacks: [u8; size_of::<HostCallbackInfo>()],
 }
 
 /// What the render thread reads, without waiting.
@@ -140,6 +138,8 @@ pub(super) struct Shared {
     pub(super) source: Swap<Source>,
     /// The render notifications that the host added.
     pub(super) notifies: Swap<Vec<Notify>>,
+    /// The host's callbacks for its song.
+    pub(super) host_callbacks: Swap<HostCallbacks>,
     /// The MIDI that waits for the next render.
     pub(super) midi: Queue,
     /// The protocol that the host set last for its own MIDI, as CoreMIDI
@@ -224,7 +224,6 @@ impl<P: Plugin> Instance<P> {
                 preset_number: -1,
                 named_at: 0,
                 offline: false,
-                host_callbacks: [0; _],
             }),
             shared: Shared {
                 initialized: AtomicBool::new(false),
@@ -233,6 +232,7 @@ impl<P: Plugin> Instance<P> {
                 last_error: AtomicI32::new(OK),
                 source: Swap::new(Source::None),
                 notifies: Swap::new(Vec::new()),
+                host_callbacks: Swap::new(HostCallbacks::NONE),
                 midi: Queue::new(),
                 host_protocol: AtomicI32::new(0),
                 latched_protocol: AtomicI32::new(0),

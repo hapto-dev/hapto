@@ -1,6 +1,6 @@
 //! `Play` reaching the plugin itself, with a call on its main thread and ticks
-//! until its work is done, sending typed MIDI at frames of the play, and
-//! playing audio through an effect.
+//! until its work is done, sending typed MIDI at frames of the play, playing
+//! audio through an effect, and playing a host's song.
 
 #![cfg(feature = "test-host")]
 
@@ -11,8 +11,8 @@ use hapto_host::midi::controller::SUSTAIN;
 use hapto_host::midi::{Channel, Group, Key, Message, NoteId, NoteOn, Pedal};
 use hapto_host::play::Play;
 use hapto_host::{
-    AuCodes, Block, Category, Event, MidiSender, Parts, Plugin, PluginInfo, ProcessSetup,
-    Processor, Status,
+    AuCodes, Block, Category, Event, LoopPoints, MidiSender, Parts, Plugin, PluginInfo,
+    ProcessSetup, Processor, Status, TimeSignature, Transport,
 };
 use hapto_learn::{Config, Takes};
 use hapto_params::{Declarer, Float, FloatDecl, Params};
@@ -371,4 +371,106 @@ fn render_through_refuses_channels_that_share_part_of_one_buffer() {
     // The right channel is the left a frame late, cut from one buffer.
     let both = ramp(0.0, 101);
     play.render_through(&[&both[..100], &both[1..]]);
+}
+
+/// An effect whose output is the host's place in beats at each block's first
+/// frame, or -1 without one, and its bar's start on the right.
+struct Beats;
+
+impl Plugin for Beats {
+    const INFO: PluginInfo = PluginInfo {
+        name: "Beats",
+        id: "dev.hapto.test.beats",
+        category: Category::Effect,
+        midi_input: false,
+        midi_output: false,
+        ..Taught::INFO
+    };
+    type Params = ();
+    type Processor = Beats;
+
+    fn new((): (), _: Parts) -> Self {
+        Beats
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Beats {
+        Beats
+    }
+}
+
+impl Processor for Beats {
+    type Layout = Stereo;
+
+    fn process(&mut self, mut block: Block<'_, Stereo>) -> Status {
+        let at = block.transport;
+        for [left, right] in block.audio.frames_mut() {
+            *left = at.position_beats.unwrap_or(-1.0) as f32;
+            *right = at.bar_start.unwrap_or(-1.0) as f32;
+        }
+        Status::Continue
+    }
+}
+
+#[test]
+fn a_play_s_song_goes_on_with_its_frames_until_it_stops() {
+    // Half a second a block, which is one beat at 120 beats per minute.
+    let mut play = Play::<Beats>::new(1_000.0).with_blocks(&[500]);
+    let blocks = |play: &mut Play<Beats>, count: usize| -> Vec<(f32, f32)> {
+        let rendered = play.render(500 * count);
+        let [left, right] = rendered.channels() else {
+            panic!("two channels");
+        };
+        let firsts = |channel: &[f32]| channel.iter().step_by(500).copied().collect::<Vec<_>>();
+        firsts(left).into_iter().zip(firsts(right)).collect()
+    };
+    assert_eq!(blocks(&mut play, 1), [(-1.0, -1.0)], "a play has no song");
+
+    let mut song = Transport::default();
+    song.playing = Some(true);
+    song.tempo = Some(120.0);
+    song.time_signature = Some(TimeSignature {
+        numerator: 3,
+        denominator: 4,
+    });
+    song.position_beats = Some(1.0);
+    song.bar_start = Some(0.0);
+    play.set_transport(song);
+    assert_eq!(blocks(&mut play, 3), [(1.0, 0.0), (2.0, 0.0), (3.0, 3.0)]);
+    assert_eq!(blocks(&mut play, 1), [(4.0, 3.0)], "from one render on");
+
+    song.looping = Some(true);
+    song.loop_points = Some(LoopPoints {
+        start: 0.0,
+        end: 3.0,
+    });
+    play.set_transport(song);
+    let around = [(1.0, 0.0), (2.0, 0.0), (0.0, 0.0), (1.0, 0.0)];
+    assert_eq!(blocks(&mut play, 4), around);
+
+    song.playing = Some(false);
+    play.set_transport(song);
+    assert_eq!(blocks(&mut play, 2), [(1.0, 0.0); 2], "it stands still");
+}
+
+#[test]
+fn a_long_play_s_song_is_still_on_its_bar_lines() {
+    // Two minutes at 120 beats per minute, in blocks that don't fit a beat.
+    let mut play = Play::<Beats>::new(48_000.0);
+    let mut song = Transport::default();
+    song.playing = Some(true);
+    song.tempo = Some(120.0);
+    song.time_signature = Some(TimeSignature {
+        numerator: 4,
+        denominator: 4,
+    });
+    song.position_beats = Some(0.0);
+    song.bar_start = Some(0.0);
+    play.set_transport(song);
+    let rendered = play.render(48_000 * 120);
+    // Eight seconds are both 750 blocks and four bars.
+    for (bars, frame) in (0..48_000 * 120).step_by(384_000).enumerate() {
+        let line = bars as f32 * 16.0;
+        let at = rendered.channels().iter().map(|channel| channel[frame]);
+        assert_eq!(at.collect::<Vec<_>>(), [line, line], "frame {frame}");
+    }
 }

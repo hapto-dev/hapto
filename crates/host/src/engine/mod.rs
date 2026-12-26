@@ -76,6 +76,8 @@ pub(crate) use midi_ci::takes_part_in_midi_ci;
 use midi_ci::{CiMain, CiQueues};
 #[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
 pub(crate) use process::Arrivals;
+#[cfg(hapto_exporter)]
+pub(crate) use process::HostBlock;
 #[cfg(any(hapto_hosted, feature = "standalone"))]
 pub(crate) use process::MidiIn;
 #[cfg(hapto_exporter)]

@@ -3,12 +3,11 @@
 This guide walks through [`examples/gain`](../examples/gain/src/lib.rs), a
 stereo gain that uses the parts of Hapto most plugins need: parameters, saved
 state, undo, a value that is not a parameter, MIDI learn, a level meter, and the
-VST3 export. Its editor, a page in the host's window, comes last. Read it
-beside the source,
-which fits one sitting. The guide follows the order in which you would write
-the plugin, and links the item that owns each rule rather than repeating it.
-Every block of Rust and TOML below is quoted from the example or its tests,
-and its `guide` test fails when the two drift apart.
+VST3 export. Its editor, a page in the host's window, comes last. Read it beside
+the source, which fits one sitting. The guide follows the order in which you
+would write the plugin, and links the item that owns each rule rather than
+repeating it. Every block of Rust and TOML below is quoted from an example or
+its tests, and the gain's `guide` test fails when the two drift apart.
 
 To have a plugin of your own running first, follow the [quick
 start](quick-start.md), which is one page.
@@ -20,8 +19,8 @@ The plugin has four things to set:
 - a mode with three names: Clean, Warm and Hot;
 - a label, saved with the project and undoable.
 
-The example EQ (`examples/eq`) is the other example: parameters and saved
-state only, the reference for performance and for parity with plain JUCE.
+The example EQ (`examples/eq`) has parameters and saved state only. It is the
+reference for performance and for parity with plain JUCE.
 
 ## The crate
 
@@ -271,6 +270,47 @@ hears the change at the next tick as one gesture, so it can record it as
 automation. A change that follows from MIDI that the host records itself, such
 as a message that changes an instrument's setting, is an `AudioParams::sync`
 instead: the host re-reads the value and records nothing.
+
+### The host's tempo
+
+A delay or an LFO that keeps time with the song reads the host's tempo from
+`block.transport`, a [`Transport`](../crates/host/src/transport.rs). It also
+says whether the song plays, where it is in beats and in samples, its time
+signature, where the bar starts, and the loop. Each part is an `Option`, because
+hosts send different parts. The standalone app and its dev host have no song,
+and a plugin in the JUCE adapter gets none. So the plugin needs a value of its
+own for a missing tempo.
+
+The processor of [`examples/delay`](../examples/delay/src/lib.rs) reads the
+tempo in each block, because a song's tempo can change:
+
+```rust
+let seconds = self.params.seconds(&block.transport);
+self.delay.set((seconds * self.sample_rate).max(1.0));
+```
+
+`seconds` is a method of its parameters. The echoes are a note apart, or as far
+apart as the time parameter says when Sync is off or the host sends no tempo.
+`beats` is the length of the note that Sync is on, and `LONGEST` is the longest
+delay that the processor has room for:
+
+```rust
+fn seconds(&self, transport: &Transport) -> f32 {
+    let seconds = match (self.sync.get().beats(), transport.tempo) {
+        (Some(beats), Some(tempo)) => (beats * 60.0 / tempo) as f32,
+        // Sync is off, or the host sends no tempo.
+        _ => self.time.get() / 1_000.0,
+    };
+    seconds.min(LONGEST)
+}
+```
+
+The tempo is in beats per minute, and a beat is a quarter note whatever the time
+signature is. Hapto leaves out a tempo of 0, so the division is safe. The
+transport is the song at the block's first frame, and `Transport::after` returns
+it at a later one, for an LFO that follows the bar. A test plays the plugin in a
+song with `Play::set_transport`
+([`examples/delay/tests/delay.rs`](../examples/delay/tests/delay.rs)).
 
 ## 3. The plugin and its parts
 

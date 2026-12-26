@@ -8,6 +8,7 @@
 //! opened it, unless a test renders on another thread through a [`Handle`].
 
 mod midi;
+mod song;
 
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
@@ -61,9 +62,9 @@ use super::render::{BufferList, buffers_of};
 use super::selectors::ParameterEvent;
 use super::view::instance_of;
 use super::{code, params, type_code};
-use crate::Plugin;
 use crate::engine::Engine;
 use crate::engine::timer::pump;
+use crate::{Plugin, Transport};
 use midi::Recorder;
 pub use midi::{MidiOut, MidiOutCallback};
 
@@ -338,6 +339,12 @@ pub struct TestHost<P: Plugin> {
     /// What the host's MIDI output callbacks received, in a box whose
     /// address they hold.
     recorder: Box<Recorder>,
+    /// Every song that the host has had, whose addresses its callbacks hold.
+    #[expect(
+        clippy::vec_box,
+        reason = "the callbacks hold each song's address, which mustn't change"
+    )]
+    songs: RefCell<Vec<Box<Transport>>>,
     plugin: PhantomData<fn() -> P>,
 }
 
@@ -381,6 +388,7 @@ impl<P: Plugin> TestHost<P> {
             input: Box::new(AtomicU32::new(0.25_f32.to_bits())),
             provoked: Cell::new(0),
             recorder: Box::new(Recorder::new()),
+            songs: RefCell::default(),
             plugin: PhantomData,
         };
         host.listen();

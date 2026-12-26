@@ -1260,6 +1260,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hapto-example-delay"
+version = "0.1.0"
+dependencies = [
+ "hapto-host",
+ "hapto-params",
+ "hapto-testkit",
+]
+
+[[package]]
 name = "hapto-example-eq"
 version = "0.1.0"
 dependencies = [

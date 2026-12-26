@@ -618,6 +618,17 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `Block::transport` gives a processor the host's song at the block's first
+  frame: whether it plays, records and loops, its tempo and time signature, its
+  place in beats and in samples, its bar's start and its loop. The VST3 and
+  Audio Units exporters read it from the host. Each part is `None` when the host
+  doesn't say, as all of them are in the app and through the C interface. A
+  tempo is always above 0. `Transport::after` returns the song at a later frame
+  of the block. `Block::with_transport`, `StandaloneBlock::with_transport`,
+  `Play::set_transport` and `set_transport` of the VST3 and Audio Units test
+  hosts set it for a test.
+- `examples/delay`: an echo that is a note apart at the host's tempo, or as far
+  apart as its time parameter says when the host sends no tempo.
 - A plain value can keep its data in an `Arc`, as a `Value<Arc<T>>`, bound to a
   page and saved with the project. `Value::get` of one copies a pointer and not
   the data. Hapto turns on serde's `rc` feature for it, so the serde in every
@@ -1698,6 +1709,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- A `Smoother` that makes a small move in a large value, such as a delay's time
+  in frames, takes its whole time. Each step was too small for such a value, so
+  it stood still and then jumped on the last frame. A move down no longer passes
+  its target when rounding brings it there early.
 - A VST3 instrument that declares no orchestral articulations no longer crashes
   Cubase 16.0.10 as it is added to an instrument track. Cubase asks such a
   plugin for its table of articulations and crashes when the table is empty,

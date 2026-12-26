@@ -152,15 +152,14 @@ impl Smoother {
             }
             left => {
                 self.left = left.saturating_sub(1);
-                let moved = match self.step {
-                    Step::Add(amount) => self.value + amount,
-                    Step::Scale(ratio) => self.value * ratio,
-                };
-                // Rounding must not carry the value past its target.
-                self.value = if self.value <= self.target {
-                    moved.min(self.target)
-                } else {
-                    moved.max(self.target)
+                self.value = match self.step {
+                    // Counted back from the target. A small step added to
+                    // a large value rounds to nothing, and the whole move
+                    // would come in the last frame.
+                    Step::Add(amount) => self.target - amount * self.left as f32,
+                    // Rounding must not carry the value past its target.
+                    Step::Scale(ratio) if ratio < 1.0 => (self.value * ratio).max(self.target),
+                    Step::Scale(ratio) => (self.value * ratio).min(self.target),
                 };
             }
         }

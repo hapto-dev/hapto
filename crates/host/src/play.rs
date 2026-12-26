@@ -10,7 +10,7 @@ use hapto_ump::{Attribute, ByteStream, ChannelMessage, ChannelVoice, Origin, sca
 
 use crate::layout::Width;
 use crate::standalone::{Standalone, StandaloneAudio, StandaloneBlock, partly_overlapping};
-use crate::{Event, Plugin, widths};
+use crate::{Event, Plugin, Transport, widths};
 
 /// A [`Play`]'s block size, unless [`Play::with_blocks`] sets the sizes.
 const BLOCK: usize = 512;
@@ -86,6 +86,8 @@ pub struct Play<P: Plugin> {
     queue: Vec<(usize, Event)>,
     /// The number of frames played.
     played: usize,
+    /// The host's song, and the frame of the play that it was set at.
+    song: (Transport, usize),
     bytes: ByteStream,
     /// The host's name for the next note.
     next_note: u32,
@@ -143,6 +145,7 @@ impl<P: Plugin> Play<P> {
             next_block: 0,
             queue: Vec::new(),
             played: 0,
+            song: (Transport::default(), 0),
             bytes: ByteStream::new(0),
             next_note: 0,
             patience: PATIENCE,
@@ -494,6 +497,32 @@ impl<P: Plugin> Play<P> {
         );
     }
 
+    /// Sets what the host says of its song at the next frame played. The song
+    /// goes on with the frames from there and around its loop, unless
+    /// `transport` says that it's stopped. A play has no song until this is
+    /// called.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    #[doc = include_str!("../doc/gain.rs")]
+    /// use hapto_host::Transport;
+    /// use hapto_host::play::Play;
+    ///
+    /// let mut play = Play::<Gain>::new(48_000.0);
+    /// let mut transport = Transport::default();
+    /// transport.playing = Some(true);
+    /// transport.tempo = Some(120.0);
+    /// transport.position_beats = Some(0.0);
+    /// play.set_transport(transport);
+    /// // One second, after which the song is at its third beat. A synced
+    /// // plugin reads the tempo and the place from each block.
+    /// play.render(48_000);
+    /// ```
+    pub fn set_transport(&mut self, transport: Transport) {
+        self.song = (transport.checked(), self.played);
+    }
+
     /// Plays the next `frames` frames in blocks, with silent inputs and the
     /// MIDI sent for them, and returns the output.
     ///
@@ -576,6 +605,7 @@ impl<P: Plugin> Play<P> {
             self.next_block = (self.next_block + 1) % self.blocks.len();
             let length = size.min(frames - at);
             let (start, end) = (self.played + at, self.played + at + length);
+            let (song, song_start) = self.song;
             let midi = self.take(start, end);
             let mut outputs: Vec<&mut [f32]> = channels
                 .iter_mut()
@@ -585,7 +615,9 @@ impl<P: Plugin> Play<P> {
                 .iter()
                 .map(|channel| &channel[at..at + length])
                 .collect();
-            let block = StandaloneBlock::new(&inputs, &mut outputs).with_midi(length, &midi);
+            let block = StandaloneBlock::new(&inputs, &mut outputs)
+                .with_midi(length, &midi)
+                .with_transport(song.after(start - song_start, self.sample_rate));
             self.audio.process(block, |out| {
                 sent.extend(out.iter().map(|event| Event {
                     offset: event.offset + u32::try_from(at).unwrap_or(u32::MAX),
