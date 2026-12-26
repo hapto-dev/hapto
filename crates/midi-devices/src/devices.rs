@@ -271,9 +271,11 @@ impl Looks {
     }
 
     /// Schedules four looks after a notification at `now`, the first half a
-    /// second later and each wait twice the last.
+    /// second later, or sooner if one is due sooner, and each wait twice the
+    /// last. So notifications that keep coming don't put the look off.
     fn marked(&mut self, now: std::time::Instant) {
-        self.next = Some(now + FIRST);
+        let first = now + FIRST;
+        self.next = Some(self.next.map_or(first, |next| next.min(first)));
         self.wait = FIRST;
         self.left = LOOKS - 1;
     }
@@ -342,6 +344,22 @@ mod tests {
         }
         // Half a second, then one, two and four seconds after each look.
         assert_eq!(seen, [500, 1500, 3500, 7500]);
+    }
+
+    #[test]
+    fn notices_that_keep_coming_do_not_put_the_look_off() {
+        let start = std::time::Instant::now();
+        let mut looks = Looks::new(true);
+        let mut seen = Vec::new();
+        // Another program makes and drops a port ten times a second.
+        for millis in (0..=2_000).step_by(100) {
+            let now = start + Duration::from_millis(millis);
+            looks.marked(now);
+            if looks.due(now) {
+                seen.push(millis);
+            }
+        }
+        assert_eq!(seen, [500, 1100, 1700]);
     }
 
     #[test]

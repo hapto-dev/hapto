@@ -1870,3 +1870,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   sounds no longer keeps the chord, for a plugin that replies to MIDI-CI. The
   output stays open for the replies, so nothing ended its notes. It now closes
   and opens again, and a close ends them.
+- A MIDI device that is plugged in shows up within half a second in
+  `hapto-midi-devices`' list while others keep coming and going. Each notice of
+  the system put the next read of the list off by half a second, so a program
+  that kept making and dropping ports kept the list from ever being read.
