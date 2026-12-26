@@ -7,6 +7,9 @@ use alsa_sys as sys;
 
 use super::{Address, Caps, Client, Version, ump};
 
+/// The type of a port that is a card's own socket.
+const TYPE_HARDWARE: std::ffi::c_uint = 1 << 16;
+
 /// One port in the sequencer's list.
 #[derive(Debug, Clone)]
 pub(crate) struct PortEntry {
@@ -16,6 +19,9 @@ pub(crate) struct PortEntry {
     /// The sound card that the client stands for, if any.
     pub(crate) card: Option<u32>,
     pub(crate) caps: Caps,
+    /// Whether the port is a card's own, and not a virtual card's, whose
+    /// ports lead to other programs.
+    pub(crate) is_hardware: bool,
     /// The client's MIDI version, or MIDI 1.0 if this alsa-lib has no UMP
     /// calls.
     pub(crate) version: Version,
@@ -48,6 +54,7 @@ impl Client {
                     name: port.name(),
                     card,
                     caps: port.caps(),
+                    is_hardware: port.is_hardware(),
                     version,
                 });
             }
@@ -162,6 +169,12 @@ impl PortInfo {
     fn name(&self) -> String {
         // SAFETY: the info, filled, whose name lives as long as it does.
         unsafe { text(sys::snd_seq_port_info_get_name(self.0)) }
+    }
+
+    fn is_hardware(&self) -> bool {
+        // SAFETY: the info, filled.
+        let kind = unsafe { sys::snd_seq_port_info_get_type(self.0) };
+        kind & TYPE_HARDWARE != 0
     }
 
     fn caps(&self) -> Caps {

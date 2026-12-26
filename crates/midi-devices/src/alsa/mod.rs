@@ -106,6 +106,8 @@ pub(crate) struct Listed {
     caps: Caps,
     /// The sound card that the port is on, or `None` for another app's port.
     card: Option<u32>,
+    /// Whether the port is the card's own, and not a virtual card's.
+    is_hardware: bool,
 }
 
 /// Returns every device, inputs first, each in the sequencer's order.
@@ -213,6 +215,7 @@ fn listed() -> Vec<Listed> {
             version: entry.version,
             caps: entry.caps,
             card: entry.card,
+            is_hardware: entry.is_hardware,
         })
         .collect();
     let mut places = PLACES.lock().unwrap_or_else(PoisonError::into_inner);

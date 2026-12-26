@@ -416,6 +416,31 @@ fn a_burst_of_note_offs_reaches_a_synth_whose_room_is_the_kernels_own() {
 }
 
 #[test]
+fn an_app_that_reads_ten_times_a_second_gets_every_message() {
+    // Between two reads, each of these is more than the 200 events that the
+    // kernel holds for the app.
+    let mut synth = Fake::synth("slow synth");
+    let device = listed("slow synth", Direction::Output);
+    let (mut outputs, mut writer) = outputs(4096);
+    outputs.open(&device).expect("the test's synth opens");
+    let notes: Vec<Event> = (0..300)
+        .map(|at| Event::new(0, [0x2090_0040 | (at % 128) << 8, 0, 0, 0]))
+        .collect();
+    let long = packets(0, &sysex(12_000));
+    let short: Vec<Event> = (0..150).flat_map(|_| packets(0, &sysex(8))).collect();
+    for (events, bytes) in [(notes, 900), (long, 12_002), (short, 150 * 10)] {
+        writer.write(Instant::now(), 48_000.0, &events);
+        let mut heard = 0;
+        let started = Instant::now();
+        while heard < bytes && Instant::now().since(started) < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(100));
+            heard += synth.taken().len();
+        }
+        assert_eq!(heard, bytes);
+    }
+}
+
+#[test]
 fn a_dense_stream_reaches_an_app_on_time() {
     // A second of 3,000 messages a second, three times what a cable carries,
     // as ten fingers of MPE send.

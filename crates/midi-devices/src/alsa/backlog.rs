@@ -24,9 +24,10 @@ pub(super) struct Backlog {
 
 impl Backlog {
     /// Opens the file of the card's port `listed`, or returns `None` for an
-    /// app's port or where the system has no such file.
+    /// app's port, for a virtual card's, whose file tells of other bytes, or
+    /// where the system has no such file.
     pub(super) fn open(listed: &Listed) -> Option<Backlog> {
-        let card = listed.card?;
+        let card = listed.card.filter(|_| listed.is_hardware)?;
         let (first, last, output) = match listed.version {
             Version::Legacy => {
                 let device = listed.address.port / PORTS_PER_DEVICE;

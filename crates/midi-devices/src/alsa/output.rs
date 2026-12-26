@@ -228,6 +228,8 @@ pub(super) struct Line {
     pace: Pace,
     /// Tells what waits at a card's port, where the system does.
     backlog: Option<Backlog>,
+    /// The device's port.
+    address: Address,
 }
 
 /// What one send carries.
@@ -264,52 +266,80 @@ impl Line {
             return Err(OpenError::Gone);
         }
         let parser = Parser::new().ok_or(OpenError::NoMemory)?;
+        let backlog = Backlog::open(listed);
+        let mut room = Room::of(listed);
+        if let Some(app) = client.room_at(address.client) {
+            room = room.holding(app.events);
+        } else if listed.card.is_some() && backlog.is_none() {
+            // Nothing tells what waits there, so a SysEx goes in small pieces.
+            room.piece = room.piece.min(256);
+        }
         Ok(Line {
             client,
             parser,
             port,
-            pace: Pace::new(Room::of(listed), Instant::now()),
-            backlog: Backlog::open(listed),
+            pace: Pace::new(room, Instant::now()),
+            backlog,
+            address,
         })
     }
 
-    /// Returns how long from `now` until `bytes` more may go, or `None` if
-    /// they may go now.
+    /// Returns how long from `now` until `outgoing` may go, or `None` if it
+    /// may go now.
     ///
-    /// Where the pace has no room for them, it first takes what the kernel
-    /// says still waits at a card's port, because a USB synth drains far
-    /// faster than a cable.
-    fn wait_for(&mut self, bytes: usize, now: Instant) -> Option<Duration> {
-        let wait = self.pace.room_in(bytes, now)?;
-        let Some(waiting) = self.backlog.as_mut().and_then(Backlog::waiting) else {
-            return Some(wait);
+    /// The pace only guesses how fast a port drains, so the kernel is asked
+    /// what still waits there wherever it tells. A card's file takes longer to
+    /// read than a short message to send, so for one it is read only where the
+    /// pace has no room. It is read before each piece of a SysEx, because
+    /// another app's messages may wait there too.
+    fn wait_for(&mut self, outgoing: Outgoing<'_>, now: Instant) -> Option<Duration> {
+        let units = self.pace.room.units(outgoing);
+        let wait = self.pace.room_in(units, now);
+        let is_message = matches!(outgoing, Outgoing::Message(_));
+        if wait.is_none() && is_message && self.backlog.is_some() {
+            return None;
+        }
+        let Some(waiting) = self.waiting() else {
+            return wait;
         };
         self.pace.found(waiting);
         self.pace
-            .room_in(bytes, now)
+            .room_in(units, now)
             .map(|wait| wait.min(ASK_AGAIN))
+    }
+
+    /// Returns how many units wait at the port now, or `None` where nothing
+    /// tells.
+    fn waiting(&mut self) -> Option<usize> {
+        match &mut self.backlog {
+            Some(card) => Some(card.waiting()?.div_ceil(self.pace.room.buffered)),
+            None => {
+                let app = self.client.room_at(self.address.client)?;
+                Some(app.events.saturating_sub(app.free))
+            }
+        }
     }
 
     /// Sends `outgoing` if the pace allows it now.
     fn send(&mut self, outgoing: Outgoing<'_>, now: Instant) -> Sent {
-        let (Outgoing::Message(bytes) | Outgoing::Piece(bytes)) = outgoing;
-        if let Some(wait) = self.wait_for(bytes.len(), now) {
+        if let Some(wait) = self.wait_for(outgoing, now) {
             return Sent::Wait(wait);
         }
+        let units = self.pace.room.units(outgoing);
         let sent = match outgoing {
             Outgoing::Message(message) => self.client.send(&mut self.parser, self.port, message),
             Outgoing::Piece(piece) => self.client.send_sysex(self.port, piece),
         };
         match sent {
             Ok(()) => {
-                self.pace.sent(bytes.len());
+                self.pace.sent(units);
                 Sent::Went
             }
             // The device's buffer is full after all, so the pace treats the
             // port as full, and the send waits for it to drain.
             Err(SendError::Full) => {
                 self.pace.fill(now);
-                Sent::Wait(self.pace.room_in(bytes.len(), now).unwrap_or_default())
+                Sent::Wait(self.pace.room_in(units, now).unwrap_or_default())
             }
             Err(SendError::Refused) => Sent::Refused,
         }
@@ -323,9 +353,12 @@ struct Room {
     /// The bytes of a SysEx that one unit holds. Any other message fits one,
     /// except in a buffer of bytes.
     unit: usize,
+    /// The units that an event with a SysEx takes beside those that hold its
+    /// bytes.
+    header: usize,
     /// The bytes that one unit takes in a card's buffer.
     buffered: usize,
-    /// The units that may wait there, half of what the kernel holds, because
+    /// The units that may wait there, less than the kernel holds, because
     /// other apps may send to the port too.
     ahead: f64,
     /// The units that the port is taken to drain in a second.
@@ -340,6 +373,7 @@ impl Room {
     /// at 31,250 baud and ten bits a byte.
     const CARD: Room = Room {
         unit: 1,
+        header: 0,
         buffered: 1,
         ahead: 2048.0,
         per_second: 3125.0,
@@ -349,16 +383,20 @@ impl Room {
     /// which it takes as many as a cable carries notes.
     const MIDI2_CARD: Room = Room {
         unit: 6,
+        header: 0,
         buffered: 8,
         ahead: 256.0,
         per_second: 3125.0 / 3.0,
         piece: 256,
     };
     /// Another app's port, with the 200 events that the kernel holds for an
-    /// app that asks for no more, and 28 bytes of a SysEx in each. It never
-    /// runs over while the app reads every 20 ms.
+    /// app that asks for no more, and 28 bytes of a SysEx in each. The pace is
+    /// a guess for a port of the kernel's own, such as Midi Through, behind
+    /// which nothing tells what waits. It holds while the app there reads
+    /// every 20 ms.
     const APP: Room = Room {
         unit: 28,
+        header: 1,
         buffered: 1,
         ahead: 100.0,
         per_second: 5_000.0,
@@ -368,6 +406,7 @@ impl Room {
     /// SysEx one event for each packet.
     const MIDI2_APP: Room = Room {
         unit: 6,
+        header: 0,
         piece: 256,
         ..Room::APP
     };
@@ -379,6 +418,26 @@ impl Room {
             (true, Version::UmpMidi1 | Version::UmpMidi2) => Room::MIDI2_CARD,
             (false, Version::Legacy) => Room::APP,
             (false, Version::UmpMidi1 | Version::UmpMidi2) => Room::MIDI2_APP,
+        }
+    }
+
+    /// Returns the room of an app for which the kernel holds `events`. A
+    /// quarter of them stays free for what other apps send.
+    fn holding(self, events: usize) -> Room {
+        let ahead = events * 3 / 4;
+        let longest = ahead.saturating_sub(self.header).max(1) * self.unit;
+        Room {
+            ahead: ahead as f64,
+            piece: self.piece.min(longest),
+            ..self
+        }
+    }
+
+    /// Returns how many units `outgoing` takes.
+    fn units(&self, outgoing: Outgoing<'_>) -> usize {
+        match outgoing {
+            Outgoing::Message(bytes) => bytes.len().div_ceil(self.unit),
+            Outgoing::Piece(bytes) => self.header + bytes.len().div_ceil(self.unit),
         }
     }
 }
@@ -402,32 +461,28 @@ impl Pace {
         }
     }
 
-    /// Returns how long from `now` until `bytes` more fit, or `None` if they
+    /// Returns how long from `now` until `units` more fit, or `None` if they
     /// fit now. An empty port takes anything.
-    fn room_in(&mut self, bytes: usize, now: Instant) -> Option<Duration> {
+    fn room_in(&mut self, units: usize, now: Instant) -> Option<Duration> {
         self.drain(now);
-        let over = self.held + self.units(bytes) - self.room.ahead;
+        let over = self.held + units as f64 - self.room.ahead;
         (self.held > 0.0 && over > 0.0)
             .then(|| Duration::from_secs_f64(over.min(self.held) / self.room.per_second))
     }
 
-    fn sent(&mut self, bytes: usize) {
-        self.held += self.units(bytes);
+    fn sent(&mut self, units: usize) {
+        self.held += units as f64;
     }
 
-    /// Takes `waiting`, the bytes in a card's buffer now, for what waits.
-    fn found(&mut self, waiting: usize) {
-        self.held = waiting.div_ceil(self.room.buffered) as f64;
+    /// Takes `units`, which the kernel says wait now, for what waits.
+    fn found(&mut self, units: usize) {
+        self.held = units as f64;
     }
 
     /// Treats the port as full at `now`.
     fn fill(&mut self, now: Instant) {
         self.drain(now);
         self.held = self.held.max(self.room.ahead);
-    }
-
-    fn units(&self, bytes: usize) -> f64 {
-        bytes.div_ceil(self.room.unit) as f64
     }
 
     fn drain(&mut self, now: Instant) {
@@ -468,11 +523,30 @@ mod tests {
     fn an_app_is_kept_100_events_ahead() {
         let mut pace = Pace::new(Room::APP, START);
         for _ in 0..100 {
-            assert_eq!(pace.room_in(3, START), None);
-            pace.sent(3);
+            assert_eq!(pace.room_in(1, START), None);
+            pace.sent(1);
         }
         // One event over, at 5,000 a second.
-        assert_eq!(pace.room_in(3, START), Some(Duration::from_micros(200)));
+        assert_eq!(pace.room_in(1, START), Some(Duration::from_micros(200)));
+    }
+
+    #[test]
+    fn a_sysex_takes_an_event_of_its_own_beside_those_of_its_bytes() {
+        let bytes = [0; 29];
+        assert_eq!(Room::APP.units(Outgoing::Piece(&bytes)), 3);
+        assert_eq!(Room::APP.units(Outgoing::Message(&bytes[..3])), 1);
+        assert_eq!(Room::CARD.units(Outgoing::Piece(&bytes)), 29);
+    }
+
+    #[test]
+    fn an_app_that_holds_few_events_gets_a_sysex_in_pieces_that_fit() {
+        for events in [1, 2, 10, 200, 2000] {
+            let room = Room::APP.holding(events);
+            let piece = vec![0; room.piece];
+            let units = room.units(Outgoing::Piece(&piece));
+            assert!(units <= events.max(2), "{units} of {events}");
+        }
+        assert_eq!(Room::APP.holding(200).piece, 4000);
     }
 
     #[test]
@@ -484,8 +558,9 @@ mod tests {
             (Room::APP, 200.0),
             (Room::MIDI2_APP, 200.0),
         ] {
-            let pace = Pace::new(room, START);
-            assert!(pace.units(room.piece) < holds, "{room:?}");
+            let piece = vec![0; room.piece];
+            let units = room.units(Outgoing::Piece(&piece));
+            assert!((units as f64) < holds, "{room:?}");
             assert!(room.ahead <= holds / 2.0, "{room:?}");
         }
     }

@@ -188,6 +188,29 @@ pub(super) fn client_name() -> &'static CStr {
     NAME.get_or_init(|| c_string(crate::app_name::app_name()))
 }
 
+/// The kernel's `struct snd_seq_client_pool`, which holds a client's rooms in
+/// events.
+#[repr(C)]
+#[derive(Default)]
+struct ClientPool {
+    client: c_int,
+    output_pool: c_int,
+    input_pool: c_int,
+    output_room: c_int,
+    output_free: c_int,
+    input_free: c_int,
+    reserved: [[u8; 32]; 2],
+}
+
+/// The room for what an app hasn't read yet, in events.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct AppRoom {
+    /// How many the kernel holds at most.
+    pub(super) events: usize,
+    /// How many more it has room for now.
+    pub(super) free: usize,
+}
+
 /// A sequencer client of the app's own, which closes when it drops.
 #[derive(Debug)]
 pub(super) struct Client {
@@ -347,6 +370,27 @@ impl Client {
         // SAFETY: the subscription made, freed once.
         unsafe { sys::snd_seq_port_subscribe_free(subscription) };
         is_connected
+    }
+
+    /// Returns the room of the app whose client is `client`, or `None` for a
+    /// client of the kernel's, such as a card's.
+    pub(super) fn room_at(&self, client: u8) -> Option<AppRoom> {
+        // `SNDRV_SEQ_IOCTL_GET_CLIENT_POOL`. alsa-lib's own call for it asks
+        // for the caller's client alone.
+        const GET_CLIENT_POOL: libc::Ioctl = libc::_IOWR::<ClientPool>(b'S' as u32, 0x4B);
+        let mut pool = ClientPool {
+            client: client.into(),
+            ..ClientPool::default()
+        };
+        let fd = self.poll_fds().first()?.fd;
+        // SAFETY: the sequencer's open descriptor, and the struct that this
+        // request reads and fills.
+        let answer = unsafe { libc::ioctl(fd, GET_CLIENT_POOL, &raw mut pool) };
+        let events = usize::try_from(pool.input_pool).ok()?;
+        (answer >= 0 && events > 0).then(|| AppRoom {
+            events,
+            free: usize::try_from(pool.input_free).unwrap_or(0),
+        })
     }
 
     /// Returns the descriptors that a poll waits on for an event to come in.
