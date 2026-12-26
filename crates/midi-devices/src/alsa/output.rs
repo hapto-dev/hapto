@@ -41,6 +41,9 @@ const ASK_AGAIN: Duration = Duration::from_millis(1);
 /// How long a send waits for the pace once the output has begun to close,
 /// before it gives up, so a device that never drains can't hold the close.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
+/// The longest piece of a SysEx, in bytes, that a closing output still waits
+/// to send. A cable takes it in 82 ms.
+const LAST_PIECE: usize = 256;
 
 /// An output, which sends from its ring while open and closes when it drops.
 #[derive(Debug)]
@@ -174,8 +177,10 @@ impl Sender<'_> {
     /// Sends `outgoing` once the pace allows it, and returns whether the
     /// device took it.
     ///
-    /// The wait gives up once the output has been closing for
-    /// [`CLOSE_WAIT`].
+    /// The wait gives up once the device has left or the output has been
+    /// closing for [`CLOSE_WAIT`]. A piece of a SysEx longer than
+    /// [`LAST_PIECE`] gives up as the close begins, because it would fill the
+    /// card's buffer ahead of the note-offs.
     fn send(&mut self, outgoing: Outgoing<'_>) -> bool {
         loop {
             match self.line.send(outgoing, Instant::now()) {
@@ -184,11 +189,16 @@ impl Sender<'_> {
                 Sent::Wait(wait) => {
                     if self.waiter.is_stopping() {
                         let since = *self.stopping_since.get_or_insert_with(Instant::now);
-                        if Instant::now().since(since) >= CLOSE_WAIT {
+                        if outgoing.is_piece_over(LAST_PIECE)
+                            || Instant::now().since(since) >= CLOSE_WAIT
+                        {
                             return false;
                         }
                     }
                     self.wait(Some(wait));
+                    if self.has_left() {
+                        return false;
+                    }
                 }
             }
         }
@@ -239,6 +249,13 @@ enum Outgoing<'a> {
     Message(&'a [u8]),
     /// A piece of a SysEx.
     Piece(&'a [u8]),
+}
+
+impl Outgoing<'_> {
+    /// Returns whether this is a piece of a SysEx longer than `most` bytes.
+    fn is_piece_over(self, most: usize) -> bool {
+        matches!(self, Outgoing::Piece(piece) if piece.len() > most)
+    }
 }
 
 /// What came of a send.
