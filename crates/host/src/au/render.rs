@@ -38,7 +38,7 @@ use super::instance::{Instance, PARAM_ERROR, Shared, check, status};
 use super::is_instrument;
 use super::midi_out::Lists;
 use crate::boundary::queue::Timed;
-use crate::engine::{Engine, MidiIn, Outcome};
+use crate::engine::{Engine, HostBlock, MidiIn, Outcome};
 use crate::{Event, Plugin};
 
 /// The flag of a notification before the render.
@@ -552,17 +552,15 @@ unsafe fn play<P: Plugin>(
             shared.midi_out_lost.fetch_add(lost, Ordering::Relaxed);
         }
     };
-    // SAFETY: the caller's contract, passed on.
-    let outcome = unsafe {
-        engine.process(
-            frames,
-            &buffers.inputs,
-            &buffers.outputs,
-            |_| {},
-            midi,
-            sent,
-        )
+    let block = HostBlock {
+        frames,
+        inputs: &buffers.inputs,
+        outputs: &buffers.outputs,
+        // SAFETY: this is inside the host's render.
+        transport: unsafe { shared.host_callbacks.get().transport() },
     };
+    // SAFETY: the caller's contract, passed on.
+    let outcome = unsafe { engine.process(block, |_| {}, midi, sent) };
     if outcome != Outcome::Silent {
         return false;
     }

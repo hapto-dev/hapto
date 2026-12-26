@@ -5,7 +5,7 @@ pub use hapto_ump::{Event, EventList};
 
 use crate::Audio;
 use crate::layout::{Layout, Width};
-use crate::{Midi, MidiOut};
+use crate::{Midi, MidiOut, Transport};
 
 /// The most frames a processor is built for per block: 65,536, about 1.4
 /// seconds at 48 kHz.
@@ -90,9 +90,8 @@ impl ProcessSetup {
 
 /// One block, as [`Processor::process`](crate::Processor::process) gets it.
 ///
-/// Everything here is lent by the exporter for one call. A sidechain or
-/// transport joins this struct when it is designed, so adding one does not
-/// change the trait.
+/// Everything here is lent by the exporter for one call. A sidechain joins
+/// this struct when it is designed, so adding one does not change the trait.
 ///
 /// # Examples
 ///
@@ -151,19 +150,35 @@ pub struct Block<'a, L: Layout> {
     /// plays, for a plugin that declares
     /// [`PluginInfo::midi_output`](crate::PluginInfo::midi_output).
     pub midi_out: MidiOut<'a>,
+    /// The host's song at the block's first frame: its tempo, its place and
+    /// whether it plays, each as far as the host says.
+    ///
+    /// It stays the same for the whole block. VST3 and Audio Units give it
+    /// once a block, so a tempo change inside a block arrives with the next
+    /// one.
+    pub transport: Transport,
 }
 
 impl<'a, L: Layout> Block<'a, L> {
     /// Creates a block over `audio`, with `midi` in and `midi_out` to send
     /// into, for an exporter or a test that drives a processor.
     ///
-    /// Pass [`Midi::default`] for a block with no MIDI in.
+    /// Pass [`Midi::default`] for a block with no MIDI in. The block comes
+    /// from a host that says nothing of its song, unless
+    /// [`with_transport`](Self::with_transport) sets one.
     pub fn new(audio: Audio<'a, L>, midi: Midi<'a>, midi_out: MidiOut<'a>) -> Self {
         Block {
             audio,
             midi,
             midi_out,
+            transport: Transport::default(),
         }
+    }
+
+    /// Returns the block with `transport` as what the host says of its song.
+    #[must_use]
+    pub fn with_transport(self, transport: Transport) -> Self {
+        Block { transport, ..self }
     }
 }
 

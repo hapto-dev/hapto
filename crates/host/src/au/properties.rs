@@ -39,6 +39,7 @@ use super::midi_out::{self, PacketCallback, sends_midi};
 use super::params::{self, StringFromValue, ValueFromString};
 use super::presets::{self, has_factory_presets};
 use super::protocol::ProtocolSet;
+use super::transport::HostCallbacks;
 use super::view::{self, OWNER, Owner};
 use super::{is_instrument, state, takes_midi};
 use crate::Plugin;
@@ -345,7 +346,7 @@ impl<P: Plugin> Instance<P> {
                 out.write(self.shared.max_frames.load(Ordering::Acquire));
             }
             Property::BypassEffect => out.write(u32::from(self.bypassed(set))),
-            Property::HostCallbacks => out.write(self.state().host_callbacks),
+            Property::HostCallbacks => out.write(self.shared.host_callbacks.get().0),
             Property::PresentPreset => {
                 let (number, name) = presets::present(engine, &self.state());
                 out.write(AUPreset {
@@ -450,7 +451,11 @@ impl<P: Plugin> Instance<P> {
             // A host that clears them passes no data, and an older one passes
             // fewer than all.
             Property::HostCallbacks => {
-                self.state().host_callbacks = data.read_least(0)?;
+                let callbacks = HostCallbacks(data.read_least(0)?);
+                // A swap keeps each value, so the same one again adds none.
+                self.shared
+                    .host_callbacks
+                    .update(|current| (*current != callbacks).then_some(callbacks));
                 None
             }
             Property::PresentPreset => {

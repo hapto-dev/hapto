@@ -248,12 +248,13 @@ What keeps that true:
   host, through the standalone exporter: MIDI 1.0's bytes, MIDI 2.0's
   messages, notes named as VST3 names them and any typed message, each at a
   frame of the whole play, in blocks of any sizes, rendered into a `Sound`.
-  `render` plays an instrument, with silent inputs, and `render_through`
-  plays an effect's input through it (`examples/gain/tests/gain.rs`). A
-  `Sound` gives its `peak` and its `rms` over any frames. An instrument's tests
-  check that a phrase sounds the same, bit for bit, in every form that `Play`
-  sends and at every block size (`examples/synth/tests/synth.rs`). A render
-  panics when the plugin did.
+  `render` plays an instrument, with silent inputs, and `render_through` plays
+  an effect's input through it (`examples/gain/tests/gain.rs`). `set_transport`
+  gives the play a song, which goes on with the frames and around its loop
+  (`crates/host/tests/play.rs`). A `Sound` gives its `peak` and its `rms`
+  over any frames. An instrument's tests check that a phrase sounds the same,
+  bit for bit, in every form that `Play` sends and at every block size
+  (`examples/synth/tests/synth.rs`). A render panics when the plugin did.
 
   A typed message, such as `NoteOn::new(Key::A4, 0.5)` or a controller's
   `message` on any group and channel, goes through `Play::message` as the
@@ -314,25 +315,23 @@ plugin is activated on the main thread and never grown.
 Allocation is checked by test. Each crate with audio-thread code has a test
 target named `alloc_gate` (`tests/alloc_gate.rs`): `hapto-host`, `hapto-learn`,
 `hapto-params`, `hapto-ump`, `hapto-midi`, `hapto-midi-devices`, `hapto-audio`,
-`hapto-standalone`, and the example EQ, gain and synth. `hapto-testkit` has one
-too, which checks the gate itself, and so does `hapto-bridge`, whose tick runs
-on every main-thread tick of an open editor and allocates nothing while nothing
-moved. So does `hapto-ci`, whose reading, chunking and Mcoded7 allocate
-nothing, so that a device's firmware without an allocator can use them, and
-whose responder's ticks allocate nothing while initiators subscribe to
-ChannelList, ProgramList and the two lists of controllers and nothing
-changes, or while a controller's label grows back into room that the list
-kept.
-`hapto-standalone`'s audio path is
-private to the crate, so its gate reaches it through `hapto_standalone::gate`,
-a hidden module open to the gate alone. On macOS, `hapto-host`'s gate also
-renders through the Audio Units
-exporter with `hapto_host::au::TestHost`, as AudioToolbox calls it, into an
-`Output` made before the gate, so the test host's render allocates nothing
-either. It renders with MIDI out too, through each of the host's output
-callbacks, which copy what they receive into room that the test host made
-beforehand: a few messages, lists that fill, the longest SysEx and MIDI-CI's
-replies, a burst of which goes out over two renders. Each:
+`hapto-standalone`, and the example EQ, delay, gain and synth. `hapto-testkit`
+has one too, which checks the gate itself, and so does `hapto-bridge`, whose
+tick runs on every main-thread tick of an open editor and allocates nothing
+while nothing moved. So does `hapto-ci`, whose reading, chunking and Mcoded7
+allocate nothing, so that a device's firmware without an allocator can use them,
+and whose responder's ticks allocate nothing while initiators subscribe to
+ChannelList, ProgramList and the two lists of controllers and nothing changes,
+or while a controller's label grows back into room that the list kept.
+`hapto-standalone`'s audio path is private to the crate, so its gate reaches it
+through `hapto_standalone::gate`, a hidden module open to the gate alone. On
+macOS, `hapto-host`'s gate also renders through the Audio Units exporter with
+`hapto_host::au::TestHost`, as AudioToolbox calls it, into an `Output` made
+before the gate, so the test host's render allocates nothing either. It renders
+with MIDI out too, through each of the host's output callbacks, which copy what
+they receive into room that the test host made beforehand: a few messages, lists
+that fill, the longest SysEx and MIDI-CI's replies, a burst of which goes out
+over two renders. Each:
 
 1. installs the counting allocator once: `hapto_testkit::install_alloc_gate!();`
 2. builds and activates what it tests outside the gate, where allocating is

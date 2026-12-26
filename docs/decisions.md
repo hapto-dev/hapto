@@ -198,6 +198,7 @@ comments never cite an id: they state the reason in words, and
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
 | D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Guard tests run each path with a large value on a small stack, and CI checks the stack frames of the functions that those tests instantiate. Where a plain value is kept is [a separate decision](#d165-where-a-plain-value-is-kept). | to confirm |
 | D165 | [Where does Hapto keep a plain value, so that a large one doesn't overflow the stack? (D139, D164)](#d165-where-a-plain-value-is-kept) | Inline, and `Value::new` doesn't compile for a value of more than 8 KiB, with a build error that says to keep its longest array in a `Vec`. Undo's commits keep the values that the writes replace, so no write clones the value. serde's `rc` feature is on. | to confirm |
+| D170 | [How does a processor read the host's tempo and transport? (D23, D59, D62, D122)](#d170-the-hosts-song-in-a-block) | From `Block::transport`, a `Transport` with an `Option` for each part, so that a host that doesn't say differs from one whose song stands still. It says whether the song plays, records and loops, its tempo and time signature, its place in beats and in samples, its bar's start and its loop. The VST3 and Audio Units exporters read it from the host. The app has no song, and the C interface passes none yet. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -651,8 +652,9 @@ that never asks keeps its
 block whole, so a convolver or an FFT is never cut short; one that sends while
 it spans makes its
 spans with `Spans::new` from the block's audio and MIDI and keeps the block's
-`midi_out`. A sidechain or transport joins `Block` later without changing the
-trait. `PluginInfo::midi_output` declares the output to the host. Without it
+`midi_out`. The host's song is a part of `Block` too (D170). A sidechain joins
+it later without changing the trait. `PluginInfo::midi_output` declares the
+output to the host. Without it
 the list has no room, so a processor that sends loses everything, and a debug
 build's block panics for it, which a test host reports as a fault. Parameter
 changes still reach the host through the exporter, never this list. The C
@@ -13283,6 +13285,93 @@ lets a type give undo a form of its own, such as a key into a store in place of
 a copy, waits for a type that needs it.
 
 [History](decision-history.md#d165-where-a-plain-value-is-kept)
+
+### D170. The host's song in a block
+
+**Question and C++ Seam.** How does a processor read the host's tempo and
+transport? (D23, D59, D62, D122) A JUCE processor asks its `AudioPlayHead` for
+a `PositionInfo` inside `processBlock`. Its tempo, places, time signature and
+loop are optional, and whether the song plays, records and loops are plain
+`bool`s, so a host that doesn't say reads as stopped. Not checked against the
+C++ Seam.
+
+**Rust.** `Block::transport` is a `Transport`, the host's song at the block's
+first frame. The `Processor` trait doesn't change, and neither does
+`Block::new`, whose block has a transport that says nothing.
+`Block::with_transport` sets one.
+
+- **What it holds.** Whether the song plays, records and loops, the tempo, the
+  time signature, the place in beats and in samples, where the bar starts, and
+  the loop's start and end. A beat is a quarter note in each, as VST3 and Audio
+  Units count. A `TimeSignature` returns its bar's length in beats, so
+  a plugin doesn't forget that a bar of 6/8 has three. The type is
+  `#[non_exhaustive]`, so a video frame rate can join it later.
+- **What the host doesn't say.** Every field is an `Option`. A synced effect
+  needs a value of its own for a host that sends no tempo, and the type makes it
+  choose one. The app has no song, where `playing` is `None` and not
+  `Some(false)`, so an arpeggiator that waits for the host's Play still runs
+  there.
+- **What no processor can use.** The engine leaves out a tempo that isn't above
+  0, a time signature with a 0, a place that isn't finite, a bar that starts
+  after the place and a loop that doesn't end after it starts, for every
+  exporter at once. So a plugin divides by the tempo without a check. A place
+  before the song's start stays, because a count-in has one. REAPER 7.86 on
+  macOS sends a bar that starts after the place, because its Audio Units host
+  takes a bar of 7/8 as seven beats long.
+- **Later in a block.** `Transport::after` returns the song some frames on, at
+  the block's tempo. A song that stands still doesn't move, and one that passes
+  its loop's end goes on from the loop's start. Cubase 16 does that inside a
+  block, and REAPER 7 ends the block there. The engine calls it for each piece
+  of a long block, because a piece is a call of its own to the plugin. It is
+  public because an LFO or an arpeggiator that follows the song to the frame
+  needs the same steps.
+- **CLAP.** A host sends a tempo change as an event inside a block. An exporter
+  can end a piece there, as the engine does for a profile's change, so CLAP
+  needs no change to the trait.
+- **VST3.** The exporter reads the block's `ProcessContext`, each part only when
+  its flag says that it holds. It asks for those parts through
+  `IProcessContextRequirements`, since a host may leave out what no plugin asks
+  for. The format has no flag for whether the song plays, records or loops, or
+  for the place in samples, so with a context those are always there. A block
+  without a context says nothing.
+- **Audio Units.** The render asks the callbacks that the host set through
+  `kAudioUnitProperty_HostCallbacks`: the beat and tempo, the musical time, and
+  the transport. The newer callback for the transport also says whether the host
+  records. Without an answer from it, the exporter asks the older one. Each
+  callback gets a place for every value, because JUCE passes them all, and a
+  number that it leaves unwritten arrives as `None`. Apple lets a host say that
+  it records while it is only ready to. Setting the callbacks during a render
+  returns before the render ends, as with Apple's own classes. A wait for the
+  render could lock up a host whose callback takes a lock that the host holds as
+  it sets them.
+- **Tests.** `Play::set_transport` plays a song that goes on with the frames.
+  `vst3::TestHost::set_transport` and `au::TestHost::set_transport` send one as
+  their format does, and it stands still from block to block, so a test controls
+  each block's place.
+
+Open: the C interface passes no song, so a plugin in the JUCE adapter reads
+`None` in every field. It needs a new version of the interface, whose record of
+a block grows. The dev host passes none in VST3 either, so a synced plugin is
+tried in a DAW.
+
+Tests pass each part of a process context alone, each callback alone, a refusing
+one and one that writes half its answer, and a song through each exporter and
+through a block in pieces. A plugin that wrote down each block's song read it
+right in Cubase 16.0.10 and REAPER 7.41 on Windows: stopped, playing, recording
+and in a loop, through a change of tempo and of time signature. In REAPER 7.86
+on macOS, through Audio Units, the same check found one fault, REAPER's bar in
+7/8. Cubase starts a little before the place that it plays from, so a song that
+plays from its start begins at a place below 0. `examples/delay` is an echo
+whose time is a note at the host's tempo, or a time of its own without one.
+
+To confirm, chosen by one owner on 2026-12-26:
+
+- an `Option` in every field, `playing`, `recording` and `looping` included
+- the transport as a part of the block, and not of each span of it
+- the bar's start and the loop in the first version
+- the engine leaving out what no processor can use
+- `Transport::after` as a part of the public API
+- the C interface without a song for now
 
 ## How to read this
 

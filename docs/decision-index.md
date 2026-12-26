@@ -2747,6 +2747,31 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/saved_values.rs`: `Song`, `a_saved_value_at_the_limit_loads_on_a_stack_of_1_mib`
 - test `crates/host/tests/values.rs`: `a_fields_type_may_name_self`
 
+### D170. The host's song in a block
+
+[Record section](decisions.md#d170-the-hosts-song-in-a-block)
+
+- `crates/host/src/transport.rs`: module, `Transport`, `Transport::checked`, `Transport::after`, `Transport::looped`, `TimeSignature`, `LoopPoints`
+- `crates/host/src/audio.rs`: `Block::transport`, `Block::with_transport`
+- `crates/host/src/engine/process.rs`: `HostBlock`, `Active::sample_rate`, `pieces`
+- `crates/host/src/vst3/component/transport.rs`: module, `REQUIREMENTS`, `read`, `write`
+- `crates/host/src/vst3/component.rs`: `Component::getProcessContextRequirements`
+- `crates/host/src/au/transport.rs`: module, `HostCallbacks`, `HostCallbacks::transport`
+- `crates/host/src/standalone.rs`: `StandaloneBlock::transport`, `StandaloneBlock::with_transport`
+- `crates/host/src/play.rs`: `Play::set_transport`
+- `crates/host/src/vst3/test_host.rs`: `TestHost::set_transport`, `AudioSide::set_transport`
+- `crates/host/src/au/test_host/song.rs`: module, `TestHost::set_transport`
+- `examples/delay/src/lib.rs`: module, `DelayParams::seconds`, `DelayProcessor`
+- test `crates/host/src/transport/tests.rs`: module, `a_value_that_no_processor_can_use_is_as_if_the_host_did_not_say`, `the_song_goes_on_with_the_frames_and_into_its_next_bar`, `a_stopped_song_stands_still_and_one_that_does_not_say_goes_on`, `a_place_that_cannot_be_worked_out_later_is_not_known_there`, `a_song_goes_from_its_loop_s_end_to_the_loop_s_start`, `a_song_s_samples_follow_its_beats_around_a_loop_that_is_no_whole_frames`, `a_place_on_a_bar_line_is_in_the_bar_that_starts_there`, `a_place_too_large_to_move_on_is_not_known_later`
+- test `crates/host/src/engine/process/tests.rs`: `each_piece_gets_the_host_s_song_at_its_own_start`, `a_processor_never_reads_a_tempo_that_no_song_has`
+- test `crates/host/src/vst3/tests/transport.rs`: module
+- test `crates/host/src/au/tests/transport.rs`: module
+- test `crates/host/src/standalone/tests.rs`: `an_app_s_song_reaches_the_processor_and_an_app_without_one_says_nothing`
+- test `crates/host/tests/play.rs`: `a_play_s_song_goes_on_with_its_frames_until_it_stops`, `a_long_play_s_song_is_still_on_its_bar_lines`
+- test `examples/delay/tests/delay.rs`: module
+- test `examples/delay/tests/host.rs`: module
+- test `examples/delay/tests/alloc_gate.rs`: module
+
 ## Parameters
 
 ### P1. One store per parameter

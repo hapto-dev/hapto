@@ -1,0 +1,49 @@
+[package]
+name = "hapto-example-delay"
+description = "An echo that keeps time with the host's tempo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["audio", "plugin", "delay", "tempo", "example"]
+categories = ["multimedia::audio"]
+publish.workspace = true
+
+# Who the plugin is, to every host: `hapto_host::manifest_info!` reads it,
+# with the version and description above.
+[package.metadata.hapto]
+name = "Hapto Example Delay"
+vendor = "Hapto"
+id = "dev.hapto.example-delay"
+vst3-class-id = "7e00e182-8b2f-42d1-834c-a97eb179e00a"
+au-codes = { subtype = "SmDl", manufacturer = "Hapt" }
+category = "effect"
+features = ["delay"]
+
+[lib]
+# The cdylib is the VST3 module, and on macOS the Audio Unit's module as
+# well. The rlib lets tests drive it in-process.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["vst3", "au"]
+# The VST3 module's entry points, through Hapto's exporter.
+vst3 = ["hapto-host/vst3"]
+# The Audio Unit's entry point, through Hapto's exporter, on macOS. Elsewhere
+# it builds nothing.
+au = ["hapto-host/au"]
+
+[dependencies]
+hapto-host = { workspace = true, features = ["manifest"] }
+hapto-params = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+hapto-host = { workspace = true, features = ["test-host"] }
+# The allocation gate (`tests/alloc_gate.rs`).
+hapto-testkit.workspace = true
+
+[lints]
+workspace = true

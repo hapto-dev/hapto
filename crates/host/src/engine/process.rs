@@ -39,7 +39,7 @@ use crate::boundary::{AudioSlot, Channels, FlushDenormals};
 use crate::faults::Fault;
 use crate::layout::Width;
 use crate::midi_sender::MidiInbox;
-use crate::{Audio, Block, Event, EventList, Plugin, ProcessSetup, Processor, Status};
+use crate::{Audio, Block, Event, EventList, Plugin, ProcessSetup, Processor, Status, Transport};
 use boxed::build;
 pub(super) use boxed::hand_back;
 
@@ -66,6 +66,9 @@ pub(super) struct Active<R> {
     /// The plugin's processor, boxed so that moving the activation's state
     /// moves a pointer and not the processor.
     pub(super) processor: Box<R>,
+    /// The activation's sample rate, at which the host's song moves on from
+    /// one piece of a block to the next.
+    sample_rate: f64,
     channels: Channels,
     /// The block's MIDI in as the exporter hands it over, before it is put
     /// in time order.
@@ -174,6 +177,7 @@ impl<R> Active<R> {
             out_room(max_out_events, ci.as_deref()),
             P::INFO.midi_groups,
         );
+        audio.sample_rate = setup.sample_rate;
         if replies {
             audio.ci_ports = midi_ci::Ports::with_room(max_events);
         }
@@ -216,6 +220,7 @@ impl<R> Active<R> {
     ) -> Self {
         Active {
             processor,
+            sample_rate: Setup::FALLBACK.sample_rate,
             channels: Channels::new(layout.inputs, layout.outputs, max_frames),
             arrivals: Arrivals::with_room(max_events, groups),
             events: EventList::with_capacity(max_events),
@@ -836,6 +841,21 @@ pub(super) fn install<R>(
     held.replace(audio)
 }
 
+/// One block as an exporter's host hands it over: its length, its channels and
+/// what the host says of its song.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HostBlock<'a> {
+    /// How many frames it has, 0 for one that plays nothing.
+    pub(crate) frames: usize,
+    /// The input channels, any of them null.
+    pub(crate) inputs: &'a [*mut f32],
+    /// The output channels, any of them null.
+    pub(crate) outputs: &'a [*mut f32],
+    /// The host's song at the block's first frame, as the host gave it. The
+    /// engine leaves out the values that a processor can't use.
+    pub(crate) transport: Transport,
+}
+
 /// What a block came to, for the shell to answer its host with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -848,7 +868,7 @@ pub(crate) enum Outcome {
 }
 
 impl<P: Plugin, H: HostLink> Engine<P, H> {
-    /// Processes one block of `frames` frames, in this order:
+    /// Processes `block`, in this order:
     ///
     /// - `automation` hands over the host's automation queue by queue, which
     ///   lands before the block.
@@ -894,10 +914,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     ///
     /// # Safety
     ///
-    /// Each non-null pointer in `inputs` is valid for reading, and in
-    /// `outputs` for reading and writing, `frames` floats until this call
-    /// returns, and nothing else reads or writes them meanwhile. Any two of
-    /// them are one buffer or share no float: an output may be the same
+    /// Each non-null pointer in the block's `inputs` is valid for reading, and
+    /// in its `outputs` for reading and writing, `frames` floats until this
+    /// call returns, and nothing else reads or writes them meanwhile. Any two
+    /// of them are one buffer or share no float: an output may be the same
     /// buffer as an input, as a host processing in place hands it.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     #[cfg_attr(
@@ -909,9 +929,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     )]
     pub(crate) unsafe fn process(
         &self,
-        frames: usize,
-        inputs: &[*mut f32],
-        outputs: &[*mut f32],
+        block: HostBlock<'_>,
         automation: impl FnOnce(&mut Points<'_>),
         midi: impl FnOnce(&mut MidiIn<'_>),
         sent: impl FnOnce(&[Event]),
@@ -919,8 +937,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let _audio = audio_thread::enter();
         let sent = |events: &[Event], _: &[To]| sent(events);
         // SAFETY: this function's contract, passed on whole.
-        let block = || unsafe { self.play(frames, inputs, outputs, automation, midi, sent) };
-        self.faults.guard(Outcome::Silent, block)
+        let play = || unsafe { self.play(block, automation, midi, sent) };
+        self.faults.guard(Outcome::Silent, play)
     }
 
     /// Does what [`process`](Self::process) does, for a host with several
@@ -938,17 +956,15 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub(crate) unsafe fn process_routed(
         &self,
-        frames: usize,
-        inputs: &[*mut f32],
-        outputs: &[*mut f32],
+        block: HostBlock<'_>,
         automation: impl FnOnce(&mut Points<'_>),
         midi: impl FnOnce(&mut MidiIn<'_>),
         sent: impl FnOnce(&[Event], &[To]),
     ) -> Outcome {
         let _audio = audio_thread::enter();
         // SAFETY: this function's contract, passed on whole.
-        let block = || unsafe { self.play(frames, inputs, outputs, automation, midi, sent) };
-        self.faults.guard(Outcome::Silent, block)
+        let play = || unsafe { self.play(block, automation, midi, sent) };
+        self.faults.guard(Outcome::Silent, play)
     }
 
     /// Runs the block, and catches the panics of the processor, `midi` and
@@ -960,9 +976,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     unsafe fn play(
         &self,
-        frames: usize,
-        inputs: &[*mut f32],
-        outputs: &[*mut f32],
+        block: HostBlock<'_>,
         automation: impl FnOnce(&mut Points<'_>),
         midi: impl FnOnce(&mut MidiIn<'_>),
         sent: impl FnOnce(&[Event], &[To]),
@@ -976,7 +990,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // After the host's writes, as JUCE's wrapper reads them outside the
         // plugin's `processBlock` and its `ScopedNoDenormals`.
         let _flush = FlushDenormals::new();
-        if frames == 0 {
+        if block.frames == 0 {
             // `keep` runs the exporter's code, so a panic in it is counted
             // and faults no processor.
             run_held(&self.audio, |audio| {
@@ -995,7 +1009,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             }
             let (inbox, route) = (&self.midi_inbox, (&self.tied, &self.host));
             // SAFETY: this function's contract.
-            let status = unsafe { pieces(audio, inbox, route, frames, inputs, outputs) };
+            let status = unsafe { pieces(audio, inbox, route, block) };
             self.blocks.played();
             self.request_programs(audio.midi.midi());
             // `sent` is the exporter's code too. The block has already
@@ -1057,6 +1071,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 /// reaches the processor after the last piece, so the messages past the
 /// end, which play in the last piece, come before it.
 ///
+/// Each piece gets the host's song at its own first frame, moved on from the
+/// block's as [`Transport::after`] says.
+///
 /// # Safety
 ///
 /// As [`Engine::process`].
@@ -1064,12 +1081,18 @@ unsafe fn pieces<R: Processor>(
     audio: &mut Active<R>,
     inbox: &MidiInbox,
     (tied, params): (&Tied, &AudioParams),
-    frames: usize,
-    inputs: &[*mut f32],
-    outputs: &[*mut f32],
+    block: HostBlock<'_>,
 ) -> Status {
+    let HostBlock {
+        frames,
+        inputs,
+        outputs,
+        transport,
+    } = block;
+    let transport = transport.checked();
     let Active {
         processor,
+        sample_rate,
         channels,
         events,
         sysex_dropped,
@@ -1148,7 +1171,8 @@ unsafe fn pieces<R: Processor>(
         status = unsafe {
             channels.run(inputs, outputs, offset, length, |block| {
                 let audio = Audio::new(block, length);
-                processor.process(Block::new(audio, piece, MidiOut::new(out_events)))
+                let block = Block::new(audio, piece, MidiOut::new(out_events));
+                processor.process(block.with_transport(transport.after(offset, *sample_rate)))
             })
         };
         let start = u32::try_from(offset).unwrap_or(u32::MAX);

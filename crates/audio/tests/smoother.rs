@@ -45,6 +45,49 @@ fn a_linear_move_adds_the_same_amount_each_frame() {
 }
 
 #[test]
+fn a_small_move_in_a_large_value_takes_its_whole_time() {
+    // A delay's time in frames. Each step is less than such a value can hold.
+    for (from, to) in [
+        (18_000.0_f32, 17_995.5_f32),
+        (72_000.0, 71_940.05),
+        (288_000.0, 288_480.8),
+    ] {
+        let mut smoother = Smoother::linear(0.1, 192_000.0);
+        smoother.set(from);
+        smoother.set(to);
+        let ramp = steps(&mut smoother, 19_200);
+        let amount = (to - from) / 19_200.0;
+        let largest = ramp
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .fold(0.0, f32::max);
+        // One step, and the rounding of the two values that it's between.
+        assert!(
+            largest <= amount.abs() + 2.0 * from * f32::EPSILON,
+            "{from} to {to}: a step of {largest}"
+        );
+        assert_eq!(ramp.last(), Some(&to));
+    }
+}
+
+#[test]
+fn an_exponential_move_that_rounding_brings_to_its_target_early_stays_there() {
+    // Over so many frames, the rounding of each of these ratios carries the
+    // value past its target.
+    for (from, to) in [(2.0_f32, 1.0_f32), (1.0, 0.5), (0.9, 1.0), (0.3, 1.0)] {
+        let mut smoother = Smoother::exponential(1.0, 192_000.0);
+        smoother.set(from);
+        smoother.set(to);
+        let ramp = steps(&mut smoother, 192_000);
+        let (low, high) = (from.min(to), from.max(to));
+        assert!(
+            ramp.iter().all(|value| (low..=high).contains(value)),
+            "{from} to {to}"
+        );
+    }
+}
+
+#[test]
 fn an_exponential_move_multiplies_by_the_same_ratio_and_never_passes_its_target() {
     for (from, to) in [(0.25_f32, 4.0_f32), (4.0, 0.25)] {
         let mut smoother = Smoother::exponential(0.010, 48_000.0);

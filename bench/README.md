@@ -195,8 +195,9 @@ wrapper decides it behaves as A does:
    `compare.py` draws every write from the parity example's table of 0..1 steps
    and the values the EQ stores for them, and sends only one that moves the
    stored value.
-4. **The process context.** A and C ask for a full process context and B for
-   none. The host fills it for every build, so none pays for what another skips.
+4. **The process context.** A and C ask for a full process context, and B for
+   the parts that a `Transport` holds, which it reads in each block. The host
+   fills it for every build, so none pays for what another skips.
 5. **Block size.** The host tells every build the largest block it will send. B
    and C play a longer one in pieces, and JUCE treats the size as an estimate.
 6. **Values a `float` holds.** JUCE's wrapper hands A and C a host's 0..1 as

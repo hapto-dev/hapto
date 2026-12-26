@@ -34,9 +34,9 @@ versioning](https://semver.org/): before 1.0, a minor version may break the API.
   a plugin's editor in the host's window on all three), the Audio Units exporter
   (AUv2, macOS), the C interface and the generic JUCE adapter, the page's React
   hooks, protocol and native side, MIDI in and out through every exporter and
-  the standalone app's devices, the example gain, EQ, synth and scope, the MIDI
-  probe, the standalone app and its dev host on Windows, Linux and macOS,
-  `cargo hapto`, and the comparison against plain JUCE.
+  the standalone app's devices, the host's tempo and transport in VST3 and Audio
+  Units, the example plugins, the standalone app and its dev host on Windows,
+  Linux and macOS, `cargo hapto`, and the comparison against plain JUCE.
 - **Not built:** the CLAP exporter.
   [ROADMAP.md](ROADMAP.md) says what comes next.
 
@@ -55,10 +55,10 @@ reader (`macros`), a plugin's build script (`build`), the
 the page in a plugin's window (`webview`), a plugin as an app of its own
 (`standalone`) and the computer's MIDI devices it reads (`midi-devices`), the
 plugin author's command, `cargo hapto` (`cli`), and test tools (`testkit`).
-Beside them are the example plugins in `examples/` (a gain, an EQ, a synth, a
-scope and the MIDI probe), the page's React hooks (`page`), the generic JUCE
-adapter (`adapters/juce`), the repository's tasks (`xtask`), the fuzz targets
-(`fuzz`) and the comparison against plain JUCE (`bench`).
+Beside them are the example plugins in `examples/` (a gain, an EQ, a delay, a
+synth, a scope and the MIDI probe), the page's React hooks (`page`), the generic
+JUCE adapter (`adapters/juce`), the repository's tasks (`xtask`), the fuzz
+targets (`fuzz`) and the comparison against plain JUCE (`bench`).
 [ARCHITECTURE.md](ARCHITECTURE.md#codemap) says what each one is.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) has the codemap, the invariants and the

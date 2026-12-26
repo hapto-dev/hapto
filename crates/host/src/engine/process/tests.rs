@@ -10,10 +10,10 @@ use hapto_ump::{
 };
 
 use super::super::tied::Tied;
-use super::{Active, Rank, Role, ends_a_sound, fill, keep, pieces, whole_within};
+use super::{Active, HostBlock, Rank, Role, ends_a_sound, fill, keep, pieces, whole_within};
 use crate::layout::{AnyLayout, Width};
 use crate::midi_sender::{MidiInbox, MidiSender, ROOM};
-use crate::{Block, Event, Processor, Status};
+use crate::{Block, Event, Processor, Status, TimeSignature, Transport};
 
 /// What one piece handed the processor: its frames, each event's offset and
 /// tag, and the drops its list reported.
@@ -60,8 +60,14 @@ unsafe fn untied<R: Processor>(
 ) -> Status {
     let set = ParamSet::from_decls([]).expect("no declarations");
     let route = (&Tied::default(), &set.audio());
+    let block = HostBlock {
+        frames,
+        inputs,
+        outputs,
+        transport: Transport::default(),
+    };
     // SAFETY: the caller's contract.
-    unsafe { pieces(audio, inbox, route, frames, inputs, outputs) }
+    unsafe { pieces(audio, inbox, route, block) }
 }
 
 /// A note-on at `offset` whose velocity is `tag`, so a test can follow it.
@@ -125,6 +131,100 @@ fn each_piece_gets_its_own_events_and_what_it_sends_lands_at_the_block_s_frames(
     let sent: Vec<_> = audio.out_events.as_slice().iter().map(tagged).collect();
     assert_eq!(sent, [(10, 1), (63, 2), (64, 3), (100, 4), (149, 5)]);
     assert_eq!(audio.out_events.dropped(), 1, "the sixth had no room");
+}
+
+/// Records the host's song at each piece.
+#[derive(Debug, Default)]
+struct Follows(Vec<Transport>);
+
+impl Processor for Follows {
+    type Layout = AnyLayout;
+
+    fn process(&mut self, block: Block<'_, AnyLayout>) -> Status {
+        self.0.push(block.transport);
+        Status::Continue
+    }
+}
+
+/// Returns the host's song at each piece of a block of 150 frames, in pieces
+/// of up to 64, when it's `transport` at the block's first frame.
+fn followed(transport: Transport) -> Vec<Transport> {
+    let max_frames = NonZeroUsize::new(64).expect("not 0");
+    let follows = Box::new(Follows::default());
+    let mut audio = Active::around(follows, Width::new(0, 0), max_frames, 6, 5, 16);
+    audio.sample_rate = 6_400.0;
+    let set = ParamSet::from_decls([]).expect("no declarations");
+    let route = (&Tied::default(), &set.audio());
+    let block = HostBlock {
+        frames: 150,
+        inputs: &[],
+        outputs: &[],
+        transport,
+    };
+    // SAFETY: a layout of no channels, so no buffer is read or written.
+    unsafe { pieces(&mut audio, &MidiInbox::default(), route, block) };
+    audio.processor.0
+}
+
+#[test]
+fn each_piece_gets_the_host_s_song_at_its_own_start() {
+    // At 6,400 Hz and 150 beats per minute, 64 frames are a fortieth of a
+    // beat, and the third bar starts in the first piece.
+    let song = Transport {
+        playing: Some(true),
+        recording: Some(false),
+        looping: Some(false),
+        tempo: Some(150.0),
+        time_signature: Some(TimeSignature {
+            numerator: 4,
+            denominator: 4,
+        }),
+        position_beats: Some(7.99),
+        position_samples: Some(-100),
+        bar_start: Some(4.0),
+        loop_points: None,
+    };
+    let places = |heard: &[Transport]| -> Vec<_> {
+        heard
+            .iter()
+            .map(|at| {
+                let beats = at.position_beats.map(|beats| (beats * 1e6).round() / 1e6);
+                (at.position_samples, beats, at.bar_start)
+            })
+            .collect()
+    };
+    let heard = followed(song);
+    assert_eq!(heard[0], song, "the block's own start");
+    assert_eq!(
+        places(&heard),
+        [
+            (Some(-100), Some(7.99), Some(4.0)),
+            (Some(-36), Some(8.015), Some(8.0)),
+            (Some(28), Some(8.04), Some(8.0)),
+        ]
+    );
+    assert!(heard.iter().all(|at| at.tempo == Some(150.0)));
+
+    let stopped = Transport {
+        playing: Some(false),
+        ..song
+    };
+    assert_eq!(followed(stopped), [stopped; 3], "it stands still");
+}
+
+#[test]
+fn a_processor_never_reads_a_tempo_that_no_song_has() {
+    let broken = Transport {
+        playing: Some(true),
+        tempo: Some(0.0),
+        position_beats: Some(f64::NAN),
+        ..Transport::default()
+    };
+    let expected = Transport {
+        playing: Some(true),
+        ..Transport::default()
+    };
+    assert_eq!(followed(broken), [expected; 3]);
 }
 
 #[test]

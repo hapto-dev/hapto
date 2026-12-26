@@ -62,6 +62,7 @@ pub(super) mod midi_out;
 mod pool;
 mod profiles;
 mod program;
+pub(super) mod transport;
 
 use super::view;
 
@@ -70,12 +71,12 @@ use super::text::copy_utf16;
 use crate::boundary::{AudioSlot, guard};
 use crate::engine::timer::Source;
 use crate::engine::{
-    Engine, HostLink, MAX_SKIPPED_QUEUES, MidiIn, Outcome, Points, Release, Restart, Setup,
-    TAIL_INFINITE, TAIL_NONE,
+    Engine, HostBlock, HostLink, MAX_SKIPPED_QUEUES, MidiIn, Outcome, Points, Release, Restart,
+    Setup, TAIL_INFINITE, TAIL_NONE,
 };
 use crate::faults::{Fault, Faults, report_line};
 use crate::layout::Width;
-use crate::{MAX_STATE_BYTES, Plugin, first_width, widths};
+use crate::{MAX_STATE_BYTES, Plugin, Transport, first_width, widths};
 use buses::{arrangement, bus_channels, channels_of, has_input, set_silence_flags, silence};
 use profiles::Told;
 
@@ -483,8 +484,14 @@ impl<P: Plugin> Component<P> {
         };
         if data.symbolicSampleSize != SymbolicSampleSizes_::kSample32 as int32 {
             // The host's writes still land; the block is refused unplayed.
+            let block = HostBlock {
+                frames: 0,
+                inputs: &[],
+                outputs: &[],
+                transport: Transport::default(),
+            };
             // SAFETY: no channel is passed, so none needs to be valid.
-            unsafe { engine.process(0, &[], &[], writes, |_| {}, |_| {}) };
+            unsafe { engine.process(block, writes, |_| {}, |_| {}) };
             return kResultFalse;
         }
         let events = data.inputEvents;
@@ -551,6 +558,15 @@ impl<P: Plugin> Component<P> {
                 bus_channels(data.outputs, data.numOutputs),
             )
         };
+        // SAFETY: the SDK makes `processContext` null or the host's
+        // `ProcessContext`, valid for reads until `process` returns.
+        let context = unsafe { data.processContext.as_ref() };
+        let block = HostBlock {
+            frames,
+            inputs,
+            outputs,
+            transport: context.map(transport::read).unwrap_or_default(),
+        };
         // SAFETY: as above: each channel holds `frames` floats for this
         // call, and the host touches none of them meanwhile. The engine also
         // asks that any two channels are one buffer or share no float, which
@@ -558,7 +574,7 @@ impl<P: Plugin> Component<P> {
         // or an input handed again as its output in place. A host that broke
         // it would get wrong audio, not an unsound access: `Channels` gives
         // no two channels a float in common.
-        match unsafe { engine.process(frames, inputs, outputs, writes, midi, sent) } {
+        match unsafe { engine.process(block, writes, midi, sent) } {
             Outcome::Empty => {}
             // SAFETY: as above, as `silence` requires.
             Outcome::Silent => unsafe { silence(data) },
@@ -1022,7 +1038,7 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
 
 impl<P: Plugin> IProcessContextRequirementsTrait for Component<P> {
     unsafe fn getProcessContextRequirements(&self) -> uint32 {
-        0
+        transport::REQUIREMENTS
     }
 }
 

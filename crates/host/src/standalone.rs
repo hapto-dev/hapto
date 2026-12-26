@@ -37,10 +37,10 @@ use raw_window_handle::{HandleError, HasWindowHandle};
 
 use crate::boundary::{ParentWindow, guard};
 use crate::engine::{
-    EditorSlot, Engine, HostLink, MidiIn, Opened, Outcome, Release, Restart, Setup, To,
+    EditorSlot, Engine, HostBlock, HostLink, MidiIn, Opened, Outcome, Release, Restart, Setup, To,
 };
 use crate::layout::Width;
-use crate::{Event, LoadError, Plugin, Size, Status, Tail, widths};
+use crate::{Event, LoadError, Plugin, Size, Status, Tail, Transport, widths};
 
 /// The most channels a block of the audio side carries each way: its lists
 /// of them live on the audio thread's stack, so a block allocates nothing.
@@ -514,6 +514,7 @@ impl<P: Plugin> StandaloneAudio<P> {
             midi,
             ports,
             midi_ci,
+            transport,
         } = block;
         let ins = &inputs[..inputs.len().min(MAX_CHANNELS)];
         let outs_len = outputs.len().min(MAX_CHANNELS);
@@ -543,22 +544,19 @@ impl<P: Plugin> StandaloneAudio<P> {
                 into.push_from(event, port);
             }
         };
+        let block = HostBlock {
+            frames,
+            inputs: &in_ptrs[..ins.len()],
+            outputs: &out_ptrs[..outs_len],
+            transport,
+        };
         // SAFETY: each pointer is a channel borrowed for this call and at
         // least `frames` long, so valid for it. The outputs are exclusive
         // borrows, so none is read or written elsewhere meanwhile, and none
         // shares a float with another output or with any input. Two inputs
         // are one buffer or share no float in their first `frames`, as the
         // check above refused any other. The engine writes no input.
-        let outcome = unsafe {
-            self.engine.process_routed(
-                frames,
-                &in_ptrs[..ins.len()],
-                &out_ptrs[..outs_len],
-                |_| {},
-                midi_in,
-                sent,
-            )
-        };
+        let outcome = unsafe { self.engine.process_routed(block, |_| {}, midi_in, sent) };
         match outcome {
             Outcome::Played(status) => Some(status),
             // A block of no frames plays nothing, and is silence as a block
@@ -702,10 +700,10 @@ impl<'a> From<&'a [Event]> for Sent<'a> {
 ///
 /// [`new`](Self::new) makes a block of audio only, as long as its shortest
 /// channel. [`with_midi`](Self::with_midi) adds MIDI and sets the length, so
-/// a plugin with no channels plays its MIDI too, and
+/// a plugin with no channels plays its MIDI too,
 /// [`with_midi_ci`](Self::with_midi_ci) the port of each packet, for
-/// MIDI-CI's replies. An app can change any of the public fields
-/// afterwards.
+/// MIDI-CI's replies, and [`with_transport`](Self::with_transport) the app's
+/// song. An app can change any of the public fields afterwards.
 ///
 /// `'a` borrows the lists and the MIDI, and `'c` the channels, so an app can
 /// lend its list of outputs again for its next block.
@@ -766,6 +764,10 @@ pub struct StandaloneBlock<'a, 'c> {
     /// field is false, as it is unless the app sets it, the engine replies
     /// to nothing, and the processor receives MIDI-CI as any other SysEx.
     pub midi_ci: bool,
+    /// The app's song at the block's first frame, for an app that has one.
+    /// Unless the app sets it, the plugin reads that the app says nothing of
+    /// a song.
+    pub transport: Transport,
 }
 
 impl<'a, 'c> StandaloneBlock<'a, 'c> {
@@ -789,6 +791,7 @@ impl<'a, 'c> StandaloneBlock<'a, 'c> {
             midi: &[],
             ports: &[],
             midi_ci: false,
+            transport: Transport::default(),
         }
     }
 
@@ -812,6 +815,12 @@ impl<'a, 'c> StandaloneBlock<'a, 'c> {
             midi_ci: true,
             ..self
         }
+    }
+
+    /// Returns the block with `transport` as the app's song.
+    #[must_use]
+    pub fn with_transport(self, transport: Transport) -> Self {
+        StandaloneBlock { transport, ..self }
     }
 }
 
