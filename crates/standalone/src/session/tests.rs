@@ -1,7 +1,8 @@
 //! A session keeps the saved block between runs, writes it only when it
 //! changed, and keeps the dev host's format.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Barrier;
 
 use super::Session;
 
@@ -12,6 +13,19 @@ fn folder(name: &str) -> PathBuf {
         .join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
+}
+
+/// Returns the names of the files in `dir`.
+fn files(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .expect("listed")
+        .map(|file| {
+            file.expect("read")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
 }
 
 #[test]
@@ -29,7 +43,30 @@ fn a_kept_block_is_there_at_the_next_run() {
         second.saved_block().expect("read").as_deref(),
         Some(&b"{\"one\":1}"[..])
     );
-    assert!(!dir.join("saved.json.new").exists(), "moved over the old");
+    assert_eq!(files(&dir), ["saved.json"], "moved over the old");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn two_copies_of_the_app_that_save_at_once_leave_one_whole_block() {
+    let dir = folder("two-copies");
+    let together = Barrier::new(2);
+    // Of different lengths, as two states are.
+    let blocks = [vec![b'a'; 40_000], vec![b'b'; 300]];
+    for round in 0..20 {
+        std::thread::scope(|scope| {
+            for block in &blocks {
+                scope.spawn(|| {
+                    let mut session = Session::in_dir(dir.clone()).expect("made");
+                    together.wait();
+                    session.keep(block.clone()).expect("written");
+                });
+            }
+        });
+        let kept = std::fs::read(dir.join("saved.json")).expect("read");
+        assert!(blocks.contains(&kept), "round {round} left a mix");
+    }
+    assert_eq!(files(&dir), ["saved.json"]);
     let _ = std::fs::remove_dir_all(dir);
 }
 

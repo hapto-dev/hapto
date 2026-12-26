@@ -1859,3 +1859,6 @@ Nothing is released yet. Not built: the CLAP exporter.
   about one in a hundred. `InputsReader::read` now gives no message an earlier
   frame than the one before it on its input, which also holds for a device that
   stamps its messages out of order.
+- Two copies of a standalone app that save at the same moment no longer mix
+  their saved states into a file that the plugin refuses at the next start. Each
+  write goes to a file of its own first.
