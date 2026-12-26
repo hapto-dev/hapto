@@ -36,7 +36,7 @@ use super::time;
 use crate::Instant;
 use crate::error::OpenError;
 use crate::group::on_group_1;
-use crate::id::{Device, Direction};
+use crate::id::{Device, DeviceId, Direction};
 use crate::outputs::{Feed, Next, Sink, Takes};
 use crate::ring::{Consumer, Reading};
 use crate::worker::{Stop, Worker};
@@ -95,9 +95,10 @@ impl Output {
         let stop = Stop::default();
         let thread_stop = stop.clone();
         let wake = Arc::clone(&signal);
+        let id = device.id().clone();
         Worker::spawn("hapto midi out", stop, wake, move || {
             let _reading = reading;
-            run(sender, consumer, &signal, &thread_stop)
+            run(id, sender, consumer, &signal, &thread_stop)
         })
         .map(|worker| Output {
             worker,
@@ -119,6 +120,11 @@ impl Output {
 
     /// Tells the thread to end, which [`close`](Self::close) then waits for.
     pub(crate) fn begin_close(&self) {
+        // CoreMIDI may take a send to a device that is offline, so the
+        // thread is told that it ends no note there.
+        if self.has_left() {
+            self.left.store(true, Ordering::Release);
+        }
         self.worker.begin_stop();
     }
 
@@ -128,6 +134,7 @@ impl Output {
     /// The thread ends the notes that the device holds down before it
     /// returns.
     pub(crate) fn close(mut self) -> Option<Consumer> {
+        self.begin_close();
         self.worker.stop()
     }
 }
@@ -135,8 +142,14 @@ impl Output {
 /// Runs the output's thread, which sends each event when it is due, ends
 /// what the device holds down when `stop` is set, and returns the ring's
 /// consumer.
-fn run(mut sender: Sender, mut ring: Consumer, signal: &Signal, stop: &Stop) -> Consumer {
-    let mut feed = Feed::new(sender.line.takes());
+fn run(
+    device: DeviceId,
+    mut sender: Sender,
+    mut ring: Consumer,
+    signal: &Signal,
+    stop: &Stop,
+) -> Consumer {
+    let mut feed = Feed::new(device, sender.line.takes());
     while !stop.is_set() {
         match feed.step(&mut ring, Instant::now(), &mut sender) {
             Next::Now => {}

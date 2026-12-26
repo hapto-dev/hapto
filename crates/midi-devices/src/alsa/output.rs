@@ -31,7 +31,7 @@ use super::signal::Signal;
 use super::worker::{self, Waiter};
 use crate::Instant;
 use crate::error::OpenError;
-use crate::id::{Device, Direction};
+use crate::id::{Device, DeviceId, Direction};
 use crate::outputs::{ByteSink, Feed, Next, Takes};
 use crate::ring::{Consumer, Reading};
 use crate::worker::Worker;
@@ -74,7 +74,7 @@ impl Output {
         };
         let left = Arc::new(AtomicBool::new(false));
         let thread_left = Arc::clone(&left);
-        let address = listed.address;
+        let (id, address) = (device.id().clone(), listed.address);
         worker::spawn("hapto midi out", waiter, move |waiter| {
             // The ring is read until the thread ends, however it ends, so
             // the writer never pushes into a ring that nobody reads.
@@ -86,7 +86,7 @@ impl Output {
                 left: &thread_left,
                 stopping_since: None,
             };
-            send(sender, consumer)
+            send(id, sender, consumer)
         })
         .map(|worker| Output { left, worker })
         .ok_or((OpenError::NoMemory, None))
@@ -117,8 +117,8 @@ impl Output {
 /// Runs the output's thread, which sends each event when it is due, ends
 /// what the device holds down when the output stops it, and returns the
 /// ring's consumer.
-fn send(mut sender: Sender<'_>, mut ring: Consumer) -> Consumer {
-    let mut feed = Feed::new(Takes::Midi1);
+fn send(device: DeviceId, mut sender: Sender<'_>, mut ring: Consumer) -> Consumer {
+    let mut feed = Feed::new(device, Takes::Midi1);
     while !sender.waiter.is_stopping() {
         match feed.step(&mut ring, Instant::now(), &mut sender) {
             Next::Now => {}

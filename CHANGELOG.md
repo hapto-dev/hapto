@@ -1944,3 +1944,6 @@ Nothing is released yet. Not built: the CLAP exporter.
   again.
 - The examples of `Inputs` and `Outputs` open a device again once it is back. One
   that left and came back between two looks at the list never opened again.
+- A synth behind a MIDI interface that is unplugged while a note plays ends the
+  note once the interface is back. It played on until it was switched off, even
+  after the app had quit.

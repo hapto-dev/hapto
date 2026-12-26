@@ -5298,27 +5298,31 @@ group. A MIDI 1.0 device has no groups, and a MIDI 2.0 device through Windows
 MIDI Services takes each message on its own group (D124).
 
 A thread of each output's own takes each event once its time comes, at once if
-that has passed, so none goes early or is dropped for being late. The feed
-that it sends through hands the backend packets, in the MIDI that the device
-takes. For a device that takes MIDI 1.0, which on Linux and macOS is every
-device (D118, D121), it downgrades the event by the Default Translation
-(D114), and a backend that sends bytes reads them from the packets. Through
-Windows MIDI Services a MIDI 2.0 device takes the event as it is (D124).
-Either way, a device's first message always begins one that the plugin sent.
-What MIDI 1.0 has no message for is counted, and so are what finds no room, a
-message a device refuses, and a SysEx it can't take whole. A message that a
-device refuses as busy is sent once more. A refused note-off or pedal release
-goes out again before the next message, or every 10 ms while none comes,
-because its note would otherwise play until the output closes. A close goes on
-trying for 200 ms, unless the device has left. Once a block has handed an output
-MIDI, the writer sets the output's signal, an event whose setting never blocks,
-and it is the one call the audio thread makes. The thread waits on that signal
-while nothing waits to be sent, and for an event due later on a high-resolution
-timer of its own as well, which ends about a millisecond late, the same for
-every event, so a block's spacing holds. A wait's own timeout follows the
-system's tick, about 15.6 ms. The thread runs at the top of the normal
-priorities, so it wakes on time, and the audio thread's own priority stays
-above it.
+that has passed, so none goes early or is dropped for being late. The feed that
+it sends through hands the backend packets, in the MIDI that the device takes.
+For a device that takes MIDI 1.0, which on Linux and macOS is every device
+(D118, D121), it downgrades the event by the Default Translation (D114), and a
+backend that sends bytes reads them from the packets. Through Windows MIDI
+Services a MIDI 2.0 device takes the event as it is (D124). Either way, a
+device's first message always begins one that the plugin sent. What MIDI 1.0 has
+no message for is counted, and so are what finds no room, a message a device
+refuses, and a SysEx it can't take whole. A message that a device refuses as
+busy is sent once more. A refused note-off or pedal release goes out again
+before the next message, or every 10 ms while none comes, because its note would
+otherwise play until the output closes. A close goes on trying for 200 ms,
+unless the device has left. What the device still holds then is kept by its id
+for as long as the app runs, and the next output that opens on it ends that
+first, because a synth behind an interface that was unplugged keeps its power
+and its notes. The process keeps it rather than the `Outputs`, since the same
+unplug may take the audio device, and an app then makes its outputs anew. Once a
+block has handed an output MIDI, the writer sets the output's signal, an event
+whose setting never blocks, and it is the one call the audio thread makes. The
+thread waits on that signal while nothing waits to be sent, and for an event due
+later on a high-resolution timer of its own as well, which ends about a
+millisecond late, the same for every event, so a block's spacing holds. A wait's
+own timeout follows the system's tick, about 15.6 ms. The thread runs at the top
+of the normal priorities, so it wakes on time, and the audio thread's own
+priority stays above it.
 
 A SysEx is joined from its packets and sent whole, 256 bytes a call, which the
 thread waits on while the driver sends it, so a slow port holds up only its own

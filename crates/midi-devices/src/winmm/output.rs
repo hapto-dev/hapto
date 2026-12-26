@@ -27,7 +27,7 @@ use windows::core::PSTR;
 use super::{CLOSE_TRIES, UNPREPARE_TRIES, Waits, check};
 use crate::Instant;
 use crate::error::OpenError;
-use crate::id::{Device, Direction};
+use crate::id::{Device, DeviceId, Direction};
 use crate::outputs::{ByteSink, Feed, Next, Takes};
 use crate::ring::{Consumer, Reading};
 use crate::thread::{Join, Thread};
@@ -298,11 +298,12 @@ impl Output {
         let handle = Handle(handle);
         let (thread_shared, thread_signal) = (Arc::clone(&shared), Arc::clone(&signal));
         let until_close = consumer.reading();
+        let id = device.id().clone();
         let started = Thread::spawn("hapto midi out", move || {
             // The ring is read until the thread ends, however it ends, so
             // the writer never pushes into a ring that nobody reads.
             let _reading = reading;
-            send(handle, &thread_shared, &thread_signal, consumer)
+            send(id, handle, &thread_shared, &thread_signal, consumer)
         });
         let mut output = Output {
             handle,
@@ -396,7 +397,13 @@ impl Drop for Output {
 ///
 /// The thread waits for `signal` while nothing is waiting to be sent, and on
 /// its own timer for an event due later, which the signal also ends.
-fn send(handle: Handle, shared: &Shared, signal: &Signal, mut ring: Consumer) -> Consumer {
+fn send(
+    device: DeviceId,
+    handle: Handle,
+    shared: &Shared,
+    signal: &Signal,
+    mut ring: Consumer,
+) -> Consumer {
     raise_priority();
     let timer = Timer::new();
     let mut sender = Sender {
@@ -404,7 +411,7 @@ fn send(handle: Handle, shared: &Shared, signal: &Signal, mut ring: Consumer) ->
         shared,
         header: Box::new(Header(MIDIHDR::default())),
     };
-    let mut feed = Feed::new(Takes::Midi1);
+    let mut feed = Feed::new(device, Takes::Midi1);
     while !shared.stop.load(Ordering::Acquire) {
         match feed.step(&mut ring, Instant::now(), &mut sender) {
             Next::Now => {}

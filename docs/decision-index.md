@@ -1647,7 +1647,7 @@ move its line here; when a decision gains code, add one.
 - `crates/ump/src/bytes.rs`: `ByteStream::cut`
 - test `crates/ump/tests/bytes.rs`: `a_cut_ends_a_sysex_that_began_and_drops_one_that_did_not`
 - `crates/midi-devices/src/outputs.rs`: `Outputs`, `Outputs::open`, `Outputs::slot`, `Outputs::device`, `OutputsWriter`, `OutputsWriter::write`, `OutputsWriter::write_to`, `OutputsWriter::hand`, `OutputsWriter::untranslated`, `MAX_OUTPUTS`
-- `crates/midi-devices/src/outputs/feed.rs`: module, `Takes`, `Sink`, `ByteSink`, `Next`, `Feed`, `Feed::new`, `Feed::step`, `Feed::close`, `Feed::send`, `Feed::pass`, `Feed::release`
+- `crates/midi-devices/src/outputs/feed.rs`: module, `Takes`, `Sink`, `ByteSink`, `Next`, `STILL_ON`, `Feed`, `Feed::new`, `Feed::step`, `Feed::close`, `Feed::send`, `Feed::pass`, `Feed::release`, `takes_packet`
 - `crates/midi-devices/src/outputs/sysex.rs`: `SYSEX_BYTES`, `OutgoingSysex`, `OutgoingSysex::join`, `OutgoingSysex::cut`
 - test `crates/midi-devices/src/outputs/feed/tests.rs`: module
 - test `crates/midi-devices/src/outputs/sysex.rs`: module

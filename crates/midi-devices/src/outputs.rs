@@ -117,7 +117,8 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 /// - Every output closes when this drops.
 /// - However a device closes, its thread first ends every note and pedal
 ///   that the device holds down of what it sent, as [`OutputsWriter`]
-///   says.
+///   says. What it can't end, as when the device left, ends once an output
+///   opens on that device again.
 ///
 /// A close waits up to two seconds for the device's thread to end. Past
 /// that, the thread is stuck in the driver, so the close leaves it behind

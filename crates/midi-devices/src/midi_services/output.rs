@@ -101,9 +101,10 @@ impl Output {
         );
         let until_close = consumer.reading();
         let thread_signal = Arc::clone(&signal);
+        let id = device.id().clone();
         let thread = Thread::spawn("hapto midi out", move || {
             let _reading = reading;
-            send(sender, &thread_signal, consumer)
+            send(id, sender, &thread_signal, consumer)
         });
         // A thread that didn't start dropped its sender, and so its share.
         let Some(thread) = thread else {
@@ -167,7 +168,7 @@ impl Drop for Output {
 /// Runs the output's thread, which sends each event when it is due, in the
 /// MIDI that the endpoint takes. Once the output closes, it ends what the
 /// device holds down and returns the ring's consumer.
-fn send(mut sender: Sender, signal: &Signal, mut ring: Consumer) -> Consumer {
+fn send(device: DeviceId, mut sender: Sender, signal: &Signal, mut ring: Consumer) -> Consumer {
     raise_priority();
     let timer = Timer::new();
     // The count is read before the protocol, so a change between the two
@@ -175,11 +176,12 @@ fn send(mut sender: Sender, signal: &Signal, mut ring: Consumer) -> Consumer {
     let mut changes = watch::changes();
     // The app's own endpoint declares the MIDI 2.0 Protocol alone.
     let own = sender.place.route == Route::Own;
-    let mut feed = Feed::new(if own {
+    let takes = if own {
         Takes::Midi2Only
     } else {
         sender.takes().unwrap_or(Takes::Midi2)
-    });
+    };
+    let mut feed = Feed::new(device, takes);
     while !sender.is_stopped() {
         match feed.step(&mut ring, Instant::now(), &mut sender) {
             Next::Now => continue,

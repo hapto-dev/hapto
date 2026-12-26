@@ -3,14 +3,24 @@
 //! endpoint gets MIDI 2.0 alone, with MIDI 1.0 upgraded and no utility or UMP
 //! Stream message.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hapto_ump::{SysEx7, SysExForm};
 
 use super::*;
+use crate::id::Direction;
 use crate::ring::{Producer, ring};
 
 const START: Instant = Instant::from_nanos(1_000_000_000);
+
+/// Returns the id of a device that no other test has, because what a device
+/// still holds is kept by its id for the whole process.
+fn any_device() -> DeviceId {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let place = NEXT.fetch_add(1, Ordering::Relaxed);
+    DeviceId::new(Direction::Output, "test", place)
+}
 
 /// A device that takes every message, and records each as its bytes.
 #[derive(Default)]
@@ -97,7 +107,7 @@ fn rig(room: usize) -> (Producer, Consumer, Feed, Device) {
     (
         producer,
         consumer,
-        Feed::new(Takes::Midi1),
+        Feed::new(any_device(), Takes::Midi1),
         Device::default(),
     )
 }
@@ -264,6 +274,32 @@ fn a_close_tries_a_busy_device_again_and_one_that_left_no_more() {
 }
 
 #[test]
+fn what_a_device_still_held_ends_as_an_output_opens_on_it_again() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    producer.push(START, note_on(60));
+    producer.push(START, damper(u32::MAX));
+    run(&mut feed, &mut ring, START, &mut device);
+    // An interface that is unplugged, and later back. Its synth plays on. The
+    // system still answers that each message was sent.
+    device.left = true;
+    feed.close(&ring, &mut device);
+    let mut back = Device::default();
+    let mut open = |id: DeviceId| {
+        run(
+            &mut Feed::new(id, Takes::Midi1),
+            &mut ring,
+            START,
+            &mut back,
+        );
+        std::mem::take(&mut back.sent)
+    };
+    assert_eq!(open(any_device()), [[0; 0]; 0], "another device");
+    let endings = [vec![0x80, 60, 64], vec![0xB0, 64, 0]];
+    assert_eq!(open(feed.device.clone()), endings);
+    assert_eq!(open(feed.device.clone()), [[0; 0]; 0], "they ended once");
+}
+
+#[test]
 fn a_loss_ends_the_devices_notes_before_the_event_after_it() {
     let (mut producer, mut ring, mut feed, mut device) = rig(2);
     // A block pushes all of its events before the thread wakes, so the
@@ -349,7 +385,7 @@ fn a_byte_device_counts_every_groups_notes_on_one_set_of_channels() {
 #[test]
 fn a_midi_2_device_gets_each_packet_as_it_came_and_its_notes_end_on_their_group() {
     let (mut producer, mut ring) = ring(8);
-    let (mut feed, mut device) = (Feed::new(Takes::Midi2), Packets::default());
+    let (mut feed, mut device) = (Feed::new(any_device(), Takes::Midi2), Packets::default());
     producer.push(START, NOTE_ON_GROUP_4);
     // A per-note pitch bend, which MIDI 1.0 has no message for.
     let bend = [0x4360_3C00, 0x8000_0000, 0, 0];
@@ -365,7 +401,10 @@ fn a_midi_2_device_gets_each_packet_as_it_came_and_its_notes_end_on_their_group(
 #[test]
 fn a_midi_1_packet_device_gets_the_downgrade_on_each_messages_group() {
     let (mut producer, mut ring) = ring(8);
-    let (mut feed, mut device) = (Feed::new(Takes::Midi1Packets), Packets::default());
+    let (mut feed, mut device) = (
+        Feed::new(any_device(), Takes::Midi1Packets),
+        Packets::default(),
+    );
     producer.push(START, NOTE_ON_GROUP_4);
     run(&mut feed, &mut ring, START, &mut device);
     feed.close(&ring, &mut device);
@@ -379,7 +418,7 @@ fn a_midi_1_packet_device_gets_the_downgrade_on_each_messages_group() {
 #[test]
 fn a_packet_device_gets_a_sysex_whole_with_its_group() {
     let (mut producer, mut ring) = ring(8);
-    let (mut feed, mut device) = (Feed::new(Takes::Midi2), Packets::default());
+    let (mut feed, mut device) = (Feed::new(any_device(), Takes::Midi2), Packets::default());
     producer.push(
         START,
         SysEx7::new(2, SysExForm::Start, &[1, 2, 3, 4, 5, 6]).words(),
@@ -393,7 +432,7 @@ fn a_packet_device_gets_a_sysex_whole_with_its_group() {
 #[test]
 fn a_feed_set_to_other_midi_sends_the_next_event_and_its_endings_in_it() {
     let (mut producer, mut ring) = ring(8);
-    let (mut feed, mut device) = (Feed::new(Takes::Midi2), Packets::default());
+    let (mut feed, mut device) = (Feed::new(any_device(), Takes::Midi2), Packets::default());
     producer.push(START, NOTE_ON_GROUP_4);
     run(&mut feed, &mut ring, START, &mut device);
     feed.set_takes(Takes::Midi1Packets);
@@ -415,7 +454,10 @@ fn a_feed_set_to_other_midi_sends_the_next_event_and_its_endings_in_it() {
 #[test]
 fn the_apps_own_endpoint_gets_midi_1_upgraded_and_no_utility_or_stream_message() {
     let (mut producer, mut ring) = ring(8);
-    let (mut feed, mut device) = (Feed::new(Takes::Midi2Only), Packets::default());
+    let (mut feed, mut device) = (
+        Feed::new(any_device(), Takes::Midi2Only),
+        Packets::default(),
+    );
     // A MIDI 1.0 note-on at velocity 100, a JR Timestamp and an Endpoint
     // Info Notification, as a plugin may send them.
     producer.push(START, [0x2090_3C64, 0, 0, 0]);

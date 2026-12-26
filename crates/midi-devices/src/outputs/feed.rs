@@ -3,6 +3,7 @@
 //! SysEx to send it whole, and keeps what the device holds down, so that a
 //! loss or a close ends it.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use hapto_ump::{Bytes, Downgrade, Event, EventList, MessageType, Upgrade};
@@ -11,6 +12,7 @@ use super::sysex::OutgoingSysex;
 use crate::Instant;
 use crate::group::on_group_1;
 use crate::held::Held;
+use crate::id::DeviceId;
 use crate::ring::Consumer;
 
 /// The MIDI that a device takes, which decides what the feed sends it.
@@ -103,6 +105,19 @@ const AGAIN: Duration = Duration::from_millis(10);
 /// How long a close goes on sending what the device refuses.
 const CLOSE_TRIES: Duration = Duration::from_millis(200);
 
+/// What devices still held when their outputs closed, because they had left
+/// or took nothing, for the next output that opens on each. A synth behind a
+/// MIDI interface keeps its power, and its notes, while the interface is
+/// unplugged.
+///
+/// The process keeps it and not the app's `Outputs`, because an app may make
+/// those anew when the same unplug took its audio device.
+static STILL_ON: Mutex<Vec<(DeviceId, Held)>> = Mutex::new(Vec::new());
+
+fn still_on() -> MutexGuard<'static, Vec<(DeviceId, Held)>> {
+    STILL_ON.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// What an output's thread does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Next {
@@ -120,6 +135,7 @@ pub(crate) enum Next {
 
 /// An output's thread's side of its ring.
 pub(crate) struct Feed {
+    device: DeviceId,
     takes: Takes,
     /// What the device holds down of what the output sent it.
     held: Held,
@@ -137,15 +153,23 @@ pub(crate) struct Feed {
 }
 
 impl Feed {
-    /// Returns a feed that has sent nothing, for a device that takes `takes`,
-    /// with the room of a SysEx and of an upgrade allocated, on the output's
-    /// thread.
-    pub(crate) fn new(takes: Takes) -> Feed {
+    /// Returns a feed that has sent nothing, for `device`, which takes
+    /// `takes`, with the room of a SysEx and of an upgrade allocated, on the
+    /// output's thread.
+    ///
+    /// Its first steps end what the last output on the device couldn't.
+    pub(crate) fn new(device: DeviceId, takes: Takes) -> Feed {
+        let mut still_on = still_on();
+        let held = still_on
+            .iter()
+            .position(|(id, _)| *id == device)
+            .map(|at| still_on.swap_remove(at).1);
         Feed {
+            device,
             takes,
-            held: Held::new(),
+            owed: held.is_some(),
+            held: held.unwrap_or(Held::EMPTY),
             wanted: Held::new(),
-            owed: false,
             sysex: OutgoingSysex::new(),
             upgrade: Upgrade::new(),
             upgraded: EventList::with_capacity(UPGRADED),
@@ -204,7 +228,8 @@ impl Feed {
 
     /// Sends through `sink` the messages that end every note and pedal that
     /// the device holds down, as the output closes, and counts on `ring` those
-    /// that the device didn't take within [`CLOSE_TRIES`].
+    /// that the device didn't take within [`CLOSE_TRIES`]. The next output on
+    /// the device sends those.
     pub(crate) fn close(&mut self, ring: &Consumer, sink: &mut impl Sink) {
         self.release(sink);
         let start = Instant::now();
@@ -212,6 +237,10 @@ impl Feed {
             std::thread::sleep(AGAIN);
             self.end_unwanted(sink);
         }
+        if !self.owed {
+            return;
+        }
+        still_on().push((self.device.clone(), self.held.clone()));
         self.held.release(&Held::EMPTY, |_| {
             ring.count_dropped();
             true
@@ -239,10 +268,11 @@ impl Feed {
         self.owed = false;
         let owed = &mut self.owed;
         self.held.release(&self.wanted, |ending| {
-            let taken = sink.packet(match takes {
+            let words = match takes {
                 Takes::Midi1 | Takes::Midi1Packets => ending.midi1(),
                 Takes::Midi2 | Takes::Midi2Only => ending.midi2(),
-            });
+            };
+            let taken = takes_packet(sink, words);
             *owed = !taken;
             taken
         });
@@ -294,13 +324,19 @@ impl Feed {
             Takes::Midi1Packets | Takes::Midi2 | Takes::Midi2Only => packet.words,
         };
         self.wanted.read(counted);
-        if sink.packet(packet.words) {
+        if takes_packet(sink, packet.words) {
             self.held.read(counted);
         } else {
             self.owed = true;
             ring.count_dropped();
         }
     }
+}
+
+/// Sends `words` through `sink` and returns whether the device took them. One
+/// that left takes nothing, though ALSA and CoreMIDI answer that it did.
+fn takes_packet(sink: &mut impl Sink, words: [u32; 4]) -> bool {
+    !sink.has_left() && sink.packet(words)
 }
 
 #[cfg(test)]
