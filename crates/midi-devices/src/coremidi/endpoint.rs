@@ -7,12 +7,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use objc2_core_foundation::{CFRetained, CFString};
 use objc2_core_midi::{
-    MIDIEndpointGetEntity, MIDIEndpointRef, MIDIEntityGetDestination,
-    MIDIEntityGetNumberOfDestinations, MIDIEntityGetNumberOfSources, MIDIEntityGetSource,
-    MIDIEntityRef, MIDIGetDestination, MIDIGetNumberOfDestinations, MIDIGetNumberOfSources,
-    MIDIGetSource, MIDIObjectGetIntegerProperty, MIDIObjectGetStringProperty, MIDIObjectRef,
-    MIDIObjectSetStringProperty, MIDIProtocolID, kMIDIPropertyDisplayName, kMIDIPropertyName,
-    kMIDIPropertyOffline, kMIDIPropertyPrivate, kMIDIPropertyProtocolID, kMIDIPropertyUniqueID,
+    MIDIDeviceRef, MIDIEndpointGetEntity, MIDIEndpointRef, MIDIEntityGetDestination,
+    MIDIEntityGetDevice, MIDIEntityGetNumberOfDestinations, MIDIEntityGetNumberOfSources,
+    MIDIEntityGetSource, MIDIEntityRef, MIDIGetDestination, MIDIGetNumberOfDestinations,
+    MIDIGetNumberOfSources, MIDIGetSource, MIDIObjectGetIntegerProperty,
+    MIDIObjectGetStringProperty, MIDIObjectRef, MIDIObjectSetStringProperty, MIDIProtocolID,
+    kMIDIPropertyDisplayName, kMIDIPropertyName, kMIDIPropertyOffline, kMIDIPropertyPrivate,
+    kMIDIPropertyProtocolID, kMIDIPropertyUMPActiveGroupBitmap,
+    kMIDIPropertyUMPCanTransmitGroupless, kMIDIPropertyUniqueID,
 };
 
 use super::watch;
@@ -38,7 +40,12 @@ impl Protocol {
 /// A property that the backend reads.
 #[derive(Debug, Clone, Copy)]
 enum Property {
+    /// The groups that an endpoint of a MIDI 2.0 device carries, a bit each.
+    ActiveGroups,
     DisplayName,
+    /// Whether an endpoint also carries messages that belong to no group,
+    /// which only the one for a whole MIDI 2.0 device does.
+    Groupless,
     Name,
     Offline,
     Private,
@@ -52,7 +59,9 @@ impl Property {
         // change.
         unsafe {
             match self {
+                Property::ActiveGroups => kMIDIPropertyUMPActiveGroupBitmap,
                 Property::DisplayName => kMIDIPropertyDisplayName,
+                Property::Groupless => kMIDIPropertyUMPCanTransmitGroupless,
                 Property::Name => kMIDIPropertyName,
                 Property::Offline => kMIDIPropertyOffline,
                 Property::Private => kMIDIPropertyPrivate,
@@ -87,9 +96,10 @@ impl Endpoint {
     /// of, whose properties are gone. A live endpoint whose name can't be
     /// read is listed with an empty name.
     pub(super) fn listed(direction: Direction) -> Vec<Shown> {
-        Endpoint::all(direction)
-            .into_iter()
-            .filter_map(|endpoint| {
+        let all = Endpoint::all(direction);
+        all.iter()
+            .filter(|endpoint| !endpoint.is_in_another(&all))
+            .filter_map(|&endpoint| {
                 // The name is read first, so an endpoint that goes between
                 // the two reads is left out, not listed with no name.
                 let name = endpoint.name().unwrap_or_default();
@@ -102,7 +112,29 @@ impl Endpoint {
     /// Returns whether the list shows the endpoint now, by the rule that
     /// [`listed`](Endpoint::listed) follows.
     fn is_listed(self, direction: Direction) -> bool {
-        Endpoint::all(direction).contains(&self) && self.shown_id().is_some()
+        let all = Endpoint::all(direction);
+        all.contains(&self) && self.shown_id().is_some() && !self.is_in_another(&all)
+    }
+
+    /// Returns whether the endpoint is one group of a MIDI 2.0 device that
+    /// has another endpoint for all its groups, which is among `all`.
+    ///
+    /// CoreMIDI gives such a device both, the groups' for apps that speak
+    /// MIDI 1.0 alone. What the device plays comes from both, so an app that
+    /// opened both would play each note twice.
+    fn is_in_another(self, all: &[Endpoint]) -> bool {
+        let is_group = |groups: i32| groups.count_ones() == 1;
+        if !self.integer(Property::ActiveGroups).is_some_and(is_group) {
+            return false;
+        }
+        let Some(device) = self.device() else {
+            return false;
+        };
+        all.iter().any(|other| {
+            other.flag(Property::Groupless)
+                && other.device() == Some(device)
+                && other.shown_id().is_some()
+        })
     }
 
     /// Returns every endpoint of `direction` that CoreMIDI holds, in its
@@ -210,6 +242,16 @@ impl Endpoint {
         // the call.
         let status = unsafe { MIDIEndpointGetEntity(self.0, &raw mut entity) };
         (status == 0 && entity != 0).then_some(entity)
+    }
+
+    /// Returns the device that the endpoint belongs to, or `None` for a
+    /// virtual endpoint.
+    fn device(self) -> Option<MIDIDeviceRef> {
+        let mut device: MIDIDeviceRef = 0;
+        // SAFETY: `device` is a place for the result, which lives through the
+        // call.
+        let status = unsafe { MIDIEntityGetDevice(self.entity_ref()?, &raw mut device) };
+        (status == 0 && device != 0).then_some(device)
     }
 
     /// Returns whether an integer property is set and not 0.

@@ -1963,3 +1963,5 @@ Nothing is released yet. Not built: the CLAP exporter.
 - On macOS, when one of two programs whose MIDI ports share a name quits, the
   other one's port stays open. It took the first one's id, so an app that
   follows `Devices::tick` closed it.
+- On macOS, a MIDI 2.0 keyboard is listed once. It was listed for each of its
+  groups too, so an app that opened every input played each note twice.
