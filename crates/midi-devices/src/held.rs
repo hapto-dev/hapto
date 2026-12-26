@@ -37,9 +37,10 @@ const RELEASE: u8 = 64;
 /// so they count on one set of channels.
 ///
 /// Only a note-off or a note-on at velocity 0 turns a note off here, and only
-/// a pedal's own controller below its half way lifts it. A message that ends
-/// notes for a whole channel, such as All Notes Off, leaves the table as it
-/// is, because a plugin or a device may ignore it.
+/// a pedal's own controller at 0 lifts it, because a plugin or a device may
+/// follow a damper that is down part of the way. A message that ends notes
+/// for a whole channel, such as All Notes Off, leaves the table as it is,
+/// because a plugin or a device may ignore it.
 ///
 /// It allocates nothing once made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,7 +198,7 @@ impl Held {
                 }
                 Midi1Message::NoteOff { note, .. } => self.note(group, channel, note, false),
                 Midi1Message::ControlChange { controller, value } => {
-                    self.pedal(group, channel, controller, value >= 64);
+                    self.pedal(group, channel, controller, value > 0);
                 }
                 _ => {}
             }
@@ -208,7 +209,7 @@ impl Held {
                 ChannelMessage::NoteOn { note, .. } => self.note(group, channel, note, true),
                 ChannelMessage::NoteOff { note, .. } => self.note(group, channel, note, false),
                 ChannelMessage::ControlChange { controller, value } => {
-                    self.pedal(group, channel, controller, value >= 0x8000_0000);
+                    self.pedal(group, channel, controller, value > 0);
                 }
                 _ => {}
             }
@@ -379,13 +380,13 @@ mod tests {
     }
 
     #[test]
-    fn the_pedals_are_held_from_half_way_down_and_lifted_after_the_notes() {
+    fn the_pedals_are_held_until_they_are_all_the_way_up_and_lifted_after_the_notes() {
         let mut held = Held::new();
-        held.read(cc(3, SOSTENUTO, 64));
+        held.read(cc(3, SOSTENUTO, 1));
         held.read(cc(2, DAMPER, 127));
         held.read(on(2, 48));
         held.read(cc(5, DAMPER, 100));
-        held.read(cc(5, DAMPER, 63));
+        held.read(cc(5, DAMPER, 0));
         assert_eq!(
             released(&mut held),
             [
@@ -447,9 +448,10 @@ mod tests {
         };
         held.read(voice(4, 1, note_on));
         held.read(voice(9, 1, note_on));
-        // Half way down holds the damper, and just short of it doesn't.
-        held.read(voice(4, 1, damper(0x8000_0000)));
-        held.read(voice(4, 2, damper(0x7FFF_FFFF)));
+        // The least that a damper can be down holds it.
+        held.read(voice(4, 1, damper(1)));
+        held.read(voice(4, 2, damper(u32::MAX)));
+        held.read(voice(4, 2, damper(0)));
         assert_eq!(
             released(&mut held),
             [

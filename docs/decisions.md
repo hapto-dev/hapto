@@ -5225,7 +5225,8 @@ The reader keeps a table of the
 notes, the damper and the sostenuto that each input's device holds down, 16
 groups of 16 channels by 128 keys, which allocates nothing. Each group counts
 apart, as a MIDI 2.0 device's are, and a MIDI 1.0 device's packets are all on
-group 1. When the device closes, when
+group 1. A pedal is held at any value above 0, because a plugin may follow a
+damper that is down part of the way. When the device closes, when
 the ring lost packets, which may have been its note-offs, or when the next
 device takes the input before the last one's close found room, the reader
 sends a note-off for each note held and then lifts the sostenuto and the

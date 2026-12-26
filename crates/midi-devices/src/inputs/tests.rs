@@ -376,6 +376,26 @@ fn a_device_that_closes_ends_its_notes_and_pedals_at_the_closes_frame() {
 }
 
 #[test]
+fn a_pedal_that_is_down_less_than_half_way_goes_up_as_its_device_closes() {
+    let (mut producers, mut reader) = rig(8);
+    read(&mut reader, at(0), 10);
+    producers[0].push(at(1), cc(64, 1));
+    producers[0].push(at(2), cc(66, 40));
+    producers[0].close(at(3));
+    let events = read(&mut reader, at(10), 10);
+    let pedals = voices(&events);
+    assert_eq!(
+        pedals,
+        [
+            (1, "down", 64),
+            (2, "down", 66),
+            (3, "up", 66),
+            (3, "up", 64)
+        ]
+    );
+}
+
+#[test]
 fn a_midi_2_devices_note_on_a_later_group_ends_on_its_group() {
     let (mut producers, mut reader) = rig(8);
     read(&mut reader, at(0), 10);

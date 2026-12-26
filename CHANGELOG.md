@@ -1884,3 +1884,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   window goes on, but devices that come or go after that aren't seen until the
   app starts again. On Windows 11 the same unplug froze the window for up to 4
   seconds.
+- A damper or sostenuto pedal that is down less than half way goes up when its
+  MIDI device closes or leaves, in `hapto-midi-devices` and in the standalone
+  app. Only a pedal from half way down did, so a plugin that follows a
+  continuous damper kept its last position.
