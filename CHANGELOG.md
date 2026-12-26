@@ -1888,3 +1888,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   MIDI device closes or leaves, in `hapto-midi-devices` and in the standalone
   app. Only a pedal from half way down did, so a plugin that follows a
   continuous damper kept its last position.
+- A plugin no longer gets a SysEx from a MIDI device whole with packets missing,
+  or the front of one joined to the back of another. A loss in a dump did that
+  when a message came on another group before the dump's end, when the input
+  closed and opened again meanwhile, when a second loss took the next dump's
+  start, or when a block had no room for the dump's end.

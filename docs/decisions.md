@@ -5215,9 +5215,10 @@ its end breaks a SysEx, and what came goes out as it is. So does a loss after
 the ring's newest packet, once every packet in the ring is older than the
 block, and that loss's offs then land at the block's end. A SysEx that begins
 right after a loss goes out as it comes, so the loss's offs land before it at
-its frame and not when its end comes. After a loss the
-reader drops the rest of a SysEx that the plugin has a part of, so the plugin
-never joins it whole around the hole. The reader finds each input's next
+its frame and not when its end comes. The reader keeps, for each group, whether
+the plugin has all of a SysEx so far, and drops a middle or an end that
+continues none. So the plugin never joins one whole around a hole, nor the
+front of one to the back of another. The reader finds each input's next
 message once a block and again only once it read that input.
 
 A device's close and a loss leave no note on.

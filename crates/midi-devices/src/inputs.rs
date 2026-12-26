@@ -261,8 +261,8 @@ impl OpenDevices for Inputs {
 /// longer than its input's room can hold whole, as [`inputs`] says, goes out
 /// as it comes, and so does one that begins right after a loss, after the
 /// loss's note-offs. A loss, in the ring or past a block's room, breaks a
-/// SysEx, and the reader drops the rest of it, so it never reaches a block
-/// whole with a hole in it.
+/// SysEx, and so does a close. The reader drops the rest of it, so it never
+/// reaches a block whole with a hole in it.
 ///
 /// Open: a SysEx that goes out as it comes is cut by a message from another
 /// input, because every input shares group 1.
@@ -317,12 +317,10 @@ struct Lane {
     head: Option<(Instant, usize)>,
     /// The latest time that a message of the input has had.
     latest: Instant,
-    /// Whether the last SysEx packet read began or went on with a SysEx that
-    /// has not ended.
-    in_sysex: bool,
-    /// Whether the rest of a SysEx that a loss broke is dropped, so the
-    /// plugin never joins its two sides around the hole.
-    skipping: bool,
+    /// A bit for each group on which the plugin has the start of a SysEx and
+    /// all that came after it, but not yet its end. The rest of any other
+    /// SysEx is dropped, so the plugin never joins two sides of a hole.
+    in_sysex: u16,
     /// Whether the table holds what a release had no room to end in its
     /// block, which the next block ends at its first frame.
     owed: bool,
@@ -361,24 +359,19 @@ impl Lane {
     }
 
     /// Reads one packet into `out` at `frame`, unless it is the rest of a
-    /// SysEx that a loss broke.
+    /// SysEx that the plugin doesn't have all of so far.
     ///
     /// A packet that `out` has no room for is lost, as one that the ring
     /// dropped is, and the table never reads it, so a note-off that the
     /// plugin never got leaves its note held there for a release to end.
     fn read(&mut self, words: [u32; 4], frame: u32, out: &mut EventList) {
+        let group = 1_u16.wrapping_shl(u32::from(Event::new(0, words).group()));
         match sysex_form(words) {
-            Some(form @ (SysExForm::Continue | SysExForm::End)) if self.skipping => {
-                self.skipping = form == SysExForm::Continue;
-                return;
-            }
-            Some(form) => {
-                self.skipping = false;
-                self.in_sysex = matches!(form, SysExForm::Start | SysExForm::Continue);
-            }
+            Some(SysExForm::Continue | SysExForm::End) if self.in_sysex & group == 0 => return,
+            Some(SysExForm::Start | SysExForm::Continue) => self.in_sysex |= group,
             None if inside_sysex(words) => {}
-            // Any other message ends a SysEx on its group.
-            None => (self.in_sysex, self.skipping) = (false, false),
+            // Its end, or any other message, ends a SysEx on its group.
+            _ => self.in_sysex &= !group,
         }
         let dropped = out.dropped();
         self.upgrade.event(&Event::new(frame, words), out);
@@ -405,18 +398,17 @@ impl Lane {
     }
 
     /// Ends what the device holds after the ring lost packets, which may have
-    /// been the device's note-offs, and drops the rest of a SysEx that the
-    /// loss broke.
+    /// been the device's note-offs, and drops the rest of every SysEx, which
+    /// the loss may have broken.
     fn lose(&mut self, frame: u32, out: &mut EventList) {
         self.release(frame, out);
-        self.skipping |= self.in_sysex;
-        self.in_sysex = false;
+        self.in_sysex = 0;
     }
 
     /// Starts the input's translation over, for the next device.
     fn start_over(&mut self) {
         self.upgrade.reset();
-        (self.in_sysex, self.skipping) = (false, false);
+        self.in_sysex = 0;
     }
 }
 
@@ -439,8 +431,7 @@ impl InputsReader {
                 held: Held::new(),
                 head: None,
                 latest: Instant::default(),
-                in_sysex: false,
-                skipping: false,
+                in_sysex: 0,
                 owed: false,
                 ring,
             })

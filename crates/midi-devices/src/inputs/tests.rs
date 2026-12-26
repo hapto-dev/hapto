@@ -525,6 +525,84 @@ fn the_rest_of_a_sysex_that_a_loss_broke_never_reaches_a_block() {
     }
 }
 
+/// Returns how many SysEx messages a plugin gets whole from `events`.
+fn whole(events: &[Event]) -> usize {
+    let mut join = SysExJoin::with_room(1024);
+    events
+        .iter()
+        .filter(|event| join.push(event).whole.is_some())
+        .count()
+}
+
+#[test]
+fn a_message_on_another_group_lets_no_rest_of_a_broken_sysex_through() {
+    let (mut producers, mut reader) = rig(4);
+    producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+    // The last of these finds no room.
+    for tag in 2..6 {
+        producers[0].push(at(2), sysex(SysExForm::Continue, 6, tag));
+    }
+    let mut events = read(&mut reader, at(10), 10);
+    let note_on_group_2 = [0x2190_3C64, 0, 0, 0];
+    producers[0].push(at(11), note_on_group_2);
+    producers[0].push(at(12), sysex(SysExForm::Continue, 6, 6));
+    producers[0].push(at(13), sysex(SysExForm::End, 6, 7));
+    events.extend(read(&mut reader, at(20), 10));
+    assert_eq!(whole(&events), 0);
+}
+
+#[test]
+fn an_input_opened_again_in_a_dump_lets_no_rest_of_it_through() {
+    let (mut producers, mut reader) = rig(8);
+    producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+    producers[0].close(at(2));
+    let mut events = read(&mut reader, at(10), 10);
+    producers[0].renew();
+    producers[0].push(at(12), sysex(SysExForm::Continue, 6, 3));
+    producers[0].push(at(13), sysex(SysExForm::End, 6, 4));
+    events.extend(read(&mut reader, at(20), 10));
+    assert_eq!(whole(&events), 0);
+}
+
+#[test]
+fn two_dumps_that_lost_an_end_and_a_start_are_never_joined() {
+    let (mut producers, mut reader) = rig(4);
+    producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+    // The last of these finds no room.
+    for tag in 2..6 {
+        producers[0].push(at(2), sysex(SysExForm::Continue, 6, tag));
+    }
+    let mut events = read(&mut reader, at(10), 10);
+    producers[0].push(at(11), sysex(SysExForm::End, 6, 6));
+    // Clocks fill the ring, so the next dump's start finds no room.
+    for _ in 0..3 {
+        producers[0].push(at(12), [0x10F8_0000, 0, 0, 0]);
+    }
+    producers[0].push(at(13), sysex(SysExForm::Start, 6, 11));
+    events.extend(read(&mut reader, at(20), 10));
+    producers[0].push(at(21), sysex(SysExForm::Continue, 6, 12));
+    producers[0].push(at(22), sysex(SysExForm::End, 6, 13));
+    events.extend(read(&mut reader, at(30), 10));
+    assert_eq!(whole(&events), 0);
+}
+
+#[test]
+fn a_dump_that_a_full_block_cut_is_never_joined_to_the_rest_of_another() {
+    for room in 1..3 {
+        let (mut producers, mut reader) = rig(8);
+        producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+        producers[0].push(at(2), sysex(SysExForm::Continue, 6, 2));
+        producers[0].push(at(3), sysex(SysExForm::End, 6, 3));
+        let mut block = EventList::with_capacity(room);
+        reader.read(at(10), 10, &mut block);
+        let mut events = block.as_slice().to_vec();
+        producers[0].push(at(12), sysex(SysExForm::Continue, 6, 12));
+        producers[0].push(at(13), sysex(SysExForm::End, 6, 13));
+        events.extend(read(&mut reader, at(20), 10));
+        assert_eq!(whole(&events), 0, "with room for {room}");
+    }
+}
+
 #[test]
 fn a_sysex_that_its_device_closed_on_goes_as_it_is_and_never_whole() {
     let (mut producers, mut reader) = rig(16);
