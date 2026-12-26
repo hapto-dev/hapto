@@ -487,6 +487,85 @@ fn the_rest_of_a_sysex_that_a_loss_broke_never_reaches_a_block() {
     }
 }
 
+/// Returns `words`, a packet of the first group, on group `group` instead.
+fn on_group(words: [u32; 4], group: u32) -> [u32; 4] {
+    [words[0] | group << 24, words[1], words[2], words[3]]
+}
+
+#[test]
+fn the_rest_of_a_sysex_whose_start_was_lost_never_joins_one_that_a_loss_broke() {
+    let clock = [0x10F8_0000, 0, 0, 0];
+    let (mut producers, mut reader) = rig(4);
+    let mut all = Vec::new();
+    // The first SysEx loses its fifth packet, and its end is dropped.
+    producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+    for tag in 2..6 {
+        producers[0].push(at(2), sysex(SysExForm::Continue, 6, tag));
+    }
+    all.extend(read(&mut reader, at(10), 10));
+    producers[0].push(at(11), sysex(SysExForm::End, 1, 6));
+    all.extend(read(&mut reader, at(20), 10));
+    // Four clocks fill the ring, so the second one loses its start.
+    for _ in 0..4 {
+        producers[0].push(at(21), clock);
+    }
+    producers[0].push(at(22), sysex(SysExForm::Start, 6, 7));
+    all.extend(read(&mut reader, at(30), 10));
+    assert_eq!(all.len(), 8, "four packets of the first, and the clocks");
+    producers[0].push(at(31), sysex(SysExForm::Continue, 6, 8));
+    producers[0].push(at(32), sysex(SysExForm::End, 1, 9));
+    all.extend(read(&mut reader, at(40), 10));
+    let mut join = SysExJoin::with_room(1024);
+    assert!(all.iter().all(|event| join.push(event).whole.is_none()));
+    // The next one comes whole.
+    producers[0].push(at(41), sysex(SysExForm::Start, 6, 10));
+    producers[0].push(at(42), sysex(SysExForm::End, 1, 10));
+    let next = read(&mut reader, at(50), 10);
+    let wholes = next.iter().filter(|event| join.push(event).whole.is_some());
+    assert_eq!(wholes.count(), 1);
+}
+
+#[test]
+fn a_dump_that_a_reopened_input_joins_part_way_never_comes_whole() {
+    let (mut producers, mut reader) = rig(16);
+    producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+    producers[0].push(at(2), sysex(SysExForm::Continue, 6, 2));
+    producers[0].close(at(3));
+    let first = read(&mut reader, at(10), 10);
+    assert_eq!(first.len(), 2);
+    // The device goes on with the same dump.
+    producers[0].renew();
+    producers[0].push(at(11), sysex(SysExForm::Continue, 6, 4));
+    producers[0].push(at(12), sysex(SysExForm::End, 1, 5));
+    assert_eq!(read(&mut reader, at(20), 10), []);
+}
+
+#[test]
+fn a_sysex_that_goes_out_as_it_comes_keeps_to_its_own_group() {
+    let (mut producers, mut reader) = rig(16);
+    read(&mut reader, at(0), 10);
+    let mut frames = |packets: &[[u32; 4]], start: u64| {
+        for (after, &words) in (1..).zip(packets) {
+            producers[0].push(at(start + after), words);
+        }
+        let events = read(&mut reader, at(start + 10), 10);
+        let frames: Vec<_> = events.iter().map(|event| event.offset).collect();
+        frames
+    };
+    let [start, end] = [sysex(SysExForm::Start, 6, 1), sysex(SysExForm::End, 1, 2)];
+    let whole = sysex(SysExForm::Complete, 2, 3);
+    // The other group's end neither ends this one's SysEx nor takes it along.
+    let mixed = [on_group(start, 1), start, on_group(end, 1), end];
+    assert_eq!(frames(&mixed, 0), [1, 2, 3, 4]);
+    // Another group's note doesn't end it either.
+    assert_eq!(frames(&[start, on_group(on(60), 1), end], 10), [1, 2, 3]);
+    // Another SysEx on its own group does.
+    assert_eq!(frames(&[start, start, end], 20), [1, 3, 3]);
+    assert_eq!(frames(&[start, whole, end], 30), [1, 2]);
+    // So does any other message, and the rest never comes.
+    assert_eq!(frames(&[start, on(60), end], 40), [1, 2]);
+}
+
 #[test]
 fn a_sysex_that_its_device_closed_on_goes_as_it_is_and_never_whole() {
     let (mut producers, mut reader) = rig(16);

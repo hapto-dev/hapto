@@ -107,6 +107,9 @@ mod none;
 mod outputs;
 mod ports;
 mod ring;
+// Only a backend reads a device.
+#[cfg(any(hapto_backend, test))]
+mod ump_feed;
 // Only a backend's output starts a thread that a close may leave behind.
 #[cfg(any(windows, test))]
 mod thread;

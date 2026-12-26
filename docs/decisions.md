@@ -5115,18 +5115,39 @@ the frame its end came. The real-time, utility and stream messages that fell
 inside it come with it, because the UMP specification lets them come inside a
 SysEx.
 Another device's message never cuts it, and goes on meanwhile. One that leaves
-its input's ring less room than a device hands over at once, 172 packets for
-WinMM's buffer of 1,024 bytes, and fills at least half of it, goes out as it
-comes instead, even while its newest packets are newer than the block, so the
-device's next buffer of it still fits. A loss, a new device or a close before
+its input's ring less room than the next buffer of the device's needs, 172
+packets for WinMM's of 1,024 bytes, and fills at least half of it, goes out as
+it comes instead, even while its newest packets are newer than the block, so
+that buffer still fits. A loss, a new device or a close before
 its end breaks a SysEx, and what came goes out as it is. So does a loss after
 the ring's newest packet, once every packet in the ring is older than the
 block, and that loss's offs then land at the block's end. A SysEx that begins
 right after a loss goes out as it comes, so the loss's offs land before it at
 its frame and not when its end comes. After a loss the
-reader drops the rest of a SysEx that the plugin has a part of, so the plugin
-never joins it whole around the hole. The reader finds each input's next
+reader drops the rest of a SysEx that the plugin has a part of, and after a loss
+or a new device the rest of one whose start never came, so the plugin never
+joins a SysEx whole around a hole. The reader finds each input's next
 message once a block and again only once it read that input.
+
+A MIDI 2.0 device may send SysEx on several of its groups at once, and any
+other message on one group while a SysEx is under way on another. So the
+backends that read MIDI 2.0 (D118, D121, D124) push its packets through a
+`UmpFeed` on the device's thread. The feed keeps each group's SysEx until its
+end comes, and then pushes it into the ring in one run, at that time. It pushes
+every other message as it comes, so a dump on one group holds up neither the
+notes nor the MIDI clock on another, and the reader finds each SysEx in one
+piece. Another message on its group ends a SysEx with the part that came, but
+not one that may come inside it. A MIDI 1.0 device's packets are all on group 1,
+so they go into the ring directly.
+
+What waits in the feed must still fit in the ring, so the feed counts it
+together with what the ring holds. Once both fill the room that the reader has
+for one SysEx, every SysEx under way goes into the ring as it comes, so none is
+lost where the ring alone would have held them. The packets of two groups' SysEx
+then mix, and a plugin that joins each group's by itself still gets both whole.
+The reader finds the same room full, so it holds none of them back, and with
+them no clock. All of a device's groups share this room, which holds about 5 KB
+in a ring of 1,024 packets.
 
 A device's close and a loss leave no note on.
 The reader keeps a table of the
@@ -5841,8 +5862,9 @@ An input's client speaks the device's own MIDI version, so the kernel translates
 nothing. A MIDI 1.0 device's events become bytes through alsa-lib's MIDI event
 decoder and are read with `ByteStream` onto group 1, as WinMM's are, and each
 input's `Upgrade` translates them by D114, so a keyboard plays the same here, on
-Windows and in a host. A MIDI 2.0 device's packets go into the ring as they
-came, on their own groups, as D114 keeps every group a source has. Where the
+Windows and in a host. A MIDI 2.0 device's packets go into the ring on their
+own groups, as D114 keeps every group a source has, through a `UmpFeed` (D115).
+Where the
 kernel refuses a MIDI 2.0 client, the input opens as MIDI 1.0 and the kernel
 translates. The UMP calls are looked up when first needed rather than linked.
 Rust links a Linux binary to bind every function it calls as the binary loads,
@@ -5927,11 +5949,6 @@ cable's rate.
 
 Open: the kernel's own queue, which could stamp what comes in and time what goes
 out in place of the threads' clocks.
-
-Open: a SysEx a MIDI 2.0 device sends on two of its groups at once does not
-reach the block whole, since `InputsReader` finds the SysEx it holds by its
-packets' forms alone, whatever their group; holding a SysEx for each group would
-mend it.
 
 **Alternatives.** The alternatives were raw MIDI (`midiC*D*` and `umpC*D*`),
 which one app holds at a time, has no software ports and tells of devices
@@ -6862,18 +6879,19 @@ protocol property gives, so CoreMIDI translates nothing. A MIDI 1.0 source's
 messages arrive as MIDI 1.0 packets, which the backend moves to group 1, as the
 WinMM and ALSA backends put a device's bytes on group 1, and each input's
 `Upgrade` translates them by D114. So a keyboard plays the same on a Mac as on
-Windows, on Linux and in a host. A MIDI 2.0 source's packets go into the ring as
-they came, on their own groups. CoreMIDI calls the port's block with each list
-of packets on a high-priority thread of its own. The block takes a lock that a
-close also takes, so CoreMIDI's thread can wait briefly for a close, and then
-pushes the packets into the input's ring. Each packet keeps the time that
-CoreMIDI stamped it with, converted from the system's host time to the crate's
-clock, rather than the time the block ran. A list that CoreMIDI hands a block
-may hold a packet longer than the 64 words its type declares, so the backend
-reads each packet by its own word count. A close disposes of the port and takes
-the ring back from the block, so a call that comes after it finds nothing to
-push to. A SysEx under way is left with no end, because the close's mark in the
-ring breaks it in the reader, as on Windows and Linux.
+Windows, on Linux and in a host. A MIDI 2.0 source's packets go into the ring on
+their own groups, through a `UmpFeed` (D115). CoreMIDI calls the port's block
+with each list of packets on a high-priority thread of its own. The block takes
+a lock that a close also takes, so CoreMIDI's thread can wait briefly for a
+close, and then pushes the packets into the input's ring. Each packet keeps the
+time that CoreMIDI stamped it with, converted from the system's host time to the
+crate's clock, rather than the time the block ran, except that the feed gives a
+SysEx the time of its end. A list that CoreMIDI hands a
+block may hold a packet longer than the 64 words its type declares, so the
+backend reads each packet by its own word count. A close disposes of the port
+and takes the ring back from the block, so a call that comes after it finds
+nothing to push to. A SysEx under way is left with no end, because the close's
+mark in the ring breaks it in the reader, as on Windows and Linux.
 
 An output's thread waits on a dispatch semaphore until the next event in its
 ring is due or the audio thread signals it. The audio thread signals it without
@@ -6951,9 +6969,6 @@ loop.
 
 Open: whether a slow device drops part of a long SysEx that is sent to it at
 once. No device here could check it.
-
-Open: as on Linux, a SysEx that a MIDI 2.0 device sends on two of its groups at
-once does not reach the block whole.
 
 Open: CI's macOS runner is thrown away after each run, so a step there could
 add an entity to its IAC Driver through CoreMIDI's setup calls and check the
@@ -7153,8 +7168,9 @@ reaches, at the service's timestamp:
 
 - A MIDI 1.0 cable's input takes the messages on the cable's group, moved to
   group 1 for D114's upgrade, as a WinMM port's are.
-- A MIDI 2.0 endpoint's input takes every message as it came, on its own
-  group, as on ALSA and CoreMIDI.
+- A MIDI 2.0 endpoint's input takes every message on its own group, through a
+  `UmpFeed` (D115), as on ALSA and CoreMIDI. The feed gives a SysEx the
+  timestamp of its end.
 
 The service stamps a message with the performance counter, which the device
 layer's clock reads too, from a start of its own, so the message is placed by

@@ -78,6 +78,7 @@ use crate::endpoint::{BlockDirection, EndpointError, EndpointInfo, FunctionBlock
 use crate::error::OpenError;
 use crate::id::DeviceId;
 use crate::ring::Producer;
+use crate::ump_feed::UmpFeed;
 
 /// Why an endpoint isn't made off the main thread.
 pub(super) const OFF_MAIN_THREAD: &str = "on macOS the endpoint must be made on the main thread, \
@@ -103,7 +104,7 @@ pub(super) struct Shared {
     /// Whether the endpoint was dropped.
     dropped: AtomicBool,
     /// The input open on the endpoint, which the block reads into.
-    reading: Mutex<Option<Producer>>,
+    reading: Mutex<Option<UmpFeed>>,
     replies: Replies,
     /// The list that the replies go out in, allocated once.
     answer: Mutex<Outgoing>,
@@ -130,8 +131,8 @@ impl Shared {
         for event in Packets::new(words, 0).flatten() {
             if is_stream(event.words[0]) {
                 self.answer(event.words);
-            } else if let Some(producer) = lock(&self.reading).as_mut() {
-                producer.push(at, event.words);
+            } else if let Some(feed) = lock(&self.reading).as_mut() {
+                feed.push(at, event.words);
             }
         }
     }
@@ -179,18 +180,21 @@ impl Shared {
     /// Puts `producer` in place for the block to read into, unless an input
     /// is open on the endpoint already, which gets it back.
     pub(super) fn attach(&self, producer: Producer) -> Result<(), Producer> {
+        // It allocates, so the block doesn't wait for it behind the lock.
+        let feed = UmpFeed::new(producer);
         let mut reading = lock(&self.reading);
         if reading.is_some() {
-            return Err(producer);
+            return Err(feed.into_ring());
         }
-        *reading = Some(producer);
+        *reading = Some(feed);
         Ok(())
     }
 
     /// Takes back the open input's producer, after which the block reads
     /// into nothing.
     pub(super) fn detach(&self) -> Option<Producer> {
-        lock(&self.reading).take()
+        let feed = lock(&self.reading).take();
+        feed.map(UmpFeed::into_ring)
     }
 }
 

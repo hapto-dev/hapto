@@ -220,7 +220,9 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   (`inputs.rs`), the outputs each block's MIDI goes to, all of them or the one
   in a slot, sent at its frames by a thread of each output's own (`outputs.rs`,
   `outputs/feed.rs`), the ring between the threads, either way, whose marks
-  tell a loss, a new device and a close (`ring.rs`), the table of what a port
+  tell a loss, a new device and a close (`ring.rs`), the way of a MIDI 2.0
+  device's packets into it, which keeps each group's SysEx in one piece
+  (`ump_feed.rs`), the table of what a port
   holds down, which a close or a loss ends (`held.rs`), and the backends. On
   Windows they are WinMM (`winmm/`) and Windows MIDI Services
   (`midi_services/`, whose bindings `cargo xtask gen` writes, whose endpoint
