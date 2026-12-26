@@ -1874,3 +1874,6 @@ Nothing is released yet. Not built: the CLAP exporter.
   `hapto-midi-devices`' list while others keep coming and going. Each notice of
   the system put the next read of the list off by half a second, so a program
   that kept making and dropping ports kept the list from ever being read.
+- On Windows, an input that WinMM reads closes at once when its device was
+  unplugged. Each such close held the app's window up for 0.3 seconds, one after
+  the other, so a hub with 16 inputs froze it for about 5 seconds.

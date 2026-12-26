@@ -21,6 +21,7 @@ use windows::Win32::Media::Audio::{
 };
 use windows::Win32::Media::{
     MM_MIM_CLOSE, MM_MIM_DATA, MM_MIM_ERROR, MM_MIM_LONGDATA, MM_MIM_LONGERROR, MM_MIM_MOREDATA,
+    MMSYSERR_NODRIVER,
 };
 use windows::Win32::System::Threading::INFINITE;
 use windows::core::PSTR;
@@ -429,16 +430,19 @@ impl Input {
         let handle = self.handle.0;
         // SAFETY: the handle is open. The reset hands every buffer back, and
         // the closing callback leaves them alone.
-        unsafe {
+        let reset = unsafe {
             midiInStop(handle);
-            midiInReset(handle);
-        }
+            midiInReset(handle)
+        };
+        // Once the device has left, the driver says that it is still busy for
+        // good, so no wait helps.
+        let tries = |tries| if reset == MMSYSERR_NODRIVER { 0 } else { tries };
         if let Some(buffers) = self.buffers {
             let size = size_of::<MIDIHDR>() as u32;
             // One budget of waits for all the buffers, so a driver that keeps
             // returning `MIDIERR_STILLPLAYING` delays the close no longer
             // than one buffer's retries.
-            let mut waits = Waits(UNPREPARE_TRIES);
+            let mut waits = Waits(tries(UNPREPARE_TRIES));
             for index in 0..BUFFERS {
                 // SAFETY: the handle is open, and the reset handed this
                 // buffer's header back.
@@ -453,7 +457,7 @@ impl Input {
         // below returns.
         // SAFETY: the handle is open and closed once, or the system closed
         // it and WinMM rejects it as invalid.
-        let closed = Waits(CLOSE_TRIES).retry(|| unsafe { midiInClose(handle) }) || left;
+        let closed = Waits(tries(CLOSE_TRIES)).retry(|| unsafe { midiInClose(handle) }) || left;
         if !closed {
             // The driver might still write into the buffers or call back with
             // the shared state, so both are left to it. A USB keyboard that
