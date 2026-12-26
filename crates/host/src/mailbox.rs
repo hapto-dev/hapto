@@ -24,7 +24,8 @@ use crate::handoff::Handoffs;
 pub(crate) type Panic = Box<dyn Any + Send>;
 
 /// A closure sent to the plugin's tick, which runs it with the plugin. It
-/// returns the panic of the code it ran when nothing waits to take it.
+/// returns the panic of the code it ran, or of the drop of its result, when
+/// nothing waits to take it.
 pub(crate) type Step = Box<dyn FnOnce(&mut dyn Any) -> Option<Panic> + Send>;
 
 /// What goes back to the plugin's main thread from an async command or a
