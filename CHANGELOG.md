@@ -1703,6 +1703,15 @@ Nothing is released yet. Not built: the CLAP exporter.
   plugin for its table of articulations and crashes when the table is empty,
   which VST3 allows. A channel with no articulations now returns `kResultFalse`
   and no table, so `TestHost::articulation_table` returns `None` for it.
+- `hapto-midi-devices`: on Linux, on macOS and through Windows MIDI Services, a
+  SysEx from a MIDI 2.0 device reaches the block whole while the device sends on
+  another of its groups, as long as its input's room holds what is under way.
+  Before, a SysEx on another group mixed with it, and any other message on
+  another group cut it short.
+- `hapto-midi-devices`: a SysEx never reaches a plugin whole with a hole in it
+  after two losses in a row, or after its input was closed and opened again
+  while the device sent it. The reader joined the rest of it to what the plugin
+  had of an earlier SysEx.
 - An Audio Units plugin's editor opens in Logic Pro and every other host of
   Audio Units. The view opened the editor as the factory made it, before the
   host had put the view in a window, and the page's WebView refuses a view in no

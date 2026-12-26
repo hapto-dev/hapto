@@ -6,8 +6,8 @@
 //! - a dropped endpoint is never found by its devices' ids, and a send on it
 //!   finds it gone without calling CoreMIDI;
 //! - the list leaves out what an own endpoint's source or destination is;
-//! - what another app sends reaches the attached input, but no UMP Stream
-//!   message does;
+//! - what another app sends reaches the attached input, a SysEx on each of two
+//!   groups in one run each, but no UMP Stream message does;
 //! - a registration of the blocks that fails without an error counts as done
 //!   only when the endpoint holds exactly the registered blocks, as many, in
 //!   their order, each registered to it, with its name and groups, no two
@@ -19,6 +19,8 @@
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use hapto_ump::{SysEx7, SysExForm};
 
 use super::{
     Held, HeldBlock, OFF_MAIN_THREAD, Shared, find, holds, is_not_permitted, own, retried,
@@ -129,6 +131,23 @@ fn what_another_app_sends_reaches_the_input_but_no_stream_message_does() {
         read.push(entry.words);
     }
     assert_eq!(read, [[note[0], note[1], 0, 0], [other[0], other[1], 0, 0]]);
+}
+
+#[test]
+fn sysex_that_another_app_sends_on_two_groups_reaches_the_input_in_one_run_each() {
+    let shared = shared("hapto-own-sysex", 0, 0, false);
+    let (producer, mut consumer) = ring(16);
+    assert!(shared.attach(producer).is_ok());
+    let part = |group, form| SysEx7::new(group, form, &[group; 6]).words();
+    let [first, second] =
+        [0, 1].map(|group| [part(group, SysExForm::Start), part(group, SysExForm::End)]);
+    for [word, data, ..] in [first[0], second[0], first[1], second[1]] {
+        shared.receive(0, &[word, data]);
+    }
+    let read: Vec<_> = std::iter::from_fn(|| consumer.pop())
+        .map(|entry| entry.words)
+        .collect();
+    assert_eq!(read, [first, second].concat());
 }
 
 /// Returns what an endpoint holds after registering the blocks of `info`

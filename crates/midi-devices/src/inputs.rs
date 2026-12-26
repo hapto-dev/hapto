@@ -38,14 +38,15 @@ pub const MAX_INPUTS: usize = 16;
 /// [`InputsReader`] for the audio thread.
 ///
 /// Every input's room and translation state is allocated here, so opening a
-/// device later allocates only the system's own buffers, on the main
-/// thread.
+/// device later allocates only the system's own buffers and at most as much
+/// room again for its SysEx, on the main thread.
 ///
-/// A SysEx waits in the room until its end comes, or until the room fills to
-/// the larger of half its size and its size less 172 packets, the most that
-/// a device hands over at once. A packet carries six bytes of a SysEx, so
-/// `inputs(1024)` holds one of about 5 KB whole. [`InputsReader`] says what
-/// becomes of a longer one.
+/// A SysEx waits until its end comes, or until the larger of half the room
+/// and all but 172 packets of it is taken. Those 172 are for the next buffer
+/// that a device hands over. A packet carries six bytes of a SysEx, so
+/// `inputs(1024)` holds one of about 5 KB whole. The groups of a MIDI 2.0
+/// device share its input's room, so two long ones at once may be too much
+/// for it. [`InputsReader`] says what becomes of one that finds no room.
 ///
 /// # Examples
 ///
@@ -81,7 +82,9 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 /// hands a plugin its MIDI, so a plugin gets the same MIDI in the app as in
 /// a host, and a mapping learned in one works in the other. On Linux, on
 /// macOS and through Windows MIDI Services, a MIDI 2.0 device's messages
-/// arrive on the groups the device sends them on. A device that leaves while
+/// arrive on the groups the device sends them on, and a SysEx on one group
+/// that fits in the input's room doesn't hold up or cut what comes on
+/// another. A device that leaves while
 /// open is closed at the next [`tick`](Self::tick), and every input closes
 /// when this drops. Whether a device leaves or is closed, the reader ends the
 /// notes and pedals it holds down, as [`InputsReader`] says.
@@ -258,27 +261,24 @@ impl OpenDevices for Inputs {
 /// A SysEx from a device that sends no faster than the reader reads reaches
 /// the block whole once all of it has come, at the frame its end came, and
 /// other devices' messages go on meanwhile without cutting into it. One
-/// longer than its input's room can hold whole, as [`inputs`] says, goes out
-/// as it comes, and so does one that begins right after a loss, after the
-/// loss's note-offs. A loss, in the ring or past a block's room, breaks a
-/// SysEx, and the reader drops the rest of it, so it never reaches a block
-/// whole with a hole in it.
+/// that its input's room can't hold whole, as [`inputs`] says, goes out as it
+/// comes, and so does one that begins right after a loss, after the loss's
+/// note-offs. The packets of two groups' SysEx may then mix, so a plugin joins
+/// each group's by itself. A loss, in the ring or past a block's room, breaks
+/// a SysEx, and the reader drops the rest of it, as it drops the rest of one
+/// whose start never came, so a SysEx never reaches a block whole with a hole
+/// in it.
 ///
 /// Open: a SysEx that goes out as it comes is cut by a message from another
 /// input, because every input shares group 1.
 ///
-/// Open: while a device's SysEx waits for its end, the real-time messages
-/// that the device sends meanwhile wait with it. So a plugin that follows
-/// the device's MIDI clock gets no tick until the SysEx ends, is cut short
-/// or goes out as it comes, and then gets every tick that waited at once. A
-/// patch dump of 4 KB down a MIDI cable holds the clock for over a second.
-///
-/// Open: when a MIDI 2.0 device sends SysEx on two groups at once, neither
-/// reaches the block whole. A MIDI 2.0 device's input reads all its groups,
-/// and the reader matches packets to the SysEx it holds by their forms alone,
-/// whatever their group. Another group's start releases the held SysEx as
-/// far as it came, and another group's end releases it early, with that end.
-/// Holding a SysEx for each group would fix this.
+/// Open: while a MIDI 1.0 device's SysEx waits for its end, the real-time
+/// messages that the device sends meanwhile wait with it. So a plugin that
+/// follows the device's MIDI clock gets no tick until the SysEx ends, is cut
+/// short or goes out as it comes, and then gets every tick that waited at
+/// once. A patch dump of 4 KB down a MIDI cable holds the clock for over a
+/// second. A MIDI 2.0 device's go on meanwhile, while its SysEx fit in the
+/// input's room.
 ///
 /// # Examples
 ///
@@ -314,12 +314,11 @@ struct Lane {
     /// found again only after that message is read, so a SysEx held for its
     /// end isn't scanned for every message from another input.
     head: Option<(Instant, usize)>,
-    /// Whether the last SysEx packet read began or went on with a SysEx that
-    /// has not ended.
-    in_sysex: bool,
-    /// Whether the rest of a SysEx that a loss broke is dropped, so the
-    /// plugin never joins its two sides around the hole.
-    skipping: bool,
+    /// The groups, a bit each, where the plugin has the start of a SysEx that
+    /// hasn't ended, with nothing lost since. A packet that goes on with a
+    /// SysEx on any other group is dropped, so the plugin never joins the two
+    /// sides of a hole.
+    in_sysex: u16,
     /// Whether the table holds what a release had no room to end in its
     /// block, which the next block ends at its first frame.
     owed: bool,
@@ -349,28 +348,27 @@ impl Lane {
         }
     }
 
-    /// Reads one packet into `out` at `frame`, unless it is the rest of a
-    /// SysEx that a loss broke.
+    /// Reads one packet into `out` at `frame`, unless it goes on with a SysEx
+    /// that a loss broke or whose start never came.
     ///
     /// A packet that `out` has no room for is lost, as one that the ring
     /// dropped is, and the table never reads it, so a note-off that the
     /// plugin never got leaves its note held there for a release to end.
     fn read(&mut self, words: [u32; 4], frame: u32, out: &mut EventList) {
+        let event = Event::new(frame, words);
+        let group = 1_u16
+            .checked_shl(u32::from(event.group()))
+            .unwrap_or_default();
         match sysex_form(words) {
-            Some(form @ (SysExForm::Continue | SysExForm::End)) if self.skipping => {
-                self.skipping = form == SysExForm::Continue;
-                return;
-            }
-            Some(form) => {
-                self.skipping = false;
-                self.in_sysex = matches!(form, SysExForm::Start | SysExForm::Continue);
-            }
+            Some(form) if !form.begins() && self.in_sysex & group == 0 => return,
+            Some(form) if form.ends() => self.in_sysex &= !group,
+            Some(_) => self.in_sysex |= group,
             None if inside_sysex(words) => {}
             // Any other message ends a SysEx on its group.
-            None => (self.in_sysex, self.skipping) = (false, false),
+            None => self.in_sysex &= !group,
         }
         let dropped = out.dropped();
-        self.upgrade.event(&Event::new(frame, words), out);
+        self.upgrade.event(&event, out);
         if out.dropped() == dropped {
             self.held.read(words);
         } else {
@@ -394,18 +392,17 @@ impl Lane {
     }
 
     /// Ends what the device holds after the ring lost packets, which may have
-    /// been the device's note-offs, and drops the rest of a SysEx that the
-    /// loss broke.
+    /// been the device's note-offs, and has the rest of each SysEx that the
+    /// loss broke dropped.
     fn lose(&mut self, frame: u32, out: &mut EventList) {
         self.release(frame, out);
-        self.skipping |= self.in_sysex;
-        self.in_sysex = false;
+        self.in_sysex = 0;
     }
 
     /// Starts the input's translation over, for the next device.
     fn start_over(&mut self) {
         self.upgrade.reset();
-        (self.in_sysex, self.skipping) = (false, false);
+        self.in_sysex = 0;
     }
 }
 
@@ -420,15 +417,14 @@ impl fmt::Debug for InputsReader {
 
 impl InputsReader {
     /// Returns a reader over `consumers`, one per input.
-    fn new(consumers: Vec<Consumer>) -> InputsReader {
+    pub(crate) fn new(consumers: Vec<Consumer>) -> InputsReader {
         let lanes = consumers
             .into_iter()
             .map(|ring| Lane {
                 upgrade: Upgrade::new(),
                 held: Held::new(),
                 head: None,
-                in_sysex: false,
-                skipping: false,
+                in_sysex: 0,
                 owed: false,
                 ring,
             })
@@ -553,8 +549,9 @@ fn ran(index: usize, before: usize, out: &EventList, from: &mut impl FnMut(Input
     }
 }
 
-/// The most packets that a device hands over at once, a SysEx buffer of
-/// 1024 bytes at six bytes a packet, plus one for what the stream held.
+/// The packets of a ring that a waiting SysEx leaves free for the next buffer
+/// that a device hands over: one of 1024 bytes of SysEx at six bytes a packet,
+/// plus one packet for what the stream held.
 pub(crate) const BURST: usize = 172;
 
 /// Returns a SysEx7 packet's form, or `None` for any other packet.
@@ -562,10 +559,17 @@ fn sysex_form(words: [u32; 4]) -> Option<SysExForm> {
     SysEx7::decode(words).map(|packet| packet.form)
 }
 
-/// Returns whether the packet `words` may come inside a SysEx without ending
-/// it: a real-time message, or a utility or stream message, which has no
-/// group.
-fn inside_sysex(words: [u32; 4]) -> bool {
+/// Returns how many packets of a SysEx wait for its end in a ring with room
+/// for `capacity` before it goes out as it comes: the larger of half the
+/// room and the room less [`BURST`].
+pub(crate) fn sysex_room(capacity: usize) -> usize {
+    capacity.saturating_sub(BURST).max(capacity.div_euclid(2))
+}
+
+/// Returns whether the packet `words` may come inside a SysEx on its group
+/// without ending it: a real-time message, or a utility or stream message,
+/// which has no group.
+pub(crate) fn inside_sysex(words: [u32; 4]) -> bool {
     let event = Event::new(0, words);
     event.is_real_time() || !event.message_type().has_group()
 }
@@ -591,17 +595,21 @@ fn inside_sysex(words: [u32; 4]) -> bool {
 /// - A start that is the first entry after a loss is ready alone, as any
 ///   other message is, so the loss is told at its frame. That SysEx then
 ///   goes out a packet at a time as it came.
-///
-/// Open: a SysEx on two groups at once, which [`InputsReader`] describes.
+/// - A message on another group cuts it too, and what came is ready as it
+///   is. A MIDI 2.0 device's groups mix here only while its SysEx are too
+///   long for the room together, because otherwise each comes into the ring
+///   in one run.
 fn ready(ring: &Consumer, now: Instant) -> Option<(Instant, usize)> {
     let first = ring.peek()?;
     if first.at >= now {
         return None;
     }
-    if first.mark.is_close()
-        || sysex_form(first.words) != Some(SysExForm::Start)
-        || first.mark.lost_since(ring.last())
-    {
+    // A close holds no packet, so it is no start either.
+    let start = SysEx7::decode(first.words).filter(|packet| packet.form == SysExForm::Start);
+    let Some(start) = start else {
+        return Some((first.at, 1));
+    };
+    if first.mark.lost_since(ring.last()) {
         return Some((first.at, 1));
     }
     let count = ring.len();
@@ -619,20 +627,18 @@ fn ready(ring: &Consumer, now: Instant) -> Option<(Instant, usize)> {
         if entry.mark != first.mark {
             return Some((latest, index));
         }
-        match sysex_form(entry.words) {
+        let part = SysEx7::decode(entry.words)
+            .filter(|packet| packet.group == start.group && !packet.form.begins());
+        match part.map(|packet| packet.form) {
             Some(SysExForm::End) => return Some((entry.at, index.saturating_add(1))),
-            Some(SysExForm::Continue) => latest = entry.at,
-            _ if inside_sysex(entry.words) => {}
-            // The device cut the SysEx short with another message, so what
-            // came goes out as it is.
-            _ => return Some((latest, index)),
+            Some(_) => latest = entry.at,
+            None if inside_sysex(entry.words) => {}
+            // Another message cut the SysEx short, so what came goes out as
+            // it is.
+            None => return Some((latest, index)),
         }
     }
-    let full = ring
-        .capacity()
-        .saturating_sub(BURST)
-        .max(ring.capacity().div_euclid(2));
-    if ring.len() >= full {
+    if ring.len() >= sysex_room(ring.capacity()) {
         return Some((first.at, 1));
     }
     (scanned_all && ring.has_loss_at_end()).then_some((latest, count))
