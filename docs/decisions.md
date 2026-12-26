@@ -4733,8 +4733,9 @@ against C++.
   open. The saved block is kept in a session folder, the `Standalone` folder in
   the plugin's data folder (D103), or under `cargo hapto dev` the one `--dev`
   names, where the app also quits, keeping the block, when its stdin closes. The
-  block is kept each second that it changed, because a shutdown or a sign-out of
-  Windows ends the app without closing its window. On Linux and macOS the app
+  block is kept each second that it changed, or less often when it is so large
+  that a save takes over a tenth of a second, because a shutdown or a sign-out
+  of Windows ends the app without closing its window. On Linux and macOS the app
   quits at Ctrl+C, when its terminal closes and at SIGTERM as it does when its
   window closes, so the notes that it holds at a synth end. A second signal of
   the same kind ends it at once, in case it hangs. It is also kept as the

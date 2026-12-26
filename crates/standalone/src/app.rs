@@ -47,7 +47,7 @@ pub(crate) const TICK: Duration = Duration::from_millis(16);
 
 /// How often the app keeps the saved block when it changed, so a run that ends
 /// without closing its window, as at a shutdown of the computer, loses at most
-/// this much.
+/// this much. A state that takes long to save is kept less often.
 pub(crate) const KEEP: Duration = Duration::from_secs(1);
 
 /// The window's size for a plugin with no editor.
@@ -165,6 +165,7 @@ pub(crate) fn run<P: Plugin>(options: &Options, midi: MidiSetup) -> Result<ExitC
         next_tick: Instant::now(),
         next_look: Instant::now() + LOOK,
         next_keep: Instant::now() + KEEP,
+        not_kept: None,
         session,
         plugin,
     };
@@ -455,6 +456,8 @@ struct App<P: Plugin> {
     next_tick: Instant,
     next_look: Instant,
     next_keep: Instant,
+    /// Why the block last couldn't be kept, said once until it is.
+    not_kept: Option<String>,
     session: Session,
     plugin: Standalone<P>,
 }
@@ -534,8 +537,12 @@ impl<P: Plugin> App<P> {
     }
 
     fn keep(&mut self) {
-        if let Err(error) = self.session.keep(self.plugin.save()) {
-            eprintln!("the saved block: {error:#}");
+        let Err(error) = self.session.keep(self.plugin.save()) else {
+            self.not_kept = None;
+            return;
+        };
+        if let Some(reason) = say_once(&mut self.not_kept, format!("{error:#}")) {
+            eprintln!("the saved block: {reason}");
         }
     }
 
@@ -671,8 +678,10 @@ impl<P: Plugin> App<P> {
             self.next_look = Instant::now() + LOOK;
         }
         if now >= self.next_keep {
+            let start = Instant::now();
             self.keep();
-            self.next_keep = now + KEEP;
+            // The saves of a large state take a tenth of the time at most.
+            self.next_keep = Instant::now() + KEEP.max(9 * start.elapsed());
         }
     }
 

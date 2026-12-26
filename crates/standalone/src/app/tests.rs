@@ -132,13 +132,16 @@ fn the_app_keeps_its_block_while_it_runs() {
         // Past the test's end, because a look opens the default output.
         next_look: Instant::now() + Duration::from_secs(3600),
         next_keep: Instant::now(),
+        not_kept: None,
         session: Session::in_dir(dir.clone()).expect("opened"),
         plugin: Standalone::new(),
     };
     // Nothing closes the window, as when the system ends the app.
+    let due = app.next_keep;
     app.periodic();
     let saved = std::fs::read(dir.join("saved.json")).expect("read");
     assert_eq!(saved, app.plugin.save());
+    assert!(app.next_keep >= due + super::KEEP, "not at each tick");
     let _ = std::fs::remove_dir_all(dir);
 }
 
