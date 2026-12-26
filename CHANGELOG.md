@@ -1947,3 +1947,5 @@ Nothing is released yet. Not built: the CLAP exporter.
 - A synth behind a MIDI interface that is unplugged while a note plays ends the
   note once the interface is back. It played on until it was switched off, even
   after the app had quit.
+- Through WinMM, opening a device just as another one comes or goes no longer
+  opens a different device in its place.

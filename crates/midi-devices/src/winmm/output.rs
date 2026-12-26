@@ -296,6 +296,13 @@ impl Output {
             return Err((why, Some(consumer)));
         }
         let handle = Handle(handle);
+        // An index moves when a device comes or goes, so another device may
+        // have had this one by the time it opened.
+        if super::index_of(Direction::Output, device.id()) != Some(index) {
+            // SAFETY: the handle is open, and nothing else has it.
+            unsafe { midiOutClose(handle.0) };
+            return Err((OpenError::Gone, Some(consumer)));
+        }
         let (thread_shared, thread_signal) = (Arc::clone(&shared), Arc::clone(&signal));
         let until_close = consumer.reading();
         let id = device.id().clone();

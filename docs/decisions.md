@@ -5486,10 +5486,10 @@ latency to it.
 Open: a SysEx longer than an input's room goes out as it comes, so a message
 from another input cuts it, because every input shares group 1.
 
-Open: WinMM opens a device by its place in the list, which it finds by the
-device's id just before. A device that leaves between the two moves the places,
-so another device could open in its stead, and nothing checks the device that
-opened.
+WinMM opens a device by its place in the list, which it finds by the device's id
+just before. A device that comes or goes between the two moves the places, so
+the place is looked up again once the device is open. If it has moved, the open
+closes what it got and answers that the device is gone.
 
 To confirm, each chosen by one owner:
 

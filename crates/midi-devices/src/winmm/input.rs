@@ -373,6 +373,11 @@ impl Input {
             buffers: Some(Buffers::new()),
             thread: None,
         };
+        // An index moves when a device comes or goes, so another device may
+        // have had this one by the time it opened.
+        if super::index_of(Direction::Input, device.id()) != Some(index) {
+            return Err((OpenError::Gone, input.shut()));
+        }
         match input.start() {
             Ok(()) => Ok(input),
             Err(why) => Err((why, input.shut())),
