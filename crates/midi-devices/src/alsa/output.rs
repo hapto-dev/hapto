@@ -249,9 +249,10 @@ impl Line {
     /// can't miss the device leaving.
     fn open(listed: &Listed, device: &Device) -> Result<Line, OpenError> {
         let address = listed.address;
-        let client = Client::open(Streams::Duplex, Version::Legacy)?.for_device(address);
+        let client = Client::open(Streams::Duplex, Version::Legacy)?;
         let caps = Caps::READ | Caps::WRITE | Caps::NO_EXPORT;
         let port = client.port(&format!("out: {}", device.name()), caps)?;
+        let client = client.for_device(port, address);
         client.connect_from(port, ANNOUNCE)?;
         client.connect_to(port, address)?;
         let parser = Parser::new().ok_or(OpenError::NoMemory)?;

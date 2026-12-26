@@ -1769,9 +1769,10 @@ move its line here; when a decision gains code, add one.
 
 - `crates/midi-devices/src/lib.rs`: module
 - `crates/midi-devices/src/alsa/mod.rs`: module, `list`, `find`, `Places`, `listed`, `is_listed`, `name`, `key`, `card_key`, `usb_key`
-- `crates/midi-devices/src/alsa/seq/mod.rs`: module, `Client`, `Client::open`, `Client::with_input_room`, `Client::for_device`, `Caps`, `ROOM`
+- `crates/midi-devices/src/alsa/seq/mod.rs`: module, `Client`, `Client::open`, `Client::with_input_room`, `Client::for_device`, `Client::is_connected`, `Caps`, `ROOM`
 - `crates/midi-devices/src/alsa/seq/event.rs`: `Client::read`, `Client::send_sysex`, `SendError`, `Parser`, `classify`, `OVERRUN`
-- `crates/midi-devices/src/alsa/seq/list.rs`: `Client::ports`, `Client::has_port`
+- test `crates/midi-devices/src/alsa/seq/event.rs`: `a_device_that_came_back_behind_an_overrun_counts_as_left`
+- `crates/midi-devices/src/alsa/seq/list.rs`: `Client::ports`
 - `crates/midi-devices/src/alsa/seq/ump.rs`: module, `Ump`, `ump`
 - `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `open_client`, `read`, `Reading`, `Reading::lose`, `Reading::into_producer`
 - `crates/midi-devices/src/alsa/output.rs`: module, `Output`, `Output::close`, `Sender`, `Sender::sysex`, `Sender::send`, `Line::wait_for`, `Line::send`, `Room`, `Pace`, `send`, `CLOSE_WAIT`

@@ -1926,3 +1926,6 @@ Nothing is released yet. Not built: the CLAP exporter.
   reaches the plugin as if it were whole.
 - On Linux, the notes and pedals of a keyboard that is unplugged end at once,
   and no longer wait for `Inputs::tick`.
+- On Linux, a device that was unplugged and came back while the computer was
+  busy is closed at the next tick, so the app can open it again. It stayed open
+  and silent.

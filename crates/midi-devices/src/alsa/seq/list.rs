@@ -54,24 +54,6 @@ impl Client {
         }
         entries
     }
-
-    /// Returns whether the port at `at` is in the sequencer now.
-    pub(super) fn has_port(&self, at: Address) -> bool {
-        // Without memory for the query, the port counts as there.
-        let Some(info) = PortInfo::new() else {
-            return true;
-        };
-        // SAFETY: the open handle and the info that the call fills.
-        let found = unsafe {
-            sys::snd_seq_get_any_port_info(
-                self.handle,
-                c_int::from(at.client),
-                c_int::from(at.port),
-                info.0,
-            )
-        };
-        found >= 0
-    }
 }
 
 /// Returns the string at `text`, or an empty one if it's null.

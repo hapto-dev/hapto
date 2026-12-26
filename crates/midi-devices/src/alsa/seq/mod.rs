@@ -195,9 +195,9 @@ pub(super) struct Client {
     /// The UMP calls for a client that speaks UMP, or `None` for a MIDI 1.0
     /// one.
     ump: Option<&'static Ump>,
-    /// The device that the client is for, if any, as set by
-    /// [`for_device`](Self::for_device).
-    device: Option<Address>,
+    /// The device that the client is for, if any, with the client's own port
+    /// for it, as set by [`for_device`](Self::for_device).
+    device: Option<(u8, Address)>,
 }
 
 // SAFETY: alsa-lib's handle may move between threads, and one thread at a
@@ -265,15 +265,16 @@ impl Client {
         self
     }
 
-    /// Makes the client read only what the device at `device` sends and what
-    /// the System client announces, ignoring what another app sends straight
-    /// to its port.
+    /// Makes the client, whose own `port` serves `device`, read only what the
+    /// device sends and what the System client announces, ignoring what
+    /// another app sends straight to its port.
     ///
     /// After an overrun, which may have dropped the announcement that the
-    /// device left, the client checks that the port is still there, and reads
-    /// that it left if not.
-    pub(super) fn for_device(mut self, device: Address) -> Client {
-        self.device = Some(device);
+    /// device left, the client checks that the two are still connected, and
+    /// reads that the device left if not. A device that left and came back
+    /// may have the same address, but no connection.
+    pub(super) fn for_device(mut self, port: u8, device: Address) -> Client {
+        self.device = Some((port, device));
         self
     }
 
@@ -319,6 +320,33 @@ impl Client {
             )
         })
         .map(drop)
+    }
+
+    /// Returns whether the client's `port` is subscribed to `device`, or
+    /// `device` to it.
+    fn is_connected(&self, port: u8, device: Address) -> bool {
+        // SAFETY: the open handle.
+        let client = unsafe { sys::snd_seq_client_id(self.handle) };
+        let mut subscription = ptr::null_mut();
+        // SAFETY: the call writes the pointer.
+        let made = unsafe { sys::snd_seq_port_subscribe_malloc(&raw mut subscription) };
+        // Without memory for the query, the two count as connected.
+        let (Ok(client), true) = (u8::try_from(client), made >= 0) else {
+            return true;
+        };
+        let (own, device) = (Address { client, port }.into(), device.into());
+        let is_connected = [(own, device), (device, own)].iter().any(|(from, to)| {
+            // SAFETY: the open handle, the allocated subscription, and two
+            // addresses that live through the calls.
+            unsafe {
+                sys::snd_seq_port_subscribe_set_sender(subscription, from);
+                sys::snd_seq_port_subscribe_set_dest(subscription, to);
+                sys::snd_seq_get_port_subscription(self.handle, subscription) >= 0
+            }
+        });
+        // SAFETY: the subscription made, freed once.
+        unsafe { sys::snd_seq_port_subscribe_free(subscription) };
+        is_connected
     }
 
     /// Returns the descriptors that a poll waits on for an event to come in.

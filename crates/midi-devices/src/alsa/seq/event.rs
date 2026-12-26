@@ -125,8 +125,8 @@ impl Client {
                 Next::Empty => return,
                 Next::Overrun => {
                     each(Incoming::Overrun);
-                    if let Some(device) = self.device
-                        && !self.has_port(device)
+                    if let Some((port, device)) = self.device
+                        && !self.is_connected(port, device)
                     {
                         each(Incoming::Announced(Change::PortLeft(device)));
                     }
@@ -197,7 +197,7 @@ impl Client {
     /// from the endpoint's, which is the one that opened.
     fn hears(&self, source: Address) -> bool {
         self.device
-            .is_none_or(|device| source.client == device.client || source == ANNOUNCE)
+            .is_none_or(|(_, device)| source.client == device.client || source == ANNOUNCE)
     }
 
     /// Sends `bytes`, one whole MIDI 1.0 message other than a SysEx, from
@@ -392,7 +392,48 @@ impl Drop for Parser {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{Caps, Streams, Version};
     use super::*;
+
+    #[test]
+    fn a_device_that_came_back_behind_an_overrun_counts_as_left() {
+        let mut keys = Client::open(Streams::Duplex, Version::Legacy).expect("a client");
+        let add = |keys: &Client| {
+            let port = keys.port("replugged keys", Caps::READ | Caps::SUBS_READ);
+            port.expect("a port of the test's own")
+        };
+        let port = add(&keys);
+        // SAFETY: the open handle.
+        let client = unsafe { sys::snd_seq_client_id(keys.handle) };
+        let client = u8::try_from(client).expect("a client's number");
+        let device = Address { client, port };
+
+        let input = Client::open(Streams::Input, Version::Legacy).expect("a client");
+        let own = input.port("in", Caps::WRITE | Caps::NO_EXPORT);
+        let own = own.expect("a port of the test's own");
+        let mut input = input.for_device(own, device);
+        input.connect_from(own, ANNOUNCE).expect("the news");
+        input.connect_from(own, device).expect("the keys");
+        let mut parser = Parser::new().expect("a parser");
+        let mut read = || {
+            let (mut overran, mut left) = (false, false);
+            input.read(&mut parser, |incoming| match incoming {
+                Incoming::Overrun => overran = true,
+                Incoming::Announced(change) => left |= change.ends(device),
+                _ => {}
+            });
+            (overran, left)
+        };
+        // One event that is longer than the input's room.
+        let mut overrun = || keys.send_sysex(port, &[1; 60_000]).is_err();
+        assert!(overrun());
+        assert_eq!(read(), (true, false), "the keys are still connected");
+        assert!(overrun());
+        // SAFETY: the open handle, and a port of its own.
+        assert!(unsafe { sys::snd_seq_delete_simple_port(keys.handle, c_int::from(port)) } >= 0);
+        assert_eq!(add(&keys), port, "it comes back at the same address");
+        assert_eq!(read(), (true, true));
+    }
 
     #[test]
     fn an_event_that_points_into_another_apps_memory_is_never_read() {

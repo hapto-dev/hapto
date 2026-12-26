@@ -5999,7 +5999,9 @@ The input subscribes to the System client's announcements before the device, so
 it cannot miss the news that the device's client or port went. At that news the
 thread puts a close into the ring, so what the device held down ends at once,
 and marks the input left, and the next tick closes it. After an overrun, which
-may have dropped the news, the input asks whether the port is still there.
+may have dropped the news, the input asks whether it is still connected to the
+port. The port alone says nothing, because a device that left and came back may
+have the same address.
 
 An output's client speaks MIDI 1.0, since the output's thread downgrades each
 event, and the kernel upgrades it for a MIDI 2.0 device. The thread sends

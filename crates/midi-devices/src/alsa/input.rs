@@ -78,12 +78,12 @@ impl Input {
 fn open_client(listed: &Listed, device: &Device) -> Result<(Client, Parser), OpenError> {
     let client = Client::open(Streams::Input, listed.version)
         .or_else(|_| Client::open(Streams::Input, Version::Legacy))?
-        .with_input_room()
-        .for_device(listed.address);
+        .with_input_room();
     let port = client.port(
         &format!("in: {}", device.name()),
         Caps::WRITE | Caps::NO_EXPORT,
     )?;
+    let client = client.for_device(port, listed.address);
     client.connect_from(port, ANNOUNCE)?;
     client.connect_from(port, listed.address)?;
     let parser = Parser::new().ok_or(OpenError::NoMemory)?;
