@@ -283,6 +283,10 @@ impl Sink for Sender {
             .chunks(self.per_send)
             .all(|chunk| !self.is_stopped() && self.send(chunk))
     }
+
+    fn has_left(&self) -> bool {
+        self.shared.left.load(Ordering::Acquire)
+    }
 }
 
 /// Returns how many words one send of a SysEx holds under the connection's

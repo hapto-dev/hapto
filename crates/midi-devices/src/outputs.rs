@@ -293,6 +293,9 @@ impl OpenDevices for Outputs {
 ///   output closes, or its room dropped events, which may have been
 ///   note-offs, it sends a note-off for each note still on and lifts the
 ///   sostenuto and the damper, and drops a SysEx that a loss broke.
+/// - A note-off or a pedal's release that the device refused goes out again
+///   until the device takes it, or for a fifth of a second as the output
+///   closes.
 ///
 /// Once a block has handed an output its MIDI, the writer wakes the output's
 /// thread with a signal that never blocks, so the block's first message

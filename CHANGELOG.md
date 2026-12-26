@@ -1893,3 +1893,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   when a message came on another group before the dump's end, when the input
   closed and opened again meanwhile, when a second loss took the next dump's
   start, or when a block had no room for the dump's end.
+- A note no longer hangs on a synth whose driver refused its note-off, as a busy
+  port does. `hapto-midi-devices` sent such a note-off again only when the
+  output closed, and not at all if the port was still busy then, or if it was a
+  close or a loss that ended the note. It now sends it again until the port
+  takes it, and a close goes on trying for a fifth of a second.

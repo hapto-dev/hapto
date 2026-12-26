@@ -5303,7 +5303,10 @@ Windows MIDI Services a MIDI 2.0 device takes the event as it is (D124).
 Either way, a device's first message always begins one that the plugin sent.
 What MIDI 1.0 has no message for is counted, and so are what finds no room, a
 message a device refuses, and a SysEx it can't take whole. A message that a
-device refuses as busy is sent once more. Once a block has handed an output
+device refuses as busy is sent once more. A refused note-off or pedal release
+goes out again before the next message, or every 10 ms while none comes,
+because its note would otherwise play until the output closes. A close goes on
+trying for 200 ms, unless the device has left. Once a block has handed an output
 MIDI, the writer sets the output's signal, an event whose setting never blocks,
 and it is the one call the audio thread makes. The thread waits on that signal
 while nothing waits to be sent, and for an event due later on a high-resolution

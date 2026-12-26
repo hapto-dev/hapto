@@ -16,13 +16,16 @@ const START: Instant = Instant::from_nanos(1_000_000_000);
 #[derive(Default)]
 struct Device {
     sent: Vec<Vec<u8>>,
-    /// Whether it refuses every message other than a SysEx.
-    refuses: bool,
+    /// How many more messages other than a SysEx it refuses.
+    refuses: usize,
+    /// Whether it was unplugged.
+    left: bool,
 }
 
 impl ByteSink for Device {
     fn short(&mut self, bytes: &[u8]) -> bool {
-        if self.refuses {
+        if self.refuses > 0 {
+            self.refuses -= 1;
             return false;
         }
         self.sent.push(bytes.to_vec());
@@ -32,6 +35,10 @@ impl ByteSink for Device {
     fn sysex(&mut self, bytes: &mut Vec<u8>) -> bool {
         self.sent.push(bytes.clone());
         true
+    }
+
+    fn has_left(&self) -> bool {
+        self.left
     }
 }
 
@@ -52,6 +59,10 @@ impl Sink for Packets {
     fn sysex(&mut self, group: u8, bytes: &mut Vec<u8>) -> bool {
         self.sysex.push((group, bytes.clone()));
         true
+    }
+
+    fn has_left(&self) -> bool {
+        false
     }
 }
 
@@ -160,13 +171,79 @@ fn a_note_off_that_the_device_refused_is_sent_again_at_the_close() {
     let (mut producer, mut ring, mut feed, mut device) = rig(8);
     producer.push(START, note_on(60));
     run(&mut feed, &mut ring, START, &mut device);
-    device.refuses = true;
+    device.refuses = usize::MAX;
     producer.push(START, note_off(60));
     run(&mut feed, &mut ring, START, &mut device);
     assert_eq!(ring.dropped(), 1, "the refusal is counted");
-    device.refuses = false;
+    device.refuses = 0;
     feed.close(&ring, &mut device);
     assert_eq!(device.sent, [vec![0x90, 60, 0x7F], vec![0x80, 60, 64]]);
+}
+
+#[test]
+fn a_note_off_or_a_lifted_pedal_that_the_device_refused_goes_out_once_it_takes_one() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    for words in [note_on(60), note_on(64), damper(u32::MAX)] {
+        producer.push(START, words);
+    }
+    run(&mut feed, &mut ring, START, &mut device);
+    device.sent.clear();
+    device.refuses = usize::MAX;
+    producer.push(START, note_off(60));
+    producer.push(START, damper(0));
+    // The thread looks again soon, though no event waits.
+    let next = run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(next, Next::After(AGAIN));
+    device.refuses = 0;
+    producer.push(START, note_on(60));
+    let next = run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(next, Next::Signal, "nothing is left to send");
+    assert_eq!(
+        device.sent,
+        [
+            vec![0x80, 60, 64],
+            vec![0xB0, 64, 0],
+            // The key that is struck again, after its last note ended.
+            vec![0x90, 60, 0x7F],
+        ],
+        "and 64 plays on"
+    );
+}
+
+#[test]
+fn a_loss_while_the_device_is_busy_ends_its_notes_once_it_takes_one() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(2);
+    producer.push(START, note_on(60));
+    producer.push(START, note_on(64));
+    run(&mut feed, &mut ring, START, &mut device);
+    device.sent.clear();
+    for _ in 0..3 {
+        producer.push(START, note_on(67));
+    }
+    // The first note-off, then the two events that the ring had room for.
+    device.refuses = 3;
+    run(&mut feed, &mut ring, START, &mut device);
+    run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(device.sent, [vec![0x80, 60, 64], vec![0x80, 64, 64]]);
+}
+
+#[test]
+fn a_close_tries_a_busy_device_again_and_one_that_left_no_more() {
+    for (refuses, left, ended) in [(5, false, 2), (usize::MAX, true, 0)] {
+        let (mut producer, mut ring, mut feed, mut device) = rig(8);
+        producer.push(START, note_on(60));
+        producer.push(START, note_on(64));
+        run(&mut feed, &mut ring, START, &mut device);
+        device.sent.clear();
+        (device.refuses, device.left) = (refuses, left);
+        let start = std::time::Instant::now();
+        feed.close(&ring, &mut device);
+        assert_eq!(device.sent.len(), ended);
+        assert_eq!(ring.dropped(), 2 - ended as u64, "what stays on counts");
+        if left {
+            assert!(start.elapsed() < CLOSE_TRIES / 2, "without a wait");
+        }
+    }
 }
 
 #[test]

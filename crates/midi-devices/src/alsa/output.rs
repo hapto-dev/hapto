@@ -161,6 +161,10 @@ impl ByteSink for Sender<'_> {
         }
         true
     }
+
+    fn has_left(&self) -> bool {
+        self.left.load(Ordering::Acquire)
+    }
 }
 
 impl Sender<'_> {

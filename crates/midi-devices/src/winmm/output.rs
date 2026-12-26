@@ -131,6 +131,10 @@ impl ByteSink for Sender<'_> {
         }
         true
     }
+
+    fn has_left(&self) -> bool {
+        self.shared.left.load(Ordering::Acquire)
+    }
 }
 
 /// What came of sending one piece of a SysEx.

@@ -56,6 +56,9 @@ pub(crate) trait Sink {
     ///
     /// A sink whose driver keeps the buffer takes its memory out of `bytes`.
     fn sysex(&mut self, group: u8, bytes: &mut Vec<u8>) -> bool;
+
+    /// Returns whether a send found the device gone, so it takes nothing more.
+    fn has_left(&self) -> bool;
 }
 
 /// A sink that sends MIDI 1.0 bytes, which carry no group.
@@ -72,6 +75,9 @@ pub(crate) trait ByteSink {
     ///
     /// A sink whose driver keeps the buffer takes its memory out of `bytes`.
     fn sysex(&mut self, bytes: &mut Vec<u8>) -> bool;
+
+    /// Returns whether a send found the device gone, so it takes nothing more.
+    fn has_left(&self) -> bool;
 }
 
 impl<S: ByteSink> Sink for S {
@@ -82,10 +88,20 @@ impl<S: ByteSink> Sink for S {
     fn sysex(&mut self, _group: u8, bytes: &mut Vec<u8>) -> bool {
         ByteSink::sysex(self, bytes)
     }
+
+    fn has_left(&self) -> bool {
+        ByteSink::has_left(self)
+    }
 }
 
 /// The most messages that one MIDI 1.0 message becomes in an upgrade.
 const UPGRADED: usize = 4;
+
+/// How long until a note-off that the device refused is sent again.
+const AGAIN: Duration = Duration::from_millis(10);
+
+/// How long a close goes on sending what the device refuses.
+const CLOSE_TRIES: Duration = Duration::from_millis(200);
 
 /// What an output's thread does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +119,12 @@ pub(crate) struct Feed {
     takes: Takes,
     /// What the device holds down of what the output sent it.
     held: Held,
+    /// What the events so far leave down, whether or not the device took
+    /// them. What it holds beside this, it refused to end.
+    wanted: Held,
+    /// Whether the device refused a message since it last ended all that it
+    /// was to end.
+    owed: bool,
     sysex: OutgoingSysex,
     /// The upgrade of MIDI 1.0 for [`Takes::Midi2Only`], and the room for
     /// what one message becomes, both allocated once.
@@ -118,6 +140,8 @@ impl Feed {
         Feed {
             takes,
             held: Held::new(),
+            wanted: Held::new(),
+            owed: false,
             sysex: OutgoingSysex::new(),
             upgrade: Upgrade::new(),
             upgraded: EventList::with_capacity(UPGRADED),
@@ -132,20 +156,31 @@ impl Feed {
     /// being late. A loss in the ring before the event, or after the last one
     /// with nothing pushed since, first ends every note and pedal that the
     /// device holds down and drops a SysEx under way.
+    ///
+    /// A note-off or a pedal's release that the device refused goes out
+    /// before the next event, or [`AGAIN`] later if none comes.
     pub(crate) fn step(&mut self, ring: &mut Consumer, now: Instant, sink: &mut impl Sink) -> Next {
+        if self.owed {
+            self.end_unwanted(sink);
+        }
         let Some(entry) = ring.peek() else {
             if ring.take_loss_at_end() {
-                self.lose(ring, sink);
+                self.lose(sink);
             }
-            return Next::Signal;
+            return if self.owed {
+                Next::After(AGAIN)
+            } else {
+                Next::Signal
+            };
         };
         if entry.at > now {
-            return Next::After(entry.at.since(now));
+            let wait = entry.at.since(now);
+            return Next::After(if self.owed { wait.min(AGAIN) } else { wait });
         }
         let before = ring.last();
         ring.pop();
         if entry.mark.lost_since(before) {
-            self.lose(ring, sink);
+            self.lose(sink);
         }
         self.send(entry.words, ring, sink);
         Next::Now
@@ -160,28 +195,48 @@ impl Feed {
     }
 
     /// Sends through `sink` the messages that end every note and pedal that
-    /// the device holds down, as the output closes.
+    /// the device holds down, as the output closes, and counts on `ring` those
+    /// that the device didn't take within [`CLOSE_TRIES`].
     pub(crate) fn close(&mut self, ring: &Consumer, sink: &mut impl Sink) {
-        self.release(ring, sink);
+        self.release(sink);
+        let start = Instant::now();
+        while self.owed && !sink.has_left() && Instant::now().since(start) < CLOSE_TRIES {
+            std::thread::sleep(AGAIN);
+            self.end_unwanted(sink);
+        }
+        self.held.release(&Held::EMPTY, |_| {
+            ring.count_dropped();
+            true
+        });
+        self.owed = false;
     }
 
     /// Ends what the device holds after the ring lost events, which may have
     /// been note-offs, and drops a SysEx that may have lost a packet.
-    fn lose(&mut self, ring: &Consumer, sink: &mut impl Sink) {
-        self.release(ring, sink);
+    fn lose(&mut self, sink: &mut impl Sink) {
+        self.release(sink);
         self.sysex.cut();
     }
 
-    fn release(&mut self, ring: &Consumer, sink: &mut impl Sink) {
+    /// Ends everything that the device holds.
+    fn release(&mut self, sink: &mut impl Sink) {
+        self.wanted = Held::new();
+        self.end_unwanted(sink);
+    }
+
+    /// Ends what the device holds and the events so far don't leave down,
+    /// until the device refuses one.
+    fn end_unwanted(&mut self, sink: &mut impl Sink) {
         let takes = self.takes;
-        self.held.release(usize::MAX, |ending| {
-            let words = match takes {
+        self.owed = false;
+        let owed = &mut self.owed;
+        self.held.release(&self.wanted, |ending| {
+            let taken = sink.packet(match takes {
                 Takes::Midi1 | Takes::Midi1Packets => ending.midi1(),
                 Takes::Midi2 | Takes::Midi2Only => ending.midi2(),
-            };
-            if !sink.packet(words) {
-                ring.count_dropped();
-            }
+            });
+            *owed = !taken;
+            taken
         });
     }
 
@@ -219,23 +274,22 @@ impl Feed {
     /// Sends `packet`, or the SysEx that it ends once it is whole, and keeps
     /// what it holds down.
     fn pass(&mut self, packet: Event, ring: &Consumer, sink: &mut impl Sink) {
-        let Feed {
-            takes, held, sysex, ..
-        } = self;
+        let sysex = &mut self.sysex;
         if sysex.join(&packet, ring) && !sink.sysex(packet.group(), &mut sysex.bytes) {
             ring.count_dropped();
         }
         if packet.message_type() == MessageType::SYSEX7 {
             return;
         }
-        // Only what the device took holds anything down, so a refused
-        // note-off still ends its note at a close.
+        let counted = match self.takes {
+            Takes::Midi1 => on_group_1(packet.words),
+            Takes::Midi1Packets | Takes::Midi2 | Takes::Midi2Only => packet.words,
+        };
+        self.wanted.read(counted);
         if sink.packet(packet.words) {
-            held.read(match takes {
-                Takes::Midi1 => on_group_1(packet.words),
-                Takes::Midi1Packets | Takes::Midi2 | Takes::Midi2Only => packet.words,
-            });
+            self.held.read(counted);
         } else {
+            self.owed = true;
             ring.count_dropped();
         }
     }

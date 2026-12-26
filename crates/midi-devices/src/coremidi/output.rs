@@ -181,6 +181,10 @@ impl Sink for Sender {
             sent
         })
     }
+
+    fn has_left(&self) -> bool {
+        self.left.load(Ordering::Acquire)
+    }
 }
 
 impl Sender {

@@ -389,10 +389,13 @@ impl Lane {
     /// of these messages is one event after the upgrade, so the room counts
     /// them exactly.
     fn release(&mut self, frame: u32, out: &mut EventList) {
-        let room = out.capacity().saturating_sub(out.as_slice().len());
         let Lane { held, upgrade, .. } = self;
-        held.release(room, |ending| {
-            upgrade.event(&Event::new(frame, ending.midi1()), out);
+        held.release(&Held::EMPTY, |ending| {
+            let has_room = out.as_slice().len() < out.capacity();
+            if has_room {
+                upgrade.event(&Event::new(frame, ending.midi1()), out);
+            }
+            has_room
         });
         self.owed = !self.held.is_empty();
     }
