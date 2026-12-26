@@ -206,7 +206,8 @@ unsafe impl Send for Client {}
 
 impl Client {
     /// Opens a non-blocking client named after the app, for `streams`, at
-    /// MIDI `version`.
+    /// MIDI `version`. A client at a UMP version reads each packet as it was
+    /// sent, at either protocol.
     ///
     /// A UMP version returns [`OpenError::NoBackend`] if this alsa-lib has
     /// no UMP calls.
@@ -236,6 +237,10 @@ impl Client {
             // SAFETY: the open handle, and alsa-lib's own function, found by
             // its name.
             check(unsafe { (ump.set_midi_version)(client.handle, version.raw()) })?;
+            // The kernel's own upgrade leaves a note-on at velocity 0 a
+            // note-on, which in MIDI 2.0 starts a note.
+            // SAFETY: as above.
+            check(unsafe { (ump.set_conversion)(client.handle, 0) })?;
             client.ump = Some(ump);
         }
         Ok(client)

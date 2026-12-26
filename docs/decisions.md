@@ -5941,13 +5941,15 @@ of apps across the system. An app with all 16 of its inputs and 16 of its
 outputs open holds 34 of them, with the two that read and watch the list, and an
 open that finds none left is refused for no memory.
 
-An input's client speaks the device's own MIDI version, so the kernel translates
-nothing. A MIDI 1.0 device's events become bytes through alsa-lib's MIDI event
-decoder and are read with `ByteStream` onto group 1, as WinMM's are, and each
-input's `Upgrade` translates them by D114, so a keyboard plays the same here, on
-Windows and in a host. A MIDI 2.0 device's packets go into the ring as they
-came, on their own groups, as D114 keeps every group a source has. Where the
-kernel refuses a MIDI 2.0 client, the input opens as MIDI 1.0 and the kernel
+An input's client speaks the device's own MIDI version, and a UMP client turns
+the kernel's conversion between the two protocols off, so the kernel translates
+nothing. Its own upgrade leaves a note-on at velocity 0 a note-on, which in MIDI
+2.0 starts a note. A MIDI 1.0 device's events become bytes through alsa-lib's
+MIDI event decoder and are read with `ByteStream` onto group 1, as WinMM's are,
+and each input's `Upgrade` translates them by D114, so a keyboard plays the same
+here, on Windows and in a host. A MIDI 2.0 device's packets go into the ring as
+they came, on their own groups, as D114 keeps every group a source has. Where
+the kernel refuses a MIDI 2.0 client, the input opens as MIDI 1.0 and the kernel
 translates. The UMP calls are looked up when first needed rather than linked.
 Rust links a Linux binary to bind every function it calls as the binary loads,
 so a linked UMP call would keep the app from starting on an alsa-lib older than
@@ -5967,11 +5969,12 @@ holds the endpoint's port, so the device opens once with all its groups; where
 they cannot, it holds the groups' ports. Every port another app may subscribe to
 is listed, in each direction it allows, except the System client's. No other app
 may subscribe to the app's own ports, so no list holds one, and each reads only
-what its device sends and what the System client announces, passing over
-anything another app sends to it directly. The client that reads the list is
-kept for the app's life, since a client opened and closed for each look would
-itself mark the list changed every time. If it cannot open, the next look tries
-again, so the list fills once, say, the sequencer's module loads.
+what its device's client sends, from any of its ports, and what the System
+client announces, passing over anything another app sends to it directly. The
+client that reads the list is kept for the app's life, since a client opened and
+closed for each look would itself mark the list changed every time. If it cannot
+open, the next look tries again, so the list fills once, say, the sequencer's
+module loads.
 
 The watch, a client of the app's own, subscribes to the System client's
 announcements. Each that a port came, changed or went, or that a client changed

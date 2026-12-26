@@ -1910,3 +1910,6 @@ Nothing is released yet. Not built: the CLAP exporter.
 - A MIDI 2.0 device on Linux is heard. It opened with `Ok` and stayed silent,
   because what it plays comes from the port of its group, not from the
   endpoint's.
+- A note that a JUCE 8 app sends to a Hapto app on Linux ends where it ends with
+  a note-on at velocity 0, and a bend range arrives. The kernel upgraded the
+  app's MIDI 1.0 to MIDI 2.0 by rules of its own before Hapto read it.

@@ -263,6 +263,27 @@ fn a_midi_2_device_is_heard_from_the_port_of_each_group() {
 }
 
 #[test]
+fn a_midi_1_note_on_at_velocity_0_from_a_midi_2_app_ends_the_note() {
+    let Some(mut keys) = Fake::midi2_keys("velocity 0 keys") else {
+        eprintln!("skipped: this alsa-lib or kernel has no UMP");
+        return;
+    };
+    let (mut inputs, mut reader) = inputs(1024);
+    inputs
+        .open(&listed("velocity 0 keys", Direction::Input))
+        .expect("the test's keys open");
+    // MIDI 1.0 in UMP: key 60 on, then on again at velocity 0.
+    for note in [0x2090_3C64, 0x2090_3C00] {
+        keys.client
+            .send_packet(keys.port, [note, 0, 0, 0])
+            .expect("the sequencer takes it");
+    }
+    let read = read_until(&mut reader, |read| read.len() >= 2);
+    let statuses: Vec<u32> = read.iter().map(|event| event.words[0] >> 16).collect();
+    assert_eq!(statuses, [0x4090, 0x4080], "a note-on, then a note-off");
+}
+
+#[test]
 fn a_device_that_leaves_is_closed_at_the_tick() {
     let keys = Fake::keys("leaving keys");
     let device = listed("leaving keys", Direction::Input);
