@@ -1942,3 +1942,5 @@ Nothing is released yet. Not built: the CLAP exporter.
 - Through WinMM, a keyboard whose cable or hub loses contact for a moment plays
   again, and its held notes end. It stayed open and silent until the app started
   again.
+- The examples of `Inputs` and `Outputs` open a device again once it is back. One
+  that left and came back between two looks at the list never opened again.

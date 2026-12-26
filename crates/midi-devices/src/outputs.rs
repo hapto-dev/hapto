@@ -137,21 +137,27 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 ///
 /// # Examples
 ///
-/// ```
+/// ```no_run
 /// use hapto_midi_devices::{Devices, outputs};
 ///
 /// let mut devices = Devices::new();
 /// let (mut outputs, _writer) = outputs(2 * 2048);
 ///
-/// // At each tick, follow the devices that come and go.
-/// let changes = devices.tick();
-/// for device in &changes.removed {
+/// // At each tick, close the devices that went.
+/// for device in &devices.tick().removed {
 ///     outputs.close(device.id());
 /// }
 /// for device in outputs.tick() {
 ///     println!("{} left", device.name());
 /// }
-/// assert_eq!(outputs.devices().count(), 0, "none opened");
+/// // First of all and then once a second, open those of the player's choice
+/// // that aren't open. One that left may be back before the list misses it,
+/// // and another app may let go of one that it held.
+/// for device in devices.outputs() {
+///     if device.name().starts_with("loopMIDI") {
+///         let _ = outputs.open(device);
+///     }
+/// }
 /// ```
 pub struct Outputs {
     ports: Ports<backend::Output>,
@@ -235,7 +241,10 @@ impl Outputs {
 
     /// Closes and returns the devices that left while open.
     ///
-    /// Call it once per tick.
+    /// Call it once per tick. A device that is soon back may never leave the
+    /// list, so [`Devices::tick`](crate::Devices::tick) doesn't tell of it.
+    /// Open it again while the list has it, as the example of [`Outputs`]
+    /// does.
     pub fn tick(&mut self) -> Vec<Device> {
         self.ports.tick()
     }

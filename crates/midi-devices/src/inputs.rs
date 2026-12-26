@@ -108,20 +108,19 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 ///
 /// let mut devices = Devices::new();
 /// let (mut inputs, _reader) = inputs(1024);
-/// for device in devices.inputs() {
-///     let _ = inputs.open(device);
-/// }
 ///
-/// // At each tick, follow the devices that come and go.
-/// let changes = devices.tick();
-/// for device in &changes.removed {
+/// // At each tick, close the devices that went.
+/// for device in &devices.tick().removed {
 ///     inputs.close(device.id());
 /// }
 /// for device in inputs.tick() {
 ///     println!("{} left", device.name());
 /// }
-/// for device in inputs.devices() {
-///     println!("{} is open", device.name());
+/// // First of all and then once a second, open those that aren't open. One
+/// // that left may be back before the list misses it, and another app may
+/// // let go of one that it held.
+/// for device in devices.inputs() {
+///     let _ = inputs.open(device);
 /// }
 /// ```
 pub struct Inputs {
@@ -209,7 +208,10 @@ impl Inputs {
 
     /// Closes and returns the devices that left while open.
     ///
-    /// Call it once per tick.
+    /// Call it once per tick. A device that is soon back may never leave the
+    /// list, so [`Devices::tick`](crate::Devices::tick) doesn't tell of it.
+    /// Open it again while the list has it, as the example of [`Inputs`]
+    /// does.
     pub fn tick(&mut self) -> Vec<Device> {
         self.ports.tick()
     }
