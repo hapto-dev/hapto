@@ -7627,7 +7627,9 @@ streams progress through a channel that the page passes.
   on every path of its release, the closures still waiting never run, even those
   that the tick already took, and the handle returns `Ended`, which converts
   into a `String` too. A panic in the drop of what a waiting closure captured
-  is a fault of the instance, and the rest of the release still runs.
+  is a fault of the instance, and the rest of the release, or of the tick that
+  took the closure, still runs. So is a panic in the drop of a result that
+  nothing awaits.
 - **Channels.** A command that takes a `hapto_host::ipc::Channel<T>` streams
   messages to the page that called it, as Tauri's `tauri::ipc::Channel` does,
   and the module keeps it apart from `hapto_host::midi::Channel`. The page

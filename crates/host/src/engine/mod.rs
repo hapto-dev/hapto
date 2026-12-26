@@ -1325,8 +1325,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// Runs the closures that the plugin's handles sent, each panic that
-    /// nothing awaits a [`Fault::PostedPanic`].
+    /// Runs the closures that the plugin's handles sent, and records each
+    /// panic that nothing awaits as a [`Fault::PostedPanic`].
     fn run_posted(&self, plugin: &mut P) {
         handle::run_posted(&self.mailbox, plugin, |_| {
             self.faults.record(Fault::PostedPanic);

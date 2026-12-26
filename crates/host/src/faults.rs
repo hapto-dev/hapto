@@ -156,7 +156,8 @@ pub(crate) enum Fault {
     PoolFull,
     /// A closure that the plugin sent to its tick through a
     /// [`PluginHandle`](crate::PluginHandle) panicked, with nothing waiting
-    /// for its result.
+    /// for its result, or what it captured or returned panicked as the tick
+    /// dropped it.
     PostedPanic,
 }
 
