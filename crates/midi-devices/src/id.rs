@@ -329,9 +329,9 @@ fn numbered_counterpart(name: &str) -> Option<String> {
 /// with its data. A device's id comes from its key and its place among the
 /// earlier entries with that key.
 ///
-/// ALSA's backend keeps each device's place itself, because its keys may be
-/// shared.
-#[cfg(any(windows, target_os = "macos", test))]
+/// The backends of ALSA and CoreMIDI, where two devices may share a key, keep
+/// each device's place with [`Places`] instead.
+#[cfg(any(windows, test))]
 pub(crate) fn named<T>(
     direction: Direction,
     entries: impl IntoIterator<Item = (String, String, T)>,
@@ -346,6 +346,39 @@ pub(crate) fn named<T>(
             (device, data)
         })
         .collect()
+}
+
+/// The place of each listed port among those with its key, kept from one read
+/// of the list to the next, so a port keeps its id when another with its key
+/// leaves. `A` is what the system knows a port by for as long as it is there.
+#[cfg(any(all(hapto_backend, not(windows)), test))]
+#[derive(Debug)]
+pub(crate) struct Places<A>(Vec<(String, A, usize)>);
+
+#[cfg(any(all(hapto_backend, not(windows)), test))]
+impl<A: PartialEq> Places<A> {
+    pub(crate) const fn new() -> Places<A> {
+        Places(Vec::new())
+    }
+
+    /// Forgets every port that `is_listed`, called with its key and address,
+    /// says is gone, which frees its place.
+    pub(crate) fn keep(&mut self, is_listed: impl Fn(&str, &A) -> bool) {
+        self.0.retain(|(key, address, _)| is_listed(key, address));
+    }
+
+    /// Returns the place of the port at `address` among those with `key`: the
+    /// one that it had, or the first free one if it is new.
+    pub(crate) fn place(&mut self, key: &str, address: A) -> usize {
+        let of_its_key = || self.0.iter().filter(|(of, ..)| of == key);
+        if let Some((.., place)) = of_its_key().find(|(_, at, _)| *at == address) {
+            return *place;
+        }
+        let is_free = |place: &usize| of_its_key().all(|(.., taken)| taken != place);
+        let place = (0..).find(is_free).unwrap_or(0);
+        self.0.push((key.to_owned(), address, place));
+        place
+    }
 }
 
 #[cfg(test)]

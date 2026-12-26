@@ -6993,13 +6993,15 @@ The list holds every source and destination that CoreMIDI lists, except those
 that are offline or private to the app that made them. A device's `DeviceId` is
 built from a key for its endpoint, which is the unique id that CoreMIDI gives
 the endpoint. A virtual endpoint, which an app makes, belongs to no device and
-may get a new id each time its app runs, so its key is its name. A device's
-shown name is CoreMIDI's display name for the endpoint. The list also reads
-the entity of each device's endpoint, as the entity's unique id, the endpoint's
-index among the entity's endpoints of its direction and the entity's count of
-endpoints of the other direction, by which `Device::pair_among` pairs (D115).
-Each `Device` keeps them, so a device that the app opened from an earlier read
-pairs by the same entity.
+may get a new id each time its app runs, so its key is its name. Two of one name
+are told apart by a place, which each keeps from one read of the list to the
+next, as a Linux port does (D118), so one keeps its id when the other leaves. A
+device's shown name is CoreMIDI's display name for the endpoint. The list also
+reads the entity of each device's endpoint, as the entity's unique id, the
+endpoint's index among the entity's endpoints of its direction and the entity's
+count of endpoints of the other direction, by which `Device::pair_among` pairs
+(D115). Each `Device` keeps them, so a device that the app opened from an
+earlier read pairs by the same entity.
 
 CoreMIDI's list is read by index, and an endpoint that an app disposes of
 during a read moves every later endpoint down a place, so a read can miss one.

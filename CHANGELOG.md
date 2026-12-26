@@ -1960,3 +1960,6 @@ Nothing is released yet. Not built: the CLAP exporter.
   once. It froze that long at every new list of devices.
 - On Linux and macOS, the standalone app ends its notes at a synth and saves
   when Ctrl+C, a closed terminal or SIGTERM ends it, as when its window closes.
+- On macOS, when one of two programs whose MIDI ports share a name quits, the
+  other one's port stays open. It took the first one's id, so an app that
+  follows `Devices::tick` closed it.

@@ -33,7 +33,7 @@ pub(crate) use signal::Signal;
 use watch::Watch;
 
 use crate::endpoint::{EndpointError, EndpointInfo};
-use crate::id::{Device, DeviceId, Direction};
+use crate::id::{Device, DeviceId, Direction, Places};
 use crate::{ApiError, MidiApi};
 
 /// An endpoint of the app's own, which the ALSA backend doesn't make yet,
@@ -153,36 +153,6 @@ fn devices_of(listed: &[Listed], direction: Direction) -> Vec<(Device, &Listed)>
         .collect()
 }
 
-/// The place of each listed port among those with its key, kept from one read
-/// of the list to the next, so a port keeps its id when another with its key
-/// leaves.
-#[derive(Debug)]
-struct Places(Vec<(String, Address, usize)>);
-
-impl Places {
-    /// Gives each of `ports` the place that it had, or the first free one if
-    /// it is new, and forgets every port that isn't among them.
-    fn set(&mut self, ports: &mut [Listed]) {
-        self.0.retain(|(key, address, _)| {
-            ports
-                .iter()
-                .any(|port| port.key == *key && port.address == *address)
-        });
-        for port in ports {
-            let of_its_key = || self.0.iter().filter(|(key, ..)| *key == port.key);
-            let had = of_its_key().find(|(_, address, _)| *address == port.address);
-            port.place = if let Some((.., place)) = had {
-                *place
-            } else {
-                let is_free = |place: &usize| of_its_key().all(|(.., taken)| taken != place);
-                let place = (0..).find(is_free).unwrap_or(0);
-                self.0.push((port.key.clone(), port.address, place));
-                place
-            };
-        }
-    }
-}
-
 /// Returns every port that the list holds, in the sequencer's order.
 ///
 /// A client that the app keeps reads them, because opening and closing one
@@ -191,7 +161,7 @@ impl Places {
 /// once its module loads or the user's session gets access to it.
 fn listed() -> Vec<Listed> {
     static LISTER: Mutex<Option<Client>> = Mutex::new(None);
-    static PLACES: Mutex<Places> = Mutex::new(Places(Vec::new()));
+    static PLACES: Mutex<Places<Address>> = Mutex::new(Places::new());
     let entries = {
         let mut lister = LISTER.lock().unwrap_or_else(PoisonError::into_inner);
         if lister.is_none() {
@@ -219,7 +189,13 @@ fn listed() -> Vec<Listed> {
         })
         .collect();
     let mut places = PLACES.lock().unwrap_or_else(PoisonError::into_inner);
-    places.set(&mut listed);
+    places.keep(|key, address| {
+        let mut ports = listed.iter();
+        ports.any(|port| port.key == key && port.address == *address)
+    });
+    for port in &mut listed {
+        port.place = places.place(&port.key, port.address);
+    }
     listed
 }
 

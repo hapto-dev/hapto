@@ -284,6 +284,29 @@ fn a_source_that_leaves_is_closed_at_the_tick() {
 }
 
 #[test]
+fn a_source_keeps_its_id_when_another_with_its_name_leaves() {
+    let first = Keys::new("twin keys", Protocol::Midi1);
+    let second = Keys::new("twin keys", Protocol::Midi1);
+    let mut devices = Devices::new();
+    let twins = |devices: &Devices| -> Vec<Device> {
+        let named = |device: &&Device| device.name() == "twin keys";
+        devices.inputs().filter(named).cloned().collect()
+    };
+    let before = twins(&devices);
+    assert_eq!(before.len(), 2);
+    let (mut inputs, mut reader) = inputs(64);
+    inputs.open(&before[1]).expect("the second keys open");
+    drop(first);
+    wait_until("the first keys to leave the list", || {
+        devices.rescan();
+        twins(&devices).len() == 1
+    });
+    assert_eq!(twins(&devices), before[1..], "the second stays");
+    second.play(&[0x2090_3C64]);
+    read_until(&mut reader, |read| !read.is_empty());
+}
+
+#[test]
 fn a_source_that_comes_is_added_at_a_tick() {
     let mut devices = Devices::new();
     let _keys = Keys::new("coming keys", Protocol::Midi1);

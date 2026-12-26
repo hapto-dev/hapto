@@ -26,17 +26,17 @@ mod tests;
 mod time;
 mod watch;
 
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use endpoint::Endpoint;
+use endpoint::{Endpoint, Shown};
 pub(crate) use input::Input;
 pub(crate) use output::Output;
 pub(crate) use own::Endpoint as OwnEndpoint;
 pub(crate) use signal::Signal;
 use watch::Watch;
 
-use crate::id::{Device, DeviceId, Direction, named};
+use crate::id::{Device, DeviceId, Direction, Places};
 use crate::{ApiError, MidiApi};
 
 /// CoreMIDI's list, and the watch that marks it when it may have changed.
@@ -100,32 +100,55 @@ fn find(direction: Direction, id: &DeviceId) -> Option<Endpoint> {
             .find(|(device, _)| device.id() == id)
             .map(|(_, endpoint)| endpoint)
     };
-    numbered(devices_of(direction)).or_else(|| numbered(listed_with(direction, |_| true)))
+    numbered(devices_of(direction)).or_else(|| numbered(others_list(direction)))
 }
 
 /// Returns the devices of `direction`, each with its entity and its
 /// endpoint, without the app's own endpoints.
 fn devices_of(direction: Direction) -> Vec<(Device, Endpoint)> {
-    listed_with(direction, |endpoint| !own::holds(endpoint))
+    static INPUTS: Mutex<Places<Endpoint>> = Mutex::new(Places::new());
+    static OUTPUTS: Mutex<Places<Endpoint>> = Mutex::new(Places::new());
+    let places = match direction {
+        Direction::Input => &INPUTS,
+        Direction::Output => &OUTPUTS,
+    };
+    let mut places = places.lock().unwrap_or_else(PoisonError::into_inner);
+    listed_with(direction, |endpoint| !own::holds(endpoint), &mut places)
+}
+
+/// Returns the devices of `direction` as another app that starts now lists
+/// them, each with its endpoint, the app's own endpoints included.
+fn others_list(direction: Direction) -> Vec<(Device, Endpoint)> {
+    listed_with(direction, |_| true, &mut Places::new())
 }
 
 /// Returns the devices of `direction` whose endpoints `keeps` accepts, each
-/// with its endpoint.
-fn listed_with(direction: Direction, keeps: impl Fn(Endpoint) -> bool) -> Vec<(Device, Endpoint)> {
+/// with its endpoint. `places` tells apart those that share a key.
+fn listed_with(
+    direction: Direction,
+    keeps: impl Fn(Endpoint) -> bool,
+    places: &mut Places<Endpoint>,
+) -> Vec<(Device, Endpoint)> {
     // The app's client is made before the list is read, in case CoreMIDI
     // ties its notifications to the thread of the process's first call of
     // any kind, not only of its first client's.
     let _ = client::get();
-    let endpoints = Endpoint::listed(direction)
+    let listed: Vec<(String, Shown)> = Endpoint::listed(direction)
         .into_iter()
         .filter(|shown| keeps(shown.endpoint))
-        .map(|shown| {
-            let key = shown.endpoint.key(shown.id, &shown.name);
-            (shown.name, key, shown.endpoint)
-        });
-    named(direction, endpoints)
+        .map(|shown| (shown.endpoint.key(shown.id, &shown.name), shown))
+        .collect();
+    places.keep(|key, endpoint| {
+        let mut listed = listed.iter();
+        listed.any(|(of, shown)| of == key && shown.endpoint == *endpoint)
+    });
+    listed
         .into_iter()
-        .map(|(device, endpoint)| (device.with_entity(endpoint.entity(direction)), endpoint))
+        .map(|(key, Shown { endpoint, name, .. })| {
+            let id = DeviceId::new(direction, &key, places.place(&key, endpoint));
+            let device = Device::new(id, name, direction);
+            (device.with_entity(endpoint.entity(direction)), endpoint)
+        })
         .collect()
 }
 
@@ -135,7 +158,7 @@ fn listed_with(direction: Direction, keeps: impl Fn(Endpoint) -> bool) -> Vec<(D
 fn others_devices(is: impl Fn(Endpoint) -> bool) -> Vec<Device> {
     [Direction::Input, Direction::Output]
         .into_iter()
-        .flat_map(|direction| listed_with(direction, |_| true))
+        .flat_map(others_list)
         .filter(|(_, endpoint)| is(*endpoint))
         .map(|(device, _)| device)
         .collect()
