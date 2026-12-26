@@ -1852,3 +1852,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   the data folder of a plugin whose id only starts like a temporary folder's
   name, such as `hapto-webview-demo`, which it did even while that plugin's
   page was open.
+- A key that is struck again keeps its new note in the standalone app. A
+  note-off and the next note-on of its key, sent in one moment, could change
+  places on Windows and macOS, because each message's time was worked out from
+  two clocks read one after the other. The note was then cut off as it began,
+  about one in a hundred. `InputsReader::read` now gives no message an earlier
+  frame than the one before it on its input, which also holds for a device that
+  stamps its messages out of order.

@@ -330,6 +330,24 @@ fn voices(events: &[Event]) -> Vec<(u32, &'static str, u8)> {
 }
 
 #[test]
+fn a_message_never_plays_before_the_one_that_came_before_it_on_its_input() {
+    let (mut producers, mut reader) = rig(8);
+    read(&mut reader, at(0), 10);
+    // A key that is struck again: its note-off comes first, and the note-on
+    // behind it is stamped 2 ms earlier.
+    producers[0].push(at(5), off(60));
+    producers[0].push(at(3), on(60));
+    // Another input's stamps hold for that input alone.
+    producers[1].push(at(4), on(72));
+    producers[1].push(at(6), off(72));
+    let events = read(&mut reader, at(10), 10);
+    assert_eq!(
+        voices(&events),
+        [(4, "on", 72), (5, "off", 60), (5, "on", 60), (6, "off", 72)]
+    );
+}
+
+#[test]
 fn a_device_that_closes_ends_its_notes_and_pedals_at_the_closes_frame() {
     let (mut producers, mut reader) = rig(8);
     read(&mut reader, at(0), 10);

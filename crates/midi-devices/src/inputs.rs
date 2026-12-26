@@ -300,9 +300,10 @@ pub struct InputsReader {
 
 /// One input, as the reader reads it.
 ///
-/// The reader takes an input's messages in the order they came, each at its
-/// stamp's frame, so they reach the plugin in that order only while the
-/// driver's stamps never go back. Nothing here guards a stamp that does.
+/// The reader takes an input's messages in the order they came. The host sorts
+/// a block by frame, so each one's time is at least that of the one before it,
+/// even where the stamps go back. A note-off and the next note-on of its key,
+/// sent in one moment, would otherwise change places.
 struct Lane {
     ring: Consumer,
     /// The input's translation to MIDI 2.0.
@@ -314,6 +315,8 @@ struct Lane {
     /// found again only after that message is read, so a SysEx held for its
     /// end isn't scanned for every message from another input.
     head: Option<(Instant, usize)>,
+    /// The latest time that a message of the input has had.
+    latest: Instant,
     /// Whether the last SysEx packet read began or went on with a SysEx that
     /// has not ended.
     in_sysex: bool,
@@ -326,6 +329,14 @@ struct Lane {
 }
 
 impl Lane {
+    /// Finds the ring's next message for a block that starts at `now`.
+    fn look(&mut self, now: Instant) {
+        self.head = ready(&self.ring, now).map(|(at, count)| {
+            self.latest = self.latest.max(at);
+            (self.latest, count)
+        });
+    }
+
     /// Takes the ring's next `count` entries into `out` at `frame`.
     fn take(&mut self, count: usize, frame: u32, out: &mut EventList) {
         for _ in 0..count {
@@ -427,6 +438,7 @@ impl InputsReader {
                 upgrade: Upgrade::new(),
                 held: Held::new(),
                 head: None,
+                latest: Instant::default(),
                 in_sysex: false,
                 skipping: false,
                 owed: false,
@@ -504,7 +516,7 @@ impl InputsReader {
                 lane.release(0, out);
                 ran(index, before, out, &mut from);
             }
-            lane.head = ready(&lane.ring, now);
+            lane.look(now);
         }
         // The earliest message across the inputs, or on a tie, the first
         // input's.
@@ -518,7 +530,7 @@ impl InputsReader {
             let before = out.as_slice().len();
             lane.take(count, frame(at, last, now, frames), out);
             ran(index, before, out, &mut from);
-            lane.head = ready(&lane.ring, now);
+            lane.look(now);
         }
         // A loss that no packet came after ends what its input held, as the
         // block's last message.
