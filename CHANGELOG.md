@@ -1953,3 +1953,5 @@ Nothing is released yet. Not built: the CLAP exporter.
   `OpenError::Gone`. It returned `OpenError::System(6)`.
 - Through WinMM, an output that sends only SysEx, as an editor for a synth does,
   closes once its device has left. It stayed open and dropped every message.
+- Through WinMM, devices of both directions are found when Windows refuses the
+  notices of one. Those of the refused direction came and went unseen.

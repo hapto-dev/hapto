@@ -18,6 +18,9 @@ use windows::core::GUID;
 const MIDI_INPUT: GUID = GUID::from_u128(0x504b_e32c_ccf6_4d2c_b73f_6f8b_3747_e22b);
 const MIDI_OUTPUT: GUID = GUID::from_u128(0x6dc2_3320_ab33_4ce4_80d4_bbb3_ebbf_2814);
 
+/// The classes that a watch follows, one registration for each.
+const CLASSES: [GUID; 2] = [MIDI_INPUT, MIDI_OUTPUT];
+
 /// A watch that marks the device list as changed when a MIDI device
 /// interface comes or goes.
 ///
@@ -39,11 +42,12 @@ impl fmt::Debug for Watch {
 
 impl Watch {
     /// Starts watching, setting `marked` at each notification, or returns
-    /// `None` if the system accepts no registration.
+    /// `None` if the system refuses a registration, because the list is then
+    /// read every two seconds, which finds the devices of both directions.
     pub(crate) fn new(marked: Arc<AtomicBool>) -> Option<Watch> {
         let context = Arc::into_raw(marked);
         let mut registrations = Vec::new();
-        for class in [MIDI_INPUT, MIDI_OUTPUT] {
+        for class in CLASSES {
             let filter = CM_NOTIFY_FILTER {
                 cbSize: size_of::<CM_NOTIFY_FILTER>() as u32,
                 Flags: 0,
@@ -74,8 +78,8 @@ impl Watch {
             registrations,
             marked: context,
         };
-        // A watch with no registration releases the mark when it drops.
-        (!watch.registrations.is_empty()).then_some(watch)
+        // One that isn't returned ends its registration as it drops.
+        (watch.registrations.len() == CLASSES.len()).then_some(watch)
     }
 }
 
