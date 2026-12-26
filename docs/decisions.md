@@ -5340,13 +5340,13 @@ the thread and then leaves it behind, with the device and the output's room, so
 a close, the stream's stop and the app's exit never wait on a stuck send in the
 close itself. When several outputs close as they drop, all of them begin before
 any is waited for, so several that hang take the time of one. The app's tick can
-still hang behind one first, as the open question below says. The thread marks
-its ring read while it runs, however it ends.
-JUCE's standalone sends a block's MIDI from the audio thread instead, in one
-burst as the block ends, through calls that can block, so a SysEx sleeps the
-audio thread until the driver has sent its last byte. Its scheduler, which the
-standalone does not start, takes a lock and allocates on the audio thread, and
-drops what is 200 ms late.
+still wait a second behind one first, as the open question below says. The
+thread marks its ring read while it runs, however it ends. JUCE's standalone
+sends a block's MIDI from the audio thread instead, in one burst as the block
+ends, through calls that can block, so a SysEx sleeps the audio thread until the
+driver has sent its last byte. Its scheduler, which the standalone does not
+start, takes a lock and allocates on the audio thread, and drops what is 200 ms
+late.
 
 Open: a device unplugged while a long message goes out to it. Through Windows
 10's WDM driver the send never returns, because `midiOutLongMsg`, and
@@ -5360,7 +5360,9 @@ list. While a read that ran out of time still runs, no other begins, the list
 stays as it was last read and no device opens through WinMM. The window goes
 on, at the cost of one wait and one thread, but devices that come or go after
 that are not seen until the app starts again. On Windows 11 the driver holds
-the read up in the same way for about four seconds.
+the read up in the same way for about four seconds. Once such a read has
+ended, each later one may take ten seconds, because a driver that is slow each
+time would otherwise never bring its list.
 Short messages are safe, because once the device is gone each returns an
 error, and the list goes on.
 JUCE 9 hangs the same way, its writer in `sendMessageNow` and its message

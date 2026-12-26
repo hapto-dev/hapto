@@ -1642,6 +1642,7 @@ move its line here; when a decision gains code, add one.
 - `crates/ump/src/upgrade.rs`: `Upgrade::reset`
 - `crates/midi-devices/src/ring.rs`: module, `Mark`, `Producer::push`, `Producer::close`, `Producer::renew`, `Consumer::peek_at`, `Consumer::take_loss_at_end`, `Consumer::has_loss_at_end`, `Consumer::reading`, `Reading`
 - `crates/midi-devices/src/winmm/mod.rs`: module, `interface`, `index_of`, `retry`
+- `crates/midi-devices/src/winmm/reads.rs`: module, `Reads`, `Reads::within`, `SLOW_READ`
 - `crates/midi-devices/src/winmm/watch.rs`: `Watch`, `changed`
 - `crates/midi-devices/src/winmm/input.rs`: module, `Shared::message`, `Shared::cut`, `Shared::into_producer`, `Shared::take_producer`, `Shared::has_left`, `Input::shut`, `ASK_EVERY`, `hand_back`, `callback`
 - `crates/ump/src/bytes.rs`: `ByteStream::cut`

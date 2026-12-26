@@ -9,9 +9,12 @@ use std::time::Duration;
 /// The reads of WinMM's devices, of which one runs at a time.
 #[derive(Debug)]
 pub(super) struct Reads {
-    /// The thread of a read that ran out of time.
+    /// The thread of the last read that ran out of time.
     late: Mutex<Option<JoinHandle<()>>>,
 }
+
+/// How long a read may take after one that ran out of time and then ended.
+const SLOW_READ: Duration = Duration::from_secs(10);
 
 impl Reads {
     pub(super) const fn new() -> Reads {
@@ -23,18 +26,24 @@ impl Reads {
     /// Runs `read` and returns what it read, or `None` if that takes longer
     /// than `wait`.
     ///
-    /// While a read that ran out of time still runs, this returns `None` at
-    /// once, because every other read would wait behind it in the driver. So
+    /// Reads take turns. While one that ran out of time still runs, this
+    /// returns `None` at once, because every other read would wait behind it in the driver. So
     /// a driver that never answers costs one wait and one thread.
+    ///
+    /// Once that read has ended, the driver is slow and not stuck, so each
+    /// later read may take [`SLOW_READ`]. A driver that takes longer than
+    /// `wait` each time would otherwise never bring its list.
     pub(super) fn within<T: Send + 'static>(
         &self,
         wait: Duration,
         read: impl FnOnce() -> T + Send + 'static,
     ) -> Option<T> {
         let mut late = self.late.lock().unwrap_or_else(PoisonError::into_inner);
-        if late.as_ref().is_some_and(|thread| !thread.is_finished()) {
-            return None;
-        }
+        let wait = match &*late {
+            Some(thread) if !thread.is_finished() => return None,
+            Some(_) => wait.max(SLOW_READ),
+            None => wait,
+        };
         let (tell, told) = channel();
         let thread = thread::Builder::new()
             .name("hapto MIDI list".to_owned())
@@ -44,7 +53,9 @@ impl Reads {
             })
             .ok()?;
         let brought = told.recv_timeout(wait).ok();
-        *late = brought.is_none().then_some(thread);
+        if brought.is_none() {
+            *late = Some(thread);
+        }
         brought
     }
 }
@@ -80,6 +91,18 @@ mod tests {
         let start = Instant::now();
         while reads.within(LONG, || 4) != Some(4) {
             assert!(start.elapsed() < LONG, "never read again");
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_driver_that_is_slow_each_time_still_brings_what_it_read() {
+        let reads = Reads::new();
+        let wait = Duration::from_millis(20);
+        let slow = move || thread::sleep(5 * wait);
+        let start = Instant::now();
+        while reads.within(wait, slow).is_none() {
+            assert!(start.elapsed() < LONG, "each answer is thrown away");
             thread::yield_now();
         }
     }
