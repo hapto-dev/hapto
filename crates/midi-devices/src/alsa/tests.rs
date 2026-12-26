@@ -455,6 +455,29 @@ fn a_patch_of_4_000_bytes_reaches_an_app_as_one_event() {
 }
 
 #[test]
+fn outputs_that_all_hang_close_in_the_time_of_one() {
+    // Three programs that have hung and read nothing.
+    let hung = [0, 1, 2].map(|at| Fake::synth(&format!("hung synth {at}")));
+    let (mut outputs, mut writer) = outputs(1024);
+    for at in 0..hung.len() {
+        let device = listed(&format!("hung synth {at}"), Direction::Output);
+        outputs.open(&device).expect("the test's synth opens");
+    }
+    // More than each has room for, so its close waits a second for some.
+    let notes = [Event::new(0, [0x2090_3C64, 0, 0, 0]); 250];
+    writer.write(Instant::now(), 48_000.0, &notes);
+    std::thread::sleep(Duration::from_millis(200));
+    let start = std::time::Instant::now();
+    drop(outputs);
+    let took = start.elapsed();
+    assert!(took >= Duration::from_millis(900), "none hung: {took:?}");
+    assert!(
+        took < Duration::from_millis(1900),
+        "one after another: {took:?}"
+    );
+}
+
+#[test]
 fn a_device_that_leaves_as_it_opens_does_not_open() {
     let keys = Fake::keys("restarting keys");
     let device = listed("restarting keys", Direction::Input);

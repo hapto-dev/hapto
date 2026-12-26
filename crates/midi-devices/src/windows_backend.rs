@@ -136,6 +136,13 @@ impl Output {
         }
     }
 
+    pub(crate) fn begin_close(&mut self) {
+        match self {
+            Output::Winmm(output) => output.begin_close(),
+            Output::MidiServices(output) => output.begin_close(),
+        }
+    }
+
     pub(crate) fn close(self) -> Option<Consumer> {
         match self {
             Output::Winmm(output) => output.close(),

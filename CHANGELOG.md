@@ -1934,3 +1934,5 @@ Nothing is released yet. Not built: the CLAP exporter.
   port that had taken its place.
 - On Linux, closing a MIDI output or quitting beside a synth that takes no MIDI
   any more holds the app for at most 1.7 seconds. It held it for ten.
+- Quitting an app whose MIDI outputs all hang takes as long as one of them, and
+  no longer a second or two for each.

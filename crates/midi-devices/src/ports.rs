@@ -123,6 +123,10 @@ pub(crate) trait Port: Sized {
     /// Returns whether the device left while open.
     fn has_left(&self) -> bool;
 
+    /// Begins what a [`close`](Self::close) waits for, if it waits, so
+    /// several devices can close at once.
+    fn begin_close(&mut self) {}
+
     /// Closes the device and returns its room, or `None` if the room was lost
     /// with it, as an output's room is when its thread never ends.
     fn close(self) -> Option<Self::Room>;
@@ -282,8 +286,14 @@ impl<P: Port> Ports<P> {
 
 impl<P: Port> Drop for Ports<P> {
     /// Closes every device as [`close`](Ports::close) does, so what a close
-    /// does for its room is done as the rooms drop too.
+    /// does for its room is done as the rooms drop too. All of them begin
+    /// first, so several that hang take the time of one.
     fn drop(&mut self) {
+        for slot in &mut self.slots {
+            if let Slot::Open(_, port) = slot {
+                port.begin_close();
+            }
+        }
         for slot in &mut self.slots {
             slot.shut();
         }

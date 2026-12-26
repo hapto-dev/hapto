@@ -330,6 +330,18 @@ impl Output {
             .is_some_and(|shared| shared.left.load(Ordering::Acquire))
     }
 
+    /// Tells the thread to end, which [`close`](Self::close) then waits for.
+    pub(crate) fn begin_close(&mut self) {
+        if let Some(shared) = &self.shared {
+            shared.stop.store(true, Ordering::Release);
+            // The writer hands the ring no more, whatever the thread does.
+            drop(self.reading.take());
+            // Wakes the thread, waiting for an event or on a SysEx.
+            self.signal.set();
+            shared.done.set();
+        }
+    }
+
     /// Closes the device, dropping what it hadn't sent, and returns its
     /// ring's consumer.
     pub(crate) fn close(mut self) -> Option<Consumer> {
@@ -347,13 +359,8 @@ impl Output {
     /// - If the device doesn't close, the event that it sets is leaked,
     ///   because the driver might still set it.
     fn shut(&mut self) -> Option<Consumer> {
+        self.begin_close();
         let shared = self.shared.take()?;
-        shared.stop.store(true, Ordering::Release);
-        // The writer hands the ring no more, whatever the thread does.
-        drop(self.reading.take());
-        // Wakes the thread, waiting for an event or on a SysEx.
-        self.signal.set();
-        shared.done.set();
         // The thread ends the device's notes before it returns.
         let consumer = match self
             .thread

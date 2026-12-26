@@ -5317,19 +5317,20 @@ priorities, so it wakes on time, and the audio thread's own priority stays
 above it.
 
 A SysEx is joined from its packets and sent whole, 256 bytes a call, which the
-thread waits on while the driver sends it, so a slow port holds up only its
-own output. One that came on another group while one was under way, or that a
-loss in the queue broke, is dropped and counted rather than sent with a hole.
-A close tells the thread to stop, which it sees between two pieces of a SysEx.
-While it waits on a piece, it resets the device, which hands the piece back,
-and waits half a second for it. A driver that never does keeps the buffer,
-which is left to it, and its device is taken as gone. The thread then ends
-what the device holds down, and the close closes the device. The close waits
-about a second for the thread and then leaves it behind, with the device and
-the output's room, so a close, the stream's stop and the app's exit never wait
-on a stuck send in the close itself. The app's tick can still hang behind one
-first, as the open question below says. The thread marks its ring read while
-it runs, however it ends.
+thread waits on while the driver sends it, so a slow port holds up only its own
+output. One that came on another group while one was under way, or that a loss
+in the queue broke, is dropped and counted rather than sent with a hole. A close
+tells the thread to stop, which it sees between two pieces of a SysEx. While it
+waits on a piece, it resets the device, which hands the piece back, and waits
+half a second for it. A driver that never does keeps the buffer, which is left
+to it, and its device is taken as gone. The thread then ends what the device
+holds down, and the close closes the device. The close waits about a second for
+the thread and then leaves it behind, with the device and the output's room, so
+a close, the stream's stop and the app's exit never wait on a stuck send in the
+close itself. When several outputs close as they drop, all of them begin before
+any is waited for, so several that hang take the time of one. The app's tick can
+still hang behind one first, as the open question below says. The thread marks
+its ring read while it runs, however it ends.
 JUCE's standalone sends a block's MIDI from the audio thread instead, in one
 burst as the block ends, through calls that can block, so a SysEx sleeps the
 audio thread until the driver has sent its last byte. Its scheduler, which the

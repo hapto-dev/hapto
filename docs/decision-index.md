@@ -1963,7 +1963,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/lib.rs`: module
 - `crates/midi-devices/src/api.rs`: module, `MidiApi`, `ApiError`
 - `crates/midi-devices/src/devices.rs`: `Devices::new`, `Devices::with_api`, `Devices::api`, `Devices::reading`
-- `crates/midi-devices/src/windows_backend.rs`: module, `Reader`, `Reader::new`, `Reader::with_api`, `Input`, `Input::open`, `Input::has_left`, `Input::close`, `Output`, `Output::open`, `Output::has_left`, `Output::close`
+- `crates/midi-devices/src/windows_backend.rs`: module, `Reader`, `Reader::new`, `Reader::with_api`, `Input`, `Input::open`, `Input::has_left`, `Input::close`, `Output`, `Output::open`, `Output::has_left`, `Output::begin_close`, `Output::close`
 - `crates/midi-devices/src/winmm/mod.rs`: `Reader`
 - `crates/midi-devices/src/alsa/mod.rs`: `Reader`
 - `crates/midi-devices/src/coremidi/mod.rs`: `Reader`

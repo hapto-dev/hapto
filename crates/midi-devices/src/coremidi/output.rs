@@ -117,6 +117,11 @@ impl Output {
             }
     }
 
+    /// Tells the thread to end, which [`close`](Self::close) then waits for.
+    pub(crate) fn begin_close(&self) {
+        self.worker.begin_stop();
+    }
+
     /// Closes the device, dropping what it hadn't sent, and returns its
     /// ring's consumer.
     ///

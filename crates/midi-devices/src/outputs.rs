@@ -116,7 +116,8 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 ///
 /// A close waits up to two seconds for the device's thread to end. Past
 /// that, the thread is stuck in the driver, so the close leaves it behind
-/// with the device and the output's room, and returns.
+/// with the device and the output's room, and returns. When several outputs
+/// close as this drops, they all wait at the same time.
 ///
 /// Open: with Windows 10's WDM driver, unplugging a device during a long
 /// SysEx leaves the send stuck in the driver for good, and every later read
@@ -159,6 +160,10 @@ impl Port for backend::Output {
 
     fn has_left(&self) -> bool {
         backend::Output::has_left(self)
+    }
+
+    fn begin_close(&mut self) {
+        backend::Output::begin_close(self);
     }
 
     fn close(self) -> Option<Consumer> {

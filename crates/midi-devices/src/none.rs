@@ -109,6 +109,10 @@ impl Output {
         match self.0 {}
     }
 
+    pub(crate) fn begin_close(&mut self) {
+        match self.0 {}
+    }
+
     pub(crate) fn close(self) -> Option<Consumer> {
         match self.0 {}
     }

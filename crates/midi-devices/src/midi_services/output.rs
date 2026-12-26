@@ -126,6 +126,13 @@ impl Output {
         self.shared.left.load(Ordering::Acquire) || !super::holds(&self.device, &self.place)
     }
 
+    /// Tells the thread to end, which [`close`](Self::close) then waits for.
+    pub(crate) fn begin_close(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+        drop(self.reading.take());
+        self.signal.set();
+    }
+
     /// Closes the device, dropping what it hadn't sent, and returns its
     /// ring's consumer.
     ///
@@ -143,9 +150,7 @@ impl Output {
     /// ends.
     fn shut(&mut self) -> Option<Consumer> {
         let thread = self.thread.take()?;
-        self.shared.stop.store(true, Ordering::Release);
-        drop(self.reading.take());
-        self.signal.set();
+        self.begin_close();
         match thread.join_within(CLOSE_WAIT) {
             Join::Ended(consumer) => consumer,
             Join::StillRunning => None,
