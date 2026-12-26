@@ -357,6 +357,10 @@ impl OutputsWriter {
     /// device starts to read between two calls gets the second call's MIDI
     /// and not the first's.
     ///
+    /// An output holds its notes until it gets their note-offs or closes. So
+    /// an app that no longer hands an output its MIDI closes it with
+    /// [`Outputs::close`], or its notes go on.
+    ///
     /// A slot with no open device takes nothing, and nothing is counted as
     /// dropped.
     ///

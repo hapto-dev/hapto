@@ -1866,3 +1866,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   restarts or signs out, or when the app is ended in any other way that doesn't
   close its window. It saved the plugin's state only as its window closed, and
   now also once a second when the state has changed.
+- An output that is switched off in the dev host's MIDI tab while a chord
+  sounds no longer keeps the chord, for a plugin that replies to MIDI-CI. The
+  output stays open for the replies, so nothing ended its notes. It now closes
+  and opens again, and a close ends them.

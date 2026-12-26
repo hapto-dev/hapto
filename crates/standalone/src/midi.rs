@@ -415,6 +415,10 @@ impl Midi {
     /// First it stores routes that leave out each output that closes, so a
     /// device that opens in that output's slot gets nothing that the old
     /// routes send there.
+    ///
+    /// An output that stays open for MIDI-CI's replies alone closes too, and
+    /// opens again. The plugin's note-offs no longer go there, and only a
+    /// close ends the notes that the plugin holds on it.
     fn follow_outputs(&mut self) -> bool {
         if self.outputs.is_none() {
             return false;
@@ -442,10 +446,16 @@ impl Midi {
             .map(|(device, _)| device.id().clone())
             .collect();
         let (own, pairs) = self.plan(Some(&staying));
+        let left = self.routes.left_out_of(&own);
         self.routes.store(own, &pairs);
         let Some(outputs) = &mut self.outputs else {
             return false;
         };
+        for id in &staying {
+            if outputs.slot(id).is_some_and(|slot| left.contains(&slot)) {
+                outputs.close(id);
+            }
+        }
         follow(self.name, &listed, outputs, &mut self.said, &mut self.lines)
     }
 

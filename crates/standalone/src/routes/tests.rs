@@ -16,6 +16,8 @@
 //! - An output that pairs with an open input opens whatever the outputs'
 //!   filter says, and gets none of the plugin's own MIDI unless the filter
 //!   passes it. By default every such output opens.
+//! - An output that loses the plugin's own MIDI is told apart from one that
+//!   keeps it, whether or not it stays open for the replies.
 //! - An output that the filter of MIDI-CI's outputs refuses doesn't open as
 //!   a pair. Its input's MIDI-CI still doesn't reach the processor, and the
 //!   replies to that input go nowhere. Even while the outputs' filter opens
@@ -535,6 +537,14 @@ fn an_output_that_pairs_with_an_open_input_opens_whatever_the_filter_says() {
         !opens(&keys, false, &passes, &[]),
         "a plugin that sends none"
     );
+}
+
+#[test]
+fn an_output_that_loses_the_plugins_own_midi_is_left_out_though_its_replies_stay() {
+    let routes = Routes::new(true);
+    routes.set([output(0), output(1)], [(input(0), output(0))]);
+    assert_eq!(routes.left_out_of(&[output(1)]), [output(0)]);
+    assert_eq!(routes.left_out_of(&[output(0), output(1), output(2)]), []);
 }
 
 #[test]

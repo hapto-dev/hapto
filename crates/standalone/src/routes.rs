@@ -124,6 +124,12 @@ impl Routes {
         slots(bits)
     }
 
+    /// Returns the outputs that the plugin's own MIDI goes to now and that
+    /// `own` leaves out. Thread: main.
+    pub(crate) fn left_out_of(&self, own: &[OutputSlot]) -> Vec<OutputSlot> {
+        self.own().filter(|slot| !own.contains(slot)).collect()
+    }
+
     /// Returns the outputs that the plugin's own MIDI goes to.
     fn own(&self) -> impl Iterator<Item = OutputSlot> {
         slots(self.own.load(Ordering::Relaxed))
