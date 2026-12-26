@@ -5266,16 +5266,20 @@ behind it, until its ring fills as the rule above says. With only MIDI clock
 behind it, that takes many seconds, and a plugin that follows the clock gets no
 tick until then.
 A message the reset sends does nothing. If the close fails, the buffers and the
-callback's state are left to the driver rather than freed under it, but the
-ring comes back, so the reader still ends what the device held and its input is
-free for the next device. A USB keyboard unplugged while open on Windows 11 was
-seen to get this. WinMM never told the input that the device left, and every
-call on the device failed, so the app closed it when the list dropped it, half
-a second after the unplug, and left 16 KB of buffers to the driver. If WinMM
-does tell the input that its device left, the device is closed at the next
-tick, and its buffers and ring are freed whatever the close answers. A driver
-that answers that a buffer is still in use holds the close for at most ten
-waits of 20 ms, across all its buffers, and five more for the close itself,
+callback's state are left to the driver rather than freed under it, but the ring
+comes back, so the reader still ends what the device held and its input is free
+for the next device. A USB keyboard unplugged while open on Windows 11 was seen
+to get this. WinMM never told the input that the device left, and every call on
+the device failed, so its close left 16 KB of buffers to the driver. So the
+input's thread asks twice a second whether WinMM still takes the input, with a
+`midiInStart`, which does nothing to one that runs, costs 26 µs and is refused
+for good once the device has left. Without it, a device that was back within the
+half second before the list is read stayed open and silent, with its notes held.
+The thread asks rather than the tick, because a stuck driver can hold up any
+call. If WinMM does tell the input that its device left, the device is closed at
+the next tick, and its buffers and ring are freed whatever the close answers. A
+driver that answers that a buffer is still in use holds the close for at most
+ten waits of 20 ms, across all its buffers, and five more for the close itself,
 which that keyboard took in full.
 
 `Outputs` opens a device on the main thread and closes it there, up to 16 at

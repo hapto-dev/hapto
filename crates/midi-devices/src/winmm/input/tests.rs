@@ -121,7 +121,10 @@ fn while_closing_nothing_is_read_or_handed_back() {
     assert_eq!(taken(&mut consumer), []);
     assert!(!shared.returned[0].load(Ordering::Acquire));
     message(&shared, MM_MIM_CLOSE, 0, 0);
-    assert!(!shared.left.load(Ordering::Acquire), "the input closed it");
+    assert!(
+        !shared.closed.load(Ordering::Acquire),
+        "the input closed it"
+    );
 }
 
 #[test]
@@ -147,7 +150,7 @@ fn a_refused_close_takes_the_ring_back_from_what_the_driver_still_holds() {
 fn a_close_the_input_did_not_ask_for_means_the_device_left() {
     let (shared, _consumer) = shared();
     message(&shared, MM_MIM_CLOSE, 0, 0);
-    assert!(shared.left.load(Ordering::Acquire));
+    assert!(shared.closed.load(Ordering::Acquire));
 }
 
 #[test]
@@ -170,4 +173,25 @@ fn a_refusal_names_what_the_system_said() {
     assert_eq!(refusal(MMSYSERR_BADDEVICEID), OpenError::Gone);
     assert_eq!(refusal(MMSYSERR_NOMEM), OpenError::NoMemory);
     assert_eq!(refusal(11), OpenError::System(11));
+}
+
+#[test]
+fn an_input_whose_handle_is_refused_counts_as_left() {
+    let (shared, _consumer) = shared();
+    let (shared, buffers) = (&shared, Buffers::new());
+    std::thread::scope(|scope| {
+        // No device has this handle, so WinMM refuses it, as it refuses the
+        // handle of a device that left.
+        scope.spawn(move || hand_back(Handle(HMIDIIN::default()), buffers, shared));
+        let start = std::time::Instant::now();
+        while !shared.has_left() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Ends the thread, whatever it found.
+        shared.closing.store(true, Ordering::SeqCst);
+        shared.wake.set();
+    });
+    // SAFETY: no device ever got these buffers, and the thread has ended.
+    unsafe { buffers.free() };
+    assert!(shared.has_left());
 }

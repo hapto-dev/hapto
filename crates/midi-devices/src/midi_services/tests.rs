@@ -570,6 +570,28 @@ fn an_input_whose_device_leaves_is_closed_at_the_tick() {
 
 #[test]
 #[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn a_winmm_input_whose_device_went_and_came_back_is_closed_at_the_tick() {
+    let detected = detect().expect("this PC can use Windows MIDI Services");
+    let (a, b) = ("Hapto Back A", "Hapto Back B");
+    let loopback = Loopback::new(detected, a, b);
+    let mut devices = Devices::with_api(MidiApi::Winmm).expect("every Windows has WinMM");
+    let device = listed(&mut devices, b, Direction::Input);
+    let (mut inputs, _reader) = inputs(1024);
+    inputs.open(&device).expect("side B opens");
+    // The list has no look in between, so it never misses the device.
+    drop(loopback);
+    let _loopback = Loopback::new(detected, a, b);
+    let mut closed = Vec::new();
+    wait_until("the tick to close the input", || {
+        closed = inputs.tick();
+        !closed.is_empty()
+    });
+    assert_eq!(closed, std::slice::from_ref(&device));
+    wait_until("the device to open again", || inputs.open(&device).is_ok());
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
 fn each_packet_names_the_slot_of_the_input_that_it_came_from() {
     let mut first = Pair::new("Hapto Slot A", "Hapto Slot B");
     let second = Pair::new("Hapto Slot C", "Hapto Slot D");

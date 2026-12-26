@@ -1939,3 +1939,6 @@ Nothing is released yet. Not built: the CLAP exporter.
 - The example of `OpenDevices` no longer opens every output. On Linux that
   included "Midi Through", which sent a plugin its own MIDI back, so one key
   played a hundred notes a second.
+- Through WinMM, a keyboard whose cable or hub loses contact for a moment plays
+  again, and its held notes end. It stayed open and silent until the app started
+  again.
