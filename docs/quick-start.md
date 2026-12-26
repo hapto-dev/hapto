@@ -48,6 +48,12 @@ and plays a 440 Hz sine through it, so the knob changes what you hear.
 Without `--signal` an effect's input is silence. An instrument needs no
 signal, and gets [a keyboard](#if-it-is-an-instrument) to play.
 
+On Windows, the firewall may ask once whether Node.js may accept connections,
+because the page's dev server tests its port on every network as it starts. The
+page works whether you allow it or cancel, because only your own computer loads
+it. If you cancel, Windows also keeps other computers from any other server that
+you run in Node.js, until you change that in the firewall's settings.
+
 Leave the command running. A change to the Rust builds while the plugin
 plays on, and then restarts it with its settings kept. A change to the page
 shows at once. Close the window to end it. [Section

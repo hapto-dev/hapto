@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use hapto_host::Size;
 use hapto_host::vst3::ChildWindow;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
@@ -15,7 +15,7 @@ use winit::window::{Window, WindowId};
 use super::layout;
 use super::panel::{BAR_PAGE, Panel, SETTINGS_PAGE};
 use super::{DevHost, PageState, SettingsWindow};
-use crate::app::{EditorShown, minimized};
+use crate::app::{EditorShown, Side, beside, minimized};
 use crate::keyboard::Keyboard;
 
 impl DevHost {
@@ -103,11 +103,9 @@ impl DevHost {
         let mut attributes = Window::default_attributes()
             .with_title(format!("{} - dev host settings", self.about.name))
             .with_inner_size(LogicalSize::new(width, height));
-        if let Some(main) = &self.window
-            && let Ok(at) = main.outer_position()
-        {
-            let right = i32::try_from(main.outer_size().width).unwrap_or(0);
-            attributes = attributes.with_position(PhysicalPosition::new(at.x + right, at.y));
+        let main = self.window.as_ref();
+        if let Some(at) = main.and_then(|main| beside(main, Side::Right)) {
+            attributes = attributes.with_position(at);
         }
         let window = event_loop
             .create_window(attributes)
