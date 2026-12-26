@@ -401,8 +401,10 @@ static SIGNALLED: AtomicBool = AtomicBool::new(false);
 /// does when its window closes. A signal's own action would end it with notes
 /// still on at a synth and its last changes unsaved.
 ///
-/// A second signal of the same kind ends the app at once, in case it hangs.
-/// One that the app was started to ignore, as under `nohup`, stays ignored.
+/// A second Ctrl+C or SIGTERM ends the app at once, in case it hangs. A second
+/// SIGHUP doesn't, because a terminal that closes gives two: a shell passes its
+/// own on to the app, and the system sends another as the shell ends. A signal
+/// that the app was started to ignore, as under `nohup`, stays ignored.
 #[cfg(unix)]
 #[allow(
     unsafe_code,
@@ -411,9 +413,11 @@ static SIGNALLED: AtomicBool = AtomicBool::new(false);
 fn quit_at_signals() {
     extern "C" fn quit(signal: libc::c_int) {
         SIGNALLED.store(true, Ordering::Relaxed);
-        // SAFETY: a handler may call `signal`, by POSIX's list of what is
-        // safe in one.
-        unsafe { libc::signal(signal, libc::SIG_DFL) };
+        if signal != libc::SIGHUP {
+            // SAFETY: a handler may call `signal`, by POSIX's list of what is
+            // safe in one.
+            unsafe { libc::signal(signal, libc::SIG_DFL) };
+        }
     }
     let handler = quit as extern "C" fn(libc::c_int) as libc::sighandler_t;
     for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {

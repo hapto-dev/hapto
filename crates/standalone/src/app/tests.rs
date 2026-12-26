@@ -250,7 +250,7 @@ fn a_block_the_plugin_takes_says_nothing() {
 #[cfg(unix)]
 #[test]
 #[allow(unsafe_code, reason = "the test raises signals at itself")]
-fn a_signal_asks_the_app_to_quit_and_the_next_one_ends_it() {
+fn a_signal_asks_the_app_to_quit_and_a_second_ctrl_c_ends_it() {
     use std::sync::atomic::Ordering;
     super::quit_at_signals();
     for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {
@@ -260,6 +260,8 @@ fn a_signal_asks_the_app_to_quit_and_the_next_one_ends_it() {
         assert!(super::SIGNALLED.load(Ordering::Relaxed), "signal {signal}");
         // SAFETY: no handler is given. The answer is the action before.
         let next = unsafe { libc::signal(signal, libc::SIG_DFL) };
-        assert_eq!(next, libc::SIG_DFL, "signal {signal}");
+        // A terminal that closes sends SIGHUP twice, so only that one stays.
+        let ends = next == libc::SIG_DFL;
+        assert_eq!(ends, signal != libc::SIGHUP, "signal {signal}");
     }
 }
