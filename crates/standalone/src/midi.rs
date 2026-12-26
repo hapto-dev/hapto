@@ -446,8 +446,7 @@ impl Midi {
             .map(|(device, _)| device.id().clone())
             .collect();
         let (own, pairs) = self.plan(Some(&staying));
-        let left = self.routes.left_out_of(&own);
-        self.routes.store(own, &pairs);
+        let left = self.routes.store_for_close(own, &pairs);
         let Some(outputs) = &mut self.outputs else {
             return false;
         };
