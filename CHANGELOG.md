@@ -1907,3 +1907,6 @@ Nothing is released yet. Not built: the CLAP exporter.
 - An event that another Linux app sends with a pointer to its own memory
   (`snd_seq_ev_set_varusr`) no longer crashes an app with an open MIDI input,
   nor hands it that memory as MIDI.
+- A MIDI 2.0 device on Linux is heard. It opened with `Ok` and stayed silent,
+  because what it plays comes from the port of its group, not from the
+  endpoint's.

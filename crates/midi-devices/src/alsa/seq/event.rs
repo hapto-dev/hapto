@@ -191,9 +191,13 @@ impl Client {
     }
 
     /// Returns whether the client reads what came from `source`.
+    ///
+    /// Any port of the device's client counts as the device, because what
+    /// comes on a MIDI 2.0 device's group comes from that group's port, not
+    /// from the endpoint's, which is the one that opened.
     fn hears(&self, source: Address) -> bool {
         self.device
-            .is_none_or(|device| source == device || source == ANNOUNCE)
+            .is_none_or(|device| source.client == device.client || source == ANNOUNCE)
     }
 
     /// Sends `bytes`, one whole MIDI 1.0 message other than a SysEx, from
@@ -301,15 +305,15 @@ unsafe fn classify(event: *const sys::snd_seq_event_t, parser: &mut Parser) -> I
         let bytes = unsafe { std::slice::from_raw_parts(ext.ptr.cast::<u8>(), ext.len as usize) };
         return Incoming::Bytes(bytes);
     }
-    parser
-        .decode(event)
-        .map_or(Incoming::Other, Incoming::Bytes)
-}
     // What the kernel hands on of any other event with data outside it is an
     // address in its sender's memory, which alsa-lib's decoder would read.
     if ev.flags & LENGTH_MASK != 0 {
         return Incoming::Other;
     }
+    parser
+        .decode(event)
+        .map_or(Incoming::Other, Incoming::Bytes)
+}
 
 /// alsa-lib's MIDI event parser, which converts an event to MIDI 1.0's
 /// bytes and back, and is freed when it drops.

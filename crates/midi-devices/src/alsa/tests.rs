@@ -236,6 +236,33 @@ fn a_midi_2_devices_packets_reach_the_block_unchanged_on_their_groups() {
 }
 
 #[test]
+fn a_midi_2_device_is_heard_from_the_port_of_each_group() {
+    // Its client has a port for the whole endpoint, which is the one listed,
+    // and one for each group, which what comes on the group comes from.
+    let endpoint = Caps::READ | Caps::SUBS_READ | Caps::UMP_ENDPOINT;
+    let Some(keys) = Fake::open("MIDI 2.0", endpoint, Version::UmpMidi2) else {
+        eprintln!("skipped: this alsa-lib or kernel has no UMP");
+        return;
+    };
+    let mut keys = keys;
+    let group = keys
+        .client
+        .port("Group 1", Caps::READ | Caps::SUBS_READ)
+        .expect("a port of the test's own");
+    let (mut inputs, mut reader) = inputs(1024);
+    let name = super::seq::client_name().to_string_lossy();
+    inputs
+        .open(&listed(&name, Direction::Input))
+        .expect("the test's keys open");
+    let note = [0x4090_3C00, 0xC800_0000, 0, 0];
+    keys.client
+        .send_packet(group, note)
+        .expect("the sequencer takes it");
+    let read = read_until(&mut reader, |read| !read.is_empty());
+    assert_eq!(read[0].words, note);
+}
+
+#[test]
 fn a_device_that_leaves_is_closed_at_the_tick() {
     let keys = Fake::keys("leaving keys");
     let device = listed("leaving keys", Direction::Input);

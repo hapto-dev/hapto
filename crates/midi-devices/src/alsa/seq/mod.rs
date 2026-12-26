@@ -81,7 +81,7 @@ impl Caps {
     pub(super) const SUBS_WRITE: Caps = Caps(1 << 6);
     pub(super) const NO_EXPORT: Caps = Caps(1 << 7);
     const INACTIVE: Caps = Caps(1 << 8);
-    const UMP_ENDPOINT: Caps = Caps(1 << 9);
+    pub(super) const UMP_ENDPOINT: Caps = Caps(1 << 9);
 
     /// Returns whether another app may subscribe to the port in
     /// `direction`, reading from an input or writing to an output.
@@ -183,7 +183,7 @@ fn c_string(text: &str) -> CString {
 }
 
 /// Returns the name of the app's clients, which is the app's name.
-fn client_name() -> &'static CStr {
+pub(super) fn client_name() -> &'static CStr {
     static NAME: OnceLock<CString> = OnceLock::new();
     NAME.get_or_init(|| c_string(crate::app_name::app_name()))
 }
