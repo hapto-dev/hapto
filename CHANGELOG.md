@@ -1951,3 +1951,5 @@ Nothing is released yet. Not built: the CLAP exporter.
   opens a different device in its place.
 - Through WinMM, opening a device that leaves at that very moment returns
   `OpenError::Gone`. It returned `OpenError::System(6)`.
+- Through WinMM, an output that sends only SysEx, as an editor for a synth does,
+  closes once its device has left. It stayed open and dropped every message.

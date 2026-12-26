@@ -165,6 +165,7 @@ impl Sender<'_> {
         // bytes. Neither moves until it is unprepared below, or leaked.
         let prepared = unsafe { midiOutPrepareHeader(handle.0, header, size) };
         if prepared != MMSYSERR_NOERROR {
+            note_gone(shared, prepared);
             return Piece::Refused;
         }
         // SAFETY: as above, now prepared.

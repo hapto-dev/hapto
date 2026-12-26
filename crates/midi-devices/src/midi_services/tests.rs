@@ -592,6 +592,26 @@ fn a_winmm_input_whose_device_went_and_came_back_is_closed_at_the_tick() {
 
 #[test]
 #[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn a_winmm_output_that_sends_only_sysex_finds_its_device_gone() {
+    let detected = detect().expect("this PC can use Windows MIDI Services");
+    let (a, b) = ("Hapto Editor A", "Hapto Editor B");
+    let loopback = Loopback::new(detected, a, b);
+    let mut devices = Devices::with_api(MidiApi::Winmm).expect("every Windows has WinMM");
+    let device = listed(&mut devices, a, Direction::Output);
+    let (mut outputs, mut writer) = outputs(1024);
+    outputs.open(&device).expect("side A opens");
+    drop(loopback);
+    let mut closed = Vec::new();
+    wait_until("the tick to close the output", || {
+        write_now(&mut writer, &packets(0, &sysex(20)));
+        closed = outputs.tick();
+        !closed.is_empty()
+    });
+    assert_eq!(closed, [device]);
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
 fn each_packet_names_the_slot_of_the_input_that_it_came_from() {
     let mut first = Pair::new("Hapto Slot A", "Hapto Slot B");
     let second = Pair::new("Hapto Slot C", "Hapto Slot D");
