@@ -50,7 +50,6 @@ h1 {
   border-radius: 4px;
   background: #34373c;
   cursor: ew-resize;
-  user-select: none;
 }
 
 .slider:focus-visible {

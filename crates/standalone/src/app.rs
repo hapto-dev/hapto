@@ -19,6 +19,8 @@ use hapto_host::{Plugin, Size};
 use hapto_midi_devices::MidiApi;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
+#[cfg(hapto_keyboard)]
+use winit::dpi::{PhysicalPosition, Position};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
@@ -352,6 +354,47 @@ pub(crate) fn title(name: &str, shows: TitleShows) -> String {
 /// size it is restored to comes next.
 pub(crate) fn minimized(size: PhysicalSize<u32>) -> bool {
     size.width == 0 || size.height == 0
+}
+
+/// The side of a window that another one opens at.
+#[cfg(hapto_keyboard)]
+#[derive(Clone, Copy)]
+pub(crate) enum Side {
+    /// At its right, from its top edge.
+    #[cfg_attr(
+        not(hapto_dev_host),
+        expect(dead_code, reason = "only the dev host opens a window at the right")
+    )]
+    Right,
+    /// Below it, from its left edge.
+    Below,
+}
+
+/// Returns the position that opens a new window right at `side` of `main`.
+#[cfg(hapto_keyboard)]
+pub(crate) fn beside(main: &Window, side: Side) -> Option<Position> {
+    let corner = main.outer_position().ok()?;
+    let size = main.outer_size();
+    let pixels = |length: u32| i32::try_from(length).unwrap_or(0);
+    let (right, down) = match side {
+        Side::Right => (pixels(size.width), 0),
+        Side::Below => (0, pixels(size.height)),
+    };
+    let (x, y) = (
+        corner.x.saturating_add(right),
+        corner.y.saturating_add(down),
+    );
+    if !cfg!(target_os = "macos") {
+        return Some(PhysicalPosition::new(x, y).into());
+    }
+    // On macOS winit puts a new window's content at the position that it is
+    // given, so the title bar would go above it. It also converts the position
+    // by the main screen's scale, which may not be this window's.
+    let title_bar = main
+        .inner_position()
+        .map_or(0, |inner| inner.y.saturating_sub(corner.y));
+    let at = PhysicalPosition::new(x, y.saturating_add(title_bar));
+    Some(at.to_logical::<f64>(main.scale_factor()).into())
 }
 
 /// Wakes the event loop to quit once stdin closes, as `cargo hapto dev` does

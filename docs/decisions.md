@@ -7397,9 +7397,12 @@ so a page writes a parameter one way.
   or `onBlur` calls the returned one, which ends the gesture, and two controls
   of one parameter each take a `useParam` of their own, because one result has
   one gesture. The keys and the wheel do nothing during a drag. A slider gets
-  `touch-action: none`, so that a touch drag doesn't scroll the page. The
-  element gets its ARIA role, state and the parameter's name, and joins the tab
-  order. It needs keys (D107)
+  `touch-action: none`, so that a touch drag doesn't scroll the page. During a
+  drag it cancels the document's `selectstart` event, so that the drag selects
+  none of the page's text. The CSS `user-select: none` on the slider doesn't do
+  that in WebKit, where a drag that begins on such an element still selects the
+  text that it passes. The element gets its ARIA role, state and the parameter's
+  name, and joins the tab order. It needs keys (D107)
   while it has the focus from the keyboard, which `:focus-visible` matches,
   until a pointer presses it. So a click leaves the host's keys with the host,
   as a range input does. The page's own ref for the element goes in
