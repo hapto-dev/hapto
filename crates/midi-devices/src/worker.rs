@@ -57,7 +57,10 @@ impl<T: Send + 'static> Worker<T> {
 
 impl<T> Worker<T> {
     /// Tells the thread to end and wakes it.
-    pub(crate) fn begin_stop(&self) {
+    pub(crate) fn begin_stop(&mut self) {
+        if let Some(thread) = &mut self.thread {
+            thread.ask();
+        }
         self.stop.0.store(true, Ordering::Release);
         self.wake.set();
     }
@@ -67,8 +70,8 @@ impl<T> Worker<T> {
     /// panicked. One that takes longer is left behind with all that it holds,
     /// and ends once the system lets it.
     pub(crate) fn stop(&mut self) -> Option<T> {
-        let thread = self.thread.take()?;
         self.begin_stop();
+        let thread = self.thread.take()?;
         match thread.join_within(STOP_WAIT) {
             Join::Ended(returned) => returned,
             Join::StillRunning => None,

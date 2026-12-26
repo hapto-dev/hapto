@@ -341,6 +341,9 @@ impl Output {
 
     /// Tells the thread to end, which [`close`](Self::close) then waits for.
     pub(crate) fn begin_close(&mut self) {
+        if let Some(thread) = &mut self.thread {
+            thread.ask();
+        }
         if let Some(shared) = &self.shared {
             shared.stop.store(true, Ordering::Release);
             // The writer hands the ring no more, whatever the thread does.

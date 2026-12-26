@@ -101,7 +101,7 @@ impl Output {
     }
 
     /// Tells the thread to end, which [`close`](Self::close) then waits for.
-    pub(crate) fn begin_close(&self) {
+    pub(crate) fn begin_close(&mut self) {
         self.worker.begin_stop();
     }
 
@@ -109,9 +109,9 @@ impl Output {
     /// ring's consumer.
     ///
     /// The thread ends the notes that the device holds down before it
-    /// returns, and a send gives up a second into the close. The thread's
-    /// client closes then, which the kernel may hold up for ten seconds if
-    /// the device takes nothing, so the close waits for a limited time.
+    /// returns, and a send gives up a second into the close. The thread then
+    /// disconnects, which the kernel may hold up for ten seconds if the device
+    /// takes nothing, so the close waits for a limited time.
     pub(crate) fn close(mut self) -> Option<Consumer> {
         self.worker.stop()
     }
@@ -130,6 +130,8 @@ fn send(device: DeviceId, mut sender: Sender<'_>, mut ring: Consumer) -> Consume
         }
     }
     feed.close(&ring, &mut sender);
+    let line = &sender.line;
+    line.client.disconnect(line.port, sender.address);
     ring
 }
 

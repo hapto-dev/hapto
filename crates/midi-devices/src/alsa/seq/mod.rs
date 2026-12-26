@@ -345,6 +345,23 @@ impl Client {
         .map(drop)
     }
 
+    /// Ends `to`'s subscription to what the client's `port` sends, and waits
+    /// up to ten seconds until a card has taken what it was sent.
+    ///
+    /// The client's close would wait as long, and until it ends, the kernel
+    /// opens and closes no other client on the computer.
+    pub(super) fn disconnect(&self, port: u8, to: Address) {
+        // SAFETY: the open handle, and the call only ends a subscription.
+        unsafe {
+            sys::snd_seq_disconnect_to(
+                self.handle,
+                c_int::from(port),
+                c_int::from(to.client),
+                c_int::from(to.port),
+            )
+        };
+    }
+
     /// Returns whether the client's `port` is subscribed to `device`, or
     /// `device` to it.
     fn is_connected(&self, port: u8, device: Address) -> bool {

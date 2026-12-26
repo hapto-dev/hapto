@@ -119,7 +119,7 @@ impl Output {
     }
 
     /// Tells the thread to end, which [`close`](Self::close) then waits for.
-    pub(crate) fn begin_close(&self) {
+    pub(crate) fn begin_close(&mut self) {
         // CoreMIDI may take a send to a device that is offline, so the
         // thread is told that it ends no note there.
         if self.has_left() {

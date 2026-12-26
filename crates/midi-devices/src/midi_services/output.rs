@@ -129,6 +129,9 @@ impl Output {
 
     /// Tells the thread to end, which [`close`](Self::close) then waits for.
     pub(crate) fn begin_close(&mut self) {
+        if let Some(thread) = &mut self.thread {
+            thread.ask();
+        }
         self.shared.stop.store(true, Ordering::Release);
         drop(self.reading.take());
         self.signal.set();
@@ -150,8 +153,8 @@ impl Output {
     /// it nothing more, and it gives up its share of the connection when it
     /// ends.
     fn shut(&mut self) -> Option<Consumer> {
-        let thread = self.thread.take()?;
         self.begin_close();
+        let thread = self.thread.take()?;
         match thread.join_within(CLOSE_WAIT) {
             Join::Ended(consumer) => consumer,
             Join::StillRunning => None,
