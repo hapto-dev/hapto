@@ -290,7 +290,10 @@ impl Line {
         if let Some(app) = client.room_at(address.client) {
             room = room.holding(app.events);
         } else if listed.card.is_some() && backlog.is_none() {
-            // Nothing tells what waits there, so a SysEx goes in small pieces.
+            // Nothing tells what waits there, nor may alsa-lib say that the
+            // card speaks MIDI 2.0. Its page then holds 512 note-offs, so half
+            // as many go ahead, and a SysEx goes in small pieces.
+            room.ahead = room.ahead.min(768.0);
             room.piece = room.piece.min(256);
         }
         Ok(Line {
