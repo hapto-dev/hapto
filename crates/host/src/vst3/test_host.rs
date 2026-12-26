@@ -2605,16 +2605,18 @@ pub enum BusEvent<'a> {
         value: f64,
     },
     /// A note expression with an integer value, which VST 3.8 uses for a
-    /// note's MIDI 2.0 attribute.
+    /// note's MIDI 2.0 attribute, and Cubase 16 for a MIDI 2.0 per-note
+    /// controller.
     IntExpression {
         /// The frame of the block.
         offset: i32,
         /// The host's id for the note.
         id: i32,
         /// VST3's type, such as 203016 for a note-on's attribute of type
-        /// 0x10.
+        /// 0x10, or 202001 for registered per-note controller 1.
         kind: u32,
-        /// Its value, whose low 16 bits hold an attribute's data.
+        /// Its value, whose low 16 bits hold an attribute's data, and low 32
+        /// bits a controller's value.
         value: u64,
     },
     /// A whole SysEx message.

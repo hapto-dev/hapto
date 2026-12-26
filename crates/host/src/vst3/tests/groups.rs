@@ -29,6 +29,8 @@ const SECOND_GRID: u32 = FIRST_PROXY + GRID + POOL;
 const BEND: u32 = 129;
 /// VST3's type for a tuning expression.
 const TUNING: u32 = 2;
+/// VST3's type for MIDI 2.0's registered per-note controller 7, the volume.
+const NOTE_VOLUME: u32 = 202_007;
 /// VST3's type for a note-on's attribute of type 0x10.
 const ORCHESTRAL: u32 = 203_016;
 /// VST3's type for a note-off's attribute of type 0x10.
@@ -280,6 +282,33 @@ fn an_input_bus_that_the_host_deactivated_is_not_read() {
         kInvalidArgument,
         "past the plugin's groups"
     );
+}
+
+#[test]
+fn an_integer_expression_reaches_the_note_on_its_own_bus_and_channel() {
+    let mut host = playing::<Grouped<Quiet>>();
+    // Two notes under one id, on two buses, and the second on channel 6.
+    let mut second = note_on(4, 62, 1.0, 0.0, 3);
+    if let BusEvent::NoteOn { channel, .. } = &mut second {
+        *channel = 5;
+    }
+    let volume = BusEvent::IntExpression {
+        offset: 4,
+        id: 3,
+        kind: NOTE_VOLUME,
+        // The controller's value is the low 32 bits alone.
+        value: 0x1_1234_5678,
+    };
+    play(
+        &mut host,
+        &[(0, note_on(4, 60, 1.0, 0.0, 3)), (1, second), (1, volume)],
+        &[],
+    );
+    let last = host
+        .component()
+        .heard(|midi| midi.packets().last().map(|packet| packet.words))
+        .expect("active");
+    assert_eq!(last, Some([0x4105_3E07, 0x1234_5678, 0, 0]));
 }
 
 #[test]

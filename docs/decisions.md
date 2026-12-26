@@ -166,7 +166,7 @@ comments never cite an id: they state the reason in words, and
 | D127 | [How does a command do long work, such as loading a file, without blocking the page or the host, and bring its result back? (D99, D105, D126)](#d127-long-work-as-async-commands) | As Tauri does it. An `async fn` command runs on a tokio runtime of two workers that Hapto starts once per plugin binary, reaches the plugin through `PluginHandle::with`, which runs a closure at the plugin's next tick, and streams progress through an `ipc::Channel<T>` that the page passes, whose sends drop once the page is gone, as Tauri's do. The instance's end aborts its commands, and tests call through `Driver::call`. | to confirm |
 | D128 | [How does a page show the plugin's values and call its commands with types that follow the plugin's code, with nothing typed by hand? (D106, D126, D127)](#d128-generated-values-and-one-bindings-file) | As tauri-specta does it, through one generated file of bindings. A struct of the plugin's `Value<T>` fields derives `ValueFields`, each keyed by its field's name, and the plugin names it in `Plugin::VALUES`. The editor binds the struct with `Page::values`, which checks that it is the one named. The standalone app writes `hapto.ts`, which holds the parameter map, the `Commands` and `Values` types, the types they name and the page's hooks, whose client on the WebView is made when a hook first runs. | to confirm |
 | D129 | [How does a test render a page's component that imports its hooks from the page's bindings? (D128)](#d129-a-fake-webview-for-a-pages-tests) | As Tauri's mocks do it. The window holds its page's one client, which `clearMocks` closes, and `mockWebView` from `@hapto/page/mocks` fakes the window's `ipc`. The fake sends a snapshot of the test's parameters and values in reply to `ready`, and replies to each command through one handler, as Tauri's `mockIPC` does. | to confirm |
-| D130 | [Which MIDI 2.0 per-note controllers can a host send a plugin's notes? (D59, D116)](#d130-the-per-note-controllers-a-plugin-reads) | Those that the plugin declares in `PluginInfo::note_controllers`, beside VST3's six note expressions. A registered controller takes its name in MIDI 2.0, and an assignable one the plugin's title. The VST3 exporter lists each as a note expression after the six, under VST3's type for it, on every channel unless a profile that the plugin offers claims it (D154), and doesn't list again a registered controller that one of the six stands for. A declared controller that the plugin sends goes out under the same type. Open: `Poly` keeps no assignable per-note controller, nor playing position or the piano profile's positions. | decided |
+| D130 | [Which MIDI 2.0 per-note controllers can a host send a plugin's notes? (D59, D116)](#d130-the-per-note-controllers-a-plugin-reads) | Those that the plugin declares in `PluginInfo::note_controllers`, beside VST3's six note expressions. A registered controller takes its name in MIDI 2.0, and an assignable one the plugin's title. The VST3 exporter lists each as a note expression after the six, under VST3's type for it, on every channel unless a profile that the plugin offers claims it (D154), and doesn't list again a registered controller that one of the six stands for. A host may also send one as VST 3.8's integer note expression, which holds the controller's 32 bits. A declared controller that the plugin sends goes out under the same type. Open: `Poly` keeps no assignable per-note controller, nor playing position or the piano profile's positions. | decided |
 | D131 | [How does a note's MIDI 2.0 attribute pass between a VST3 host and a plugin? (D59, D130)](#d131-a-notes-attribute-through-vst3) | As VST 3.8's integer note expression for the note's id, both ways, of type 203000 plus the attribute type for a note-on and 204000 plus it for a note-off, with the attribute's 16 bits in the value's low bits. The component reads it as a VST3 plugin that isn't public reads what Cubase 16 sends. A note-on has one attribute, so the host's takes it, and a tuning beside it comes as the note's own pitch. | decided |
 | D132 | [How does a plugin tell a host which orchestral articulations it plays, when those change with the sound it loads? (D24, D58, D131)](#d132-the-articulations-a-plugin-plays) | Through `Plugin::articulations(&self, group, channel)`, which returns a `hapto_midi::Articulations`, the Orchestral Articulation Profile's table of variations by classification and subclass. For a shell whose host reads them, the engine reads them at creation and at each tick, as it reads the latency, and tells the host when they changed. VST3's `NoteOnOrchestralArticulation::IInfo` returns them on every channel unless a profile that the plugin offers claims them (D154), and a change that a host can see sets `kNoteExpressionChanged` and `kKeyswitchChanged`, because VST3 names no flag of its own. | decided |
 | D133 | [How many UMP groups of MIDI does a plugin take and send, and how does VST3 carry them? (D22, D59, D116)](#d133-a-plugins-groups-as-vst3-event-buses) | As many as `PluginInfo::midi_groups` declares, 1 to 16, which `manifest_info!` makes 1 unless it is given. Every format drops a packet on a group past them. The VST3 exporter offers an event bus for each group, in and out as the plugin takes and sends MIDI, named Group 1 onward, carries each bus's MIDI on its group, and gives each group 2,080 hidden controller proxies of its own, the first group's at the ids that a host saved. Learn's MIDI 2.0 assignable controllers take the pool's proxies on each group, and a mapping on one channel of any group takes one on each of the plugin's groups. | decided |
@@ -8219,6 +8219,14 @@ a plugin's notes? (D59, D116) Not checked against C++.
   position and the piano's positions list only where the profile that claims
   them is on, once the plugin offers it (D154). An expression of a type that
   is neither one of the six nor declared is dropped.
+- **An integer note expression.** A host may also send a controller as VST 3.8's
+  `NoteExpressionIntValueEvent`, under VST3's type for that MIDI 2.0 controller.
+  The component reads the low 32 bits of its value as the controller's own, for
+  the six and the declared ones alike. No document says so, but it is what
+  Cubase 16.0.10 sent on 2026-12-25: a MIDI 2.0 device's 0x12345678 on
+  registered controller 1 came as 0x12345678 under type 202001. Cubase sends it
+  in this form both live and from a recording. It sends the six as VST3's own
+  types, from 0 to 1.
 - **Out.** A per-note controller that the plugin sends goes out as its note
   expression, under the same type, if it is one of the six or declared, on
   any channel, and the host named the note. Any other is dropped and counted,
@@ -8229,19 +8237,18 @@ a plugin's notes? (D59, D116) Not checked against C++.
 Open: `Poly` keeps no assignable per-note controller. It doesn't keep playing
 position or the piano profile's positions either, because `Expression::get`
 would read them as the channel controllers of the same numbers. So a voice
-can't read any of these through `Expression::get`. Open: VST 3.8 added
-`NoteExpressionIntValueEvent`, a note expression with a 64-bit value, which the
-component reads only for a note's attribute (D131), because no document says
-how a host scales a per-note controller in it. Open:
-whether Cubase lists the declared controllers, sends them, and records the ones
-that the plugin sends, because the route hasn't been checked in a host yet.
+can't read any of these through `Expression::get`. Open: whether to list the
+declared controllers under types of the plugin's own too, from 100000. Cubase
+16.0.10 records the ones that the plugin or a MIDI 2.0 device sends, and lets a
+user edit them, but it offers a declared controller only on a note that already
+holds it. It offered the same controller on every note under type 100001.
 
 **Alternatives.** The component could list all 512 of VST3's types for
 MIDI 2.0's per-note controllers for every plugin that takes MIDI. It could
 instead list the 17 registered controllers that MIDI 2.0 defines and the six
-don't stand for, with all 256 assignable ones. A host such as Cubase shows
-every listed type in its list of note expressions, so either buries the six,
-and an assignable controller would have no title. The declaration could be a
+don't stand for, with all 256 assignable ones. In a host that shows every
+listed type in its list of note expressions, either would bury the six, and an
+assignable controller would have no title. The declaration could be a
 const of `Plugin` with a default, which breaks no code but splits what a
 plugin takes between `PluginInfo` and the trait. A registered controller that
 one of the six stands for could be listed under MIDI 2.0's type too, so a host
@@ -8300,9 +8307,10 @@ A host reads which articulations a plugin plays through
 `NoteOnOrchestralArticulation::IInfo` (D132). Open:
 `hapto-midi` gives a plugin no way to set an attribute other than a pitch on a
 note that it makes, so only a note that a plugin passes on carries one out.
-Open: none of this has been checked with Cubase 16 and a Hapto plugin, so
-whether Cubase sends a note-off's attribute, and records the ones that a plugin
-sends, is open too.
+Cubase 16.0.10 sent a note-on's articulation in this form on 2026-12-25, after
+the note-on. It passed a MIDI 2.0 device's articulation on live, but recorded
+none, neither the device's nor the plugin's. Open: whether Cubase sends a
+note-off's attribute, which that check didn't cover.
 
 **Alternatives.** The tuning could keep the slot and the host's attribute be
 dropped, or the attribute take it and the tuning be dropped, and each loses
@@ -10407,8 +10415,10 @@ declares, and lists each profile's items where the profile is on.
   `IMidiMapping2`'s already did (D22), and a note expression's index past the
   new count is refused.
 - **The audio thread.** It reads no profiles, so it takes and sends a
-  declared per-note controller on every channel, because a host sends only
-  the types that it finds listed. The VST3 test host's audio side takes the
+  declared per-note controller on every channel, also where a profile leaves
+  it unlisted. A host may send one that it doesn't find listed. Cubase 16.0.10
+  passed on a device's assignable controller 5 on 2026-12-25 though the plugin
+  listed no such type. The VST3 test host's audio side takes the
   controllers from the plugin's info (D150), so it sends a declared
   registered controller to its parameter on every channel.
 
