@@ -1749,6 +1749,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   two of the closures behind it panic as they drop. Each now drops in a guard of
   its own, and its panic is a fault of the instance. So is a panic in the drop
   of a `with`'s result that nothing awaits, which ended the tick before.
+- `page`: a drag of a slider or knob made with `useControl` no longer selects
+  the page's text on macOS and Linux. The page's CSS needs no `user-select` for
+  it on any system.
+- On macOS, the keyboard that `cargo hapto dev` opens no longer covers the
+  bottom of the plugin's window, and the dev host's settings window opens level
+  with it.
 - An Audio Units plugin's editor opens in Logic Pro and every other host of
   Audio Units. The view opened the editor as the factory made it, before the
   host had put the view in a window, and the page's WebView refuses a view in no

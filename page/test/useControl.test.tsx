@@ -10,12 +10,21 @@ import { memoryTransport } from "../src/transport";
 import { PARAMS } from "./generated/params";
 
 // jsdom has no pointer capture, so each test gets a stand-in that records
-// its calls.
+// its calls. An element has the pointer from its first press on, until it
+// leaves the page.
 const capture = vi.fn();
 beforeEach(() => {
   capture.mockClear();
   HTMLElement.prototype.setPointerCapture = capture;
+  HTMLElement.prototype.hasPointerCapture = function () {
+    return this.isConnected && capture.mock.contexts.includes(this);
+  };
 });
+
+/** Whether the user could start to select the page's text now. Selecting
+    starts on whatever is under the pointer. */
+const selects = () =>
+  document.body.dispatchEvent(new Event("selectstart", { bubbles: true, cancelable: true }));
 // The wheel's tests count its quiet time on fake timers.
 afterEach(() => {
   vi.useRealTimers();
@@ -348,7 +357,56 @@ describe("a slider", () => {
     expect(sent()).toEqual(["gestureBegin", "set:0.6", "gestureEnd"]);
   });
 
-  test("gets touch-action none, and a ref of the page's own beside its own", () => {
+  test("a drag neither scrolls the page nor selects its text", () => {
+    const { element } = setup("gain");
+    expect(element.style.touchAction).toBe("none");
+    expect(selects()).toBe(true);
+    fireEvent.pointerDown(element, { ...pointer, clientY: 100 });
+    expect(selects()).toBe(false);
+    fireEvent.pointerMove(element, { ...pointer, clientY: 80 });
+    expect(selects()).toBe(false);
+    fireEvent.pointerUp(element, pointer);
+    expect(selects()).toBe(true);
+  });
+
+  test("an element replaced during its drag leaves the page's text free to select", () => {
+    const { useParam } = connected();
+    let replace = () => {};
+    function Knob() {
+      const [key, setKey] = useState(0);
+      replace = () => setKey(1);
+      const control = useControl(useParam("gain"));
+      return <div key={key} data-testid="knob" {...control} />;
+    }
+    const view = render(<Knob />);
+    fireEvent.pointerDown(view.getByTestId("knob"), { ...pointer, clientY: 100 });
+    expect(selects()).toBe(false);
+    act(() => replace());
+    expect(selects()).toBe(true);
+  });
+
+  test("a ref that changes at each render, and an unmount, leave no listener behind", () => {
+    const { useParam } = connected();
+    const added = vi.spyOn(document, "addEventListener");
+    const removed = vi.spyOn(document, "removeEventListener");
+    const count = (spy: typeof added | typeof removed) =>
+      spy.mock.calls.filter(([type]) => type === "selectstart").length;
+    try {
+      function Knob() {
+        return <div {...useControl(useParam("gain"), { ref: () => {} })} />;
+      }
+      const view = render(<Knob />);
+      view.rerender(<Knob />);
+      expect(count(added) - count(removed)).toBe(1);
+      view.unmount();
+      expect(count(added) - count(removed)).toBe(0);
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+    }
+  });
+
+  test("gets a ref of the page's own beside its own", () => {
     const { t, useParam } = connected();
     const mine = { current: null as HTMLElement | null };
     let called: HTMLElement | null = null;
@@ -364,7 +422,6 @@ describe("a slider", () => {
     const object = view.getByTestId("object");
     expect(mine.current).toBe(object);
     expect(called).toBe(view.getByTestId("callback"));
-    expect(object.style.touchAction).toBe("none");
     // The wheel still works.
     fireEvent.wheel(object, { deltaY: -100 });
     expect(t.native.received.at(-1)).toEqual({ type: "step", param: "gain", steps: 1 });
