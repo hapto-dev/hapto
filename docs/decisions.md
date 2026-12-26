@@ -4732,14 +4732,15 @@ against C++.
   loop's deadline is not served while a title bar is held or a window menu is
   open. The saved block is kept in a session folder, the `Standalone` folder in
   the plugin's data folder (D103), or under `cargo hapto dev` the one `--dev`
-  names, where it is also kept each second it changed and the app quits, keeping
-  it, when its stdin closes. The block is kept as the window's event loop ends,
-  however it ends, which on macOS includes the app menu's Quit, after which
-  AppKit ends the process before `run_app` returns (D120). A block the plugin
-  refuses, or one that cannot be read, is held: the session writes nothing over
-  it, so the plugin's defaults never replace the author's state, and the next
-  run tries it again. Its line says where the block is, and that deleting it
-  starts from the plugin's defaults.
+  names, where the app also quits, keeping the block, when its stdin closes. The
+  block is kept each second that it changed, because a shutdown or a sign-out of
+  Windows ends the app without closing its window. It is also kept as the
+  window's event loop ends, however it ends, which on macOS includes the app
+  menu's Quit, after which AppKit ends the process before `run_app` returns
+  (D120). A block the plugin refuses, or one that cannot be read, is held: the
+  session writes nothing over it, so the plugin's defaults never replace the
+  author's state, and the next run tries it again. Its line says where the block
+  is, and that deleting it starts from the plugin's defaults.
 
 The app runs only on the systems that its build script lists, which are Windows,
 Linux (D119) and macOS (D120). Elsewhere `main` says that the app doesn't run on

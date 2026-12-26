@@ -1862,3 +1862,7 @@ Nothing is released yet. Not built: the CLAP exporter.
 - Two copies of a standalone app that save at the same moment no longer mix
   their saved states into a file that the plugin refuses at the next start. Each
   write goes to a file of its own first.
+- The standalone app keeps what the player changed when Windows shuts down,
+  restarts or signs out, or when the app is ended in any other way that doesn't
+  close its window. It saved the plugin's state only as its window closed, and
+  now also once a second when the state has changed.

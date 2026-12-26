@@ -43,8 +43,9 @@ pub(crate) const BLOCK: usize = 1024;
 /// timer ticks it.
 pub(crate) const TICK: Duration = Duration::from_millis(16);
 
-/// How often a dev session keeps the saved block when it changed, so a run
-/// that ends without closing its window loses at most this much.
+/// How often the app keeps the saved block when it changed, so a run that ends
+/// without closing its window, as at a shutdown of the computer, loses at most
+/// this much.
 pub(crate) const KEEP: Duration = Duration::from_secs(1);
 
 /// The window's size for a plugin with no editor.
@@ -151,7 +152,6 @@ pub(crate) fn run<P: Plugin>(options: &Options, midi: MidiSetup) -> Result<ExitC
         editor: None,
         window: None,
         failed: None,
-        dev: options.dev.is_some(),
         signal: options.signal,
         failing: None,
         shows: TitleShows {
@@ -398,7 +398,6 @@ struct App<P: Plugin> {
     window: Option<Window>,
     /// Why the app could not go on, once its loop ends.
     failed: Option<anyhow::Error>,
-    dev: bool,
     /// What plays into the plugin's inputs, kept for the next device.
     signal: Signal,
     /// Why the default output last did not open, said once until the audio
@@ -623,7 +622,7 @@ impl<P: Plugin> App<P> {
             // From the look's end, as `LOOK` says.
             self.next_look = Instant::now() + LOOK;
         }
-        if self.dev && now >= self.next_keep {
+        if now >= self.next_keep {
             self.keep();
             self.next_keep = now + KEEP;
         }

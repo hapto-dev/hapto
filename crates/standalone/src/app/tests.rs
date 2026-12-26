@@ -1,7 +1,9 @@
-//! The app loads the session's saved block, and keeps a block the plugin
-//! refused as it was, rather than save the plugin's defaults over it.
+//! The app loads the session's saved block, keeps it while it runs, and keeps
+//! a block the plugin refused as it was, rather than save the plugin's defaults
+//! over it.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::standalone::Standalone;
@@ -10,8 +12,10 @@ use hapto_host::{
 };
 use hapto_params::{Declarer, Params};
 
-use super::load_saved;
+use super::{App, load_saved};
+use crate::device::AudioSystem;
 use crate::session::Session;
+use crate::signal::Signal;
 
 #[derive(Clone)]
 struct NoParams;
@@ -105,6 +109,36 @@ fn a_block_the_plugin_takes_is_kept_as_it_changes() {
     load_saved(&mut session, &plugin);
     session.keep(b"{}".to_vec()).expect("written");
     assert_eq!(std::fs::read(dir.join("saved.json")).expect("read"), b"{}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_app_keeps_its_block_while_it_runs() {
+    let dir = session_with("while-it-runs", b"{}");
+    let mut app = App::<Quiet> {
+        audio: None,
+        system: AudioSystem::new(None, "Quiet", "dev.test.quiet").expect("an audio system"),
+        midi: None,
+        keys: None,
+        #[cfg(hapto_keyboard)]
+        keyboard: None,
+        editor: None,
+        window: None,
+        failed: None,
+        signal: Signal::Silence,
+        failing: None,
+        shows: showing(super::EditorShown::None),
+        next_tick: Instant::now(),
+        // Past the test's end, because a look opens the default output.
+        next_look: Instant::now() + Duration::from_secs(3600),
+        next_keep: Instant::now(),
+        session: Session::in_dir(dir.clone()).expect("opened"),
+        plugin: Standalone::new(),
+    };
+    // Nothing closes the window, as when the system ends the app.
+    app.periodic();
+    let saved = std::fs::read(dir.join("saved.json")).expect("read");
+    assert_eq!(saved, app.plugin.save());
     let _ = std::fs::remove_dir_all(dir);
 }
 
