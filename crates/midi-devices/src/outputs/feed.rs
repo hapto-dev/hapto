@@ -109,6 +109,10 @@ pub(crate) enum Next {
     /// Goes on at once.
     Now,
     /// Waits for the signal, because nothing waits to be sent.
+    ///
+    /// A step that sent something returns [`Now`](Self::Now) instead. Its send
+    /// may have waited for the device and taken a signal that came meanwhile,
+    /// so the thread looks at its stop and its ring again.
     Signal,
     /// Waits this long, until the next event is due, or for the signal.
     After(Duration),
@@ -162,10 +166,14 @@ impl Feed {
     pub(crate) fn step(&mut self, ring: &mut Consumer, now: Instant, sink: &mut impl Sink) -> Next {
         if self.owed {
             self.end_unwanted(sink);
+            if !self.owed {
+                return Next::Now;
+            }
         }
         let Some(entry) = ring.peek() else {
             if ring.take_loss_at_end() {
                 self.lose(sink);
+                return Next::Now;
             }
             return if self.owed {
                 Next::After(AGAIN)

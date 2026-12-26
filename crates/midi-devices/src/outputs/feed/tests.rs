@@ -228,6 +228,23 @@ fn a_loss_while_the_device_is_busy_ends_its_notes_once_it_takes_one() {
 }
 
 #[test]
+fn a_step_that_sent_something_has_the_thread_look_again_before_it_waits() {
+    // A send may wait for the device, and take the signal of an event or a
+    // stop that came meanwhile.
+    let (mut producer, mut ring, mut feed, mut device) = rig(1);
+    producer.push(START, note_on(60));
+    producer.push(START, note_on(62));
+    assert_eq!(feed.step(&mut ring, START, &mut device), Next::Now);
+    device.refuses = 1;
+    let after_a_loss = feed.step(&mut ring, START, &mut device);
+    assert_eq!(after_a_loss, Next::Now, "the loss of key 62");
+    let after_the_note_off = feed.step(&mut ring, START, &mut device);
+    assert_eq!(device.sent, [vec![0x90, 60, 127], vec![0x80, 60, 0x40]]);
+    assert_eq!(after_the_note_off, Next::Now);
+    assert_eq!(feed.step(&mut ring, START, &mut device), Next::Signal);
+}
+
+#[test]
 fn a_close_tries_a_busy_device_again_and_one_that_left_no_more() {
     for (refuses, left, ended) in [(5, false, 2), (usize::MAX, true, 0)] {
         let (mut producer, mut ring, mut feed, mut device) = rig(8);

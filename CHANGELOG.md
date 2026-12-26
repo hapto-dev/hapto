@@ -1901,3 +1901,6 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `Inputs::open` and `Outputs::open` open a device again that left and came back
   before the next `tick` has closed it. They answered `Ok` and opened nothing,
   and that tick then closed the device.
+- Closing a MIDI output on Linux no longer hangs the app after the output lost
+  events. A stop that came while the lost events' notes were being ended was
+  missed, and so was a note, which then waited for the next block with MIDI.
