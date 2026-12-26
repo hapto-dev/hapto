@@ -8,11 +8,13 @@
 //! then sends what is due through the shared [`Feed`], which downgrades it to
 //! the MIDI 1.0 that the client speaks.
 //!
-//! The kernel hands a card's port each event whole, and drops an event that
-//! doesn't fit the room left in the device's buffer, a page by default. So a
-//! SysEx goes out in pieces, and everything is paced to stay at most half a
-//! page ahead of what a MIDI cable would have carried by then. A send waits
-//! out the pace before it returns.
+//! The kernel drops an event that doesn't fit the room left in a card's
+//! buffer, and everything that an app hasn't read once more waits than the
+//! app has room for. It tells the sender of neither. So everything is paced
+//! by the port's [`Room`], and a send waits out the pace before it returns. A
+//! SysEx goes out as one event where the port has room for it, because some
+//! synths take each event for a whole SysEx, and because another app's
+//! message may land between two events.
 //!
 //! A close ends the notes and pedals that the output left on, and nothing
 //! else, because the sequencer shares a device among apps, and turning every
@@ -22,6 +24,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use super::Listed;
+use super::backlog::Backlog;
 use super::seq::{ANNOUNCE, Address, Caps, Client, Incoming, Parser, SendError, Streams, Version};
 use super::signal::Signal;
 use super::worker::{self, Waiter};
@@ -32,14 +36,8 @@ use crate::outputs::{ByteSink, Feed, Next, Takes};
 use crate::ring::{Consumer, Reading};
 use crate::worker::Worker;
 
-/// The rate at which a port is assumed to drain, a MIDI cable's 31,250 baud
-/// at ten bits a byte, because the backend can't tell a port's own.
-const BYTES_PER_SECOND: f64 = 3125.0;
-/// How far ahead of the cable an output may send, which is half the page
-/// that the kernel gives a card's port.
-const AHEAD: f64 = 2048.0;
-/// The longest piece of a SysEx sent as one event.
-const PIECE: usize = 256;
+/// How long until a card's port that had no room is asked again.
+const ASK_AGAIN: Duration = Duration::from_millis(1);
 /// How long a send waits for the pace once the output has begun to close,
 /// before it gives up, so a device that never drains can't hold the close.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
@@ -67,7 +65,7 @@ impl Output {
         let Some(listed) = super::find(Direction::Output, device.id()) else {
             return Err((OpenError::Gone, Some(consumer)));
         };
-        let line = match Line::open(listed.address, device) {
+        let line = match Line::open(&listed, device) {
             Ok(line) => line,
             Err(why) => return Err((why, Some(consumer))),
         };
@@ -154,7 +152,7 @@ impl ByteSink for Sender<'_> {
     /// takes it in pieces still has one SysEx, because only its last piece
     /// holds its end.
     fn sysex(&mut self, bytes: &mut Vec<u8>) -> bool {
-        for piece in bytes.chunks(PIECE) {
+        for piece in bytes.chunks(self.line.pace.room.piece) {
             if self.waiter.is_stopping() || !self.send(Outgoing::Piece(piece)) {
                 return false;
             }
@@ -223,6 +221,8 @@ struct Line {
     parser: Parser,
     port: u8,
     pace: Pace,
+    /// Tells what waits at a card's port, where the system does.
+    backlog: Option<Backlog>,
 }
 
 /// What one send carries.
@@ -247,7 +247,8 @@ impl Line {
     /// Opens a MIDI 1.0 client whose port subscribes to the System client's
     /// announcements before it connects to the device at `address`, so it
     /// can't miss the device leaving.
-    fn open(address: Address, device: &Device) -> Result<Line, OpenError> {
+    fn open(listed: &Listed, device: &Device) -> Result<Line, OpenError> {
+        let address = listed.address;
         let client = Client::open(Streams::Duplex, Version::Legacy)?.for_device(address);
         let caps = Caps::READ | Caps::WRITE | Caps::NO_EXPORT;
         let port = client.port(&format!("out: {}", device.name()), caps)?;
@@ -258,14 +259,32 @@ impl Line {
             client,
             parser,
             port,
-            pace: Pace::new(),
+            pace: Pace::new(Room::of(listed), Instant::now()),
+            backlog: Backlog::open(listed),
         })
+    }
+
+    /// Returns how long from `now` until `bytes` more may go, or `None` if
+    /// they may go now.
+    ///
+    /// Where the pace has no room for them, it first takes what the kernel
+    /// says still waits at a card's port, because a USB synth drains far
+    /// faster than a cable.
+    fn wait_for(&mut self, bytes: usize, now: Instant) -> Option<Duration> {
+        let wait = self.pace.room_in(bytes, now)?;
+        let Some(waiting) = self.backlog.as_mut().and_then(Backlog::waiting) else {
+            return Some(wait);
+        };
+        self.pace.found(waiting);
+        self.pace
+            .room_in(bytes, now)
+            .map(|wait| wait.min(ASK_AGAIN))
     }
 
     /// Sends `outgoing` if the pace allows it now.
     fn send(&mut self, outgoing: Outgoing<'_>, now: Instant) -> Sent {
         let (Outgoing::Message(bytes) | Outgoing::Piece(bytes)) = outgoing;
-        if let Some(wait) = self.pace.room_in(bytes.len(), now) {
+        if let Some(wait) = self.wait_for(bytes.len(), now) {
             return Sent::Wait(wait);
         }
         let sent = match outgoing {
@@ -288,19 +307,89 @@ impl Line {
     }
 }
 
-/// What a port has been sent and has not drained yet, as a cable would
-/// drain it.
+/// The room of a port for what it hasn't taken yet, counted in units of what
+/// the kernel keeps it in.
+#[derive(Debug, Clone, Copy)]
+struct Room {
+    /// The bytes of a SysEx that one unit holds. Any other message fits one,
+    /// except in a buffer of bytes.
+    unit: usize,
+    /// The bytes that one unit takes in a card's buffer.
+    buffered: usize,
+    /// The units that may wait there, half of what the kernel holds, because
+    /// other apps may send to the port too.
+    ahead: f64,
+    /// The units that the port is taken to drain in a second.
+    per_second: f64,
+    /// The longest piece of a SysEx sent as one event, in bytes, which fits
+    /// the port once nothing else waits there.
+    piece: usize,
+}
+
+impl Room {
+    /// A card's port, with a page of bytes that drains as a MIDI cable does,
+    /// at 31,250 baud and ten bits a byte.
+    const CARD: Room = Room {
+        unit: 1,
+        buffered: 1,
+        ahead: 2048.0,
+        per_second: 3125.0,
+        piece: 4000,
+    };
+    /// A MIDI 2.0 card's port, with a page of packets of up to eight bytes, of
+    /// which it takes as many as a cable carries notes.
+    const MIDI2_CARD: Room = Room {
+        unit: 6,
+        buffered: 8,
+        ahead: 256.0,
+        per_second: 3125.0 / 3.0,
+        piece: 256,
+    };
+    /// Another app's port, with the 200 events that the kernel holds for an
+    /// app that asks for no more, and 28 bytes of a SysEx in each. It never
+    /// runs over while the app reads every 20 ms.
+    const APP: Room = Room {
+        unit: 28,
+        buffered: 1,
+        ahead: 100.0,
+        per_second: 5_000.0,
+        piece: 4000,
+    };
+    /// The port of an app that speaks MIDI 2.0, for which the kernel makes a
+    /// SysEx one event for each packet.
+    const MIDI2_APP: Room = Room {
+        unit: 6,
+        piece: 256,
+        ..Room::APP
+    };
+
+    /// Returns the room of the port `listed`.
+    fn of(listed: &Listed) -> Room {
+        match (listed.card.is_some(), listed.version) {
+            (true, Version::Legacy) => Room::CARD,
+            (true, Version::UmpMidi1 | Version::UmpMidi2) => Room::MIDI2_CARD,
+            (false, Version::Legacy) => Room::APP,
+            (false, Version::UmpMidi1 | Version::UmpMidi2) => Room::MIDI2_APP,
+        }
+    }
+}
+
+/// How much of what a port has been sent still waits there, if it drains as
+/// its [`Room`] says.
 #[derive(Debug)]
 struct Pace {
+    room: Room,
+    /// The units that wait.
     held: f64,
     at: Instant,
 }
 
 impl Pace {
-    fn new() -> Pace {
+    fn new(room: Room, now: Instant) -> Pace {
         Pace {
+            room,
             held: 0.0,
-            at: Instant::now(),
+            at: now,
         }
     }
 
@@ -308,22 +397,32 @@ impl Pace {
     /// fit now. An empty port takes anything.
     fn room_in(&mut self, bytes: usize, now: Instant) -> Option<Duration> {
         self.drain(now);
-        let over = self.held + bytes as f64 - AHEAD;
-        (self.held > 0.0 && over > 0.0).then(|| Duration::from_secs_f64(over / BYTES_PER_SECOND))
+        let over = self.held + self.units(bytes) - self.room.ahead;
+        (self.held > 0.0 && over > 0.0)
+            .then(|| Duration::from_secs_f64(over.min(self.held) / self.room.per_second))
     }
 
     fn sent(&mut self, bytes: usize) {
-        self.held += bytes as f64;
+        self.held += self.units(bytes);
+    }
+
+    /// Takes `waiting`, the bytes in a card's buffer now, for what waits.
+    fn found(&mut self, waiting: usize) {
+        self.held = waiting.div_ceil(self.room.buffered) as f64;
     }
 
     /// Treats the port as full at `now`.
     fn fill(&mut self, now: Instant) {
         self.drain(now);
-        self.held = self.held.max(AHEAD);
+        self.held = self.held.max(self.room.ahead);
+    }
+
+    fn units(&self, bytes: usize) -> f64 {
+        bytes.div_ceil(self.room.unit) as f64
     }
 
     fn drain(&mut self, now: Instant) {
-        let gone = now.since(self.at).as_secs_f64() * BYTES_PER_SECOND;
+        let gone = now.since(self.at).as_secs_f64() * self.room.per_second;
         self.held = (self.held - gone).max(0.0);
         self.at = self.at.max(now);
     }
@@ -333,41 +432,62 @@ impl Pace {
 mod tests {
     use super::*;
 
+    const START: Instant = Instant::from_nanos(1_000_000_000);
+
     #[test]
-    fn the_pace_keeps_a_busy_port_half_a_page_ahead_of_a_cable() {
-        let start = Instant::from_nanos(1_000_000_000);
-        let mut pace = Pace {
-            held: 0.0,
-            at: start,
-        };
+    fn a_card_is_kept_half_a_page_ahead_of_a_cable() {
+        let mut pace = Pace::new(Room::CARD, START);
+        assert_eq!(pace.room_in(4000, START), None, "an empty port takes all");
+        pace.sent(4000);
+        // 1,953 bytes over the limit, so the wait is 1,953 / 3,125 seconds.
         assert_eq!(
-            pace.room_in(4096, start),
-            None,
-            "an empty port takes anything"
+            pace.room_in(1, START),
+            Some(Duration::from_secs_f64(1953.0 / 3125.0))
         );
-        pace.sent(4096);
-        // 2,049 bytes over the limit, so the wait is 2,049 / 3,125 seconds.
+        // A second on, 875 bytes are held, and 1,173 more fit.
+        let later = START.after(Duration::from_secs(1));
+        assert_eq!(pace.room_in(1173, later), None);
+        assert!(pace.room_in(1174, later).is_some());
+        // What is longer than the limit goes once nothing waits.
         assert_eq!(
-            pace.room_in(1, start),
-            Some(Duration::from_secs_f64(2049.0 / 3125.0))
+            pace.room_in(4000, later),
+            Some(Duration::from_secs_f64(875.0 / 3125.0))
         );
-        // A second on, 971 bytes are held, and 1,077 more fit.
-        let later = start.after(Duration::from_secs(1));
-        assert_eq!(pace.room_in(1077, later), None);
-        assert!(pace.room_in(1078, later).is_some());
+    }
+
+    #[test]
+    fn an_app_is_kept_100_events_ahead() {
+        let mut pace = Pace::new(Room::APP, START);
+        for _ in 0..100 {
+            assert_eq!(pace.room_in(3, START), None);
+            pace.sent(3);
+        }
+        // One event over, at 5,000 a second.
+        assert_eq!(pace.room_in(3, START), Some(Duration::from_micros(200)));
+    }
+
+    #[test]
+    fn the_longest_piece_fits_what_the_kernel_holds() {
+        // A page of bytes, a page of packets of eight bytes, and 200 events.
+        for (room, holds) in [
+            (Room::CARD, 4096.0),
+            (Room::MIDI2_CARD, 512.0),
+            (Room::APP, 200.0),
+            (Room::MIDI2_APP, 200.0),
+        ] {
+            let pace = Pace::new(room, START);
+            assert!(pace.units(room.piece) < holds, "{room:?}");
+            assert!(room.ahead <= holds / 2.0, "{room:?}");
+        }
     }
 
     #[test]
     fn a_device_that_says_it_is_full_is_given_time_to_drain() {
-        let start = Instant::from_nanos(1_000_000_000);
-        let mut pace = Pace {
-            held: 0.0,
-            at: start,
-        };
+        let mut pace = Pace::new(Room::CARD, START);
         pace.sent(3);
-        pace.fill(start);
+        pace.fill(START);
         assert_eq!(
-            pace.room_in(256, start),
+            pace.room_in(256, START),
             Some(Duration::from_secs_f64(256.0 / 3125.0))
         );
     }

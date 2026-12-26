@@ -6002,14 +6002,26 @@ through the same feed as WinMM's (D115), so each event goes at its frame's
 time, a message on a SysEx's group ends the SysEx under way there, and the
 thread keeps what the device holds down. The audio thread wakes it with a
 non-blocking eventfd; for an event due later, its wait's timeout wakes it, to
-within the system's timer slack. The kernel hands a card's port each event
-whole, and drops an event that does not fit the room left in the device's
-buffer, a page by default. So a SysEx goes out in pieces of 256 bytes, and the
-output stays no more than half a page ahead of a MIDI cable's 3,125 bytes a
-second; a device that says it is full is given time to drain. A send waits out
-that pace itself, and a close stops a SysEx between two pieces. The output
-hears the System client's announcements before it connects to the device, and
-asks after an overrun, as the input does.
+within the system's timer slack.
+
+The kernel drops an event that does not fit the room left in a card's buffer, a
+page by default. Once 200 events wait for another app, or as many as that app
+asked for, it refuses the next one and drops those that wait. It never tells the
+sender what it dropped, so the output paces what it sends by the kind of port.
+It stays no more than half a page ahead of a card, taken to drain as a MIDI
+cable does, at 3,125 bytes a second. Where that leaves no room, it asks the
+kernel what still waits, in the card's file in `/proc/asound`, so a USB synth
+takes a dense stream as fast as it can. It stays no more than 100 events ahead
+of an app, taken to read 5,000 a second, so the app loses nothing while it reads
+every 20 ms. A SysEx goes out as one event of up to 4,000 bytes, because
+FluidSynth takes each event for a whole SysEx, and because another app's message
+may land between two events and break it. To a port that speaks MIDI 2.0 it goes
+in pieces of 256 bytes, because the kernel makes each piece a packet for every 6
+bytes, and a packet belongs to its SysEx however many events carry it. A device
+that says it is full is given time to drain. A send waits out the pace itself,
+and a close stops a SysEx between two pieces. The output hears the System
+client's announcements before it connects to the device, and asks after an
+overrun, as the input does.
 
 A close ends the notes and pedals that the output left on, from the feed's
 table, and nothing else. The sequencer shares a device among apps, so turning
@@ -6029,8 +6041,8 @@ cannot call into alsa-lib, so under it Linux has no backend.
 Open: MIDI 2.0 out. A MIDI 2.0 device takes the writer's MIDI 1.0, which the
 kernel upgrades by its own rules; it could take the block's MIDI 2.0 as it is.
 
-Open: a device faster than a cable, which still takes a long SysEx only at a
-cable's rate.
+Open: the kernel copies a SysEx to a card in steps of 32 bytes, so a message
+that another app sends at that very moment can still land inside it.
 
 Open: the kernel's own queue, which could stamp what comes in and time what goes
 out in place of the threads' clocks.

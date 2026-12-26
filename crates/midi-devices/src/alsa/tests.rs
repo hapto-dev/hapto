@@ -333,6 +333,62 @@ fn an_output_sends_a_long_sysex_whole_and_its_close_ends_the_note_it_left_on() {
 }
 
 #[test]
+fn a_burst_of_note_offs_reaches_a_synth_whose_room_is_the_kernels_own() {
+    // Three times the 200 events that the kernel holds for an app that asks
+    // for no more, past which it drops all that the app hasn't read.
+    let mut synth = Fake::synth("burst synth");
+    let device = listed("burst synth", Direction::Output);
+    let (mut outputs, mut writer) = outputs(1024);
+    outputs.open(&device).expect("the test's synth opens");
+    let note_offs: Vec<Event> = (0..600)
+        .map(|at| Event::new(0, [0x2080_0040 | (at % 128) << 8, 0, 0, 0]))
+        .collect();
+    writer.write(Instant::now(), 48_000.0, &note_offs);
+    let heard = synth.heard(|heard| heard.len() >= 600 * 3);
+    let keys: Vec<u8> = heard.chunks(3).map(|message| message[1]).collect();
+    assert!(keys.iter().copied().eq((0..600).map(|at| (at % 128) as u8)));
+}
+
+#[test]
+fn a_dense_stream_reaches_an_app_on_time() {
+    // A second of 3,000 messages a second, three times what a cable carries,
+    // as ten fingers of MPE send.
+    let mut synth = Fake::synth("dense synth");
+    let device = listed("dense synth", Direction::Output);
+    let (mut outputs, mut writer) = outputs(4096);
+    outputs.open(&device).expect("the test's synth opens");
+    let bends: Vec<Event> = (0..3000)
+        .map(|at| Event::new(at * 16, [0x20E0_0040, 0, 0, 0]))
+        .collect();
+    let start = Instant::now();
+    writer.write(start, 48_000.0, &bends);
+    synth.heard(|heard| heard.len() >= 3000 * 3);
+    let took = Instant::now().since(start);
+    assert!(took < std::time::Duration::from_millis(1500), "{took:?}");
+}
+
+#[test]
+fn a_patch_of_4_000_bytes_reaches_an_app_as_one_event() {
+    // A synth that takes each event for a whole SysEx needs it in one.
+    let mut synth = Fake::synth("patched synth");
+    let device = listed("patched synth", Direction::Output);
+    let (mut outputs, mut writer) = outputs(1024);
+    outputs.open(&device).expect("the test's synth opens");
+    let patch = sysex(3998);
+    writer.write(Instant::now(), 48_000.0, &packets(0, &patch));
+    let mut events: Vec<Vec<u8>> = Vec::new();
+    wait_until("the patch's end", || {
+        synth.client.read(&mut synth.parser, |incoming| {
+            if let Incoming::Bytes(bytes) = incoming {
+                events.push(bytes.to_vec());
+            }
+        });
+        events.iter().flatten().count() >= patch.len()
+    });
+    assert_eq!(events, [patch]);
+}
+
+#[test]
 fn a_message_on_a_sysexs_group_drops_the_sysex_as_on_windows() {
     let mut synth = Fake::synth("cut synth");
     let device = listed("cut synth", Direction::Output);

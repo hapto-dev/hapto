@@ -11,6 +11,7 @@
 //! MIDI 1.0. No other app may subscribe to the app's ports, so no list holds
 //! one.
 
+mod backlog;
 mod input;
 mod output;
 mod seq;
@@ -101,6 +102,8 @@ pub(crate) struct Listed {
     key: String,
     version: Version,
     caps: Caps,
+    /// The sound card that the port is on, or `None` for another app's port.
+    card: Option<u32>,
 }
 
 /// Returns every device, inputs first, each in the sequencer's order.
@@ -163,6 +166,7 @@ fn listed() -> Vec<Listed> {
             key: key(entry, &mut cards),
             version: entry.version,
             caps: entry.caps,
+            card: entry.card,
         })
         .collect()
 }
