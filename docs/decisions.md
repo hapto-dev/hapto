@@ -4744,7 +4744,9 @@ against C++.
   (D120). A block the plugin refuses, or one that cannot be read, is held: the
   session writes nothing over it, so the plugin's defaults never replace the
   author's state, and the next run tries it again. Its line says where the block
-  is, and that deleting it starts from the plugin's defaults.
+  is, and that deleting it starts from the plugin's defaults. A state that
+  crashes the app, such as one that overflows the stack, is kept within a second
+  too, so the next start loads it again.
 
 The app runs only on the systems that its build script lists, which are Windows,
 Linux (D119) and macOS (D120). Elsewhere `main` says that the app doesn't run on
@@ -5283,8 +5285,8 @@ The thread asks rather than the tick, because a stuck driver can hold up any
 call. If WinMM does tell the input that its device left, the device is closed at
 the next tick, and its buffers and ring are freed whatever the close answers. A
 driver that answers that a buffer is still in use holds the close for at most
-ten waits of 20 ms, across all its buffers, and five more for the close itself,
-which that keyboard took in full.
+ten waits of 20 ms, across all its buffers, and five more for the close itself.
+A device that has left isn't waited for.
 
 `Outputs` opens a device on the main thread and closes it there, up to 16 at
 once, and `OutputsWriter` hands each block's MIDI to every open one on the

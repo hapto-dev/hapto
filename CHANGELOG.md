@@ -1854,11 +1854,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   page was open.
 - A key that is struck again keeps its new note in the standalone app. A
   note-off and the next note-on of its key, sent in one moment, could change
-  places on Windows and macOS, because each message's time was worked out from
-  two clocks read one after the other. The note was then cut off as it began,
-  about one in a hundred. `InputsReader::read` now gives no message an earlier
-  frame than the one before it on its input, which also holds for a device that
-  stamps its messages out of order.
+  places through Windows MIDI Services and on macOS, because each message's time
+  was worked out from two clocks read one after the other. The note was then cut
+  off as it began, one time in 130 where it was measured. `InputsReader::read`
+  now gives no message an earlier frame than the one before it on its input,
+  which also holds for a device that stamps its messages out of order.
 - Two copies of a standalone app that save at the same moment no longer mix
   their saved states into a file that the plugin refuses at the next start. Each
   write goes to a file of its own first.
@@ -1942,8 +1942,8 @@ Nothing is released yet. Not built: the CLAP exporter.
 - Through WinMM, a keyboard whose cable or hub loses contact for a moment plays
   again, and its held notes end. It stayed open and silent until the app started
   again.
-- The examples of `Inputs` and `Outputs` open a device again once it is back. One
-  that left and came back between two looks at the list never opened again.
+- The examples of `Inputs` and `Outputs` open a device again once it is back.
+  One that left and came back between two looks at the list never opened again.
 - A synth behind a MIDI interface that is unplugged while a note plays ends the
   note once the interface is back. It played on until it was switched off, even
   after the app had quit.
@@ -1957,5 +1957,5 @@ Nothing is released yet. Not built: the CLAP exporter.
   notices of one. Those of the refused direction came and went unseen.
 - On Windows, an app beside a MIDI service that hangs waits three seconds for it
   once. It froze that long at every new list of devices.
-- On Linux and macOS, the standalone app ends its notes at a synth and saves when
-  Ctrl+C, a closed terminal or SIGTERM ends it, as when its window closes.
+- On Linux and macOS, the standalone app ends its notes at a synth and saves
+  when Ctrl+C, a closed terminal or SIGTERM ends it, as when its window closes.

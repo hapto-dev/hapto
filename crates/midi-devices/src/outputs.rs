@@ -439,7 +439,8 @@ impl OutputsWriter {
 
     /// Returns how many events and messages the open outputs have dropped:
     /// events past an output's room, messages that a device refused, and
-    /// SysEx that a device couldn't take whole.
+    /// SysEx that a device couldn't take whole. A refused note-off counts
+    /// even if the device takes it at a later try.
     ///
     /// A drop for lack of room means that the device sends too slowly for
     /// what the plugin sends.

@@ -21,8 +21,8 @@ pub(crate) const USAGE: &str =
              Linux. Without it, the app uses the one that its code names, or
              else PipeWire if the app was built with it and PipeWire is running
              with an audio output, or else the system's default
-  --dev      run under `cargo hapto dev`: keep the saved block in <folder>, save it
-             each second it changed, and quit, saving, when stdin closes
+  --dev      run under `cargo hapto dev`: keep the saved block in <folder>, and
+             quit, saving, when stdin closes
   --host     run the plugin through the dev host: the VST3 exporter, or the C
              interface, in process, with a settings window; needs the dev-host
              feature
