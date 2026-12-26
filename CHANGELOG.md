@@ -576,10 +576,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   named. A per-note controller that it doesn't list is still dropped.
 - The VST3 exporter carries a note-on's and a note-off's MIDI 2.0 attribute,
   such as an orchestral articulation, in and out as VST 3.8's integer note
-  expression, in the form reported for Cubase 16, which no check in Cubase has
-  confirmed yet. A tuned note-on with the host's attribute takes the
-  attribute, and its tuning comes as the note's per-note pitch. The VST3 test
-  host's `BusEvent` gains `IntExpression`.
+  expression. Cubase 16 sends a note-on's in this form, and no check has shown
+  yet how it sends a note-off's. A tuned note-on with the host's attribute takes
+  the attribute, and its tuning comes as the note's per-note pitch. The VST3
+  test host's `BusEvent` gains `IntExpression`.
 - A note's registered controller shows its MIDI 2.0 name in its line, so
   controller 12 reads as playing position, not as MIDI 1.0's effect
   control 1.
@@ -1711,6 +1711,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   that is in a window, when the view first moves into one, and a view that a
   host never puts in a window opens no editor. The view is freed when the host
   lets it go, though the page's WebView holds the view that it opens in.
+- A VST3 plugin receives the declared per-note controllers that Cubase 16
+  records or passes on from a MIDI 2.0 device. Cubase sends them as VST 3.8's
+  integer note expressions, which the exporter read only for a note's attribute,
+  so it dropped them.
 - Undoing a change to a plain value that follows a gesture goes back to the
   value that the change replaced. When `Value::set_from` wrote a host's or
   learned value during the gesture, after the gesture's own last write, undo

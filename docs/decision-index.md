@@ -2110,15 +2110,16 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/controller.rs`: `per_note_name`, `per_note_default`, `registered_per_note`
 - `crates/midi/src/message.rs`: `Message::NoteControl`, `Named::per_note`
 - `crates/midi/src/voices/state.rs`: `NOTE_CONTROLS`
-- `crates/host/src/vst3/component/expression.rs`: module, `Expression::by_type`, `Expression::by_address`, `Expression::message`, `listed`
-- `crates/host/src/vst3/component/midi.rs`: `read_events`, `expression`
+- `crates/host/src/vst3/component/expression.rs`: module, `Expression::by_type`, `Expression::by_address`, `Expression::by_midi2_type`, `Expression::message`, `Expression::controller_message`, `listed`
+- `crates/host/src/vst3/component/midi.rs`: `read_events`, `expression`, `int_expression`
 - `crates/host/src/vst3/component.rs`: `Component::process_block`
 - `crates/host/src/vst3/component/midi_out.rs`: module, `write_events`, `native`, `expression`, `expressed`
 - `examples/midi-probe/src/lib.rs`: `MidiProbe`, `Tone::render`
 - test `crates/host/src/info.rs`: `a_registered_note_controller_takes_its_name_and_rest_from_its_number`, `a_registered_note_controller_that_midi_2_0_reserves_is_refused`, `an_assignable_note_controller_without_a_title_is_refused`, `a_note_controller_that_rests_at_no_value_is_refused`, `note_controllers_without_midi_input_are_refused`, `a_note_controller_declared_twice_is_refused`, `a_registered_and_an_assignable_controller_of_one_number_are_two`, `a_plugin_that_takes_no_midi_may_declare_no_note_controller`
 - test `crates/host/src/info/note_refusals.rs`: module, `Twice`, `WithoutMidi`, `Reserved`
 - test `crates/host/src/info/manifest_refusals.rs`: `FieldInNeither`
-- test `crates/host/src/vst3/tests/note_controllers.rs`: module, `a_plugin_s_note_controllers_are_listed_after_the_six_under_vst3_s_types_for_them`, `a_declared_controller_rests_where_it_says_and_is_bipolar_at_the_centre`, `a_host_asking_past_the_list_or_off_the_event_bus_is_refused`, `an_expression_of_a_declared_controller_reaches_the_plugin_as_that_per_note_controller`, `an_expression_of_a_type_that_the_plugin_doesn_t_list_is_dropped`, `a_declared_controller_that_the_plugin_sends_on_goes_back_out_as_its_note_expression`, `only_a_listed_controller_for_a_note_that_its_host_named_goes_out`, `a_declared_controller_reads_as_text_in_percent_and_back`
+- test `crates/host/src/vst3/tests/note_controllers.rs`: module, `a_plugin_s_note_controllers_are_listed_after_the_six_under_vst3_s_types_for_them`, `a_declared_controller_rests_where_it_says_and_is_bipolar_at_the_centre`, `a_host_asking_past_the_list_or_off_the_event_bus_is_refused`, `an_expression_of_a_declared_controller_reaches_the_plugin_as_that_per_note_controller`, `an_expression_of_a_type_that_the_plugin_doesn_t_list_is_dropped`, `an_integer_expression_of_a_declared_controller_brings_its_32_bits_to_the_plugin`, `an_integer_expression_of_one_of_the_six_holds_the_controller_s_own_bits`, `an_integer_expression_that_names_no_listed_controller_is_dropped`, `a_declared_controller_that_the_plugin_sends_on_goes_back_out_as_its_note_expression`, `only_a_listed_controller_for_a_note_that_its_host_named_goes_out`, `a_declared_controller_reads_as_text_in_percent_and_back`
+- test `crates/host/src/vst3/tests/groups.rs`: `an_integer_expression_reaches_the_note_on_its_own_bus_and_channel`
 - test `crates/macros/src/manifest.rs`: `fields_left_out_take_their_defaults`
 - test `crates/midi/tests/controller.rs`: `every_registered_per_note_controller_midi_2_0_defines_has_a_name_and_no_other_does`, `a_registered_per_note_controller_rests_at_the_centre_full_or_0`
 - test `crates/midi/tests/decode.rs`: `each_message_is_one_line_in_musicians_numbers`

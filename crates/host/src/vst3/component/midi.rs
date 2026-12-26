@@ -10,7 +10,9 @@
 //! per-note controller each type becomes.
 //!
 //! A note-on and a note-off take the MIDI 2.0 attributes that the attribute
-//! module reads from the block's integer note expressions.
+//! module reads from the block's integer note expressions. An integer note
+//! expression of a per-note controller's type becomes that controller, at the
+//! 32 bits that it holds.
 //!
 //! A note-on at velocity 0 ends the note on its key, as MIDI 1.0 reads one,
 //! because a host may turn MIDI 1.0's release into VST3 that way. MIDI 2.0
@@ -49,8 +51,8 @@ use ::vst3::ComRef;
 use ::vst3::Steinberg::Vst::{
     ControllerNumbers_, Event, IEventList, IEventListTrait, IParamValueQueue,
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, LegacyMIDICCOutEvent,
-    NoteExpressionValueEvent, NoteOnEvent, ParamID, ParameterInfo, ParameterInfo_::ParameterFlags_,
-    kRootUnitId,
+    NoteExpressionIntValueEvent, NoteExpressionValueEvent, NoteOnEvent, ParamID, ParameterInfo,
+    ParameterInfo_::ParameterFlags_, kRootUnitId,
 };
 use ::vst3::Steinberg::{int16, int32, kResultOk, uint32};
 use hapto_midi::{Channel, Group, controller};
@@ -58,7 +60,7 @@ use hapto_params::RESERVED_HOST_IDS;
 use hapto_ump::{Attribute, ChannelMessage, ChannelVoice, Midi1Message, Midi1Voice, Origin, scale};
 
 use super::super::events::{
-    DATA, EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
+    DATA, EXPRESSION, INT_EXPRESSION, LEGACY_CC_OUT, NOTE_OFF, NOTE_ON, POLY_PRESSURE, SYSEX, blank,
 };
 use super::Buses;
 use super::attribute::{Attributes, Edge};
@@ -804,6 +806,13 @@ unsafe fn read_event(
                 expression(&value, offset, group, notes, declared, midi);
             }
         }
+        INT_EXPRESSION => {
+            // SAFETY: as above.
+            let value = unsafe { event.__field0.noteExpressionIntValue };
+            if let Some(notes) = notes {
+                int_expression(&value, offset, group, notes, declared, midi);
+            }
+        }
         DATA => {
             // SAFETY: as above.
             let data = unsafe { event.__field0.data };
@@ -1034,6 +1043,37 @@ fn expression(
         (group, note.place.channel),
         value.noteId,
         message,
+    );
+}
+
+/// Pushes an integer note expression on `group` as the per-note controller
+/// that its type for MIDI 2.0 names, among those that [`expression`] takes.
+///
+/// The low 32 bits of its value are the controller's own, which is how Cubase
+/// 16 sends a per-note controller, live and from a recording. A note's
+/// attribute comes as one of these too, and is read with the block's
+/// attributes (`Attributes::read`), so its type names no controller here.
+fn int_expression(
+    value: &NoteExpressionIntValueEvent,
+    offset: u32,
+    group: u8,
+    notes: &Notes,
+    declared: &[NoteController],
+    midi: &mut MidiIn<'_>,
+) {
+    let (Some(note), Some(expression)) = (
+        notes.find(group, value.noteId),
+        Expression::by_midi2_type(value.typeId, declared),
+    ) else {
+        return;
+    };
+    let bits = (value.value & u64::from(u32::MAX)) as u32;
+    send(
+        midi,
+        offset,
+        (group, note.place.channel),
+        value.noteId,
+        expression.controller_message(bits, &note),
     );
 }
 

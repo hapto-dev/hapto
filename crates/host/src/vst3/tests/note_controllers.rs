@@ -154,6 +154,30 @@ fn expression(kind: u32, value: f64) -> BusEvent<'static> {
     }
 }
 
+/// An integer expression of type `kind` at `value` for the note that the host
+/// named 3, at frame 4.
+fn int_expression(kind: u32, value: u64) -> BusEvent<'static> {
+    BusEvent::IntExpression {
+        offset: 4,
+        id: 3,
+        kind,
+        value,
+    }
+}
+
+/// Returns the two words of each message past the note-on that the last block
+/// decoded.
+fn words_after_the_note<P: Plugin>(host: &TestHost<P>) -> Vec<[u32; 2]> {
+    host.component()
+        .heard(|midi| {
+            midi.packets()
+                .skip(1)
+                .map(|packet| [packet.words[0], packet.words[1]])
+                .collect()
+        })
+        .expect("active")
+}
+
 /// Returns each per-note controller that the last block decoded, with its
 /// value and its note's id, after checking that it came at frame 4.
 fn per_note<P: Plugin>(host: &TestHost<P>) -> Vec<(NoteAddress, f32, Option<NoteId>)> {
@@ -306,6 +330,93 @@ fn an_expression_of_a_type_that_the_plugin_doesn_t_list_is_dropped() {
     );
     assert_eq!(heard_count(&quiet), 1, "the note-on alone");
     assert_eq!(quiet.note_expressions(0).len(), 6);
+}
+
+#[test]
+fn an_integer_expression_of_a_declared_controller_brings_its_32_bits_to_the_plugin() {
+    let mut host = playing::<Listener>();
+    play(
+        &mut host,
+        &[
+            note_on(0, 60, 1.0, 0.0, 3),
+            int_expression(ASSIGNABLE, 0x2AAA_AAC0),
+            int_expression(REGISTERED + 12, 0xFFFF_FFFF),
+            int_expression(REGISTERED + 8, 0),
+        ],
+        &[],
+    );
+    let note = Some(NoteId::hosts(3));
+    let addresses: Vec<_> = per_note(&host)
+        .into_iter()
+        .map(|(address, _, id)| (address, id))
+        .collect();
+    assert_eq!(
+        addresses,
+        [
+            (NoteAddress::Assignable(0), note),
+            (NoteAddress::Registered(12), note),
+            (NoteAddress::Registered(8), note),
+        ]
+    );
+    assert_eq!(
+        words_after_the_note(&host),
+        [
+            [0x4010_3C00, 0x2AAA_AAC0],
+            [0x4000_3C0C, 0xFFFF_FFFF],
+            [0x4000_3C08, 0],
+        ]
+    );
+}
+
+#[test]
+fn an_integer_expression_of_one_of_the_six_holds_the_controller_s_own_bits() {
+    let mut host = playing::<Listener>();
+    // Middle C as MIDI 2.0's absolute pitch, and the volume, neither on the
+    // curve of VST3's own type.
+    let middle_c = 60 << 25;
+    play(
+        &mut host,
+        &[
+            note_on(0, 60, 1.0, 0.0, 3),
+            int_expression(REGISTERED + 3, middle_c),
+            int_expression(REGISTERED + 7, 0x4000_0000),
+        ],
+        &[],
+    );
+    assert_eq!(
+        words_after_the_note(&host),
+        [[0x4000_3C03, 60 << 25], [0x4000_3C07, 0x4000_0000]]
+    );
+}
+
+#[test]
+fn an_integer_expression_that_names_no_listed_controller_is_dropped() {
+    let mut host = playing::<Listener>();
+    let mut events = vec![note_on(0, 60, 1.0, 0.0, 3)];
+    events.extend(
+        [
+            // Controllers that the plugin doesn't declare.
+            ASSIGNABLE + 5,
+            REGISTERED + 1,
+            // The numbers either side of MIDI 2.0's two ranges.
+            ASSIGNABLE - 1,
+            ASSIGNABLE + 256,
+            REGISTERED - 1,
+            REGISTERED + 256,
+            // VST3's own volume, which has no integer form.
+            0,
+        ]
+        .map(|kind| int_expression(kind, 0x8000_0000)),
+    );
+    // A note that the host never named.
+    events.push(BusEvent::IntExpression {
+        offset: 4,
+        id: 9,
+        kind: ASSIGNABLE,
+        value: 0x8000_0000,
+    });
+    play(&mut host, &events, &[]);
+    assert_eq!(heard_count(&host), 1, "the note-on alone");
 }
 
 /// Returns each note expression in what the plugin sent, as its type, its
