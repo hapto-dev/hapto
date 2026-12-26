@@ -1955,3 +1955,5 @@ Nothing is released yet. Not built: the CLAP exporter.
   closes once its device has left. It stayed open and dropped every message.
 - Through WinMM, devices of both directions are found when Windows refuses the
   notices of one. Those of the refused direction came and went unseen.
+- On Windows, an app beside a MIDI service that hangs waits three seconds for it
+  once. It froze that long at every new list of devices.

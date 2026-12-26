@@ -1982,7 +1982,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/app_name.rs`: module, `set_app_name`, `SetAppNameError`, `app_name`
 - `crates/midi-devices/src/error.rs`: `OpenError::Refused`
 - `crates/midi-devices/src/midi_services/detect.rs`: module, `Detected`, `Detected::ensure_service_available`, `Detected::session`, `Detected::clock_now`, `Detected::clock_frequency`, `Detected::send_now`, `Detected::is_hybrid`, `Detected::endpoint_watcher`, `Detected::port_watcher`, `Detected::create_loopback`, `Detected::remove_loopback`, `Detected::create_virtual_device`, `detect`, `check`, `FIRST_BUILD`, `supported`, `usable`, `build`, `service_enabled`, `start_type`, `Handle`
-- `crates/midi-devices/src/midi_services/worker.rs`: module, `SERVICE`, `ServiceState`, `ServiceState::is_final`, `start`, `listed`, `lock`, `run`, `report`, `OnPanic`
+- `crates/midi-devices/src/midi_services/worker.rs`: module, `SERVICE`, `Service`, `ServiceState`, `ServiceState::is_final`, `start`, `listed`, `run`, `report`, `OnPanic`
 - `crates/midi-devices/src/midi_services/bindings.rs`: `MidiApi`, `MidiApiMode`, `MidiEndpointDeviceWatcher`, `MidiEndpointDeviceInformation`, `MidiLegacyPortDeviceWatcher`, `MidiLegacyPortDeviceInformation`, `MidiSession`, `MidiEndpointConnection`, `MidiClock`, `MidiDeclaredStreamConfiguration`, `MidiProtocol`
 - `crates/midi-devices/build.rs`: module
 - `crates/midi-devices/Cargo.toml`: `windows-core`, `windows-collections`, `windows-time`, `Wdk_System_SystemServices`, `Win32_System_Services`, `Win32_System_SystemInformation`
