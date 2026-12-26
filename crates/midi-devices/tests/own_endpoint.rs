@@ -37,6 +37,7 @@
 //! - a second input on the endpoint is refused, and the first still reads;
 //! - once the endpoint drops, an output open on it closes at its tick, and
 //!   its devices don't open;
+//! - an endpoint that drops before the output on it ends the output's notes;
 //! - another app's port named as the endpoint, before it and after it, opens
 //!   as itself, and never as the endpoint's own side;
 //! - what the app sends on its endpoint carries the host's time;
@@ -118,6 +119,7 @@ mod macos {
             trial!(a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused),
             trial!(a_second_input_on_the_endpoint_is_refused_and_the_first_still_reads),
             trial!(once_the_endpoint_drops_an_output_on_it_closes_and_its_devices_dont_open),
+            trial!(an_endpoint_that_drops_first_ends_the_notes_of_its_output),
             trial!(a_port_named_as_the_endpoint_opens_as_itself_and_not_as_the_endpoint),
             trial!(what_the_app_sends_on_its_endpoint_carries_the_hosts_time),
             trial!(an_id_that_another_apps_endpoint_has_is_taken),
@@ -593,6 +595,19 @@ mod macos {
         let (mut ins, _reader) = inputs(1024);
         assert_eq!(ins.open(&input), Err(OpenError::Gone));
         assert_eq!(outs.open(&output), Err(OpenError::Gone));
+    }
+
+    fn an_endpoint_that_drops_first_ends_the_notes_of_its_output() {
+        let endpoint = made(info("Hapto Own Notes End", "hapto-own-notes-end"));
+        let (mut outs, mut writer) = outputs(1024);
+        outs.open(endpoint.output()).expect("the output opens");
+        let peer = Peer::new(&endpoint);
+        let note = [0x4090_3C00, 0x8000_0000, 0, 0];
+        writer.write(Instant::now(), 48_000.0, &[Event::new(0, note)]);
+        assert_eq!(peer.heard(|heard| heard.len() >= 2), note[..2]);
+        drop(endpoint);
+        let heard = peer.heard(|heard| heard.len() >= 2);
+        assert_eq!(heard[0], 0x4080_3C00, "a note-off: {heard:?}");
     }
 
     fn an_id_that_another_apps_endpoint_has_is_taken() {

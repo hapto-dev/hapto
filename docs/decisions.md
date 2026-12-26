@@ -7095,7 +7095,10 @@ macOS has no backend under Miri.
 The app's own UMP endpoint (D158) is a `MIDIUMPMutableEndpoint` on macOS 15
 and later, made on the main thread alone, as Apple asks. The list leaves out
 its source and destination, and an output on it sends MIDI 2.0 alone, each
-message on its group and stamped with the host's time.
+message on its group and stamped with the host's time. When the endpoint drops,
+its outputs end their notes before its source goes, because nothing can be sent
+on it afterwards, and a DAW would hold the notes. The drop waits for them for
+200 ms at most, and they take well under one.
 
 Open: MIDI 2.0 out, as on Linux. A MIDI 2.0 device takes the writer's MIDI 1.0,
 which CoreMIDI upgrades by its own rules.

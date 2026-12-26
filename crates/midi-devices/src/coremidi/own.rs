@@ -32,7 +32,8 @@
 //! macOS 15 kept the endpoint's source and destination, and its place in the
 //! manager's list, after the endpoint was turned off and released, until
 //! the app quit. So when the endpoint drops, the app also disposes its
-//! source and destination after it turns it off.
+//! source and destination after it turns it off. Before that, each output
+//! on the endpoint ends its notes, which nothing could end afterwards.
 //!
 //! CoreMIDI sometimes refuses to register an endpoint's blocks or to turn it
 //! on with `kMIDINotPermitted`, as on macOS 15 just after another endpoint
@@ -52,8 +53,8 @@ use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
@@ -72,12 +73,18 @@ use hapto_ump::Packets;
 
 use super::endpoint::{Endpoint as Source, Protocol};
 use super::events::{self, Outgoing};
+use super::signal::Signal;
 use super::{client, time};
 use crate::endpoint::stream::{Replies, is_stream};
 use crate::endpoint::{BlockDirection, EndpointError, EndpointInfo, FunctionBlock, own_key};
 use crate::error::OpenError;
 use crate::id::DeviceId;
 use crate::ring::Producer;
+use crate::worker::Stop;
+
+/// How long an endpoint that drops waits for its outputs to end their notes,
+/// which takes them well under a millisecond.
+const OUTPUTS_WAIT: Duration = Duration::from_millis(200);
 
 /// Why an endpoint isn't made off the main thread.
 pub(super) const OFF_MAIN_THREAD: &str = "on macOS the endpoint must be made on the main thread, \
@@ -104,9 +111,27 @@ pub(super) struct Shared {
     dropped: AtomicBool,
     /// The input open on the endpoint, which the block reads into.
     reading: Mutex<Option<Producer>>,
+    /// The outputs that opened on the endpoint.
+    outputs: Mutex<Vec<OpenOutput>>,
     replies: Replies,
     /// The list that the replies go out in, allocated once.
     answer: Mutex<Outgoing>,
+}
+
+/// What an endpoint that drops ends one of its outputs with.
+struct OpenOutput {
+    /// Tells the output's thread to end its notes and return.
+    stop: Stop,
+    wake: Arc<Signal>,
+    /// Disconnects as the thread returns.
+    ended: mpsc::Receiver<()>,
+}
+
+impl OpenOutput {
+    /// Returns whether the output's thread still runs.
+    fn is_running(&self) -> bool {
+        self.ended.try_recv() != Err(mpsc::TryRecvError::Disconnected)
+    }
 }
 
 impl std::fmt::Debug for Shared {
@@ -168,6 +193,34 @@ impl Shared {
             Ok(())
         } else {
             Err(OpenError::System(status.cast_unsigned()))
+        }
+    }
+
+    /// Adds an output, whose thread ends its notes and returns once `stop` is
+    /// set and `wake` has woken it, and returns what the thread is to hold
+    /// until then.
+    pub(super) fn add_output(&self, stop: Stop, wake: Arc<Signal>) -> mpsc::Sender<()> {
+        let (running, ended) = mpsc::channel();
+        let mut outputs = lock(&self.outputs);
+        outputs.retain(OpenOutput::is_running);
+        outputs.push(OpenOutput { stop, wake, ended });
+        running
+    }
+
+    /// Has every output end its notes and close, and waits for them at most
+    /// [`OUTPUTS_WAIT`].
+    fn end_outputs(&self) {
+        let outputs = std::mem::take(&mut *lock(&self.outputs));
+        for output in &outputs {
+            output.stop.set();
+            output.wake.set();
+        }
+        let until = Instant::now() + OUTPUTS_WAIT;
+        for output in &outputs {
+            // Nothing is ever sent, so this returns as the thread ends.
+            let _ = output
+                .ended
+                .recv_timeout(until.saturating_duration_since(Instant::now()));
         }
     }
 
@@ -319,6 +372,7 @@ impl Endpoint {
             destination: AtomicU32::new(0),
             dropped: AtomicBool::new(false),
             reading: Mutex::new(None),
+            outputs: Mutex::default(),
             replies: Replies::new(info),
             answer: Mutex::new(Outgoing::new(Protocol::Midi2)),
         });
@@ -382,10 +436,11 @@ impl Endpoint {
 }
 
 impl Endpoint {
-    /// Turns the endpoint off, which takes it from CoreMIDI's list of UMP
-    /// endpoints, then disposes its source and destination, once, and
-    /// returns what each step returned.
+    /// Has the endpoint's outputs end their notes, turns the endpoint off,
+    /// which takes it from CoreMIDI's list of UMP endpoints, then disposes
+    /// its source and destination, once, and returns what each step returned.
     fn take_down(&self) -> String {
+        self.shared.end_outputs();
         if self.shared.dropped.swap(true, Ordering::AcqRel) {
             return "the endpoint was taken down before".to_owned();
         }

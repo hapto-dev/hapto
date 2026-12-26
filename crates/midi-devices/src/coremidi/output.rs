@@ -91,13 +91,18 @@ impl Output {
                 Watched::Device(presence),
             )
         };
-        let sender = Sender::new(Line::new(target), Arc::clone(&left));
         let stop = Stop::default();
         let thread_stop = stop.clone();
+        // One of the app's own endpoints ends the output before it goes.
+        let running = match &target {
+            Target::Own(shared) => Some(shared.add_output(stop.clone(), Arc::clone(&signal))),
+            Target::Port(..) => None,
+        };
+        let sender = Sender::new(Line::new(target), Arc::clone(&left));
         let wake = Arc::clone(&signal);
         let id = device.id().clone();
         Worker::spawn("hapto midi out", stop, wake, move || {
-            let _reading = reading;
+            let (_reading, _running) = (reading, running);
             run(id, sender, consumer, &signal, &thread_stop)
         })
         .map(|worker| Output {

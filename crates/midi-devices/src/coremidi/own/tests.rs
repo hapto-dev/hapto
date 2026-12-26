@@ -54,6 +54,7 @@ fn shared(key: &str, source: u32, destination: u32, dropped: bool) -> Arc<Shared
         destination: AtomicU32::new(destination),
         dropped: AtomicBool::new(dropped),
         reading: Mutex::new(None),
+        outputs: Mutex::default(),
         replies: Replies::new(&info("Test", key)),
         answer: Mutex::new(Outgoing::new(Protocol::Midi2)),
     })

@@ -27,6 +27,11 @@ impl Stop {
     pub(crate) fn is_set(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
+
+    /// Tells the thread to end, once its signal has woken it.
+    pub(crate) fn set(&self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 /// A backend thread, which ends when this drops.
@@ -61,7 +66,7 @@ impl<T> Worker<T> {
         if let Some(thread) = &mut self.thread {
             thread.ask();
         }
-        self.stop.0.store(true, Ordering::Release);
+        self.stop.set();
         self.wake.set();
     }
 
