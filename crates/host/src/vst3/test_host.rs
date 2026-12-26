@@ -1085,7 +1085,7 @@ impl<P: Plugin> TestHost<P> {
     /// `NoteOnOrchestralArticulation::IInfo`: the number of variations of
     /// each subclass in each of VST3's 17 classifications, whose first is
     /// attribute type 0x10. Returns `None` if the plugin refuses the call,
-    /// as it does for a channel that plays none.
+    /// as it does for a channel that plays none, or only one in one variation.
     ///
     /// The plugin's [`articulations`](crate::Plugin::articulations) and its
     /// MIDI-CI profiles make the table, as

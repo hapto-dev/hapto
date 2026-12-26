@@ -101,8 +101,8 @@ impl Processor for Interleaved {
 }
 
 /// A plugin around processor `R` that takes three groups of MIDI, and sends
-/// them if `SENDS`. It plays core sound subclass 0 in as many variations as
-/// its group's number, or as [`THIRD`] says on its third group.
+/// them if `SENDS`. It plays core sound subclass 0 in one variation more than
+/// its group's number, or in as many as [`THIRD`] says on its third group.
 struct Grouped<R, const SENDS: bool = true>(R);
 
 impl<R: Processor<Layout = Stereo> + Default, const SENDS: bool> Plugin for Grouped<R, SENDS> {
@@ -127,7 +127,7 @@ impl<R: Processor<Layout = Stereo> + Default, const SENDS: bool> Plugin for Grou
     fn articulations(&self, group: Group, _channel: Channel) -> Articulations {
         let number = match group.wire() {
             2 => THIRD.get(),
-            group => group.saturating_add(1),
+            group => group.saturating_add(2),
         };
         Articulations::NONE.with(Classification::CORE, 0x0, number)
     }
@@ -682,18 +682,18 @@ fn two_groups_sysex_messages_may_interleave() {
 
 #[test]
 fn each_group_s_articulations_reach_its_own_bus_and_a_change_is_told() {
-    THIRD.set(3);
+    THIRD.set(4);
     let host = TestHost::<Grouped<Quiet>>::new();
     for bus in 0..3 {
         let (answer, table) = host.articulation_info(bus, 0, true);
         assert_eq!(answer, kResultOk);
-        assert_eq!(table[0][0], bus as u8 + 1, "bus {bus}");
+        assert_eq!(table[0][0], bus as u8 + 2, "bus {bus}");
     }
     assert_eq!(host.articulation_info(3, 0, true).0, kInvalidArgument);
     host.tick();
     assert_eq!(host.calls(), []);
-    THIRD.set(5);
+    THIRD.set(6);
     host.tick();
     assert_eq!(host.calls(), [HostCall::Restart(RESTART_ARTICULATIONS)]);
-    assert_eq!(host.articulation_info(2, 0, true).1[0][0], 5);
+    assert_eq!(host.articulation_info(2, 0, true).1[0][0], 6);
 }

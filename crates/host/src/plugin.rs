@@ -326,12 +326,13 @@ pub trait Plugin: Sized + 'static {
     /// They may change as the plugin loads another sound. An exporter whose
     /// host reads them calls this for each channel of each group that the
     /// plugin takes, at creation and at each [`idle`](Self::idle) tick, for a
-    /// plugin that takes MIDI input, and tells the host when they changed.
-    /// So keep the list that a sound plays as it loads, and return it here.
-    /// Only the VST3 exporter's host reads them, through VST3's articulation
-    /// info. Once the plugin offers the Orchestral Articulation Profile, the
-    /// host reads them only where the profile is on, as
-    /// [`profiles`](Self::profiles) says.
+    /// plugin that takes MIDI input, and tells the host when they changed. So
+    /// keep the list that a sound plays as it loads, and return it here. Only
+    /// the VST3 exporter's host reads them, through VST3's articulation info. A
+    /// host gets no list for a channel that plays one articulation in one
+    /// variation, because Cubase 16.0.10 crashes on it. Once the plugin offers
+    /// the Orchestral Articulation Profile, the host reads them only where the
+    /// profile is on, as [`profiles`](Self::profiles) says.
     ///
     /// Thread: main.
     ///

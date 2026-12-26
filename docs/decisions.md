@@ -168,7 +168,7 @@ comments never cite an id: they state the reason in words, and
 | D129 | [How does a test render a page's component that imports its hooks from the page's bindings? (D128)](#d129-a-fake-webview-for-a-pages-tests) | As Tauri's mocks do it. The window holds its page's one client, which `clearMocks` closes, and `mockWebView` from `@hapto/page/mocks` fakes the window's `ipc`. The fake sends a snapshot of the test's parameters and values in reply to `ready`, and replies to each command through one handler, as Tauri's `mockIPC` does. | to confirm |
 | D130 | [Which MIDI 2.0 per-note controllers can a host send a plugin's notes? (D59, D116)](#d130-the-per-note-controllers-a-plugin-reads) | Those that the plugin declares in `PluginInfo::note_controllers`, beside VST3's six note expressions. A registered controller takes its name in MIDI 2.0, and an assignable one the plugin's title. The VST3 exporter lists each as a note expression after the six, under VST3's type for it, on every channel unless a profile that the plugin offers claims it (D154), and doesn't list again a registered controller that one of the six stands for. A declared controller that the plugin sends goes out under the same type. Open: `Poly` keeps no assignable per-note controller, nor playing position or the piano profile's positions. | decided |
 | D131 | [How does a note's MIDI 2.0 attribute pass between a VST3 host and a plugin? (D59, D130)](#d131-a-notes-attribute-through-vst3) | As VST 3.8's integer note expression for the note's id, both ways, of type 203000 plus the attribute type for a note-on and 204000 plus it for a note-off, with the attribute's 16 bits in the value's low bits. The component reads it as a VST3 plugin that isn't public reads what Cubase 16 sends. A note-on has one attribute, so the host's takes it, and a tuning beside it comes as the note's own pitch. | decided |
-| D132 | [How does a plugin tell a host which orchestral articulations it plays, when those change with the sound it loads? (D24, D58, D131)](#d132-the-articulations-a-plugin-plays) | Through `Plugin::articulations(&self, group, channel)`, which returns a `hapto_midi::Articulations`, the Orchestral Articulation Profile's table of variations by classification and subclass. For a shell whose host reads them, the engine reads them at creation and at each tick, as it reads the latency, and tells the host when they changed. VST3's `NoteOnOrchestralArticulation::IInfo` returns them on every channel unless a profile that the plugin offers claims them (D154), and a change that a host can see sets `kNoteExpressionChanged` and `kKeyswitchChanged`, because VST3 names no flag of its own. | decided |
+| D132 | [How does a plugin tell a host which orchestral articulations it plays, when those change with the sound it loads? (D24, D58, D131)](#d132-the-articulations-a-plugin-plays) | Through `Plugin::articulations(&self, group, channel)`, which returns a `hapto_midi::Articulations`, the Orchestral Articulation Profile's table of variations by classification and subclass. For a shell whose host reads them, the engine reads them at creation and at each tick, as it reads the latency, and tells the host when they changed. VST3's `NoteOnOrchestralArticulation::IInfo` returns them on every channel unless a profile that the plugin offers claims them (D154). It leaves out a single articulation in a single variation, because Cubase 16.0.10 crashes on it. A change that a host can see sets `kNoteExpressionChanged` and `kKeyswitchChanged`, because VST3 names no flag of its own. | decided |
 | D133 | [How many UMP groups of MIDI does a plugin take and send, and how does VST3 carry them? (D22, D59, D116)](#d133-a-plugins-groups-as-vst3-event-buses) | As many as `PluginInfo::midi_groups` declares, 1 to 16, which `manifest_info!` makes 1 unless it is given. Every format drops a packet on a group past them. The VST3 exporter offers an event bus for each group, in and out as the plugin takes and sends MIDI, named Group 1 onward, carries each bus's MIDI on its group, and gives each group 2,080 hidden controller proxies of its own, the first group's at the ids that a host saved. Learn's MIDI 2.0 assignable controllers take the pool's proxies on each group, and a mapping on one channel of any group takes one on each of the plugin's groups. | decided |
 | D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
 | D135 | [How does the dev host play the computer's MIDI devices into the plugin in each format, and show each message? (D111, D114, D115, D116)](#d135-midi-in-the-dev-host) | As the app opens them, with a host's translation in each format. In VST3 the test host turns MIDI into note events, points on the plugin's MIDI mapping and data events with the exporter's own conversions, and turns the plugin's events back into UMP. The C interface gets UMP as the app hands it over. The MIDI tab switches each device, the session keeps the switches, and Activity shows each message in and out. | to confirm |
@@ -8343,32 +8343,42 @@ tick, as it reads the latency.
 - **VST3.** Only the VST3 exporter's host reads them today. The component
   implements `NoteOnOrchestralArticulation::IInfo`, whose `getVariationsInfo`
   returns what the engine kept for each channel of each group's event bus. It
-  returns `kResultFalse` for a channel with no articulations, and for a call
-  that the threading rule refuses. The SDK also allows a table of zeros for such
-  a channel, but Cubase 16.0.10 crashes on one. It asks for the table as it adds
-  an instrument track and builds an Expression Map from it, which needs at least
-  two subclasses, and it uses the map without checking that it got one. Once the
-  plugin offers the Orchestral Articulation Profile, it returns them only where
-  the profile is on, and the component lists their note-on attribute types there
-  as note expressions (D154). VST3 numbers its classifications from 0 for
-  attribute type 0x10, so the reserved ones and VST3's seventeenth stay empty.
-  VST3 names no restart flag for it, so a change that a host can see sets
-  `kNoteExpressionChanged`, because note expressions carry a note's
-  articulation, and `kKeyswitchChanged`, because key switches are VST3's older
-  articulations. A change on a channel where a profile keeps them off sets
-  neither (D154).
+  returns `kResultFalse` for a channel with no articulations, for one that plays
+  a single articulation in a single variation, and for a call that the threading
+  rule refuses. The SDK also allows a table of zeros and a table with that
+  single variation, but Cubase 16.0.10 crashes on both. It asks for the table as
+  it adds an instrument track or loads a project and builds an Expression Map
+  from it, which needs at least two variations in all, and it uses the map
+  without checking that it got one. It took a table of two variations of one
+  articulation. So no VST3 host reads a single articulation from the table,
+  though its note expression is still listed where the plugin's profile is on
+  (D154). Once the plugin offers the Orchestral Articulation Profile, it returns
+  them only where the profile is on, and the component lists their note-on
+  attribute types there as note expressions (D154). VST3 numbers its
+  classifications from 0 for attribute type 0x10, so the reserved ones and
+  VST3's seventeenth stay empty. VST3 names no restart flag for it, so a change
+  that a host can see sets `kNoteExpressionChanged`, because note expressions
+  carry a note's articulation, and `kKeyswitchChanged`, because key switches are
+  VST3's older articulations. A change between no articulation and a single one,
+  or on a channel where a profile keeps them off, sets neither (D154).
 - **The MIDI probe.** Its one parameter picks which of two sets of
   articulations it plays on every channel, and it offers the Orchestral
   Articulation Profile on channel 1, so a VST3 host reads them there alone
-  (D154), and a check by hand can watch it read them again.
+  (D154), and a check by hand can watch it read them again. In Cubase 16.0.10
+  that check needs a new track or a reopened project.
 
-Open: which of the two flags makes Cubase 16 read `IInfo` again, because neither
-has been checked in a host. Open: whether to return `kResultFalse` for a table
-with a single subclass too, on which Cubase 16.0.10 would crash in the same way.
-Open: `hapto-midi` decodes no articulation from a note-on, so a plugin reads the
-bits of a note's attribute to learn which one the note asks for. Open: the
-profile's details reply also declares optional features beside its sounds, such
-as its mute controllers and playing position. A plugin declares those through
+To confirm, chosen by one owner on 2026-12-26: that no VST3 host reads a single
+articulation in a single variation from the table, which is the cost of not
+crashing Cubase 16.0.10.
+
+Open: how Cubase 16 can follow a change of articulations. With both flags set,
+Cubase 16.0.10 read the note expressions again on 2026-12-25 but not `IInfo`,
+which it reads as it makes a track or loads a project. So a track keeps the
+articulations that it began with, and a new one gets the new ones. Open:
+`hapto-midi` decodes no articulation from a note-on, so a plugin reads the bits
+of a note's attribute to learn which one the note asks for. Open: the profile's
+details reply also declares optional features beside its sounds, such as its
+mute controllers and playing position. A plugin declares those through
 `registered_controllers` and `note_controllers`, which D154 lists where the
 profile is on, but no MIDI-CI responder returns the details reply from the
 declarations yet (D24).

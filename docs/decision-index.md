@@ -2147,12 +2147,12 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/cabi/instance.rs`: `Callbacks`
 - `crates/host/src/au/host.rs`: `Host`
 - `crates/host/src/standalone.rs`: `Link`
-- `crates/host/src/vst3/component/articulations.rs`: module, `shown`, `table`
+- `crates/host/src/vst3/component/articulations.rs`: module, `shown`, `table`, `variations`
 - `crates/host/src/vst3/component/expression.rs`: `event_channel`, `Component::on_channel`
 - `crates/host/src/vst3/test_host.rs`: `RESTART_ARTICULATIONS`, `TestHost::articulation_info`, `TestHost::articulation_table`
 - `examples/midi-probe/src/lib.rs`: `STRINGS`, `BRASS`, `Set`, `ProbeParams`, `MidiProbe`
 - test `crates/midi/tests/articulation.rs`: module, `a_classification_is_the_attribute_type_that_carries_it`, `articulations_keep_each_subclass_s_variations_in_place_of_the_number_before`, `each_classification_keeps_its_own_subclasses`, `checked_with_returns_none_where_with_panics`, `a_custom_classification_past_6_is_refused`, `a_custom_classification_0_is_refused`, `a_subclass_past_0xf_is_refused`, `more_than_16_variations_are_refused`
-- test `crates/host/src/vst3/tests/articulations.rs`: module, `a_plugin_s_articulations_reach_the_host_on_each_channel_of_the_event_bus`, `a_plugin_with_no_articulations_returns_false_on_every_channel`, `a_call_off_the_event_bus_or_without_room_is_refused`, `a_change_of_articulations_on_any_channel_is_told_once_at_the_next_tick`, `a_latency_and_articulations_that_change_together_are_told_in_one_restart`, `a_plugin_that_takes_no_midi_has_no_articulations_read_or_told`, `a_host_that_reads_inside_the_restart_reads_the_new_articulations`, `a_change_made_with_no_host_linked_is_told_once_one_is`
+- test `crates/host/src/vst3/tests/articulations.rs`: module, `a_plugin_s_articulations_reach_the_host_on_each_channel_of_the_event_bus`, `a_plugin_with_no_articulations_returns_false_on_every_channel`, `a_channel_with_one_articulation_in_one_variation_returns_false`, `a_change_between_no_articulation_and_a_single_one_is_not_told`, `a_call_off_the_event_bus_or_without_room_is_refused`, `a_change_of_articulations_on_any_channel_is_told_once_at_the_next_tick`, `a_latency_and_articulations_that_change_together_are_told_in_one_restart`, `a_plugin_that_takes_no_midi_has_no_articulations_read_or_told`, `a_host_that_reads_inside_the_restart_reads_the_new_articulations`, `a_change_made_with_no_host_linked_is_told_once_one_is`
 - test `examples/midi-probe/tests/articulations.rs`: module, `each_switch_of_the_probe_s_set_is_told_to_a_vst3_host`, `a_switch_of_the_probe_s_set_tells_a_c_interface_host_nothing`, `a_vst3_host_reads_the_probe_s_articulations_on_channel_1_alone`
 
 ### D133. A plugin's groups as VST3 event buses

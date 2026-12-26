@@ -1698,11 +1698,12 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
-- A VST3 instrument that declares no orchestral articulations no longer crashes
-  Cubase 16.0.10 as it is added to an instrument track. Cubase asks such a
-  plugin for its table of articulations and crashes when the table is empty,
-  which VST3 allows. A channel with no articulations now returns `kResultFalse`
-  and no table, so `TestHost::articulation_table` returns `None` for it.
+- A VST3 instrument that declares no orchestral articulations, or only one in
+  one variation, no longer crashes Cubase 16.0.10 as it is added to an
+  instrument track or loaded with a project. Cubase asks the plugin for its
+  table of articulations and crashes when the table holds fewer than two
+  variations, which VST3 allows. Such a channel now returns `kResultFalse` and
+  no table, so `TestHost::articulation_table` returns `None` for it.
 - An Audio Units plugin's editor opens in Logic Pro and every other host of
   Audio Units. The view opened the editor as the factory made it, before the
   host had put the view in a window, and the page's WebView refuses a view in no

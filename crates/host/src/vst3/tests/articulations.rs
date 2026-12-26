@@ -142,6 +142,44 @@ fn a_plugin_with_no_articulations_returns_false_on_every_channel() {
     }
 }
 
+/// Cubase 16.0.10 crashes on a table of one variation as it loads a project
+/// with the plugin, and opened the same project with two variations of one
+/// articulation, and with one of each of two.
+#[test]
+fn a_channel_with_one_articulation_in_one_variation_returns_false() {
+    let one = Articulations::NONE.with(Classification::custom(6), 0xF, 1);
+    plays(one, one.with(Classification::custom(6), 0xF, 2));
+    let host = TestHost::<Sampler<true>>::new();
+    let refused = (kResultFalse, table(Articulations::NONE));
+    assert_eq!(host.articulation_info(0, 0, true), refused);
+    let (answer, last) = host.articulation_info(0, 15, true);
+    assert_eq!(answer, kResultOk, "two variations of one articulation");
+    assert_eq!(last[15][0xF], 2, "{last:?}");
+
+    let two = one.with(Classification::CORE, 0x0, 1);
+    plays(two, one);
+    host.tick();
+    let (answer, first) = host.articulation_info(0, 0, true);
+    assert_eq!(answer, kResultOk, "one variation of two articulations");
+    assert_eq!(first, table(two));
+    assert_eq!(host.articulation_info(0, 15, true), refused);
+}
+
+#[test]
+fn a_change_between_no_articulation_and_a_single_one_is_not_told() {
+    let single = |subclass| Articulations::NONE.with(Classification::CORE, subclass, 1);
+    plays(Articulations::NONE, single(0x0));
+    let host = TestHost::<Sampler<true>>::new();
+    plays(single(0x1), single(0x2));
+    host.tick();
+    plays(Articulations::NONE, Articulations::NONE);
+    host.tick();
+    assert_eq!(host.calls(), []);
+    plays(single(0x1), single(0x1).with(Classification::CORE, 0x2, 1));
+    host.tick();
+    assert_eq!(host.calls(), [HostCall::Restart(RESTART_ARTICULATIONS)]);
+}
+
 #[test]
 fn a_call_off_the_event_bus_or_without_room_is_refused() {
     plays(STRINGS, STRINGS);

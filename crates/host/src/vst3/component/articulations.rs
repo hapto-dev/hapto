@@ -5,8 +5,8 @@
 //! `getVariationsInfo` returns what the engine last read of the plugin's
 //! `articulations`, where its profiles let them list, as
 //! [`Plugin::profiles`](crate::Plugin::profiles) says, or `kResultFalse` for
-//! a channel that lists none. A change of what a host sees reaches it as a
-//! restart at the next tick.
+//! a channel that lists none, or only one in one variation. A change of what a
+//! host sees reaches it as a restart at the next tick.
 
 use ::vst3::Steinberg::Vst::NoteOnOrchestralArticulation::{
     ClassificationVariations, IInfoTrait, Variations,
@@ -45,8 +45,7 @@ impl<P: Plugin> IInfoTrait for Component<P> {
             let shown =
                 engine.with_told(|offers, played| shown(Told::new(offers, played), group, channel));
             // The SDK also allows a table of zeros here, but Cubase 16.0.10
-            // crashes on one: it builds an Expression Map from each new
-            // instrument track's table, gets none, and uses it anyway.
+            // crashes on one, as `shown` says.
             let Some(articulations) = shown
                 .flatten()
                 .filter(|articulations| *articulations != Articulations::NONE)
@@ -66,13 +65,15 @@ impl<P: Plugin> IInfoTrait for Component<P> {
 /// bus: those that the plugin played there, or none where an Orchestral
 /// Articulation Profile that the plugin offers keeps them off the channel.
 /// Returns `None` for a group past those that the engine read.
+///
+/// A single articulation in a single variation counts as none, because Cubase
+/// 16.0.10 crashes on it. It builds an Expression Map from each instrument
+/// track's table, gets none for fewer than two variations in all, and uses it
+/// anyway.
 pub(super) fn shown(told: Told<'_>, group: Group, channel: Channel) -> Option<Articulations> {
     let played = told.played(group, channel)?;
-    Some(if told.lists(Item::Articulations, group, channel) {
-        played
-    } else {
-        Articulations::NONE
-    })
+    let shows = told.lists(Item::Articulations, group, channel) && variations(played) >= 2;
+    Some(if shows { played } else { Articulations::NONE })
 }
 
 /// Returns VST3's table of `articulations`. VST3 numbers its classifications
@@ -89,6 +90,15 @@ fn table(articulations: &Articulations) -> ClassificationVariations {
         }
     }
     table
+}
+
+/// Returns how many variations `articulations` holds, over every subclass of
+/// every classification.
+fn variations(articulations: Articulations) -> u32 {
+    played(articulations)
+        .flat_map(|classification| articulations.subclasses(classification))
+        .map(u32::from)
+        .sum()
 }
 
 /// Returns each classification that `articulations` plays a subclass of,
