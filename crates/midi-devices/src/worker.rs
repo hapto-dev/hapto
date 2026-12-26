@@ -1,13 +1,21 @@
 //! A backend thread that serves an open device or the watch on the list. As
 //! its worker drops, the worker tells the thread to end, wakes it with the
-//! backend's signal and joins it.
+//! backend's signal and waits for it, but not for good.
 
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use crate::backend::Signal;
+use crate::thread::{Join, Thread};
+
+/// How long a stop waits for its thread.
+///
+/// An output's thread may take a second to send its last note-offs, and a
+/// cable then two thirds of a second for the half page that ALSA's backend
+/// keeps waiting at a card. The kernel holds the thread until those are out.
+const STOP_WAIT: Duration = Duration::from_millis(1700);
 
 /// The flag that tells a worker's thread to end, which the thread checks
 /// each time it wakes.
@@ -25,7 +33,7 @@ impl Stop {
 pub(crate) struct Worker<T> {
     stop: Stop,
     wake: Arc<Signal>,
-    thread: Option<JoinHandle<T>>,
+    thread: Option<Thread<T>>,
 }
 
 impl<T: Send + 'static> Worker<T> {
@@ -38,10 +46,7 @@ impl<T: Send + 'static> Worker<T> {
         wake: Arc<Signal>,
         body: impl FnOnce() -> T + Send + 'static,
     ) -> Option<Worker<T>> {
-        let thread = thread::Builder::new()
-            .name(name.to_owned())
-            .spawn(body)
-            .ok()?;
+        let thread = Thread::spawn(name, body)?;
         Some(Worker {
             stop,
             wake,
@@ -51,13 +56,18 @@ impl<T: Send + 'static> Worker<T> {
 }
 
 impl<T> Worker<T> {
-    /// Tells the thread to end, wakes it, joins it and returns what it
-    /// returned, or `None` if it was already stopped or it panicked.
+    /// Tells the thread to end, waits for it at most [`STOP_WAIT`] and
+    /// returns what it returned, or `None` if it was already stopped or it
+    /// panicked. One that takes longer is left behind with all that it holds,
+    /// and ends once the system lets it.
     pub(crate) fn stop(&mut self) -> Option<T> {
         let thread = self.thread.take()?;
         self.stop.0.store(true, Ordering::Release);
         self.wake.set();
-        thread.join().ok()
+        match thread.join_within(STOP_WAIT) {
+            Join::Ended(returned) => returned,
+            Join::StillRunning => None,
+        }
     }
 }
 
@@ -72,5 +82,23 @@ impl<T> fmt::Debug for Worker<T> {
         f.debug_struct("Worker")
             .field("running", &self.thread.is_some())
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    #[test]
+    fn a_stop_leaves_a_thread_behind_that_does_not_end() {
+        // The sender lives to the test's end, so the thread waits for good.
+        let (_keep, never) = mpsc::channel::<()>();
+        let (stop, wake) = (Stop::default(), Arc::new(Signal::new()));
+        let worker = Worker::spawn("never ends", stop, wake, move || {
+            let _ = never.recv();
+        });
+        assert!(worker.expect("a thread").stop().is_none());
     }
 }

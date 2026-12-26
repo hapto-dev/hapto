@@ -156,11 +156,14 @@ impl Reading {
         self.producer.lose();
     }
 
-    /// Returns the ring's producer.
+    /// Closes the device in the ring, and returns the ring's producer.
     ///
-    /// A SysEx under way is left as it came, with no end, because the
-    /// close's mark that follows breaks it in the reader, as on WinMM.
-    fn into_producer(self) -> Producer {
+    /// The thread does it before the client closes, which may take the kernel
+    /// longer than the input's close waits. A SysEx under way is left as it
+    /// came, with no end, because the close breaks it in the reader, as on
+    /// WinMM.
+    fn into_producer(mut self) -> Producer {
+        self.producer.close(Instant::now());
         self.producer
     }
 }

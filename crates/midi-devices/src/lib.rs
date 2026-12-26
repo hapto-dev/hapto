@@ -107,8 +107,7 @@ mod none;
 mod outputs;
 mod ports;
 mod ring;
-// Only a backend's output starts a thread that a close may leave behind.
-#[cfg(any(windows, test))]
+#[cfg(any(hapto_backend, test))]
 mod thread;
 #[cfg(windows)]
 mod windows_backend;

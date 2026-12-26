@@ -101,9 +101,9 @@ impl Output {
     /// ring's consumer.
     ///
     /// The thread ends the notes that the device holds down before it
-    /// returns. The client never blocks in a send, the thread waits only for
-    /// the pace, and a send gives up a second into the close, so the close
-    /// ends.
+    /// returns, and a send gives up a second into the close. The thread's
+    /// client closes then, which the kernel may hold up for ten seconds if
+    /// the device takes nothing, so the close waits for a limited time.
     pub(crate) fn close(mut self) -> Option<Consumer> {
         self.worker.stop()
     }

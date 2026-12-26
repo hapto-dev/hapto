@@ -6036,11 +6036,13 @@ overrun, as the input does.
 
 A close ends the notes and pedals that the output left on, from the feed's
 table, and nothing else. The sequencer shares a device among apps, so turning
-every note off would cut off another app's notes too. The client never blocks
-in a send, the thread waits only for the pace, and a send gives up a second
-into the close, so a close ends however the device drains. An input's close
-leaves a SysEx under way with no end, and its close's mark breaks the SysEx in
-the reader (D115), as on WinMM.
+every note off would cut off another app's notes too. The client never blocks in
+a send, the thread waits only for the pace, and a send gives up a second into
+the close. The kernel then holds the thread until what a card still has waiting
+is out, up to ten seconds if the device takes nothing. So the close waits at
+most 1.7 seconds, enough for a cable to take what the pace lets wait, and leaves
+the thread behind after that. An input's close leaves a SysEx under way with no
+end, and its close's mark breaks the SysEx in the reader (D115), as on WinMM.
 
 The app opens the computer's MIDI devices through this backend on Linux (D119).
 The backend's tests make sequencer clients of their own, MIDI 1.0 and MIDI 2.0

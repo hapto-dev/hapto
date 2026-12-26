@@ -1932,3 +1932,5 @@ Nothing is released yet. Not built: the CLAP exporter.
 - On Linux, opening a synth that restarts at that very moment returns
   `OpenError::Gone`. It answered `Ok` and stayed silent, or opened another app's
   port that had taken its place.
+- On Linux, closing a MIDI output or quitting beside a synth that takes no MIDI
+  any more holds the app for at most 1.7 seconds. It held it for ten.

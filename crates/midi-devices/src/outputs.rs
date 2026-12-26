@@ -114,9 +114,9 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 ///   that the device holds down of what it sent, as [`OutputsWriter`]
 ///   says.
 ///
-/// A close waits about a second for the device's thread to end. Past that,
-/// the thread is stuck in the driver, so the close leaves it behind with the
-/// device and the output's room, and returns.
+/// A close waits up to two seconds for the device's thread to end. Past
+/// that, the thread is stuck in the driver, so the close leaves it behind
+/// with the device and the output's room, and returns.
 ///
 /// Open: with Windows 10's WDM driver, unplugging a device during a long
 /// SysEx leaves the send stuck in the driver for good, and every later read
