@@ -193,22 +193,25 @@ What keeps that true:
 
 - **No detached threads.** A test runs its threads in `std::thread::scope` or
   joins them, so their panics reach it. A panic nobody joins is a failure nobody
-  sees. Library code detaches a thread in two places, both in
-  `hapto-midi-devices`. The close of an output waits up to two seconds for the
-  output's thread and then leaves it behind, because a send stuck in a driver
-  never returns, and the close must not wait on it. The backend thread of
-  Windows MIDI Services runs for the rest of the process and is never joined,
-  because it starts the service, which can take seconds, and then holds the
-  backend's watchers. A panic there sets the service's state, which a test that
-  waits for the service reads. Three tests leave a thread behind.
-  `crates/params/tests/drops.rs` and
+  sees. Library code detaches a thread in three places, all in
+  `hapto-midi-devices`. The close of a device or of the watch on the list waits
+  up to two seconds for its thread and then leaves it behind, because a call
+  stuck in a driver never returns, and the close must not wait on it. A read of
+  WinMM's list that takes too long is left behind for the same reason. The
+  backend thread of Windows MIDI Services runs for the rest of the process and
+  is never joined, because it starts the service, which can take seconds, and
+  then holds the backend's watchers. A panic there sets the service's state,
+  which a test that waits for the service reads. Some tests leave a thread
+  behind. `crates/params/tests/drops.rs` and
   `a_value_s_drop_may_call_its_handoff_whatever_frees_it`
   (`crates/host/src/handoff/tests.rs`) run each drop on a worker they give up on
   after a bound, and only when they fail, since the regression they pin is a
   deadlock. And `a_thread_that_never_ends_is_left_running_once_the_wait_is_over`
   (`crates/midi-devices/src/thread.rs`) leaves the thread under test running on
   purpose, and doesn't join the helper thread that runs the join, so a join that
-  hangs fails the test instead of hanging the run.
+  hangs fails the test instead of hanging the run. The tests beside it and in
+  `worker.rs` and `winmm/reads.rs` that play a stuck thread leave it running
+  too.
 - **A deliberate violation is declared.** A test that breaks a contract on
   purpose wraps the call in
   `hapto_testkit::contract::expect_contract_panic(expected, f)`. That fails when

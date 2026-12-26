@@ -4737,16 +4737,17 @@ against C++.
   that a save takes over a tenth of a second, because a shutdown or a sign-out
   of Windows ends the app without closing its window. On Linux and macOS the app
   quits at Ctrl+C, when its terminal closes and at SIGTERM as it does when its
-  window closes, so the notes that it holds at a synth end. A second signal of
-  the same kind ends it at once, in case it hangs. It is also kept as the
-  window's event loop ends, however it ends, which on macOS includes the app
-  menu's Quit, after which AppKit ends the process before `run_app` returns
-  (D120). A block the plugin refuses, or one that cannot be read, is held: the
-  session writes nothing over it, so the plugin's defaults never replace the
-  author's state, and the next run tries it again. Its line says where the block
-  is, and that deleting it starts from the plugin's defaults. A state that
-  crashes the app, such as one that overflows the stack, is kept within a second
-  too, so the next start loads it again.
+  window closes, so the notes that it holds at a synth end. A second Ctrl+C or
+  SIGTERM ends it at once, in case it hangs. A second SIGHUP doesn't, because a
+  terminal that closes gives two, one from its shell and one from the system. It
+  is also kept as the window's event loop ends, however it ends, which on macOS
+  includes the app menu's Quit, after which AppKit ends the process before
+  `run_app` returns (D120). A block the plugin refuses, or one that cannot be
+  read, is held: the session writes nothing over it, so the plugin's defaults
+  never replace the author's state, and the next run tries it again. Its line
+  says where the block is, and that deleting it starts from the plugin's
+  defaults. A state that crashes the app, such as one that overflows the stack,
+  is kept within a second too, so the next start loads it again.
 
 The app runs only on the systems that its build script lists, which are Windows,
 Linux (D119) and macOS (D120). Elsewhere `main` says that the app doesn't run on
@@ -5286,7 +5287,8 @@ call. If WinMM does tell the input that its device left, the device is closed at
 the next tick, and its buffers and ring are freed whatever the close answers. A
 driver that answers that a buffer is still in use holds the close for at most
 ten waits of 20 ms, across all its buffers, and five more for the close itself.
-A device that has left isn't waited for.
+A device that has left isn't waited for. A driver that holds the input's thread
+for a second is stuck, so the close calls it no more and leaves the device open.
 
 `Outputs` opens a device on the main thread and closes it there, up to 16 at
 once, and `OutputsWriter` hands each block's MIDI to every open one on the
@@ -6035,31 +6037,42 @@ within the system's timer slack.
 The kernel drops an event that does not fit the room left in a card's buffer, a
 page by default. Once 200 events wait for another app, or as many as that app
 asked for, it refuses the next one and drops those that wait. It never tells the
-sender what it dropped, so the output paces what it sends by the kind of port.
-It stays no more than half a page ahead of a card, taken to drain as a MIDI
-cable does, at 3,125 bytes a second. Where that leaves no room, it asks the
-kernel what still waits, in the card's file in `/proc/asound`, so a USB synth
-takes a dense stream as fast as it can. It stays no more than 100 events ahead
-of an app, taken to read 5,000 a second, so the app loses nothing while it reads
-every 20 ms. A SysEx goes out as one event of up to 4,000 bytes, because
-FluidSynth takes each event for a whole SysEx, and because another app's message
-may land between two events and break it. To a port that speaks MIDI 2.0 it goes
-in pieces of 256 bytes, because the kernel makes each piece a packet for every 6
-bytes, and a packet belongs to its SysEx however many events carry it. A device
-that says it is full is given time to drain. A send waits out the pace itself,
-and a close stops a SysEx between two pieces. The output hears the System
-client's announcements before it connects to the device, and asks after an
-overrun, as the input does.
+sender what it dropped, so the output asks the kernel what still waits at the
+port. For an app it asks before every send, with a request that alsa-lib doesn't
+offer for another client, and leaves a quarter of the app's room to other apps,
+so an app that reads seldom gets its MIDI late but whole. A card tells in its
+file in `/proc/asound`. The output stays no more than half a page ahead of a
+card, taken to drain as a MIDI cable does, at 3,125 bytes a second. It reads the
+file where that leaves no room, so a USB synth takes a dense stream as fast as
+it can, and before each piece of a SysEx, because another app's bytes may wait
+there too. Nothing tells what waits behind the kernel's own ports, such as Midi
+Through. The output stays 100 events ahead there, taken to drain 5,000 a second,
+so an app behind one loses nothing while it reads every 20 ms. A SysEx goes out
+as one event of up to 4,000 bytes, because FluidSynth takes each event for a
+whole SysEx, and because another app's message may land between two events and
+break it. To a port that speaks MIDI 2.0 it goes in pieces of 256 bytes, because
+the kernel makes each piece a packet for every 6 bytes, and a packet belongs to
+its SysEx however many events carry it. To a card whose file doesn't tell, such
+as a virtual one, it goes in pieces of 256 bytes too, which fit beside what may
+wait. A device that says it is full is given time to drain. A send waits out the
+pace itself, unless the device has left. A close stops a SysEx between two
+pieces, and a piece of over 256 bytes that still waits is not sent, because the
+notes' ends would wait behind it longer than the close does. The output hears
+the System client's announcements before it connects to the device, and asks
+after an overrun, as the input does.
 
 A close ends the notes and pedals that the output left on, from the feed's
 table, and nothing else. The sequencer shares a device among apps, so turning
 every note off would cut off another app's notes too. The client never blocks in
 a send, the thread waits only for the pace, and a send gives up a second into
 the close. The kernel then holds the thread until what a card still has waiting
-is out, up to ten seconds if the device takes nothing. So the close waits at
-most 1.7 seconds, enough for a cable to take what the pace lets wait, and leaves
-the thread behind after that. An input's close leaves a SysEx under way with no
-end, and its close's mark breaks the SysEx in the reader (D115), as on WinMM.
+is out, up to ten seconds if the device takes nothing. The thread waits for that
+as it disconnects from the card, because while a client's close waits, no other
+client on the computer opens or closes. The app's close waits at most 1.7
+seconds from when it was asked for, enough for a cable to take what the pace
+lets wait, and leaves the thread behind after that. Outputs that close together
+have that time together. An input's close leaves a SysEx under way with no end,
+and its close's mark breaks the SysEx in the reader (D115), as on WinMM.
 
 The app opens the computer's MIDI devices through this backend on Linux (D119).
 The backend's tests make sequencer clients of their own, MIDI 1.0 and MIDI 2.0

@@ -62,7 +62,7 @@ LANES = {
 # The crates that allow unsafe code and that no lane runs, each with why.
 LEFT_OUT = {
     "hapto-midi-devices": "its unsafe code calls each system's MIDI, which Miri can't, so it builds without a backend",
-    "hapto-standalone": "its one unsafe block calls libpipewire",
+    "hapto-standalone": "its unsafe code calls libpipewire and sets the signals' handlers",
     "hapto-webview": "its one unsafe block reads a macOS view",
 }
 

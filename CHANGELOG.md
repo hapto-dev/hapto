@@ -1916,8 +1916,9 @@ Nothing is released yet. Not built: the CLAP exporter.
 - On Linux, a synth in another app or on USB hears a dense stream, such as MPE
   from ten fingers, on time and whole. Each port was held to a MIDI cable's
   speed, so the stream came seconds late and lost messages. A burst of more than
-  200 messages no longer loses note-offs at a synth in another app, and a SysEx
-  of up to 4,000 bytes goes out as one event, which FluidSynth needs.
+  200 messages no longer loses note-offs or SysEx at a synth in another app,
+  however seldom that app reads its MIDI, and a SysEx of up to 4,000 bytes goes
+  out as one event, which FluidSynth needs.
 - On Linux, when one of two keyboards with the same serial number is unplugged,
   or one of two copies of a synth quits, the other one stays open. It took the
   first one's id, so an app that follows `Devices::tick` closed it.

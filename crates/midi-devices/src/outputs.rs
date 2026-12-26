@@ -300,7 +300,7 @@ impl OpenDevices for Outputs {
 ///
 /// The thread sends each when its time comes, or at once if that has passed,
 /// so none goes early or is dropped for being late. On Linux, a burst or a
-/// long SysEx goes no faster than a MIDI cable carries one. A device's first
+/// long SysEx goes no faster than the device takes one. A device's first
 /// message always begins a message that the plugin sent, however late in a
 /// block the device opened.
 ///
