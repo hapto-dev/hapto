@@ -604,6 +604,50 @@ fn a_dump_that_a_full_block_cut_is_never_joined_to_the_rest_of_another() {
 }
 
 #[test]
+fn a_dump_whose_middle_found_no_room_in_a_block_never_comes_whole() {
+    let (mut producers, mut reader) = rig(4);
+    producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+    for tag in 2..5 {
+        producers[0].push(at(2), sysex(SysExForm::Continue, 6, tag));
+    }
+    // The ring is full, so the dump goes out before its end has come.
+    let mut block = EventList::with_capacity(2);
+    reader.read(at(10), 10, &mut block);
+    let mut events = block.as_slice().to_vec();
+    producers[0].push(at(12), sysex(SysExForm::End, 6, 5));
+    events.extend(read(&mut reader, at(20), 10));
+    assert_eq!(whole(&events), 0);
+}
+
+#[test]
+fn a_dump_on_one_group_comes_whole_beside_a_broken_one_on_another() {
+    let on_group_2 = |[first, second, ..]: [u32; 4]| [first | 1 << 24, second, 0, 0];
+    let (mut producers, mut reader) = rig(4);
+    producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));
+    // The last of these finds no room.
+    for tag in 2..6 {
+        producers[0].push(at(2), sysex(SysExForm::Continue, 6, tag));
+    }
+    let mut events = read(&mut reader, at(10), 10);
+    producers[0].push(at(11), on_group_2(sysex(SysExForm::Start, 6, 11)));
+    producers[0].push(at(12), sysex(SysExForm::End, 6, 6));
+    producers[0].push(at(13), on(60));
+    producers[0].push(at(14), on_group_2(sysex(SysExForm::End, 6, 12)));
+    events.extend(read(&mut reader, at(20), 10));
+    let whole_on = |group| {
+        let mut own = events.clone();
+        own.retain(|event| event.group() == group);
+        whole(&own)
+    };
+    assert_eq!(whole_on(0), 0, "the rest of the broken dump");
+    assert_eq!(
+        whole_on(1),
+        1,
+        "a note on the other group ends nothing here"
+    );
+}
+
+#[test]
 fn a_sysex_that_its_device_closed_on_goes_as_it_is_and_never_whole() {
     let (mut producers, mut reader) = rig(16);
     producers[0].push(at(1), sysex(SysExForm::Start, 6, 1));

@@ -48,6 +48,17 @@ fn a_kept_block_is_there_at_the_next_run() {
 }
 
 #[test]
+fn a_write_that_fails_leaves_no_file_behind() {
+    let dir = folder("fails");
+    let mut session = Session::in_dir(dir.clone()).expect("made");
+    // Nothing moves over a folder.
+    std::fs::create_dir(dir.join("saved.json")).expect("made");
+    assert!(session.keep(b"{}".to_vec()).is_err());
+    assert_eq!(files(&dir), ["saved.json"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn two_copies_of_the_app_that_save_at_once_leave_one_whole_block() {
     let dir = folder("two-copies");
     let together = Barrier::new(2);

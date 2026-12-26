@@ -221,6 +221,19 @@ fn a_note_off_or_a_lifted_pedal_that_the_device_refused_goes_out_once_it_takes_o
 }
 
 #[test]
+fn a_refused_note_off_that_goes_out_again_leaves_the_pedal_down() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    producer.push(START, note_on(60));
+    producer.push(START, damper(u32::MAX));
+    run(&mut feed, &mut ring, START, &mut device);
+    device.sent.clear();
+    device.refuses = 1;
+    producer.push(START, note_off(60));
+    run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(device.sent, [vec![0x80, 60, 64]]);
+}
+
+#[test]
 fn a_loss_while_the_device_is_busy_ends_its_notes_once_it_takes_one() {
     let (mut producer, mut ring, mut feed, mut device) = rig(2);
     producer.push(START, note_on(60));
