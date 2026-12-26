@@ -1924,3 +1924,5 @@ Nothing is released yet. Not built: the CLAP exporter.
 - On Linux, a note whose end was lost while the computer was busy ends, and
   `InputsReader::dropped` counts the loss. A SysEx cut short by it no longer
   reaches the plugin as if it were whole.
+- On Linux, the notes and pedals of a keyboard that is unplugged end at once,
+  and no longer wait for `Inputs::tick`.

@@ -111,6 +111,9 @@ fn read(
             Incoming::Bytes(bytes) => reading.bytes(at, bytes),
             Incoming::Announced(change) if change.ends(address) => {
                 left.store(true, Ordering::Release);
+                // Here as well as in the device's close, which waits for the
+                // main thread, so what the device held down ends now.
+                reading.producer.close(at);
             }
             Incoming::Overrun => reading.lose(),
             Incoming::Announced(_) | Incoming::Other => {}

@@ -5996,9 +5996,10 @@ a full ring does, because the kernel drops all that waited, note-offs too. So
 the reader ends what the device held down and drops the SysEx under way.
 
 The input subscribes to the System client's announcements before the device, so
-it cannot miss the news that the device's client or port went. That news marks
-the input left, and the next tick closes it. After an overrun, which may have
-dropped the news, the input asks whether the port is still there.
+it cannot miss the news that the device's client or port went. At that news the
+thread puts a close into the ring, so what the device held down ends at once,
+and marks the input left, and the next tick closes it. After an overrun, which
+may have dropped the news, the input asks whether the port is still there.
 
 An output's client speaks MIDI 1.0, since the output's thread downgrades each
 event, and the kernel upgrades it for a MIDI 2.0 device. The thread sends

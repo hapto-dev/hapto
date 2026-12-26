@@ -300,6 +300,24 @@ fn a_device_that_leaves_is_closed_at_the_tick() {
 }
 
 #[test]
+fn a_key_that_is_down_as_its_keyboard_leaves_ends_without_a_tick() {
+    let mut keys = Fake::keys("unplugged keys");
+    let device = listed("unplugged keys", Direction::Input);
+    let (mut inputs, mut reader) = inputs(64);
+    inputs.open(&device).expect("the test's keys open");
+    keys.play(&[0x90, 0x3C, 100]);
+    read_until(&mut reader, |read| !read.is_empty());
+    drop(keys);
+    let read = read_until(&mut reader, |read| !read.is_empty());
+    assert_eq!(read[0].words[0], 0x4080_3C00, "the note-off");
+    assert_eq!(
+        reader.dropped(),
+        0,
+        "the keyboard sent nothing that was lost"
+    );
+}
+
+#[test]
 fn a_key_whose_end_was_lost_ends_with_the_loss() {
     let mut keys = Fake::keys("overrun keys");
     let device = listed("overrun keys", Direction::Input);
