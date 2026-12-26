@@ -1773,7 +1773,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/alsa/seq/event.rs`: `Client::read`, `Client::send_sysex`, `SendError`, `Parser`, `classify`, `OVERRUN`
 - `crates/midi-devices/src/alsa/seq/list.rs`: `Client::ports`, `Client::has_port`
 - `crates/midi-devices/src/alsa/seq/ump.rs`: module, `Ump`, `ump`
-- `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `open_client`, `read`, `Reading`, `Reading::into_producer`, `UnderWay`
+- `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `open_client`, `read`, `Reading`, `Reading::lose`, `Reading::into_producer`
 - `crates/midi-devices/src/alsa/output.rs`: module, `Output`, `Output::close`, `Sender`, `Sender::sysex`, `Sender::send`, `Line::wait_for`, `Line::send`, `Room`, `Pace`, `send`, `CLOSE_WAIT`
 - `crates/midi-devices/src/alsa/backlog.rs`: module, `Backlog`
 - `crates/midi-devices/src/alsa/watch.rs`: `Watch`, `watch`
@@ -1781,7 +1781,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/worker.rs`: module, `Worker`, `Stop`
 - `crates/midi-devices/src/alsa/signal.rs`: `Signal`
 - test `crates/midi-devices/src/alsa/tests.rs`: module
-- test `crates/midi-devices/src/alsa/input.rs`: `a_cut_ends_a_midi_2_sysex_and_passes_over_the_rest_of_it`, `a_close_leaves_a_sysex_under_way_with_no_end`
+- test `crates/midi-devices/src/alsa/input.rs`: `a_loss_ends_nothing_itself_and_forgets_a_midi_1_sysex_under_way`, `a_close_leaves_a_sysex_under_way_with_no_end`
 - test `crates/midi-devices/src/backend_tests.rs`: module
 - test `crates/midi-devices/src/alsa/output.rs`: `a_card_is_kept_half_a_page_ahead_of_a_cable`, `an_app_is_kept_100_events_ahead`, `the_longest_piece_fits_what_the_kernel_holds`, `a_device_that_says_it_is_full_is_given_time_to_drain`
 

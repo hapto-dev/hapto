@@ -1921,3 +1921,6 @@ Nothing is released yet. Not built: the CLAP exporter.
 - On Linux, when one of two keyboards with the same serial number is unplugged,
   or one of two copies of a synth quits, the other one stays open. It took the
   first one's id, so an app that follows `Devices::tick` closed it.
+- On Linux, a note whose end was lost while the computer was busy ends, and
+  `InputsReader::dropped` counts the loss. A SysEx cut short by it no longer
+  reaches the plugin as if it were whole.

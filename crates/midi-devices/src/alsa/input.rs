@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hapto_ump::{ByteStream, MessageType, SysEx7, SysExForm};
+use hapto_ump::{ByteStream, MessageType};
 
 use super::Listed;
 use super::seq::{ANNOUNCE, Address, Caps, Client, Incoming, Parser, Streams, Version};
@@ -112,7 +112,7 @@ fn read(
             Incoming::Announced(change) if change.ends(address) => {
                 left.store(true, Ordering::Release);
             }
-            Incoming::Overrun => reading.cut(at),
+            Incoming::Overrun => reading.lose(),
             Incoming::Announced(_) | Incoming::Other => {}
         });
     }
@@ -120,12 +120,10 @@ fn read(
 }
 
 /// The ring that an input reads into, with a MIDI 1.0 device's byte stream,
-/// read onto group 1 as a host merges devices, or where each group of a
-/// MIDI 2.0 device stands in a SysEx.
+/// read onto group 1 as a host merges devices.
 struct Reading {
     producer: Producer,
     stream: ByteStream,
-    under_way: UnderWay,
 }
 
 impl Reading {
@@ -133,7 +131,6 @@ impl Reading {
         Reading {
             producer,
             stream: ByteStream::new(0),
-            under_way: UnderWay::default(),
         }
     }
 
@@ -143,20 +140,14 @@ impl Reading {
     }
 
     fn packet(&mut self, at: Instant, words: [u32; 4]) {
-        if self.under_way.passes(words) {
-            self.producer.push(at, trimmed(words));
-        }
+        self.producer.push(at, trimmed(words));
     }
 
-    /// Ends any SysEx under way with the part that came, and drops the rest
-    /// of it.
-    ///
-    /// It runs after an overrun, so the reader never holds a SysEx with a
-    /// gap, as after a WinMM driver's error.
-    fn cut(&mut self, at: Instant) {
-        let producer = &mut self.producer;
-        self.stream.cut(|words| producer.push(at, words));
-        self.under_way.cut(|words| producer.push(at, words));
+    /// Tells the reader that messages were lost, which ends what the device
+    /// holds down and drops the SysEx under way.
+    fn lose(&mut self) {
+        self.stream = ByteStream::new(0);
+        self.producer.lose();
     }
 
     /// Returns the ring's producer.
@@ -178,75 +169,26 @@ fn trimmed(mut words: [u32; 4]) -> [u32; 4] {
     words
 }
 
-/// Where each group of a MIDI 2.0 device stands in a SysEx, so a cut can
-/// end each one under way, as `ByteStream::cut` ends a MIDI 1.0 device's.
-#[derive(Debug, Default)]
-struct UnderWay([Stand; 16]);
-
-/// Where one group stands in a SysEx.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum Stand {
-    /// No SysEx is under way.
-    #[default]
-    Idle,
-    /// A SysEx began and has not ended.
-    Begun,
-    /// The group's SysEx was cut, so the rest of it is dropped.
-    Cut,
-}
-
-impl UnderWay {
-    /// Returns whether the packet `words` goes on to the ring, which is
-    /// false for the rest of a cut SysEx.
-    fn passes(&mut self, words: [u32; 4]) -> bool {
-        let Some(packet) = SysEx7::decode(words) else {
-            return true;
-        };
-        let Some(stand) = self.0.get_mut(usize::from(packet.group)) else {
-            return true;
-        };
-        let passes = packet.form.begins() || *stand != Stand::Cut;
-        if packet.form.ends() {
-            *stand = Stand::Idle;
-        } else if packet.form.begins() {
-            *stand = Stand::Begun;
-        }
-        passes
-    }
-
-    /// Ends every SysEx under way, calling `send` with an empty end packet
-    /// for each.
-    fn cut(&mut self, mut send: impl FnMut([u32; 4])) {
-        for (group, stand) in (0_u8..).zip(&mut self.0) {
-            if *stand == Stand::Begun {
-                send(SysEx7::new(group, SysExForm::End, &[]).words());
-                *stand = Stand::Cut;
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use hapto_ump::{SysEx7, SysExForm};
+
     use super::*;
 
     #[test]
-    fn a_cut_ends_a_midi_2_sysex_and_passes_over_the_rest_of_it() {
-        let packet = |group, form, data: &[u8]| SysEx7::new(group, form, data).words();
-        let mut under_way = UnderWay::default();
-        assert!(under_way.passes(packet(3, SysExForm::Start, &[1; 6])));
-        // A note passes in between, even on the SysEx's group.
-        assert!(under_way.passes([0x4390_3C00, 0xC800_0000, 0, 0]));
-        let mut ended = Vec::new();
-        under_way.cut(|words| ended.push(words));
-        assert_eq!(ended, [packet(3, SysExForm::End, &[])]);
-        // The rest of the cut SysEx is dropped, and the next SysEx passes.
-        assert!(!under_way.passes(packet(3, SysExForm::Continue, &[2; 6])));
-        assert!(!under_way.passes(packet(3, SysExForm::End, &[3])));
-        assert!(under_way.passes(packet(3, SysExForm::Complete, &[4])));
-        // With nothing under way, a cut ends nothing.
-        under_way.cut(|words| ended.push(words));
-        assert_eq!(ended.len(), 1);
+    fn a_loss_ends_nothing_itself_and_forgets_a_midi_1_sysex_under_way() {
+        let (producer, mut consumer) = crate::ring::ring(8);
+        let mut reading = Reading::new(producer);
+        reading.bytes(Instant::from_nanos(1), &[0xF0, 1, 2, 3, 4, 5, 6, 7]);
+        let before = consumer.pop().expect("the SysEx's start").mark;
+        reading.lose();
+        // The rest of the SysEx, and then a note.
+        reading.bytes(Instant::from_nanos(2), &[8, 9, 0xF7]);
+        reading.bytes(Instant::from_nanos(3), &[0x90, 0x3C, 100]);
+        let note = consumer.pop().expect("the note");
+        assert_eq!(note.words[0], 0x2090_3C64);
+        assert!(note.mark.lost_since(before));
+        assert_eq!(consumer.dropped(), 1);
     }
 
     #[test]

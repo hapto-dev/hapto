@@ -300,6 +300,23 @@ fn a_device_that_leaves_is_closed_at_the_tick() {
 }
 
 #[test]
+fn a_key_whose_end_was_lost_ends_with_the_loss() {
+    let mut keys = Fake::keys("overrun keys");
+    let device = listed("overrun keys", Direction::Input);
+    let (mut inputs, mut reader) = inputs(64);
+    inputs.open(&device).expect("the test's keys open");
+    keys.play(&[0x90, 0x3C, 100]);
+    read_until(&mut reader, |read| !read.is_empty());
+    // One event that is longer than the input's room, so the kernel drops
+    // it and all that waits by the thread's next read, the note-off too.
+    assert!(keys.client.send_sysex(keys.port, &sysex(60_000)).is_err());
+    keys.play(&[0x80, 0x3C, 64]);
+    let read = read_until(&mut reader, |read| !read.is_empty());
+    assert_eq!(read[0].words[0], 0x4080_3C00, "the note-off");
+    assert_eq!(reader.dropped(), 1);
+}
+
+#[test]
 fn a_port_keeps_its_id_when_another_with_its_names_leaves() {
     // As two copies of one synth, or two keyboards of one serial number.
     let first = Fake::keys("twin keys");
