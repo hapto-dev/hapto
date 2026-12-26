@@ -4734,7 +4734,10 @@ against C++.
   the plugin's data folder (D103), or under `cargo hapto dev` the one `--dev`
   names, where the app also quits, keeping the block, when its stdin closes. The
   block is kept each second that it changed, because a shutdown or a sign-out of
-  Windows ends the app without closing its window. It is also kept as the
+  Windows ends the app without closing its window. On Linux and macOS the app
+  quits at Ctrl+C, when its terminal closes and at SIGTERM as it does when its
+  window closes, so the notes that it holds at a synth end. A second signal of
+  the same kind ends it at once, in case it hangs. It is also kept as the
   window's event loop ends, however it ends, which on macOS includes the app
   menu's Quit, after which AppKit ends the process before `run_app` returns
   (D120). A block the plugin refuses, or one that cannot be read, is held: the

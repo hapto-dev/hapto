@@ -10,6 +10,8 @@ use std::io::Read;
 use std::process::ExitCode;
 #[cfg(hapto_keyboard)]
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
@@ -64,7 +66,8 @@ pub(crate) type KeyboardLink = std::convert::Infallible;
 /// What wakes the event loop from another thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Wake {
-    /// `cargo hapto dev` closed the app's stdin: save and quit.
+    /// `cargo hapto dev` closed the app's stdin, or a signal asked the app to
+    /// end: save and quit.
     Quit,
     /// A tick is due. The loop's own deadline is not served while the system
     /// runs a loop of its own, a held title bar's or an open window menu's,
@@ -366,16 +369,61 @@ pub(crate) fn quit_when_stdin_closes(proxy: EventLoopProxy<Wake>) {
 }
 
 /// Wakes the event loop every [`TICK`] from a thread of its own, until the
-/// loop is gone.
+/// loop is gone. On Linux and macOS it wakes the loop to quit once a signal
+/// has asked the app to end.
 pub(crate) fn tick_from_a_thread(proxy: EventLoopProxy<Wake>) {
+    #[cfg(unix)]
+    quit_at_signals();
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(TICK);
-            if proxy.send_event(Wake::Tick).is_err() {
+            #[cfg(unix)]
+            let wake = if SIGNALLED.load(Ordering::Relaxed) {
+                Wake::Quit
+            } else {
+                Wake::Tick
+            };
+            #[cfg(not(unix))]
+            let wake = Wake::Tick;
+            if proxy.send_event(wake).is_err() {
                 break;
             }
         }
     });
+}
+
+/// Whether a signal has asked the app to end.
+#[cfg(unix)]
+static SIGNALLED: AtomicBool = AtomicBool::new(false);
+
+/// Has the app quit at Ctrl+C, when its terminal closes and at SIGTERM as it
+/// does when its window closes. A signal's own action would end it with notes
+/// still on at a synth and its last changes unsaved.
+///
+/// A second signal of the same kind ends the app at once, in case it hangs.
+/// One that the app was started to ignore, as under `nohup`, stays ignored.
+#[cfg(unix)]
+#[allow(
+    unsafe_code,
+    reason = "a system boundary: each block says why it holds"
+)]
+fn quit_at_signals() {
+    extern "C" fn quit(signal: libc::c_int) {
+        SIGNALLED.store(true, Ordering::Relaxed);
+        // SAFETY: a handler may call `signal`, by POSIX's list of what is
+        // safe in one.
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
+    }
+    let handler = quit as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {
+        // SAFETY: the handler takes the signal's number, as `signal` asks,
+        // and only stores into an atomic and calls `signal`.
+        let before = unsafe { libc::signal(signal, handler) };
+        if before == libc::SIG_IGN {
+            // SAFETY: no handler is given.
+            unsafe { libc::signal(signal, libc::SIG_IGN) };
+        }
+    }
 }
 
 /// The app's state while its window is open. The fields drop in the order a

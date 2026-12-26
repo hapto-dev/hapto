@@ -242,3 +242,21 @@ fn a_block_the_plugin_takes_says_nothing() {
     assert_eq!(load_saved(&mut session, &plugin), None);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A test process that a signal ended would fail this test, and every other.
+#[cfg(unix)]
+#[test]
+#[allow(unsafe_code, reason = "the test raises signals at itself")]
+fn a_signal_asks_the_app_to_quit_and_the_next_one_ends_it() {
+    use std::sync::atomic::Ordering;
+    super::quit_at_signals();
+    for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {
+        super::SIGNALLED.store(false, Ordering::Relaxed);
+        // SAFETY: the signal has a handler, or fails the test.
+        assert_eq!(unsafe { libc::raise(signal) }, 0);
+        assert!(super::SIGNALLED.load(Ordering::Relaxed), "signal {signal}");
+        // SAFETY: no handler is given. The answer is the action before.
+        let next = unsafe { libc::signal(signal, libc::SIG_DFL) };
+        assert_eq!(next, libc::SIG_DFL, "signal {signal}");
+    }
+}

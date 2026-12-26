@@ -1503,7 +1503,7 @@ move its line here; when a decision gains code, add one.
 - `crates/standalone/build.rs`: module, `SYSTEMS`
 - `crates/standalone/Cargo.toml`: `[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]`
 - test `crates/standalone/src/tests.rs`: `the_dependency_table_names_the_systems_that_the_build_script_lists`
-- `crates/standalone/src/app.rs`: `run`, `start_audio`, `load_saved`, `App`, `App::check_audio`, `App::look`, `App::open_audio`, `App::stop_audio`, `App::silence`, `Audio`, `minimized`, `EditorShown`, `title`, `TICK`, `KEEP`, `quit_when_stdin_closes`, `tick_from_a_thread`, `Wake`, `App::periodic`, `TitleShows`, `silence_note`, `App::retitle`, `App::finish`, `App::exiting`
+- `crates/standalone/src/app.rs`: `run`, `start_audio`, `load_saved`, `App`, `App::check_audio`, `App::look`, `App::open_audio`, `App::stop_audio`, `App::silence`, `Audio`, `minimized`, `EditorShown`, `title`, `TICK`, `KEEP`, `quit_when_stdin_closes`, `tick_from_a_thread`, `quit_at_signals`, `Wake`, `App::periodic`, `TitleShows`, `silence_note`, `App::retitle`, `App::finish`, `App::exiting`
 - `crates/standalone/src/block.rs`: `Player`, `Player::play`, `Player::of_app`, `Render`
 - `crates/standalone/src/app.rs`: `BLOCK`
 - `crates/standalone/src/device.rs`: `AudioSystem`, `AudioSystem::open_default_output`, `Output::start`, `Playing`, `Playing::error`, `DeviceError`, `Heard`, `KINDS`, `Answer`, `answer`, `Output::id`, `AudioSystem::default_output_id`, `LOOK`, `Look`, `look`, `say_once`, `text`

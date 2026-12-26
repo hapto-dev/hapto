@@ -1957,3 +1957,5 @@ Nothing is released yet. Not built: the CLAP exporter.
   notices of one. Those of the refused direction came and went unseen.
 - On Windows, an app beside a MIDI service that hangs waits three seconds for it
   once. It froze that long at every new list of devices.
+- On Linux and macOS, the standalone app ends its notes at a synth and saves when
+  Ctrl+C, a closed terminal or SIGTERM ends it, as when its window closes.

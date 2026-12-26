@@ -87,7 +87,8 @@ windows-bindgen = "0.101.0"
 # alsa-lib's sequencer, for the MIDI device layer's ALSA backend
 # (hapto-midi-devices), and libc for its polls, its eventfds and the UMP
 # calls it looks up at run time. Both already in the lockfile through cpal.
-# libc also keeps a VST3 module loaded on Linux (hapto-host).
+# libc also keeps a VST3 module loaded on Linux (hapto-host), and has the
+# standalone app quit at a signal (hapto-standalone).
 alsa-sys = "0.4.0"
 libc = "0.2.191"
 # CoreMIDI, for the MIDI device layer's CoreMIDI backend (hapto-midi-devices),
@@ -169,7 +170,8 @@ assert_no_alloc = { version = "1.1.2", default-features = false, features = ["wa
 #   own module
 # - hapto-midi-devices' system backends, each on its own module
 # - hapto-standalone's PipeWire client, on the one function that checks
-#   libpipewire's version
+#   libpipewire's version, and its app, on the one that has it quit at a
+#   signal
 # - hapto-webview's macOS engine and its macOS page test, each on the one
 #   function that reads the host's view
 # - hapto-params, on the one function that copies a live value into a new
