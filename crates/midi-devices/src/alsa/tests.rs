@@ -7,6 +7,8 @@
 //! plays and takes, they check that each packet names the slot of its
 //! input, and that a send to one slot reaches that port alone.
 
+use std::time::Duration;
+
 use hapto_testkit::sync::wait_until;
 use hapto_ump::Event;
 
@@ -450,6 +452,25 @@ fn a_patch_of_4_000_bytes_reaches_an_app_as_one_event() {
         events.iter().flatten().count() >= patch.len()
     });
     assert_eq!(events, [patch]);
+}
+
+#[test]
+fn a_device_that_leaves_as_it_opens_does_not_open() {
+    let keys = Fake::keys("restarting keys");
+    let device = listed("restarting keys", Direction::Input);
+    let synth = Fake::synth("restarting synth");
+    let taker = listed("restarting synth", Direction::Output);
+    let look = |device: &Device| super::find(device.direction(), device.id());
+    let (keys_port, synth_port) = (look(&device), look(&taker));
+    let (keys_port, synth_port) = (keys_port.expect("listed"), synth_port.expect("listed"));
+    // Both quit after the look. The kernel gives a new client the lowest
+    // free number, so the app's own often gets the number that it looks for,
+    // and an input may subscribe to itself.
+    drop((keys, synth));
+    let opened = super::input::open_client(&keys_port, &device);
+    assert!(opened.is_err());
+    let opened = super::output::Line::open(&synth_port, &taker);
+    assert!(opened.is_err());
 }
 
 #[test]

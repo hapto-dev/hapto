@@ -1929,3 +1929,6 @@ Nothing is released yet. Not built: the CLAP exporter.
 - On Linux, a device that was unplugged and came back while the computer was
   busy is closed at the next tick, so the app can open it again. It stayed open
   and silent.
+- On Linux, opening a synth that restarts at that very moment returns
+  `OpenError::Gone`. It answered `Ok` and stayed silent, or opened another app's
+  port that had taken its place.

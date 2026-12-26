@@ -5995,6 +5995,10 @@ midir do, is never too long to read. An overrun counts as a loss in the ring, as
 a full ring does, because the kernel drops all that waited, note-offs too. So
 the reader ends what the device held down and drops the SysEx under way.
 
+An open looks again once it is connected, whether the id still names that port,
+because a device that restarts in between leaves its address to any other, the
+app's own client among them.
+
 The input subscribes to the System client's announcements before the device, so
 it cannot miss the news that the device's client or port went. At that news the
 thread puts a close into the ring, so what the device held down ends at once,

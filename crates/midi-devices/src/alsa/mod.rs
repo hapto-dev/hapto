@@ -130,6 +130,15 @@ pub(crate) fn find(direction: Direction, id: &DeviceId) -> Option<Listed> {
         .map(|(_, port)| port.clone())
 }
 
+/// Returns whether `device` is still the port at `address`.
+///
+/// An open asks this once it is connected. The port may leave between the
+/// open's look and its connection, and another port, or the open's own, may
+/// then have the address. A port that leaves later is announced.
+fn is_at(device: &Device, address: Address) -> bool {
+    find(device.direction(), device.id()).is_some_and(|port| port.address == address)
+}
+
 /// Returns the devices of `direction`, each with its port.
 fn devices_of(listed: &[Listed], direction: Direction) -> Vec<(Device, &Listed)> {
     listed

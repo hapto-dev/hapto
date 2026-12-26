@@ -75,7 +75,7 @@ impl Input {
 /// kernel translates. The client's port subscribes to the System client's
 /// announcements before the device's port, so it can't miss the device
 /// leaving.
-fn open_client(listed: &Listed, device: &Device) -> Result<(Client, Parser), OpenError> {
+pub(super) fn open_client(listed: &Listed, device: &Device) -> Result<(Client, Parser), OpenError> {
     let client = Client::open(Streams::Input, listed.version)
         .or_else(|_| Client::open(Streams::Input, Version::Legacy))?
         .with_input_room();
@@ -86,6 +86,9 @@ fn open_client(listed: &Listed, device: &Device) -> Result<(Client, Parser), Ope
     let client = client.for_device(port, listed.address);
     client.connect_from(port, ANNOUNCE)?;
     client.connect_from(port, listed.address)?;
+    if !super::is_at(device, listed.address) {
+        return Err(OpenError::Gone);
+    }
     let parser = Parser::new().ok_or(OpenError::NoMemory)?;
     Ok((client, parser))
 }

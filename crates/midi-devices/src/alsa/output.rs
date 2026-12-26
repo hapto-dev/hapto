@@ -216,7 +216,7 @@ impl Sender<'_> {
 }
 
 /// The client an output sends with, and the pace it keeps.
-struct Line {
+pub(super) struct Line {
     client: Client,
     parser: Parser,
     port: u8,
@@ -247,7 +247,7 @@ impl Line {
     /// Opens a MIDI 1.0 client whose port subscribes to the System client's
     /// announcements before it connects to the device at `address`, so it
     /// can't miss the device leaving.
-    fn open(listed: &Listed, device: &Device) -> Result<Line, OpenError> {
+    pub(super) fn open(listed: &Listed, device: &Device) -> Result<Line, OpenError> {
         let address = listed.address;
         let client = Client::open(Streams::Duplex, Version::Legacy)?;
         let caps = Caps::READ | Caps::WRITE | Caps::NO_EXPORT;
@@ -255,6 +255,9 @@ impl Line {
         let client = client.for_device(port, address);
         client.connect_from(port, ANNOUNCE)?;
         client.connect_to(port, address)?;
+        if !super::is_at(device, address) {
+            return Err(OpenError::Gone);
+        }
         let parser = Parser::new().ok_or(OpenError::NoMemory)?;
         Ok(Line {
             client,
