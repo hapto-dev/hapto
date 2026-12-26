@@ -1949,3 +1949,5 @@ Nothing is released yet. Not built: the CLAP exporter.
   after the app had quit.
 - Through WinMM, opening a device just as another one comes or goes no longer
   opens a different device in its place.
+- Through WinMM, opening a device that leaves at that very moment returns
+  `OpenError::Gone`. It returned `OpenError::System(6)`.

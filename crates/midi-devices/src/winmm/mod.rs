@@ -255,10 +255,13 @@ fn check(code: u32) -> Result<(), OpenError> {
 
 /// Returns the error that a WinMM error code means.
 fn refusal(code: u32) -> OpenError {
-    use windows::Win32::Media::{MMSYSERR_ALLOCATED, MMSYSERR_BADDEVICEID, MMSYSERR_NOMEM};
+    use windows::Win32::Media::{
+        MMSYSERR_ALLOCATED, MMSYSERR_BADDEVICEID, MMSYSERR_NODRIVER, MMSYSERR_NOMEM,
+    };
     match code {
         MMSYSERR_ALLOCATED => OpenError::InUse,
-        MMSYSERR_BADDEVICEID => OpenError::Gone,
+        // Windows answers the second for a device that left once it was open.
+        MMSYSERR_BADDEVICEID | MMSYSERR_NODRIVER => OpenError::Gone,
         MMSYSERR_NOMEM => OpenError::NoMemory,
         other => OpenError::System(other),
     }

@@ -171,6 +171,7 @@ fn a_stamp_ahead_of_the_clock_is_read_as_now() {
 fn a_refusal_names_what_the_system_said() {
     assert_eq!(refusal(MMSYSERR_ALLOCATED), OpenError::InUse);
     assert_eq!(refusal(MMSYSERR_BADDEVICEID), OpenError::Gone);
+    assert_eq!(refusal(MMSYSERR_NODRIVER), OpenError::Gone);
     assert_eq!(refusal(MMSYSERR_NOMEM), OpenError::NoMemory);
     assert_eq!(refusal(11), OpenError::System(11));
 }
