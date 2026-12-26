@@ -1898,3 +1898,6 @@ Nothing is released yet. Not built: the CLAP exporter.
   output closed, and not at all if the port was still busy then, or if it was a
   close or a loss that ended the note. It now sends it again until the port
   takes it, and a close goes on trying for a fifth of a second.
+- `Inputs::open` and `Outputs::open` open a device again that left and came back
+  before the next `tick` has closed it. They answered `Ok` and opened nothing,
+  and that tick then closed the device.

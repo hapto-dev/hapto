@@ -181,7 +181,7 @@ impl<P: Port> Ports<P> {
     }
 
     /// Opens `device` in the first free slot with `open`, unless it is
-    /// already open.
+    /// already open. One that left while open closes first.
     ///
     /// `open` takes the slot's index and its room, and returns the port, or
     /// the error and the room unless the room was lost.
@@ -190,8 +190,15 @@ impl<P: Port> Ports<P> {
         device: &Device,
         open: impl FnOnce(usize, P::Room) -> Result<P, (OpenError, Option<P::Room>)>,
     ) -> Result<(), OpenError> {
-        if self.is_open(device.id()) {
-            return Ok(());
+        for slot in &mut self.slots {
+            if let Slot::Open(open, port) = slot
+                && open.id() == device.id()
+            {
+                if !port.has_left() {
+                    return Ok(());
+                }
+                slot.shut();
+            }
         }
         let (index, slot, room) = self
             .slots
@@ -328,19 +335,23 @@ pub trait OpenDevices {
 #[cfg(test)]
 mod tests {
     //! Tests the slots with a port that stands in for a backend's: the
-    //! index of the slot that each device opens in.
+    //! index of the slot that each device opens in, and a device that opens
+    //! again after it left.
 
     use super::{Port, Ports};
     use crate::id::{Device, Direction};
 
-    /// A port that never leaves, on a room of nothing.
-    struct Fake;
+    /// A port on a room of nothing.
+    #[derive(Default)]
+    struct Fake {
+        left: bool,
+    }
 
     impl Port for Fake {
         type Room = ();
 
         fn has_left(&self) -> bool {
-            false
+            self.left
         }
 
         fn close(self) -> Option<()> {
@@ -355,7 +366,9 @@ mod tests {
         let pads = Device::for_tests("Pads", Direction::Input);
         let drums = Device::for_tests("Drums", Direction::Input);
         for device in [&keys, &pads] {
-            ports.open(device, |_, ()| Ok(Fake)).expect("opens");
+            ports
+                .open(device, |_, ()| Ok(Fake::default()))
+                .expect("opens");
         }
         assert_eq!(ports.index_of(keys.id()), Some(0));
         assert_eq!(ports.index_of(pads.id()), Some(1));
@@ -364,7 +377,23 @@ mod tests {
         // takes it.
         assert!(ports.close(keys.id()));
         assert_eq!(ports.index_of(keys.id()), None);
-        ports.open(&drums, |_, ()| Ok(Fake)).expect("opens");
+        ports
+            .open(&drums, |_, ()| Ok(Fake::default()))
+            .expect("opens");
         assert_eq!(ports.index_of(drums.id()), Some(0));
+    }
+
+    #[test]
+    fn a_device_that_left_opens_again_before_a_tick_has_closed_it() {
+        let mut ports = Ports::<Fake>::new([()]);
+        let keys = Device::for_tests("Keys", Direction::Input);
+        ports
+            .open(&keys, |_, ()| Ok(Fake { left: true }))
+            .expect("opens");
+        ports
+            .open(&keys, |_, ()| Ok(Fake::default()))
+            .expect("opens again, in the one slot");
+        assert_eq!(ports.tick(), [], "the port that left is closed");
+        assert!(ports.is_open(keys.id()));
     }
 }
