@@ -105,6 +105,11 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 /// device has no groups, and a MIDI 2.0 device through Windows MIDI Services
 /// takes each message on its own group.
 ///
+/// Open the outputs that the player chose, not every one that the list has. A
+/// virtual port that is both an input and an output, such as the "Midi
+/// Through" that nearly every Linux has, sends the plugin's MIDI back to it.
+/// A plugin that passes on what it gets then plays one note for good.
+///
 /// - A device found gone when the output sends to it closes at the next
 ///   [`tick`](Self::tick).
 /// - One that leaves while nothing is sent closes once the system's list

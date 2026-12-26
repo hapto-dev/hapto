@@ -1936,3 +1936,6 @@ Nothing is released yet. Not built: the CLAP exporter.
   any more holds the app for at most 1.7 seconds. It held it for ten.
 - Quitting an app whose MIDI outputs all hang takes as long as one of them, and
   no longer a second or two for each.
+- The example of `OpenDevices` no longer opens every output. On Linux that
+  included "Midi Through", which sent a plugin its own MIDI back, so one key
+  played a hundred notes a second.

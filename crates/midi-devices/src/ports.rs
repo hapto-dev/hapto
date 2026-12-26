@@ -308,8 +308,8 @@ impl<P: Port> Drop for Ports<P> {
 /// ```no_run
 /// use hapto_midi_devices::{Device, OpenDevices, inputs, outputs};
 ///
-/// // Opens every listed device of one direction.
-/// fn open_all<'a>(ends: &mut impl OpenDevices, listed: impl Iterator<Item = &'a Device>) {
+/// // Opens each listed device of one direction.
+/// fn open_each<'a>(ends: &mut impl OpenDevices, listed: impl Iterator<Item = &'a Device>) {
 ///     for device in listed {
 ///         let _ = ends.open(device);
 ///     }
@@ -318,8 +318,11 @@ impl<P: Port> Drop for Ports<P> {
 /// let devices = hapto_midi_devices::Devices::new();
 /// let (mut ins, _reader) = inputs(1024);
 /// let (mut outs, _writer) = outputs(1024);
-/// open_all(&mut ins, devices.inputs());
-/// open_all(&mut outs, devices.outputs());
+/// open_each(&mut ins, devices.inputs());
+/// // Only the outputs that the player chose, since one that loops back to an
+/// // input would send the plugin its own MIDI.
+/// let chosen = |device: &&Device| device.name().contains("Synth");
+/// open_each(&mut outs, devices.outputs().filter(chosen));
 /// ```
 pub trait OpenDevices {
     /// Returns the open devices.
