@@ -218,6 +218,9 @@ impl Devices {
     /// what came and went since the last read. Call it when a person asks
     /// for a rescan.
     ///
+    /// Through WinMM, a read that a driver holds up for more than a second
+    /// returns no changes, and a later [`tick`](Self::tick) returns them.
+    ///
     /// Thread: main.
     pub fn rescan(&mut self) -> Changes {
         let list = self

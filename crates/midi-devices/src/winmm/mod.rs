@@ -3,11 +3,14 @@
 
 mod input;
 mod output;
+mod reads;
 mod watch;
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use windows::Win32::Media::Audio::{
     HMIDIIN, HMIDIOUT, MIDIINCAPSW, MIDIOUTCAPSW, midiInGetDevCapsW, midiInGetNumDevs,
@@ -18,6 +21,7 @@ use windows::Win32::Media::Multimedia::{DRV_QUERYDEVICEINTERFACE, DRV_QUERYDEVIC
 
 pub(crate) use input::Input;
 pub(crate) use output::Output;
+use reads::Reads;
 use watch::Watch;
 
 use crate::error::OpenError;
@@ -34,7 +38,7 @@ const UNPREPARE_TRIES: u32 = 10;
 /// it is still busy, bounded for the same reason.
 const CLOSE_TRIES: u32 = 5;
 /// The wait before each try again.
-const RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(20);
+const RETRY_WAIT: Duration = Duration::from_millis(20);
 
 /// The longest device interface path that is read, in UTF-16 units.
 ///
@@ -48,17 +52,43 @@ pub(crate) struct Reader {
     /// Keeps the system's notifications coming, or `None` if they couldn't
     /// be registered.
     watch: Option<Watch>,
+    /// The mark that has the list read again.
+    marked: Arc<AtomicBool>,
+    /// The list as last read, or `None` before a read has ended in time.
+    last: RefCell<Option<Vec<Device>>>,
 }
+
+/// Every read of WinMM's devices, for a list or an open.
+static READS: Reads = Reads::new();
+/// How long the first read of a list may take. The system's MIDI service may
+/// have to start for it, which takes about a second.
+const FIRST_READ: Duration = Duration::from_secs(3);
+/// How long any later read may take. One takes about 2 ms with 20 devices.
+const LATER_READ: Duration = Duration::from_secs(1);
 
 impl Reader {
     pub(crate) fn new(marked: Arc<AtomicBool>) -> Reader {
         Reader {
-            watch: Watch::new(marked),
+            watch: Watch::new(Arc::clone(&marked)),
+            marked,
+            last: RefCell::default(),
         }
     }
 
+    /// Reads the list, or returns the last one if a driver holds the read up,
+    /// and marks the list then, so that it is read again later.
     pub(crate) fn list(&self) -> Vec<Device> {
-        list()
+        let mut last = self.last.borrow_mut();
+        let wait = if last.is_none() {
+            FIRST_READ
+        } else {
+            LATER_READ
+        };
+        match READS.within(wait, list) {
+            Some(list) => *last = Some(list),
+            None => self.marked.store(true, Ordering::Release),
+        }
+        last.clone().unwrap_or_default()
     }
 
     pub(crate) fn is_watched(&self) -> bool {
@@ -107,9 +137,11 @@ fn listed(direction: Direction) -> Vec<(Device, u32)> {
 /// names.
 ///
 /// It reads the list again, because an index moves when a device comes or
-/// goes.
+/// goes. While a driver holds the read up, it finds no device, so none opens.
+/// The open would wait behind the same driver.
 pub(crate) fn index_of(direction: Direction, id: &DeviceId) -> Option<u32> {
-    listed(direction)
+    READS
+        .within(LATER_READ, move || listed(direction))?
         .into_iter()
         .find(|(device, _)| device.id() == id)
         .map(|(_, index)| index)

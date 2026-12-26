@@ -1877,3 +1877,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 - On Windows, an input that WinMM reads closes at once when its device was
   unplugged. Each such close held the app's window up for 0.3 seconds, one after
   the other, so a hub with 16 inputs froze it for about 5 seconds.
+- On Windows 10, unplugging a MIDI device while a long SysEx goes out to it no
+  longer freezes the app for good. The driver never finishes that send, and
+  every later read of WinMM's list of devices waited behind it on the main
+  thread. Such a read now runs on a thread of its own with a time limit, so the
+  window goes on, but devices that come or go after that aren't seen until the
+  app starts again. On Windows 11 the same unplug froze the window for up to 4
+  seconds.

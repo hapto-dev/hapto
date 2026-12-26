@@ -5337,16 +5337,17 @@ Open: a device unplugged while a long message goes out to it. Through Windows
 device's handle.
 A close goes on past it, but a reset from another thread waits behind it, and
 so does every later WinMM call that reads the list of devices again, for good.
-The app's tick reads the list half a second after the system tells of the
-unplug, so the main thread hangs there and the window can no longer be closed.
-The app's exit goes on past the stuck send only if it begins before that read.
+So each read of WinMM's devices, for the list or for an open, runs on a thread
+of its own, and the main thread waits a second for it, or three for the first
+list. While a read that ran out of time still runs, no other begins, the list
+stays as it was last read and no device opens through WinMM. The window goes
+on, at the cost of one wait and one thread, but devices that come or go after
+that are not seen until the app starts again. On Windows 11 the driver holds
+the read up in the same way for about four seconds.
 Short messages are safe, because once the device is gone each returns an
 error, and the list goes on.
-JUCE 9
-hangs the same way, its writer in `sendMessageNow` and its message thread once
-its notice of the change reads the list again. A fix would keep WinMM's list
-calls off the main thread, each with a time limit, and it waits for a
-decision.
+JUCE 9 hangs the same way, its writer in `sendMessageNow` and its message
+thread once its notice of the change reads the list again.
 Whether Windows ends the process while the send is stuck is not known.
 
 Each message goes out at its frame's time, and that is the only behaviour. A
