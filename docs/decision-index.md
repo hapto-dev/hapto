@@ -2066,8 +2066,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/async_runtime.rs`: `blocking_work_runs_on_at_most_eight_threads_at_once`
 - `crates/host/src/engine/module.rs`: module, `keep_loaded`
 - `crates/host/src/mailbox.rs`: module, `Returned`, `Mailbox`, `Mailbox::check`, `Mailbox::post`, `Mailbox::send_back`, `Mailbox::take_steps`, `Mailbox::take_returned`, `Mailbox::number`, `Mailbox::track`, `Mailbox::untrack`, `Mailbox::is_closed`, `Mailbox::wake_on_arrival`, `Mailbox::close`, `WakeOnArrival`, `Closable`, `lock`
-- `crates/host/src/handle.rs`: module, `run_posted`, `PluginHandle`, `PluginHandle::of`, `PluginHandle::with`, `PluginHandle::post`, `downcast`, `Ended`
-- test `crates/host/src/handle.rs`: `closures_run_in_the_order_sent_and_one_sent_while_they_run_waits`, `a_closure_still_waiting_when_the_instance_ends_never_runs`, `a_panic_with_nothing_waiting_for_it_is_the_ticks`, `a_handle_of_another_plugin_is_refused_where_it_is_made`, `a_handle_or_a_channel_is_refused_on_the_audio_thread`
+- `crates/host/src/handle.rs`: module, `run_posted`, `Steps`, `drop_caught`, `PluginHandle`, `PluginHandle::of`, `PluginHandle::with`, `PluginHandle::post`, `downcast`, `Ended`
+- test `crates/host/src/handle.rs`: `closures_run_in_the_order_sent_and_one_sent_while_they_run_waits`, `a_closure_still_waiting_when_the_instance_ends_never_runs`, `a_panic_with_nothing_waiting_for_it_is_the_ticks`, `panics_as_closures_drop_after_the_end_in_the_middle_are_each_handed_over`, `a_panic_that_a_tests_driver_raises_drops_the_rest_one_at_a_time`, `a_panic_as_a_result_that_nothing_awaits_drops_is_the_ticks`, `a_handle_of_another_plugin_is_refused_where_it_is_made`, `a_handle_or_a_channel_is_refused_on_the_audio_thread`
 - `crates/host/src/ipc.rs`: module
 - `crates/host/src/commands/channel.rs`: module, `Channel`, `Channel::send`, `Channel::is_closed`, `Channel::open`, `Opened`, `Opened::close`, `SendError`, `ChannelArg`, `ChannelText`
 - test `crates/host/src/commands/channel.rs`: `a_message_that_does_not_encode_fails_and_the_end_of_the_instance_fails_the_rest`
@@ -2082,7 +2082,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/faults.rs`: `Fault::PostedPanic`
 - test `crates/host/src/cabi/tests.rs`: `an_instance_bound_to_no_thread_runs_what_its_handle_sends_at_its_tick`, `an_instance_bound_to_its_thread_runs_what_its_handle_sends_at_its_tick`
 - test `crates/host/src/vst3/tests.rs`: `a_release_inside_a_tick_leaks_what_the_tick_still_uses`, `a_release_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`
-- test `crates/host/src/vst3/tests/run_loop.rs`: `PanicsOnDrop`, `a_panic_as_a_waiting_closure_drops_leaves_the_rest_of_the_release_to_run`, `panics_as_two_waiting_closures_drop_each_count_and_the_release_still_runs`, `a_release_under_the_audio_thread_s_mark_closes_the_mailbox_and_runs_on`
+- test `crates/host/src/vst3/tests/run_loop.rs`: `PanicsOnDrop`, `a_panic_as_a_waiting_closure_drops_leaves_the_rest_of_the_release_to_run`, `panics_as_two_waiting_closures_drop_each_count_and_the_release_still_runs`, `a_release_inside_a_closure_catches_each_panic_as_those_behind_it_drop`, `a_release_under_the_audio_thread_s_mark_closes_the_mailbox_and_runs_on`
 - `crates/macros/src/commands.rs`: `expand`, `Shape`, `Shape::read`, `Command::now`, `Command::later`, `Command::decode`, `Command::signature`
 - `crates/macros/src/lib.rs`: `own`
 - test `crates/macros/src/commands/tests.rs`: `an_async_command_runs_later_and_a_plain_one_now`

@@ -1703,6 +1703,11 @@ Nothing is released yet. Not built: the CLAP exporter.
   plugin for its table of articulations and crashes when the table is empty,
   which VST3 allows. A channel with no articulations now returns `kResultFalse`
   and no table, so `TestHost::articulation_table` returns `None` for it.
+- A host that releases an instance while a closure sent through a `PluginHandle`
+  runs, as when it removes a plugin whose dialog is open, no longer aborts when
+  two of the closures behind it panic as they drop. Each now drops in a guard of
+  its own, and its panic is a fault of the instance. So is a panic in the drop
+  of a `with`'s result that nothing awaits, which ended the tick before.
 - An Audio Units plugin's editor opens in Logic Pro and every other host of
   Audio Units. The view opened the editor as the factory made it, before the
   host had put the view in a window, and the page's WebView refuses a view in no

@@ -2587,6 +2587,26 @@ fn an_instance_bound_to_no_thread_runs_what_its_handle_sends_at_its_tick() {
     assert_eq!(posted, Ok(()));
     host.idle();
     assert_eq!(received.try_recv(), Ok(1), "the tick ran it");
+    let broken = handle.post(|_| panic!("the posted closure breaks"));
+    assert_eq!(broken, Ok(()));
+    assert_eq!(ticked(&host), POSTED_PANIC);
+}
+
+/// What an instance reports of a closure that panicked at its tick.
+const POSTED_PANIC: (u64, bool) = (1, true);
+
+/// Ticks `host` twice, because a tick reports what the one before it counted,
+/// and returns how many faults it counted and whether it wrote one line, about
+/// a closure that the plugin sent.
+fn ticked<P: Plugin>(host: &TestHost<P>) -> (u64, bool) {
+    host.expect_faults(1);
+    written();
+    let faults = thread_faults();
+    host.idle();
+    host.idle();
+    let lines = written();
+    let told = matches!(&lines[..], [line] if line.contains("a closure that the plugin sent"));
+    (thread_faults() - faults, told)
 }
 
 #[test]
@@ -2605,4 +2625,7 @@ fn an_instance_bound_to_its_thread_runs_what_its_handle_sends_at_its_tick() {
     assert_eq!(posted, Ok(()));
     host.idle();
     assert_eq!(received.try_recv(), Ok(1), "the tick ran it");
+    let broken = handle.post(|_| panic!("the posted closure breaks"));
+    assert_eq!(broken, Ok(()));
+    assert_eq!(ticked(&host), POSTED_PANIC);
 }
