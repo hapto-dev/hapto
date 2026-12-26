@@ -328,13 +328,10 @@ fn numbered_counterpart(name: &str) -> Option<String> {
 /// Returns a device for each `(name, key, data)` in `entries`, in order, each
 /// with its data. A device's id comes from its key and its place among the
 /// earlier entries with that key.
-#[cfg_attr(
-    all(not(hapto_backend), not(test)),
-    expect(
-        dead_code,
-        reason = "only a backend names a device, and this system has none"
-    )
-)]
+///
+/// ALSA's backend keeps each device's place itself, because its keys may be
+/// shared.
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) fn named<T>(
     direction: Direction,
     entries: impl IntoIterator<Item = (String, String, T)>,

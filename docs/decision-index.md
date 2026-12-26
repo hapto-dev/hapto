@@ -1768,7 +1768,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d118-the-computers-midi-devices-on-linux)
 
 - `crates/midi-devices/src/lib.rs`: module
-- `crates/midi-devices/src/alsa/mod.rs`: module, `list`, `find`, `listed`, `is_listed`, `name`, `key`, `card_key`, `usb_key`
+- `crates/midi-devices/src/alsa/mod.rs`: module, `list`, `find`, `Places`, `listed`, `is_listed`, `name`, `key`, `card_key`, `usb_key`
 - `crates/midi-devices/src/alsa/seq/mod.rs`: module, `Client`, `Client::open`, `Client::with_input_room`, `Client::for_device`, `Caps`, `ROOM`
 - `crates/midi-devices/src/alsa/seq/event.rs`: `Client::read`, `Client::send_sysex`, `SendError`, `Parser`, `classify`, `OVERRUN`
 - `crates/midi-devices/src/alsa/seq/list.rs`: `Client::ports`, `Client::has_port`

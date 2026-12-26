@@ -5960,8 +5960,11 @@ by its card, found in sysfs so the key survives the card's renumbering, and by
 the port's number. A USB card whose device has a serial number is keyed by the
 device's vendor, product and serial, so a keyboard keeps its id in any socket;
 any other card is keyed by where it sits on its bus. A software port is keyed by
-its client's name and its own. A device's shown name is its port's, or its
-client's for a MIDI 2.0 device's endpoint.
+its client's name and its own. Two keyboards whose maker gave each the same
+serial number share a key, and so do two copies of one synth. The backend tells
+such ports apart by a place, which each keeps from one read of the list to the
+next, so one that stays open keeps its id when another leaves. A device's shown
+name is its port's, or its client's for a MIDI 2.0 device's endpoint.
 
 A MIDI 2.0 device shows in the sequencer as one client with a port for the whole
 endpoint and one for each group. Where the app's clients can speak UMP, the list

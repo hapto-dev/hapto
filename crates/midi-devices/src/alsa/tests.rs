@@ -12,7 +12,7 @@ use hapto_ump::Event;
 
 use super::seq::{Caps, Client, Incoming, Parser, Streams, Version};
 use crate::backend_tests::{joined, listed, packets, read_slots_until, read_until, sysex};
-use crate::{Devices, Direction, Instant, inputs, outputs};
+use crate::{Device, Devices, Direction, Instant, inputs, outputs};
 
 /// A test's own device, a client with one port that any app may subscribe
 /// to, which leaves when it drops.
@@ -297,6 +297,35 @@ fn a_device_that_leaves_is_closed_at_the_tick() {
     });
     assert_eq!(left, std::slice::from_ref(&device));
     assert!(!inputs.is_open(device.id()));
+}
+
+#[test]
+fn a_port_keeps_its_id_when_another_with_its_names_leaves() {
+    // As two copies of one synth, or two keyboards of one serial number.
+    let first = Fake::keys("twin keys");
+    let mut second = Fake::keys("twin keys");
+    let mut devices = Devices::new();
+    let twins = |devices: &Devices| -> Vec<Device> {
+        let twins = devices
+            .inputs()
+            .filter(|device| device.name() == "twin keys");
+        twins.cloned().collect()
+    };
+    let before = twins(&devices);
+    assert_eq!(before.len(), 2);
+    let (mut inputs, mut reader) = inputs(64);
+    inputs.open(&before[1]).expect("the second keys open");
+    drop(first);
+    devices.rescan();
+    assert_eq!(twins(&devices), before[1..], "the second stays");
+    second.play(&[0x90, 0x3C, 100]);
+    read_until(&mut reader, |read| !read.is_empty());
+    // The next one takes the place that is free.
+    let _third = Fake::keys("twin keys");
+    devices.rescan();
+    let mut after = twins(&devices);
+    after.sort_by(|a, b| a.id().cmp(b.id()));
+    assert_eq!(after, before);
 }
 
 #[test]
