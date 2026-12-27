@@ -24,6 +24,12 @@ use std::fmt;
 #[non_exhaustive]
 pub enum MidiApi {
     /// WinMM, the MIDI 1.0 API that every Windows has.
+    ///
+    /// A process that has used it can hang for good when it exits just as a
+    /// device leaves, because the driver's cleanup then waits for a thread that
+    /// the exit has ended. An app avoids that when it saves and closes
+    /// everything, and then ends itself with Windows' `TerminateProcess`, as
+    /// `hapto-standalone`'s `App` does.
     Winmm,
     /// Windows MIDI Services, which carries MIDI 2.0, on Windows 11 25H2 and
     /// later.
