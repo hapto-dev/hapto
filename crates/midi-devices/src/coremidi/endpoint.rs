@@ -123,17 +123,16 @@ impl Endpoint {
     /// MIDI 1.0 alone. What the device plays comes from both, so an app that
     /// opened both would play each note twice.
     fn is_in_another(self, all: &[Endpoint]) -> bool {
-        let is_group = |groups: i32| groups.count_ones() == 1;
-        if !self.integer(Property::ActiveGroups).is_some_and(is_group) {
+        if !is_one_group(self.integer(Property::ActiveGroups), || {
+            self.is_whole_device()
+        }) {
             return false;
         }
         let Some(device) = self.device() else {
             return false;
         };
         all.iter().any(|other| {
-            other.flag(Property::Groupless)
-                && other.device() == Some(device)
-                && other.shown_id().is_some()
+            other.is_whole_device() && other.device() == Some(device) && other.shown_id().is_some()
         })
     }
 
@@ -254,6 +253,12 @@ impl Endpoint {
         (status == 0 && device != 0).then_some(device)
     }
 
+    /// Returns whether the endpoint stands for a whole MIDI 2.0 device, with
+    /// all its groups.
+    pub(super) fn is_whole_device(self) -> bool {
+        self.flag(Property::Groupless)
+    }
+
     /// Returns whether an integer property is set and not 0.
     fn flag(self, property: Property) -> bool {
         self.integer(property).is_some_and(|value| value != 0)
@@ -355,6 +360,13 @@ impl Endpoint {
     }
 }
 
+/// Returns whether an endpoint with these active `groups` is for one group of a
+/// MIDI 2.0 device. The endpoint for a whole device that has one group has one
+/// active group too.
+fn is_one_group(groups: Option<i32>, is_whole_device: impl FnOnce() -> bool) -> bool {
+    groups.is_some_and(|groups| groups.count_ones() == 1) && !is_whole_device()
+}
+
 /// An open device's endpoint, and whether it has left the list.
 #[derive(Debug)]
 pub(super) struct Presence {
@@ -399,5 +411,20 @@ impl Presence {
             self.left.store(true, Ordering::Release);
         }
         self.left.load(Ordering::Acquire)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Tests which endpoints of a MIDI 2.0 device the list may leave out.
+
+    use super::is_one_group;
+
+    #[test]
+    fn only_an_endpoint_for_one_group_may_be_left_out() {
+        assert!(is_one_group(Some(0b100), || false));
+        assert!(!is_one_group(Some(1), || true), "a device with one group");
+        assert!(!is_one_group(Some(0b11), || true), "a device with two");
+        assert!(!is_one_group(None, || false), "a MIDI 1.0 device");
     }
 }

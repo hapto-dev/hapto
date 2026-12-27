@@ -1869,7 +1869,8 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/coremidi/mod.rs`: module, `list`, `find`, `devices_of`
 - `crates/midi-devices/src/coremidi/client.rs`: module, `Client`, `get`, `ask`, `create`, `check`, `check_with`, `InputPort::connect`, `OutputPort`
 - `crates/midi-devices/src/coremidi/watch.rs`: module, `looked`, `notified`, `changes_list`, `Watch`
-- `crates/midi-devices/src/coremidi/endpoint.rs`: `Endpoint::listed`, `Shown`, `Endpoint::shown_id`, `Endpoint::is_listed`, `Endpoint::all`, `Endpoint::read`, `READS`, `Endpoint::key`, `Endpoint::entity`, `in_entity`, `count_in_entity`, `Endpoint::protocol`, `Presence::find`, `Presence::has_left`
+- `crates/midi-devices/src/coremidi/endpoint.rs`: `Endpoint::listed`, `Shown`, `Endpoint::shown_id`, `Endpoint::is_listed`, `Endpoint::is_in_another`, `is_one_group`, `Endpoint::all`, `Endpoint::read`, `READS`, `Endpoint::key`, `Endpoint::entity`, `in_entity`, `count_in_entity`, `Endpoint::protocol`, `Presence::find`, `Presence::has_left`
+- test `crates/midi-devices/src/coremidi/endpoint.rs`: `only_an_endpoint_for_one_group_may_be_left_out`
 - `crates/midi-devices/src/coremidi/events.rs`: module, `for_each_packet`, `Outgoing`, `LIST_WORDS`
 - `crates/midi-devices/src/group.rs`: `on_group_1`
 - `crates/midi-devices/src/coremidi/input.rs`: module, `Input`, `Reading::read`, `Reading::into_producer`

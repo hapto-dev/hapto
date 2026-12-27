@@ -7012,8 +7012,9 @@ for each of its groups, for apps that speak MIDI 1.0 alone. What the device
 plays comes from both, so an app that opens every input would play each note
 twice. So the list leaves out an endpoint with one active group while it shows
 another of the same device that can send messages without a group, which only
-the one for the whole device can. macOS 14, the oldest that Hapto runs on, has
-both properties.
+the one for the whole device can. That one stays, though it has one active group
+too if the device has one. macOS 14, the oldest that Hapto runs on, has both
+properties.
 
 CoreMIDI's list is read by index, and an endpoint that an app disposes of
 during a read moves every later endpoint down a place, so a read can miss one.
