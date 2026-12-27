@@ -1981,3 +1981,5 @@ Nothing is released yet. Not built: the CLAP exporter.
   itself.
 - On macOS 15, an app can make its `VirtualEndpoint` again after it dropped it.
   `new` returned `EndpointError::Taken` until the app quit.
+- The example on `hapto-midi-devices`'s front page calls `Inputs::tick`. Without
+  it, the note of a keyboard that is unplugged sounds on.

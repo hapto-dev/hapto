@@ -52,13 +52,23 @@
 //!         Err(why) => println!("{}: {why}", device.name()),
 //!     }
 //! }
-//! let mut block = EventList::with_capacity(2048);
-//! // On the audio thread, once per block of 512 frames.
+//! std::thread::spawn(move || {
+//!     let mut block = EventList::with_capacity(2048);
+//!     // On the audio thread, once per block of 512 frames.
+//!     loop {
+//!         // `read` appends, so each block starts from an empty list.
+//!         block.clear();
+//!         reader.read(Instant::now(), 512, &mut block);
+//!         // The plugin plays `block`.
+//!     }
+//! });
+//! // On the main thread, many times a second.
 //! loop {
-//!     // `read` appends, so each block starts from an empty list.
-//!     block.clear();
-//!     reader.read(Instant::now(), 512, &mut block);
-//!     // The plugin plays `block`.
+//!     // Closes a device that was unplugged, which ends its notes.
+//!     for device in inputs.tick() {
+//!         println!("{} left", device.name());
+//!     }
+//!     std::thread::sleep(std::time::Duration::from_millis(16));
 //! }
 //! ```
 
