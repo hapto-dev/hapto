@@ -7,7 +7,6 @@ mod tests;
 
 use std::error::Error as _;
 use std::io::Read;
-use std::process::ExitCode;
 #[cfg(hapto_keyboard)]
 use std::sync::Arc;
 #[cfg(unix)]
@@ -25,6 +24,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
+use crate::SUCCESS;
 use crate::block::{Plan, Player};
 use crate::device::{self, Answer, AudioSystem, LOOK, Look, Output, Playing, answer, say_once};
 use crate::endpoint::Endpoint;
@@ -99,7 +99,7 @@ pub(crate) struct MidiSetup {
 ///
 /// Returns an error if there is no audio device or window, the computer
 /// can't reach MIDI devices through the API, or an activation is refused.
-pub(crate) fn run<P: Plugin>(options: &Options, midi: MidiSetup) -> Result<ExitCode> {
+pub(crate) fn run<P: Plugin>(options: &Options, midi: MidiSetup) -> Result<u8> {
     #[cfg(target_os = "linux")]
     check_xkbcommon_x11()?;
     let event_loop = EventLoop::<Wake>::with_user_event()
@@ -174,7 +174,7 @@ pub(crate) fn run<P: Plugin>(options: &Options, midi: MidiSetup) -> Result<ExitC
         .context("the window's event loop")?;
     match app.failed {
         Some(reason) => Err(reason),
-        None => Ok(ExitCode::SUCCESS),
+        None => Ok(SUCCESS),
     }
 }
 

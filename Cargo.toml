@@ -68,8 +68,9 @@ tokio = { version = "1.54.1", default-features = false }
 # crate, so a new SDK doesn't wait on another project. The dependency keeps
 # the name `vst3`, so the exporter's paths don't change.
 vst3 = { package = "hapto-vst3", git = "https://github.com/hapto-dev/hapto-vst3-rs", rev = "0c1eac6ce6186a087371141b606b245c658ac8b5" }
-# Win32, for the VST3 exporter's main-thread timer on Windows. Already in
-# the lockfile through other crates.
+# Win32, for the VST3 exporter's main-thread timer on Windows and the end of
+# the standalone app's process there (hapto-standalone). Already in the
+# lockfile through other crates.
 windows-sys = "0.61.2"
 # Win32, for the MIDI device layer's WinMM backend (hapto-midi-devices), and
 # the checks that choose between its two backends on Windows. Already in the
@@ -171,7 +172,7 @@ assert_no_alloc = { version = "1.1.2", default-features = false, features = ["wa
 # - hapto-midi-devices' system backends, each on its own module
 # - hapto-standalone's PipeWire client, on the one function that checks
 #   libpipewire's version, and its app, on the one that has it quit at a
-#   signal
+#   signal and the one that ends its process on Windows
 # - hapto-webview's macOS engine and its macOS page test, each on the one
 #   function that reads the host's view
 # - hapto-params, on the one function that copies a live value into a new

@@ -98,7 +98,8 @@ use crate::routing::{Filters, MidiCiOutputs};
 
 /// Runs `P` standalone, as a binary's `main`, reading the command line, until
 /// its window closes. Returns the exit code: failure, with the reason
-/// written, when it could not run.
+/// written, when it could not run. On Windows it ends the process with that
+/// code instead, as [`App::run`] says.
 ///
 /// The command line takes these flags:
 ///
@@ -560,25 +561,67 @@ impl<P: Plugin> App<P> {
     ///
     /// Returns the exit code, which is failure, with the reason printed, if
     /// the app couldn't run.
+    ///
+    /// Put nothing after this call that has to run, and keep nothing in
+    /// `main` that has to drop. On Windows this never returns: once the app
+    /// has saved and closed everything, it ends the process with the exit code
+    /// itself, because a process that has used WinMM can otherwise hang for
+    /// good when it exits just as a MIDI device leaves. On macOS the app menu's
+    /// Quit ends the process before this returns.
     pub fn run(self) -> ExitCode {
-        run(self).unwrap_or_else(|reason| {
+        end(run(self).unwrap_or_else(|reason| {
             eprintln!("{reason:#}");
-            ExitCode::FAILURE
-        })
+            FAILURE
+        }))
     }
 }
 
+/// The exit code of an app that ran.
 #[cfg(hapto_app)]
-fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
+const SUCCESS: u8 = 0;
+
+/// The exit code of an app that couldn't run.
+const FAILURE: u8 = 1;
+
+/// Ends the process with `code`, and runs no DLL's cleanup.
+///
+/// WinMM's driver has Windows tell it of the devices that come and go, and
+/// stops that only in its cleanup, which waits for a notice that is under way.
+/// By then the exit has ended the notice's thread, so the wait never ends.
+#[cfg(windows)]
+#[allow(unsafe_code, reason = "a system boundary: the block says why it holds")]
+fn end(code: u8) -> ExitCode {
+    use std::io::Write as _;
+
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+
+    // Rust's own exit writes out what stdout holds, and this one doesn't.
+    let _ = std::io::stdout().flush();
+    // SAFETY: `GetCurrentProcess` has no conditions, and its handle to this
+    // process has every right.
+    unsafe { TerminateProcess(GetCurrentProcess(), code.into()) };
+    // Windows refused, so the process ends as any other does.
+    ExitCode::from(code)
+}
+
+/// Returns `code` for `main` to end the process with.
+#[cfg(not(windows))]
+fn end(code: u8) -> ExitCode {
+    ExitCode::from(code)
+}
+
+/// Runs the app as its command line says, and returns the exit code.
+#[cfg(hapto_app)]
+fn run<P: Plugin>(app: App<P>) -> anyhow::Result<u8> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{}", options::USAGE);
-        return Ok(ExitCode::SUCCESS);
+        return Ok(SUCCESS);
     }
     let mut options = match options::Command::parse(args)? {
         options::Command::WriteBindings(folder) => {
             page_bindings::write::<P>(&folder)?;
-            return Ok(ExitCode::SUCCESS);
+            return Ok(SUCCESS);
         }
         options::Command::Run(options) => options,
     };
@@ -619,7 +662,7 @@ fn run<P: Plugin>(app: App<P>) -> anyhow::Result<ExitCode> {
 }
 
 #[cfg(not(hapto_app))]
-fn run<P: Plugin>(_app: App<P>) -> anyhow::Result<ExitCode> {
+fn run<P: Plugin>(_app: App<P>) -> anyhow::Result<u8> {
     Err(anyhow::anyhow!(
         "{}: the standalone app doesn't run on {} yet",
         P::INFO.name,

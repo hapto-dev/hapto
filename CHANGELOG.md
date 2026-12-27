@@ -1986,3 +1986,6 @@ Nothing is released yet. Not built: the CLAP exporter.
   it, the note of a keyboard that is unplugged sounds on.
 - On WinMM, a port of a MIDI 2.0 device keeps its id when the device turns off
   another of its ports. The app closed the one that stayed.
+- On Windows, the standalone app ends when a MIDI device leaves as it quits. Its
+  window went and its process stayed for good. `App::run` and `main` now end the
+  process themselves there, so nothing after them in a binary's `main` runs.

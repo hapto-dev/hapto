@@ -4742,7 +4742,13 @@ against C++.
   terminal that closes gives two, one from its shell and one from the system. It
   is also kept as the window's event loop ends, however it ends, which on macOS
   includes the app menu's Quit, after which AppKit ends the process before
-  `run_app` returns (D120). A block the plugin refuses, or one that cannot be
+  `run_app` returns (D120). On Windows the app ends its own process once it has
+  saved and closed everything, whatever its exit code, so `App::run` never
+  returns there and nothing after it runs. Without that, a process that has used
+  WinMM hangs for good when it exits just as a MIDI device leaves, because the
+  driver's cleanup waits for a thread that the exit has already ended. It does
+  so on every run, not only after WinMM, so an author sees at once that code
+  after the call doesn't run. A block the plugin refuses, or one that cannot be
   read, is held: the session writes nothing over it, so the plugin's defaults
   never replace the author's state, and the next run tries it again. Its line
   says where the block is, and that deleting it starts from the plugin's

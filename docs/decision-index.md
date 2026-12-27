@@ -1494,7 +1494,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/mod.rs`: `Engine::editor`, `Engine::tick_editors`
 - `crates/host/src/engine/editor.rs`: `EditorSlot::takes_scale`, `EditorSlot::set_scale`
 - test `crates/host/src/engine/editor/tests.rs`: `a_scale_that_is_no_positive_number_is_refused_by_the_slot_itself`
-- `crates/standalone/src/lib.rs`: module, `main`
+- `crates/standalone/src/lib.rs`: module, `main`, `App::run`, `end`
+- test `crates/standalone/tests/app.rs`: `on_windows`, `wait_for_good_at_exit`, `writes_the_page_bindings_and_exits`
 - `crates/standalone/src/keyboard.rs`: module, `Note`, `Posted`, `Link`, `Sender`, `KeysIn`, `KeysIn::join`, `Lights`
 - `crates/standalone/src/keyboard/window.rs`: module, `Keyboard`, `CLOSED`
 - test `crates/standalone/src/keyboard/tests.rs`: module
