@@ -131,8 +131,11 @@ fn listed_with(
 ) -> Vec<(Device, Endpoint)> {
     // The app's client is made before the list is read, in case CoreMIDI
     // ties its notifications to the thread of the process's first call of
-    // any kind, not only of its first client's.
-    let _ = client::get();
+    // any kind, not only of its first client's. Without one no device opens,
+    // and the calls below may hang where the server didn't answer.
+    if client::get().is_err() {
+        return Vec::new();
+    }
     let listed: Vec<(String, Shown)> = Endpoint::listed(direction)
         .into_iter()
         .filter(|shown| keeps(shown.endpoint))

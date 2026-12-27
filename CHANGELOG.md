@@ -1967,3 +1967,5 @@ Nothing is released yet. Not built: the CLAP exporter.
   groups too, so an app that opened every input played each note twice.
 - On macOS, the app's own MIDI 2.0 port ends the notes that it sent as it goes.
   A DAW held them for good.
+- On macOS, an app beside a MIDI server that hangs waits three seconds for it
+  once. It never showed its window.
