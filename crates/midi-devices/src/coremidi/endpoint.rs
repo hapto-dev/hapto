@@ -190,7 +190,7 @@ impl Endpoint {
     /// Returns the endpoint's name as CoreMIDI shows it, which for a device's
     /// endpoint includes the device's name. It is `None` if CoreMIDI returns
     /// neither the endpoint's display name nor its name.
-    fn name(self) -> Option<String> {
+    pub(super) fn name(self) -> Option<String> {
         self.string(Property::DisplayName)
             .or_else(|| self.string(Property::Name))
     }

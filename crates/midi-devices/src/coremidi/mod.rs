@@ -87,50 +87,22 @@ pub(crate) fn list() -> Vec<Device> {
         .collect()
 }
 
-/// Returns the endpoint that `id` names in `direction` now, as the app's
-/// list numbers its devices, without the app's own endpoints, or else as
-/// another app's list numbers them, own endpoints' sources and destinations
-/// included, which only a test opens as another app would.
-///
-/// The app's list comes first, because a device's id numbers it among the
-/// devices of its key, and the app's own endpoint may have the key of
-/// another app's device, as a second copy of the app's does.
+/// Returns the endpoint that `id` names in `direction` now, if the list has
+/// it. The app's own endpoints aren't in the list, and their devices for
+/// other apps, which only a test opens, are found by ids of their own.
 fn find(direction: Direction, id: &DeviceId) -> Option<Endpoint> {
-    let numbered = |devices: Vec<(Device, Endpoint)>| {
-        devices
-            .into_iter()
-            .find(|(device, _)| device.id() == id)
-            .map(|(_, endpoint)| endpoint)
-    };
-    numbered(devices_of(direction)).or_else(|| numbered(others_list(direction)))
+    devices_of(direction)
+        .into_iter()
+        .find(|(device, _)| device.id() == id)
+        .map(|(_, endpoint)| endpoint)
+        .or_else(|| own::others_side(direction, id))
 }
 
-/// Returns the devices of `direction`, each with its entity and its
-/// endpoint, without the app's own endpoints.
+/// Returns the devices of `direction`, each with its endpoint, without the
+/// app's own endpoints.
 fn devices_of(direction: Direction) -> Vec<(Device, Endpoint)> {
     static INPUTS: Mutex<Places<Endpoint>> = Mutex::new(Places::new());
     static OUTPUTS: Mutex<Places<Endpoint>> = Mutex::new(Places::new());
-    let places = match direction {
-        Direction::Input => &INPUTS,
-        Direction::Output => &OUTPUTS,
-    };
-    let mut places = places.lock().unwrap_or_else(PoisonError::into_inner);
-    listed_with(direction, |endpoint| !own::holds(endpoint), &mut places)
-}
-
-/// Returns the devices of `direction` as another app that starts now lists
-/// them, each with its endpoint, the app's own endpoints included.
-fn others_list(direction: Direction) -> Vec<(Device, Endpoint)> {
-    listed_with(direction, |_| true, &mut Places::new())
-}
-
-/// Returns the devices of `direction` whose endpoints `keeps` accepts, each
-/// with its endpoint. `places` tells apart those that share a key.
-fn listed_with(
-    direction: Direction,
-    keeps: impl Fn(Endpoint) -> bool,
-    places: &mut Places<Endpoint>,
-) -> Vec<(Device, Endpoint)> {
     // The app's client is made before the list is read, in case CoreMIDI
     // ties its notifications to the thread of the process's first call of
     // any kind, not only of its first client's. Without one no device opens,
@@ -138,9 +110,16 @@ fn listed_with(
     if client::get().is_err() {
         return Vec::new();
     }
+    let places = match direction {
+        Direction::Input => &INPUTS,
+        Direction::Output => &OUTPUTS,
+    };
+    // Taken before the list is read, so an older read never frees the place of
+    // an endpoint that came after it.
+    let mut places = places.lock().unwrap_or_else(PoisonError::into_inner);
     let listed: Vec<(String, Shown)> = Endpoint::listed(direction)
         .into_iter()
-        .filter(|shown| keeps(shown.endpoint))
+        .filter(|shown| !own::holds(shown.endpoint))
         .map(|shown| (shown.endpoint.key(shown.id, &shown.name), shown))
         .collect();
     places.keep(|key, endpoint| {
@@ -154,18 +133,6 @@ fn listed_with(
             let device = Device::new(id, name, direction);
             (device.with_entity(endpoint.entity(direction)), endpoint)
         })
-        .collect()
-}
-
-/// Returns the devices, in both directions, of the endpoints that `is`
-/// accepts, as another app's list holds and numbers them, own endpoints
-/// included.
-fn others_devices(is: impl Fn(Endpoint) -> bool) -> Vec<Device> {
-    [Direction::Input, Direction::Output]
-        .into_iter()
-        .flat_map(others_list)
-        .filter(|(_, endpoint)| is(*endpoint))
-        .map(|(device, _)| device)
         .collect()
 }
 

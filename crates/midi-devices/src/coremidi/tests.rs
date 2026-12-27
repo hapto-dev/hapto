@@ -42,13 +42,13 @@ use crate::{Device, Devices, Direction, Instant, inputs, outputs};
 
 /// A virtual source of the tests' own, which sends what a test plays, and
 /// leaves when it drops.
-struct Keys {
-    source: MIDIEndpointRef,
+pub(super) struct Keys {
+    pub(super) source: MIDIEndpointRef,
     protocol: Protocol,
 }
 
 impl Keys {
-    fn new(name: &str, protocol: Protocol) -> Keys {
+    pub(super) fn new(name: &str, protocol: Protocol) -> Keys {
         let mut source = 0;
         // SAFETY: the name lives through the call, and `source` is a place
         // for the result.

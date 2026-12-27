@@ -79,7 +79,7 @@ use super::{client, time};
 use crate::endpoint::stream::{Replies, is_stream};
 use crate::endpoint::{BlockDirection, EndpointError, EndpointInfo, FunctionBlock, own_key};
 use crate::error::OpenError;
-use crate::id::{DeviceId, Direction};
+use crate::id::{Device, DeviceId, Direction};
 use crate::ring::Producer;
 use crate::worker::Stop;
 
@@ -274,6 +274,23 @@ pub(super) fn find(id: &DeviceId) -> Option<Arc<Shared>> {
         .cloned()
 }
 
+/// Returns the id of the device that another app opens for `side`, an own
+/// endpoint's source or destination. No device in the app's list has such an
+/// id, so only a test that asked for the device opens it.
+fn others_id(side: Source, direction: Direction) -> DeviceId {
+    DeviceId::new(direction, &format!("own side:{}", side.0), 0)
+}
+
+/// Returns the source or destination that `id`, as [`others_id`] makes one,
+/// names.
+pub(super) fn others_side(direction: Direction, id: &DeviceId) -> Option<Source> {
+    own()
+        .iter()
+        .filter(|shared| !shared.is_dropped())
+        .map(|shared| shared.side(direction))
+        .find(|side| others_id(*side, direction) == *id)
+}
+
 /// Returns whether `endpoint` is the source or destination of one of the
 /// app's own endpoints, which the list leaves out.
 pub(super) fn holds(endpoint: Source) -> bool {
@@ -448,11 +465,16 @@ impl Endpoint {
 
     /// Returns the devices that other apps open for the endpoint, which the
     /// app's own list leaves out.
-    pub(crate) fn others_devices(&self) -> Vec<crate::Device> {
-        super::others_devices(|endpoint| {
-            endpoint.0 == self.shared.source.load(Ordering::Acquire)
-                || endpoint.0 == self.shared.destination.load(Ordering::Acquire)
-        })
+    pub(crate) fn others_devices(&self) -> Vec<Device> {
+        [Direction::Input, Direction::Output]
+            .into_iter()
+            .map(|direction| (direction, self.shared.side(direction)))
+            .filter(|(direction, side)| Source::all(*direction).contains(side))
+            .map(|(direction, side)| {
+                let name = side.name().unwrap_or_default();
+                Device::new(others_id(side, direction), name, direction)
+            })
+            .collect()
     }
 
     /// Returns whether the endpoint holds exactly `blocks`, as a

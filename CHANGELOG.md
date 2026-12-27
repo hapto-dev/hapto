@@ -1976,5 +1976,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   once. It never showed its window.
 - On macOS, a note that another app sends ahead of time plays at its time, up to
   a second ahead. It played at once, and lost its length.
+- On macOS, opening a device of another copy of the app that has just quit
+  returns `OpenError::Gone`. It opened the app's own port, so the app heard
+  itself.
 - On macOS 15, an app can make its `VirtualEndpoint` again after it dropped it.
   `new` returned `EndpointError::Taken` until the app quit.
