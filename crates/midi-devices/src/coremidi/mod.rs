@@ -142,10 +142,13 @@ fn devices_of(direction: Direction) -> Vec<(Device, Endpoint)> {
 /// at once, or else what CoreMIDI's list of UMP endpoints says.
 pub(crate) fn endpoint_ids(devices: &[Device]) -> Vec<Option<String>> {
     let listed = own::listed_endpoints();
+    // Read once, because each read asks CoreMIDI for every device.
+    let mut sides = devices_of(Direction::Input);
+    sides.extend(devices_of(Direction::Output));
     devices
         .iter()
         .map(|device| {
-            let side = find(device.direction(), device.id())?;
+            let (_, side) = sides.iter().find(|(other, _)| other.id() == device.id())?;
             side.product_instance_id().or_else(|| {
                 listed
                     .iter()
