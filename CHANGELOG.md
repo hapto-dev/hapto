@@ -2014,3 +2014,6 @@ Nothing is released yet. Not built: the CLAP exporter.
   open no longer waits for another device that takes a second to close.
 - On Windows, an app keeps to Windows MIDI Services when its first look at the
   service fails. It read through WinMM until it ended.
+- On Windows, an app that opens a MIDI input or output stays in its priority
+  class. Windows' MIDI code raised the whole app to the high class, so a busy
+  window could keep other programs off its core.

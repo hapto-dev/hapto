@@ -7384,8 +7384,11 @@ Unless the PC sets `UseMMCSS` in Windows MIDI Services' registry key, which is
 off by default, Microsoft's thread that receives a connection's messages sets
 the whole app's priority class to realtime, or to high without an
 administrator's rights, and never puts it back. WinMM on a PC with the service
-runs the same code, so an app gets it from either API, as the test guest
-showed. Hapto leaves it as it is.
+runs the same code, so an app gets it from either API. A busy window would then
+keep every other program off its core, so Hapto puts the class back once the
+device is open. That takes nothing from the MIDI: Microsoft's thread and an
+output's set a priority of their own, which is as high in the normal class as
+in the high one.
 
 Each output has a thread of its own, as a WinMM output has, which sends each
 event through D115's feed when it is due, with the connection's

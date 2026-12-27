@@ -1,5 +1,6 @@
 //! Tests that a signal from another thread ends an output thread's wait at
-//! once, and that the timer never ends one early.
+//! once, that the timer never ends one early, and that an open leaves the app
+//! in its priority class.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,4 +43,21 @@ fn the_timer_ends_a_wait_no_earlier_than_asked() {
         "late by {:?} at the median, {:?} at worst",
         late[10], late[19]
     );
+}
+
+#[test]
+fn an_open_that_raises_the_apps_priority_class_leaves_it_as_it_was() {
+    use windows::Win32::System::Threading::ABOVE_NORMAL_PRIORITY_CLASS;
+
+    // SAFETY: the calling process's pseudo handle, which needs no closing.
+    let class = || unsafe { GetPriorityClass(GetCurrentProcess()) };
+    let before = class();
+    let raised = in_its_priority_class(|| {
+        // SAFETY: as above, and a class that the call defines.
+        unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) }
+            .expect("any app may raise itself this far");
+        class()
+    });
+    assert_eq!(raised, ABOVE_NORMAL_PRIORITY_CLASS.0);
+    assert_eq!(class(), before);
 }

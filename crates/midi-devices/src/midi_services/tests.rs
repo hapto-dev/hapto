@@ -620,6 +620,26 @@ fn a_winmm_output_that_sends_only_sysex_finds_its_device_gone() {
 
 #[test]
 #[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn an_open_device_leaves_the_app_in_its_priority_class_through_either_api() {
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetPriorityClass};
+
+    // SAFETY: the calling process's pseudo handle, which needs no closing.
+    let class = || unsafe { GetPriorityClass(GetCurrentProcess()) };
+    let detected = detect().expect("this PC can use Windows MIDI Services");
+    let (a, b) = ("Hapto Editor A", "Hapto Editor B");
+    let _loopback = Loopback::new(detected, a, b);
+    let before = class();
+    for api in [MidiApi::WindowsMidiServices, MidiApi::Winmm] {
+        let mut devices = Devices::with_api(api).expect("the backend opens");
+        let device = listed(&mut devices, a, Direction::Input);
+        let (mut inputs, _reader) = inputs(1024);
+        inputs.open(&device).expect("side A opens");
+        assert_eq!(class(), before, "{api:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
 fn a_port_of_an_open_interface_closes_at_once_beside_a_device_that_closes_slowly() {
     let mut slow = Pair::new("Hapto Slow A", "Hapto Slow B");
     // Two shares of another device's connection, so the service has nothing

@@ -38,6 +38,7 @@ use crate::app_name::app_name;
 use crate::endpoint::stream::is_stream;
 use crate::error::OpenError;
 use crate::ring::Producer;
+use crate::windows_backend::in_its_priority_class;
 
 /// The session and the open connections.
 static CONNECTIONS: Mutex<Connections> = Mutex::new(Connections {
@@ -399,7 +400,7 @@ fn open(
         })
         .map(EventRevoker::into_token)
         .is_ok();
-    if registered && handle.Open() {
+    if registered && in_its_priority_class(|| handle.Open()) {
         return Some(connection);
     }
     // The replies hold the connection, so they let go of it here, or the
