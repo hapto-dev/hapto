@@ -29,11 +29,11 @@ use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingl
 use windows::core::{HSTRING, Owned, w};
 
 use super::bindings::{
-    MidiDeclaredDeviceIdentity, MidiDeclaredEndpointInfo, MidiEndpointConnection,
-    MidiFunctionBlock, MidiFunctionBlockDirection, MidiFunctionBlockRepresentsMidi10Connection,
+    MidiDeclaredDeviceIdentity, MidiDeclaredEndpointInfo, MidiFunctionBlock,
+    MidiFunctionBlockDirection, MidiFunctionBlockRepresentsMidi10Connection,
     MidiFunctionBlockUIHint, MidiGroup, MidiVirtualDevice, MidiVirtualDeviceCreationConfig,
 };
-use super::connections::{self, Share};
+use super::connections::{self, Outlet, Share};
 use super::detect::{Detected, detect};
 use super::endpoints::{Place, Route};
 use super::{ready, watch};
@@ -444,7 +444,7 @@ pub(super) struct Answers {
     now: u64,
     /// The device side's connection, from when it opens until the endpoint
     /// drops.
-    connection: Mutex<Option<MidiEndpointConnection>>,
+    outlet: Mutex<Option<Outlet>>,
 }
 
 impl Answers {
@@ -452,19 +452,17 @@ impl Answers {
         Answers {
             replies,
             now: detected.send_now(),
-            connection: Mutex::new(None),
+            outlet: Mutex::new(None),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<MidiEndpointConnection>> {
-        self.connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, Option<Outlet>> {
+        self.outlet.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Sets the connection that the replies go out on.
-    pub(super) fn open(&self, connection: &MidiEndpointConnection) {
-        *self.lock() = Some(connection.clone());
+    pub(super) fn open(&self, outlet: &Outlet) {
+        *self.lock() = Some(outlet.clone());
     }
 
     /// Lets go of the connection, so nothing more goes out.
@@ -477,12 +475,12 @@ impl Answers {
     ///
     /// Thread: the API's.
     pub(super) fn answer(&self, words: [u32; 4]) {
-        let connection = self.lock();
-        let Some(connection) = connection.as_ref() else {
+        let outlet = self.lock();
+        let Some(outlet) = outlet.as_ref() else {
             return;
         };
         self.replies.answer(words, |packet| {
-            connection.SendMultipleMessagesWordArray(self.now, 0, 4, &packet);
+            outlet.send(self.now, &packet);
         });
     }
 }

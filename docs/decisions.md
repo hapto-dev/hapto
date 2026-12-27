@@ -7401,9 +7401,18 @@ messages wait in the service's queue, and the service drops the ones that still
 wait when the connection closes, the note-offs of the close among them. So what
 a slow device hasn't taken yet waits in the output's own room, and a SysEx dump
 has to fit there. In Microsoft's code, a send that finds the queue full waits
-up to a second for room. A send that finds none, or that the service reads too
-late, counts as refused. Such a message can still reach the device, so the
-output holds the notes and pedals that it starts, and ends them later.
+up to a second for room, and for its receipt until the service has read nothing
+for one second, or four in newer versions. A send that gets neither counts as
+refused. Such a message can still reach the device, so the output holds the
+notes and pedals that it starts, and ends them later.
+
+Sends on one connection take turns, in the order that they came, the replies on
+the app's own endpoint too. Microsoft's code can miss the receipt of one of two
+sends that run at once, and the ports of an interface share a connection. That
+port then stood still for up to four seconds. A turn costs a port 0.2 ms at a
+chord on two ports at once, and about 1 ms on six. A connection for each port
+would cost less, but the service closes one connection at a time, so a port
+would again wait a second for another device that closes slowly.
 
 What an output sends follows what its endpoint takes:
 

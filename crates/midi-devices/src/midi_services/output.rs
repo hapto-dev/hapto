@@ -148,7 +148,7 @@ impl Output {
 
     /// Ends the thread, waiting for it at most [`CLOSE_WAIT`].
     ///
-    /// A send waits up to a second for room in the service's queue, so a
+    /// A send can wait for seconds while the service reads nothing, so a
     /// thread can still be in one then. It is left behind, the writer hands
     /// it nothing more, and it gives up its share of the connection when it
     /// ends.
@@ -221,7 +221,7 @@ struct Sender {
 
 impl Sender {
     fn new(share: Share, place: Place, now: u64, shared: Arc<Shared>) -> Sender {
-        let limit = share.connection().GetSupportedMaxMidiWordsPerTransmission();
+        let limit = share.outlet().limit();
         Sender {
             share,
             place,
@@ -246,18 +246,13 @@ impl Sender {
     /// Sends `words`, whole messages, and returns whether the service took
     /// them.
     ///
-    /// A send waits until the service has read the message, or for up to a
-    /// second for room in a full queue. One that the service reads too late
-    /// counts as not taken, though it still goes out. A result that says the
-    /// connection is closed marks the output left.
+    /// A send waits up to a second for room in a full queue, and then until the
+    /// service has read the message, which the API gives up on after one to
+    /// four seconds, by its version. A message that is read later counts as not
+    /// taken, though it still goes out. A result that says the connection is
+    /// closed marks the output left.
     fn send(&self, words: &[u32]) -> bool {
-        let Ok(count) = u32::try_from(words.len()) else {
-            return false;
-        };
-        let sent = self
-            .share
-            .connection()
-            .SendMultipleMessagesWordArray(self.now, 0, count, words);
+        let sent = self.share.outlet().send(self.now, words);
         if sent.contains(MidiSendMessageResults::EndpointConnectionClosedOrInvalid) {
             self.shared.left.store(true, Ordering::Release);
         }
@@ -298,9 +293,9 @@ impl Sink for Sender {
 /// The most words in one send of a SysEx, which a synth on a DIN cable takes
 /// in a sixth of a second.
 ///
-/// The service refuses a send once nothing has left its queue for a second. A
-/// send as long as a connection allows takes such a synth two thirds of
-/// that, and longer while another app plays it.
+/// A send fails once the service has read nothing for a second, or for four in
+/// newer versions. A send as long as a connection allows takes such a synth
+/// two thirds of a second, and longer while another app plays it.
 const SEND_WORDS: usize = 170;
 
 /// Returns how many words one send of a SysEx holds under the connection's
