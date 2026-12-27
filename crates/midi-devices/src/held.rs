@@ -227,6 +227,27 @@ impl Held {
         }
     }
 
+    /// Reads one packet that the device refused but may still get, as from a
+    /// queue that is read late. What it starts is held, and what it ends stays
+    /// held.
+    ///
+    /// Thread: any. Allocates nothing.
+    #[cfg_attr(
+        not(any(hapto_backend, test)),
+        expect(dead_code, reason = "only a backend's output feed is refused")
+    )]
+    pub(crate) fn read_refused(&mut self, words: [u32; 4]) {
+        let mut started = Held::new();
+        started.read(words);
+        for (group, started) in self.groups.iter_mut().zip(&started.groups) {
+            for (keys, started) in group.notes.iter_mut().zip(&started.notes) {
+                *keys |= started;
+            }
+            group.damper |= started.damper;
+            group.sostenuto |= started.sostenuto;
+        }
+    }
+
     fn note(&mut self, group: u8, channel: u8, note: u8, on: bool) {
         let Some(keys) = self
             .groups
@@ -388,6 +409,28 @@ mod tests {
         ));
         assert_eq!(released(&mut held), [ending(0, 0, Ended::Note(60))]);
         assert_eq!(held, Held::new(), "a release holds nothing after it");
+    }
+
+    #[test]
+    fn a_refused_packet_starts_what_it_starts_and_ends_nothing() {
+        let mut held = Held::new();
+        held.read(on(0, 60));
+        held.read_refused(midi_1(
+            0,
+            Midi1Message::NoteOff {
+                note: 60,
+                velocity: 0,
+            },
+        ));
+        held.read_refused(on(0, 64));
+        held.read_refused(cc(0, DAMPER, 127));
+        held.read_refused(cc(0, DAMPER, 0));
+        let ends = [
+            Ended::Note(60),
+            Ended::Note(64),
+            Ended::Pedal(Pedal::Damper),
+        ];
+        assert_eq!(released(&mut held), ends.map(|what| ending(0, 0, what)));
     }
 
     #[test]

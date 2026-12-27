@@ -27,8 +27,8 @@ use windows_core::{EventRevoker, GUID, Interface};
 
 use super::bindings::{
     IMidiEndpointConnectionSource, IMidiMessageReceivedEventSource, MidiEndpointConnection,
-    MidiMessageProcessingPluginAddResult, MidiMessageReceivedEventArgs, MidiSession,
-    MidiVirtualDevice,
+    MidiEndpointConnectionSettings, MidiMessageProcessingPluginAddResult,
+    MidiMessageReceivedEventArgs, MidiSession, MidiVirtualDevice,
 };
 use super::detect::Detected;
 use super::endpoints::{Place, Route};
@@ -284,7 +284,14 @@ fn open(
         Some(session) => session.clone(),
         None => session.insert(detected.session(app_name())?).clone(),
     };
-    let handle = session.CreateEndpointConnection(endpoint)?;
+    // A send returns once the service has read the message. An output closes
+    // its connection right after it ended its notes, and the service drops
+    // what a connection that closes still has in its queue. The connection
+    // doesn't open itself again after its device left, because the app opens
+    // the device again.
+    let (receipt, reconnects) = (true, false);
+    let settings = MidiEndpointConnectionSettings::CreateInstance2(receipt, reconnects).ok()?;
+    let handle = session.CreateEndpointConnection2(endpoint, &settings)?;
     let id = handle
         .cast::<IMidiEndpointConnectionSource>()
         .ok()?

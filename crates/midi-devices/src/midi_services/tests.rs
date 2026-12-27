@@ -3,17 +3,19 @@
 //! 25H2 or later, each from a folder with Microsoft's
 //! `Windows.Devices.Midi2.dll` or from one without it.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::time::Duration;
 
 use hapto_testkit::sync::wait_until;
 use hapto_ump::{Event, EventList};
-use windows_core::{GUID, Interface};
+use windows_core::{EventRevoker, GUID, Interface};
 
 use super::bindings::{
-    IMidiEndpointConnectionSource, MidiDeclaredEndpointInfo, MidiEndpointConnection,
-    MidiFunctionBlock, MidiFunctionBlockDirection, MidiGroup, MidiMessageProcessingPluginAddResult,
-    MidiSession, MidiVirtualDevice, MidiVirtualDeviceCreationConfig,
+    IMidiEndpointConnectionSource, IMidiMessageReceivedEventSource, MidiDeclaredEndpointInfo,
+    MidiEndpointConnection, MidiFunctionBlock, MidiFunctionBlockDirection, MidiGroup,
+    MidiMessageProcessingPluginAddResult, MidiSession, MidiVirtualDevice,
+    MidiVirtualDeviceCreationConfig,
 };
 use super::detect::{Detected, detect};
 use super::time::ticks_in;
@@ -727,6 +729,114 @@ fn closing_an_output_ends_its_notes_and_pedals_on_their_group() {
         words,
         [[0x4380_3C00, 0x8000_0000, 0, 0], [0x43B0_4000, 0, 0, 0]]
     );
+}
+
+/// Another app's synth on an endpoint, which counts the notes that are on and
+/// can be slow.
+struct Synth {
+    /// How many note-ons less note-offs came.
+    on: Arc<AtomicI32>,
+    /// Whether it takes a millisecond over each message, as a synth on a DIN
+    /// cable does.
+    slow: Arc<AtomicBool>,
+    session: MidiSession,
+    connection: GUID,
+}
+
+impl Synth {
+    fn new(detected: Detected, endpoint: &str) -> Synth {
+        let session = detected.session("Hapto's synth").expect("a session");
+        let connection = session
+            .CreateEndpointConnection(endpoint)
+            .expect("a connection");
+        let on = Arc::<AtomicI32>::default();
+        let slow = Arc::<AtomicBool>::default();
+        let (counts, waits) = (Arc::clone(&on), Arc::clone(&slow));
+        connection
+            .cast::<IMidiMessageReceivedEventSource>()
+            .expect("a source")
+            .MessageReceived(move |_, args| {
+                let mut words = [0; 4];
+                if let Some(args) = args.as_ref() {
+                    args.FillWordArray(0, &mut words);
+                }
+                // A sleep of a millisecond would last longer.
+                let start = std::time::Instant::now();
+                while waits.load(Ordering::Acquire) && start.elapsed() < Duration::from_millis(1) {
+                    std::hint::spin_loop();
+                }
+                match words[0] >> 20 & 0xF {
+                    0x9 => counts.fetch_add(1, Ordering::AcqRel),
+                    0x8 => counts.fetch_sub(1, Ordering::AcqRel),
+                    _ => 0,
+                };
+            })
+            .map(EventRevoker::into_token)
+            .expect("a handler");
+        assert!(connection.Open(), "the synth opens");
+        let connection = connection
+            .cast::<IMidiEndpointConnectionSource>()
+            .expect("a connection's source")
+            .ConnectionId();
+        Synth {
+            on,
+            slow,
+            session,
+            connection,
+        }
+    }
+
+    fn on(&self) -> i32 {
+        self.on.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Synth {
+    fn drop(&mut self) {
+        self.session.DisconnectEndpointConnection(self.connection);
+    }
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn an_output_that_closes_ends_its_notes_on_a_synth_that_is_behind() {
+    let detected = detect().expect("this PC can use Windows MIDI Services");
+    let mut devices = Devices::with_api(MidiApi::WindowsMidiServices).expect("the backend opens");
+    let (a, b) = ("Hapto Behind A", "Hapto Behind B");
+    let _loopback = Loopback::new(detected, a, b);
+    let device = listed(&mut devices, a, Direction::Output);
+    let far = listed(&mut devices, b, Direction::Input);
+    let endpoint = |device: &Device| watch::place(device.id()).expect("its place").endpoint;
+    let synth = Synth::new(detected, &endpoint(&far));
+    let (mut outputs, mut writer) = outputs(1024);
+    for round in 0..3 {
+        outputs.open(&device).expect("side A opens");
+        let chord: Vec<Event> = (60..70)
+            .map(|key| Event::new(0, [0x4090_0000 | key << 8, 0xC800_0000, 0, 0]))
+            .collect();
+        write_now(&mut writer, &chord);
+        wait_until("the chord", || synth.on() == 10);
+        synth.slow.store(true, Ordering::Release);
+        // Another app fills the queue before the synth and goes, so what the
+        // output sends waits. A stamp of its own keeps each message apart.
+        {
+            let other = Sender::new(detected, &endpoint(&device));
+            let now = detected.clock_now();
+            for value in 0..4000_u32 {
+                other.send_at(now + u64::from(value), &volume(value)[..2]);
+            }
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        let wheel: Vec<Event> = (0..20).map(|v| Event::new(0, volume(v))).collect();
+        write_now(&mut writer, &wheel);
+        // The service has them by then, and they wait for the synth.
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(outputs.close(device.id()), "side A closes");
+        synth.slow.store(false, Ordering::Release);
+        wait_until(&format!("the chord of round {round} to end"), || {
+            synth.on() == 0
+        });
+    }
 }
 
 #[test]

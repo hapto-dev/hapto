@@ -137,7 +137,8 @@ pub(crate) enum Next {
 pub(crate) struct Feed {
     device: DeviceId,
     takes: Takes,
-    /// What the device holds down of what the output sent it.
+    /// What the device holds down of what the output sent it, or may hold,
+    /// because a message that it refused can still reach it.
     held: Held,
     /// What the events so far leave down, whether or not the device took
     /// them. What it holds beside this, it refused to end.
@@ -327,6 +328,7 @@ impl Feed {
         if takes_packet(sink, packet.words) {
             self.held.read(counted);
         } else {
+            self.held.read_refused(counted);
             self.owed = true;
             ring.count_dropped();
         }

@@ -247,7 +247,20 @@ fn a_loss_while_the_device_is_busy_ends_its_notes_once_it_takes_one() {
     device.refuses = 3;
     run(&mut feed, &mut ring, START, &mut device);
     run(&mut feed, &mut ring, START, &mut device);
-    assert_eq!(device.sent, [vec![0x80, 60, 64], vec![0x80, 64, 64]]);
+    let ended: Vec<u8> = device.sent.iter().map(|sent| sent[1]).collect();
+    assert_eq!(ended, [60, 64, 67], "and the key that it may still get");
+}
+
+#[test]
+fn a_refused_note_or_pedal_that_the_device_may_still_get_ends_at_the_close() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    device.refuses = 2;
+    producer.push(START, note_on(60));
+    producer.push(START, damper(u32::MAX));
+    run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(device.sent, [[0; 0]; 0], "it plays on for the player");
+    feed.close(&ring, &mut device);
+    assert_eq!(device.sent, [vec![0x80, 60, 64], vec![0xB0, 64, 0]]);
 }
 
 #[test]

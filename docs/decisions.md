@@ -7386,12 +7386,20 @@ showed. Hapto leaves it as it is.
 Each output has a thread of its own, as a WinMM output has, which sends each
 event through D115's feed when it is due, with the connection's
 `SendMultipleMessagesWordArray`, for the service to send at once. Each
-message goes in a send of its own. A SysEx goes whole, in as few sends as the
-connection's limit on the words of one send allows, and each send holds whole
-packets. The first send that fails drops the rest, and so does a close, which
-the thread sees between two sends. In Microsoft's code, a send that finds the
-service's queue full waits up to a second for room. One that still finds it
-full is made once more, as a WinMM send is to a device that says it is busy.
+message goes in a send of its own. A SysEx goes in sends of whole packets, of
+at most 170 words each, which a synth on a DIN cable takes in a sixth of a
+second. The first send that fails drops the rest, and so does a close, which
+the thread sees between two sends.
+
+The connection asks the API to return from a send once the service has read
+the message, which takes about 21 µs on the output's own thread. Without
+that, messages wait in the service's queue, and the service drops the ones
+that still wait when the connection closes, the note-offs of the close among
+them. In Microsoft's code, a send that finds the queue full waits up to a
+second for room. A send that finds none, or that the service reads too late,
+counts as refused. Such a message can still reach the device, so the output
+holds the notes and pedals that it starts, and ends them later.
+
 What an output sends follows what its endpoint takes:
 
 - A MIDI 1.0 cable gets D114's downgrade, as a WinMM port does, on the

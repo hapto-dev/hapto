@@ -246,22 +246,18 @@ impl Sender {
     /// Sends `words`, whole messages, and returns whether the service took
     /// them.
     ///
-    /// A send that finds the service's queue full is made once more, as a
-    /// WinMM send is to a device that says it is busy. A result that says
-    /// the connection is closed marks the output left.
+    /// A send waits until the service has read the message, or for up to a
+    /// second for room in a full queue. One that the service reads too late
+    /// counts as not taken, though it still goes out. A result that says the
+    /// connection is closed marks the output left.
     fn send(&self, words: &[u32]) -> bool {
         let Ok(count) = u32::try_from(words.len()) else {
             return false;
         };
-        let send = || {
-            self.share
-                .connection()
-                .SendMultipleMessagesWordArray(self.now, 0, count, words)
-        };
-        let mut sent = send();
-        if sent.contains(MidiSendMessageResults::BufferFull) {
-            sent = send();
-        }
+        let sent = self
+            .share
+            .connection()
+            .SendMultipleMessagesWordArray(self.now, 0, count, words);
         if sent.contains(MidiSendMessageResults::EndpointConnectionClosedOrInvalid) {
             self.shared.left.store(true, Ordering::Release);
         }

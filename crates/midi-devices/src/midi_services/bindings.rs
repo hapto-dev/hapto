@@ -1352,9 +1352,57 @@ windows_core::imp::define_winrt_interface!(
     IMidiEndpointConnectionSettings_Vtbl,
     0x8087b303_0519_c0de_31d1_dd0010007000
 );
+impl IMidiEndpointConnectionSettings {
+    pub fn WaitForEndpointReceiptOnSend(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).WaitForEndpointReceiptOnSend)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+    pub fn AutoReconnect(&self) -> bool {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            let hresult__ = (windows_core::Interface::vtable(self).AutoReconnect)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            );
+            debug_assert!(hresult__.0 == 0);
+            result__
+        }
+    }
+}
 #[repr(C)]
 pub struct IMidiEndpointConnectionSettings_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
+    pub WaitForEndpointReceiptOnSend:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub AutoReconnect:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+}
+windows_core::imp::define_winrt_interface!(
+    IMidiEndpointConnectionSettingsFactory,
+    IMidiEndpointConnectionSettingsFactory_Vtbl,
+    0x8087b303_0519_c0de_31d1_ff0010007000
+);
+#[repr(C)]
+pub struct IMidiEndpointConnectionSettingsFactory_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub CreateInstance: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        bool,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub CreateInstance2: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        bool,
+        bool,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
 }
 windows_core::imp::define_winrt_interface!(
     IMidiEndpointConnectionSource,
@@ -7625,6 +7673,61 @@ windows_core::imp::interface_hierarchy!(
     windows_core::IUnknown,
     windows_core::IInspectable
 );
+impl MidiEndpointConnectionSettings {
+    pub fn new() -> windows_core::Result<Self> {
+        Self::IActivationFactory(|f| f.ActivateInstance::<Self>())
+    }
+    fn IActivationFactory<
+        R,
+        F: FnOnce(&windows_core::imp::IGenericFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            MidiEndpointConnectionSettings,
+            windows_core::imp::IGenericFactory,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    pub fn CreateInstance(waitforendpointreceiptonsend: bool) -> windows_core::Result<Self> {
+        Self::IMidiEndpointConnectionSettingsFactory(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateInstance)(
+                windows_core::Interface::as_raw(this),
+                waitforendpointreceiptonsend,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        })
+    }
+    pub fn CreateInstance2(
+        waitforendpointreceiptonsend: bool,
+        autoreconnect: bool,
+    ) -> windows_core::Result<Self> {
+        Self::IMidiEndpointConnectionSettingsFactory(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateInstance2)(
+                windows_core::Interface::as_raw(this),
+                waitforendpointreceiptonsend,
+                autoreconnect,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        })
+    }
+    fn IMidiEndpointConnectionSettingsFactory<
+        R,
+        F: FnOnce(&IMidiEndpointConnectionSettingsFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            MidiEndpointConnectionSettings,
+            IMidiEndpointConnectionSettingsFactory,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
 impl windows_core::RuntimeType for MidiEndpointConnectionSettings {
     const SIGNATURE: windows_core::imp::ConstBuffer =
         windows_core::imp::ConstBuffer::for_class::<Self, IMidiEndpointConnectionSettings>();

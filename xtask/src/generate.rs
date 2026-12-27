@@ -56,6 +56,7 @@ const MIDI_SERVICES_TYPES: &[&str] = &[
     "Windows.Devices.Midi2.MidiGroup",
     "Windows.Devices.Midi2.MidiSession",
     "Windows.Devices.Midi2.MidiEndpointConnection",
+    "Windows.Devices.Midi2.MidiEndpointConnectionSettings",
     "Windows.Devices.Midi2.MidiMessageReceivedEventArgs",
     "Windows.Devices.Midi2.MidiClock",
     "Windows.Devices.Midi2.Enumeration.MidiEndpointDeviceWatcher",
