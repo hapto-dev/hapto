@@ -295,11 +295,19 @@ impl Sink for Sender {
     }
 }
 
+/// The most words in one send of a SysEx, which a synth on a DIN cable takes
+/// in a sixth of a second.
+///
+/// The service refuses a send once nothing has left its queue for a second. A
+/// send as long as a connection allows takes such a synth two thirds of
+/// that, and longer while another app plays it.
+const SEND_WORDS: usize = 170;
+
 /// Returns how many words one send of a SysEx holds under the connection's
-/// `limit` on one send. That is a whole number of 7-bit packets, of two
-/// words each, and at least one packet.
+/// `limit` on one send and [`SEND_WORDS`]. That is a whole number of 7-bit
+/// packets, of two words each, and at least one packet.
 fn per_send(limit: u32) -> usize {
-    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let limit = usize::try_from(limit).map_or(SEND_WORDS, |limit| limit.min(SEND_WORDS));
     (limit / 2).max(1) * 2
 }
 
@@ -309,8 +317,8 @@ mod tests {
 
     #[test]
     fn a_send_of_a_sysex_holds_whole_packets_and_at_least_one() {
-        assert_eq!(per_send(684), 684);
-        assert_eq!(per_send(685), 684);
+        assert_eq!(per_send(684), SEND_WORDS);
+        assert_eq!(per_send(101), 100);
         assert_eq!(per_send(1), 2);
         assert_eq!(per_send(0), 2);
     }
