@@ -61,6 +61,10 @@ pub const MAX_OUTPUTS: usize = 16;
 /// next block's arrive, so the room holds two blocks of the most MIDI a
 /// block can send.
 ///
+/// What a slow device hasn't taken yet waits in the room too. An event holds
+/// six bytes of a SysEx, so a dump of 24 KB to a synth on a DIN cable needs
+/// room for 4,096 events. An event that finds no room is dropped and counted.
+///
 /// # Examples
 ///
 /// ```no_run

@@ -7395,14 +7395,15 @@ at most 170 words each, which a synth on a DIN cable takes in a sixth of a
 second. The first send that fails drops the rest, and so does a close, which
 the thread sees between two sends.
 
-The connection asks the API to return from a send once the service has read
-the message, which takes about 21 µs on the output's own thread. Without
-that, messages wait in the service's queue, and the service drops the ones
-that still wait when the connection closes, the note-offs of the close among
-them. In Microsoft's code, a send that finds the queue full waits up to a
-second for room. A send that finds none, or that the service reads too late,
-counts as refused. Such a message can still reach the device, so the output
-holds the notes and pedals that it starts, and ends them later.
+The connection asks the API to return from a send once the service has read the
+message, which takes about 21 µs on the output's own thread. Without that,
+messages wait in the service's queue, and the service drops the ones that still
+wait when the connection closes, the note-offs of the close among them. So what
+a slow device hasn't taken yet waits in the output's own room, and a SysEx dump
+has to fit there. In Microsoft's code, a send that finds the queue full waits
+up to a second for room. A send that finds none, or that the service reads too
+late, counts as refused. Such a message can still reach the device, so the
+output holds the notes and pedals that it starts, and ends them later.
 
 What an output sends follows what its endpoint takes:
 
