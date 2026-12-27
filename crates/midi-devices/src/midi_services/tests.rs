@@ -620,7 +620,7 @@ fn a_winmm_output_that_sends_only_sysex_finds_its_device_gone() {
 
 #[test]
 #[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
-fn a_device_that_closes_slowly_holds_up_no_other() {
+fn a_port_of_an_open_interface_closes_at_once_beside_a_device_that_closes_slowly() {
     let mut slow = Pair::new("Hapto Slow A", "Hapto Slow B");
     // Two shares of another device's connection, so the service has nothing
     // to do when one goes.

@@ -2010,7 +2010,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   that is behind. The service dropped the note-offs, and the notes stayed on.
 - Through Windows MIDI Services, a long SysEx to a synth on a DIN cable goes
   out whole while another app plays the synth. The service refused the rest.
-- Through Windows MIDI Services, a device that takes a second to close holds up
-  no other device.
+- Through Windows MIDI Services, closing one port of an interface that stays
+  open no longer waits for another device that takes a second to close.
 - On Windows, an app keeps to Windows MIDI Services when its first look at the
   service fails. It read through WinMM until it ended.
