@@ -56,7 +56,11 @@ impl Direction {
 ///   service keeps a USB device's id in any socket when the device has a
 ///   serial number.
 ///
-/// Compare it, keep it and log it, but don't rely on its text.
+/// Compare it, keep it and log it, but don't rely on its text. An app that
+/// stores a choice of device stores [`as_str`](Self::as_str), the device's
+/// name and [`Devices::api`](crate::Devices::api). It looks for the id first
+/// and then for the name, because an id can change: each API has ids of its
+/// own, some devices have no serial number, and an app can rename its ports.
 ///
 /// # Examples
 ///
