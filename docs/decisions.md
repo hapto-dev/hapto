@@ -5170,11 +5170,16 @@ system are a boundary of their own: `unsafe` is allowed in the backend's module
 alone, under the exporters' rules.
 
 A device is named by a `DeviceId` that survives the system's renumbering. On
-WinMM it is the device's interface path, or its name for one that has none,
-such as the system's software synth, with its place among the devices that
-share that string, and its direction. Its name is kept apart, for showing. The
-ports of a MIDI 2.0 device share its path, and the device can turn one of them
-off. So each port keeps its place for as long as WinMM lists its name.
+WinMM it is the device's interface path, or `name:` and its name for one that
+has none, such as the system's software synth, with its place among the devices
+that share that string, and its direction. Its name is kept apart, for showing.
+The ports of a MIDI 2.0 device share its path, and the device can turn one of
+them off. So each port keeps its place for as long as WinMM lists its name. An
+id can still change, because each API has ids of its own, some devices have no
+serial number and an app can rename its ports. So an app that stores a choice
+keeps the id, the name and the API, and looks for the name where the id finds
+nothing.
+
 `Devices` holds the list on the main thread, and its `tick` reads it again
 when it may have changed and tells what came and went. On WinMM a system
 notification marks the list from any thread, and the tick reads it half a

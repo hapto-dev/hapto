@@ -135,10 +135,11 @@ fn listed(direction: Direction) -> Vec<(Device, u32)> {
             continue;
         };
         // A device with no interface path, such as the system's software
-        // synth, is keyed by its name.
+        // synth, is keyed by its name, marked so that no name can be taken for
+        // the key of another kind of device.
         let key = interface(direction, index)
             .filter(|path| !path.is_empty())
-            .unwrap_or_else(|| name.clone());
+            .unwrap_or_else(|| format!("name:{name}"));
         entries.push((name, key, index));
     }
     placed(direction, entries, &mut places)
