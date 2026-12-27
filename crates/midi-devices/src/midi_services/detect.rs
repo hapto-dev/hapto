@@ -95,14 +95,15 @@ impl Detected {
     pub(crate) fn create_loopback(self, a: &str, b: &str) -> Result<windows_core::GUID, String> {
         // The service keeps a loopback's unique id across its sides, puts it
         // in each side's endpoint id, and refuses a second loopback with an
-        // id that one already has. So the id holds the test's process and a
-        // hash of side A's name: two pairs in one test get two ids, and a
-        // pair made again under the same names comes back with the same
-        // endpoint ids.
+        // id that one already has. So the id is a hash of side A's name: two
+        // pairs in one test get two ids, and a pair made again under the
+        // same names comes back with the same endpoint ids. Every run has the
+        // same ids, because Windows keeps an entry for each for good, and
+        // every app's first list takes longer with each.
         let hash = a.bytes().fold(0x811C_9DC5_u32, |hash, byte| {
             (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
         });
-        let unique = format!("hapto{}x{hash:08x}", std::process::id());
+        let unique = format!("hapto{hash:08x}");
         let side =
             |name: &str| MidiLoopbackEndpointDefinition::CreateInstance3(name, name, &unique);
         let config = MidiLoopbackCreationConfig::CreateInstance(

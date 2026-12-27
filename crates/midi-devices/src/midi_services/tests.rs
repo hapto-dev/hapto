@@ -20,7 +20,7 @@ use super::bindings::{
 use super::connections::Share;
 use super::detect::{Detected, detect};
 use super::time::ticks_in;
-use super::watch;
+use super::{own, watch};
 use crate::backend_tests::{frame, joined, packets, read_slots_until, read_until, sysex};
 use crate::{
     ApiError, Device, Devices, Direction, Inputs, InputsReader, Instant, MidiApi, inputs, outputs,
@@ -244,7 +244,12 @@ impl Virtual {
     fn new(detected: Detected, name: &str) -> Virtual {
         let info = MidiDeclaredEndpointInfo::new().expect("the endpoint's info");
         info.SetName(name);
-        info.SetProductInstanceId(&format!("hapto{}", std::process::id()));
+        // The same in every run, as a loopback's id is. The service ends when
+        // it is asked for an id that a device has.
+        let id = "hapto-virtual";
+        wait_until("the last run's device to go", || !own::is_held(id));
+        let _turn = own::Turn::take().expect("the turn to make a device");
+        info.SetProductInstanceId(id);
         info.SetSupportsMidi10Protocol(true);
         info.SetSupportsMidi20Protocol(true);
         info.SetHasStaticFunctionBlocks(false);
