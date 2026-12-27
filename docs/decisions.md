@@ -7351,7 +7351,9 @@ session.
 An endpoint has one connection while any of its inputs or outputs is open,
 which they share. The connection opens with the first of them, on the thread
 that opens it, and closes with the last, so no backend thread holds it,
-because the API's objects can be used from any thread. A connection is kept
+because the API's objects can be used from any thread. The backend's lock is
+free while a connection closes, because the service takes a second or more to
+close one whose queue is full. A connection is kept
 by its endpoint's arrival, which is new each time the endpoint comes. So an
 endpoint that went and came back opens on a new connection, even while an
 output that was open on the old one hasn't closed yet. The first input is on

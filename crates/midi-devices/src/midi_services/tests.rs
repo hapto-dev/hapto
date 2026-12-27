@@ -17,6 +17,7 @@ use super::bindings::{
     MidiMessageProcessingPluginAddResult, MidiSession, MidiVirtualDevice,
     MidiVirtualDeviceCreationConfig,
 };
+use super::connections::Share;
 use super::detect::{Detected, detect};
 use super::time::ticks_in;
 use super::watch;
@@ -610,6 +611,50 @@ fn a_winmm_output_that_sends_only_sysex_finds_its_device_gone() {
         !closed.is_empty()
     });
     assert_eq!(closed, [device]);
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn a_device_that_closes_slowly_holds_up_no_other() {
+    let mut slow = Pair::new("Hapto Slow A", "Hapto Slow B");
+    // Two shares of another device's connection, so the service has nothing
+    // to do when one goes.
+    let other = Pair::new("Hapto Beside A", "Hapto Beside B");
+    let place = watch::place(other.output.id()).expect("its place");
+    let detected = other.sender.detected;
+    let share = || Share::new(detected, &place).expect("a share");
+    let (_stays, goes) = (share(), share());
+    let (flowing, closing) = (AtomicBool::new(true), AtomicBool::new(false));
+    let (closed, beside) = std::thread::scope(|scope| {
+        // A flood keeps the queue before the input full, and the service then
+        // takes about a second to close it.
+        scope.spawn(|| {
+            let clocks = [0x1FF8_0000; 340];
+            while flowing.load(Ordering::Relaxed) {
+                let connection = &slow.sender.connection;
+                connection.SendMultipleMessagesWordArray(0, 0, 340, &clocks);
+            }
+        });
+        let close = scope.spawn(|| {
+            std::thread::sleep(Duration::from_secs(1));
+            closing.store(true, Ordering::Release);
+            let start = std::time::Instant::now();
+            assert!(slow.inputs.close(slow.input.id()));
+            start.elapsed()
+        });
+        wait_until("the slow close to begin", || {
+            closing.load(Ordering::Acquire)
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        let start = std::time::Instant::now();
+        drop(goes);
+        let beside = start.elapsed();
+        let closed = close.join().expect("the input closes");
+        flowing.store(false, Ordering::Relaxed);
+        (closed, beside)
+    });
+    println!("the slow close took {closed:?}, and the one beside it {beside:?}");
+    assert!(beside < Duration::from_millis(100), "{beside:?}");
 }
 
 #[test]

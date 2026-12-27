@@ -51,6 +51,21 @@ struct Connections {
     open: BTreeMap<u64, Connection>,
 }
 
+impl Connections {
+    /// Takes out the connection to the endpoint that came as `arrival`, if
+    /// nothing is left on it.
+    ///
+    /// It closes as it drops, which takes a second or more while its device
+    /// takes nothing. So the caller drops it once the lock is free, or every
+    /// other device would wait for this one.
+    #[must_use]
+    fn take_unused(&mut self, arrival: u64) -> Option<Connection> {
+        let connection = self.open.get(&arrival)?;
+        let unused = connection.outputs == 0 && lock(&connection.readings).is_empty();
+        unused.then(|| self.open.remove(&arrival)).flatten()
+    }
+}
+
 /// One endpoint's open connection, which closes when it drops.
 struct Connection {
     /// The session that the connection is in.
@@ -127,15 +142,14 @@ pub(super) fn attach(
 pub(super) fn detach(place: &Place, id: u64) -> Option<Producer> {
     let mut connections = connections();
     let connection = connections.open.get(&place.arrival)?;
-    let (producer, unused) = {
+    let producer = {
         let mut readings = lock(&connection.readings);
         let reading = readings.iter().position(|reading| reading.id == id)?;
-        let producer = readings.swap_remove(reading).producer;
-        (producer, readings.is_empty() && connection.outputs == 0)
+        readings.swap_remove(reading).producer
     };
-    if unused {
-        connections.open.remove(&place.arrival);
-    }
+    let unused = connections.take_unused(place.arrival);
+    drop(connections);
+    drop(unused);
     Some(producer)
 }
 
@@ -183,9 +197,9 @@ impl Drop for Share {
             return;
         };
         connection.outputs = connection.outputs.saturating_sub(1);
-        if connection.outputs == 0 && lock(&connection.readings).is_empty() {
-            connections.open.remove(&self.arrival);
-        }
+        let unused = connections.take_unused(self.arrival);
+        drop(connections);
+        drop(unused);
     }
 }
 
