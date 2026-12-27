@@ -630,3 +630,15 @@ fn a_send_to_one_slot_reaches_that_port_alone() {
     assert_eq!(first.heard(|heard| heard.len() >= 3), [0x90, 0x3E, 0x64]);
     assert_eq!(second.heard(|heard| heard.len() >= 3), [0x90, 0x3E, 0x64]);
 }
+
+#[test]
+fn a_program_that_puts_its_process_in_its_names_keeps_its_id() {
+    let process = std::process::id();
+    // This test's thread opens the client, as a synth's MIDI thread does.
+    let name = format!("Synth input port ({process}:0)");
+    let _synth = Fake::synth(&name);
+    let device = listed(&name, Direction::Output);
+    let id = device.id().as_str();
+    assert!(id.contains("(pid:0)"), "{id}");
+    assert!(!id.contains(&process.to_string()), "{id}");
+}

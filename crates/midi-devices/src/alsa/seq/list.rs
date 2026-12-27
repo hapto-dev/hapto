@@ -18,7 +18,7 @@ pub(crate) struct PortEntry {
     pub(crate) name: String,
     /// The sound card that the client stands for, if any.
     pub(crate) card: Option<u32>,
-    /// The number of the client's process, which the kernel gives.
+    /// The number of the client's process.
     pub(crate) process: Option<u32>,
     pub(crate) caps: Caps,
     /// Whether the port is a card's own, and not a virtual card's, whose
@@ -123,9 +123,17 @@ impl ClientInfo {
     }
 
     /// Returns the number of the client's process, if it is a program.
+    ///
+    /// The sequencer gives the number of the thread that opened the client,
+    /// which is the process's own only for its main thread.
     fn process(&self) -> Option<u32> {
         // SAFETY: the info, filled.
-        u32::try_from(unsafe { sys::snd_seq_client_info_get_pid(self.0) }).ok()
+        let thread = u32::try_from(unsafe { sys::snd_seq_client_info_get_pid(self.0) }).ok()?;
+        let status = std::fs::read_to_string(format!("/proc/{thread}/status")).unwrap_or_default();
+        let process = status
+            .lines()
+            .find_map(|line| line.strip_prefix("Tgid:")?.trim().parse().ok());
+        Some(process.unwrap_or(thread))
     }
 
     fn version(&self) -> Version {
