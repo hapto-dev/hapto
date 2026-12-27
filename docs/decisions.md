@@ -11767,13 +11767,17 @@ was, so the example gain has no new code.
   another app's.
   Windows MIDI Services keeps the first 32 characters of an id, in lower
   case, in the virtual device's ids, takes no other character, and refuses a
-  second device whose id it keeps the same as one's. After such a refusal
-  every virtual device that the process makes fails, as the test guest
-  showed, so the device layer checks the id as the service keeps it against
-  the service's list and the app's own endpoints first, and returns `Taken`.
-  Microsoft's fix, which refuses the second device alone, reaches Windows 11
-  25H2 and later through Windows Update in the first quarter of 2027. The
-  check stays, because a computer without the update still fails.
+  second device whose id it keeps the same as one's. Until Windows has
+  Microsoft's fix, the service ends at such a request, and every app loses its
+  MIDI devices. So the device layer first asks Windows whether it has a device
+  with the id as the service keeps it, and returns `Taken` if so. The service's
+  list isn't enough, because a device comes into it later than it is made and
+  leaves it before the service lets the id go. A named mutex gives one app of
+  the user's session at a time the turn to ask and to make the device, so two
+  copies that start together can't both find an id free. Microsoft's fix,
+  which refuses the second device alone, reaches Windows 11 25H2 and later
+  through Windows Update in the first quarter of 2027. The check stays,
+  because a computer without the update still fails.
   The cut to 30 leaves each copy's id to `_9` its own there. On macOS an id
   that another app's endpoint has is `Taken` too. An id that the author gives
   holds for every copy, so a second copy offers no endpoint, and the author
@@ -11792,14 +11796,16 @@ was, so the example gain has no new code.
   whether the app's devices are read through Windows MIDI Services or WinMM.
   The service makes a device side, which only the app opens, a client side,
   which other apps list and open, and MIDI 1.0 ports for the client side,
-  which apps on WinMM open. The backend finds the client side through the
-  device's association id, and tells a gone endpoint's client side from
+  which apps on WinMM open. The backend finds the client side by the product
+  instance id in its id, and tells a gone endpoint's client side from
   another app's later one with the same id by the arrival in the list that it
-  first saw. The device lasts while the app's connection to its device side
-  is open. Its input and output share that connection, which closes once the
-  endpoint and every input and output on it have gone. A device whose device
-  side never opened keeps its id in the service while the process lives, so
-  the id stays `Taken` for the next try. Microsoft's API replies for the
+  first saw. `VirtualEndpoint::new` returns once the list holds the client
+  side, or refuses the endpoint after two seconds without it, because no other
+  app could open it. The device lasts while the app's connection to its
+  device side is open. Its input and output share that connection, which
+  closes once the endpoint and every input and output on it have gone. A
+  device whose device side never opened keeps its id in the service until the
+  service restarts, so the id stays `Taken`. Microsoft's API replies for the
   device, from the configuration that made it, which declares the count of
   blocks, to an Endpoint Discovery and to a Function Block Discovery for a
   block that the device has, and keeps both from the connection. Every other

@@ -71,6 +71,7 @@ pub(super) fn takes(id: &str) -> Option<Takes> {
 }
 
 /// Returns whether the list holds an endpoint whose id `matches` accepts.
+#[cfg(test)]
 pub(super) fn has_endpoint(matches: impl Fn(&str) -> bool) -> bool {
     found().endpoints.ids().any(matches)
 }
@@ -187,7 +188,7 @@ fn found() -> MutexGuard<'static, Found> {
 
 /// Applies `edit` to what the watchers found, and counts the change and
 /// marks every list if it changed what the list reads.
-fn change(edit: impl FnOnce(&mut Found) -> bool) {
+pub(super) fn change(edit: impl FnOnce(&mut Found) -> bool) {
     let changed = edit(&mut found());
     if changed {
         CHANGES.fetch_add(1, Ordering::Release);

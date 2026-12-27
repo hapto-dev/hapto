@@ -22,16 +22,24 @@
 //! - each copy's id, from _1 to _9 after an id of 30 characters, is made, and
 //!   an id that the service keeps the same as one that it has is taken;
 //! - a gone endpoint's id hides no other app's later endpoint with that id;
-//! - an id whose device was made and never opened stays taken in the
-//!   process, so the next copy's id is tried;
+//! - an id stays taken until the service has let a dropped endpoint's
+//!   device go, and for good if the device never opened;
+//! - a new endpoint can take a gone one's place while the app still holds
+//!   that;
 //! - a discovery of every block, before any endpoint discovery, gets every
 //!   block;
 //! - after the service restarts, the endpoint is gone and is made again,
 //!   with an id that the service cuts.
 //!
-//! One test needs no service: a product instance id kept as the service
-//! keeps it, and read back from a device's id.
+//! Three tests need no service: a product instance id kept as the service
+//! keeps it, and read back from a device's id, the turn that one app at a
+//! time takes to make a device, and an endpoint that is there only while the
+//! list holds it.
+//!
+//! The service ends when it is asked twice for one id, so no test asks for
+//! an id before Windows has let the last device with it go.
 
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -44,9 +52,11 @@ use super::super::bindings::{
     MidiSession,
 };
 use super::super::detect::{Detected, detect};
+use super::super::endpoints::{Endpoint, Flow, Kind, Place, Route};
 use super::super::watch;
 use crate::backend_tests::read_until;
 use crate::endpoint::stream::Replies;
+use crate::outputs::Takes;
 use crate::{
     BlockDirection, Devices, EndpointError, EndpointInfo, FunctionBlock, Identity, Instant,
     MidiApi, VirtualEndpoint, inputs, outputs,
@@ -219,6 +229,80 @@ fn an_id_is_kept_as_the_service_keeps_it_and_read_back_from_a_devices_id() {
     assert_eq!(listed_product_instance_id(&keys), None);
 }
 
+/// Puts an endpoint with the id `id` in the backend's table, as if it was
+/// made, and returns it.
+fn made(id: &str) -> Arc<super::Own> {
+    let own = Arc::new(super::Own {
+        key: id.to_owned(),
+        pattern: super::pattern(id),
+        place: Place {
+            endpoint: String::new(),
+            route: Route::Own,
+            arrival: u64::MAX,
+        },
+        arrival: Mutex::new(None),
+        dropped: AtomicBool::new(false),
+    });
+    super::own_insert(&own);
+    own
+}
+
+/// Adds the client side of the endpoint whose id is `id` to the list, as the
+/// watcher does, and returns its own id, which takes it out again.
+fn list_client_side(id: &str) -> String {
+    let client = format!(r"\\?\swd#midisrv#midiu_apppub_{id}#{{guid}}");
+    watch::change(|found| {
+        found.endpoints.add(Endpoint {
+            id: client.clone(),
+            name: id.to_owned(),
+            kind: Kind::Midi2(Flow::Both, Takes::Midi2),
+            multi_client: true,
+            arrival: u64::MAX,
+        })
+    });
+    client
+}
+
+#[test]
+fn an_endpoint_is_there_only_while_the_list_holds_it() {
+    let own = made("hapto-staged");
+    assert!(!own.is_there(), "no other app can open it yet");
+    let client = list_client_side("hapto-staged");
+    assert!(own.is_there(), "the list holds it");
+    watch::change(|found| found.endpoints.remove(&client));
+    assert!(!own.is_there(), "the service removed it");
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn a_new_endpoint_takes_a_gone_ones_place_while_that_is_still_held() {
+    let id = "hapto-own-replaced";
+    wait_until_free(id);
+    // What a restart of the service leaves of an endpoint that the app holds.
+    let gone = made(id);
+    let client = list_client_side(id);
+    assert!(gone.is_there());
+    watch::change(|found| found.endpoints.remove(&client));
+    let new = VirtualEndpoint::new(info("Hapto Own Replaced", id)).expect("the new one is made");
+    assert!(!gone.is_there());
+    assert!(!new.is_gone());
+}
+
+#[test]
+fn one_thread_at_a_time_has_the_turn_to_make_a_device() {
+    let turn = super::Turn::take().expect("the first turn");
+    let (tell, told) = std::sync::mpsc::channel();
+    let other = std::thread::spawn(move || {
+        let turn = super::Turn::take();
+        tell.send(turn.is_some()).expect("the test listens");
+    });
+    let early = told.recv_timeout(Duration::from_millis(200));
+    assert!(early.is_err(), "the other thread waits: {early:?}");
+    drop(turn);
+    assert_eq!(told.recv(), Ok(true), "the other thread's turn comes");
+    other.join().expect("the other thread ends");
+}
+
 #[test]
 #[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
 fn the_service_lists_the_endpoint_to_other_apps_and_the_apps_own_lists_leave_it_out() {
@@ -337,20 +421,9 @@ fn a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused_first() 
         .expect("another id is made");
     client_side("hapto-own-twice-2");
     drop((first, second));
-    // A device that another app made, which only the service's list holds,
-    // stands in for a second copy of the app.
-    let detected = detect().expect("this PC can use Windows MIDI Services");
-    let config = super::configuration(&info("Hapto Own Other", "hapto-own-other"))
-        .unwrap_or_else(|part| panic!("the API made no {part}"));
-    let device = detected
-        .create_virtual_device(&config)
-        .expect("the service makes the other app's device");
-    let session = detected.session("Hapto's tests").expect("a session");
-    let connection = session
-        .CreateEndpointConnection(&device.DeviceEndpointDeviceId())
-        .expect("a connection to its device side");
-    connection.AddMessageProcessingPlugin(&device);
-    assert!(connection.Open(), "its device side opens");
+    // A device that another app made stands in for a second copy of the app.
+    let (_device, session, connection) =
+        other_apps_device(&info("Hapto Own Other", "hapto-own-other"));
     client_side("hapto-own-other");
     assert_eq!(
         VirtualEndpoint::new(info("Hapto Own Other", "hapto-own-other")).err(),
@@ -358,11 +431,7 @@ fn a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused_first() 
     );
     VirtualEndpoint::new(info("Hapto Own Other", "hapto-own-other-2"))
         .expect("the process still makes endpoints");
-    let id = connection
-        .cast::<IMidiEndpointConnectionSource>()
-        .expect("a connection's source")
-        .ConnectionId();
-    session.DisconnectEndpointConnection(id);
+    session.DisconnectEndpointConnection(connection);
 }
 
 #[test]
@@ -402,6 +471,14 @@ fn after_the_service_restarts_the_endpoint_is_gone_and_is_made_again() {
     ins.open(again.input()).expect("its input opens again");
 }
 
+/// Waits until Windows has let go of every device whose product instance id
+/// the service keeps as it keeps `id`.
+fn wait_until_free(id: &str) {
+    wait_until("the service to let the id go", || {
+        !super::is_held(&super::kept_id(id))
+    });
+}
+
 /// Returns another app's virtual device, made with the configuration that
 /// `info` declares, with its device side open in a session of the test's
 /// own, and the session and the connection's id, which disconnect it.
@@ -414,6 +491,7 @@ fn other_apps_device(
 ) {
     let detected = detect().expect("this PC can use Windows MIDI Services");
     let config = super::configuration(info).unwrap_or_else(|part| panic!("the API made no {part}"));
+    wait_until_free(&info.product_instance_id);
     let device = detected
         .create_virtual_device(&config)
         .expect("the service makes the other app's device");
@@ -518,23 +596,52 @@ fn a_gone_endpoints_id_hides_no_other_apps_later_endpoint() {
 #[test]
 #[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
 fn an_id_whose_device_never_opened_stays_taken_so_the_next_copys_is_tried() {
-    // A device that the backend made and whose device side never opened, as
-    // after a failure of the connection, which the service keeps with its id
-    // while the process lives.
+    // A device whose device side never opened, as after a failure of the
+    // connection. The service keeps it until the service restarts, so a run
+    // after the first finds it there.
     let id = "hapto-own-orphan";
-    let detected = detect().expect("this PC can use Windows MIDI Services");
-    let config = super::configuration(&info("Hapto Own Orphan", id))
-        .unwrap_or_else(|part| panic!("the API made no {part}"));
-    let device = detected.create_virtual_device(&config).expect("the device");
-    super::orphan(id, &device);
-    drop(device);
+    if !super::is_held(id) {
+        let detected = detect().expect("this PC can use Windows MIDI Services");
+        let config = super::configuration(&info("Hapto Own Orphan", id))
+            .unwrap_or_else(|part| panic!("the API made no {part}"));
+        drop(detected.create_virtual_device(&config).expect("the device"));
+        assert!(super::is_held(id), "Windows has the device");
+    }
     assert_eq!(
         VirtualEndpoint::new(info("Hapto Own Orphan", id)).err(),
         Some(EndpointError::Taken),
-        "taken, where the service would refuse it and stop the process making devices"
+        "taken, where asking for it would end the service"
     );
-    VirtualEndpoint::new(info("Hapto Own Orphan", &format!("{id}-2")))
-        .expect("the next copy's id is made");
+    let next = format!("{id}-2");
+    wait_until_free(&next);
+    VirtualEndpoint::new(info("Hapto Own Orphan", &next)).expect("the next copy's id is made");
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn an_id_stays_taken_until_the_service_has_let_the_dropped_device_go() {
+    let id = "hapto-own-leaving";
+    wait_until_free(id);
+    let declared = info("Hapto Own Leaving", id);
+    let _devices = Devices::with_api(MidiApi::WindowsMidiServices).expect("the backend opens");
+    let (_device, session, connection) = other_apps_device(&declared);
+    let client = client_side(id);
+    // On a thread of its own, because this returns only once the service has
+    // let the device go. It stands in for another copy of the app that quits.
+    let leaving = std::thread::spawn(move || session.DisconnectEndpointConnection(connection));
+    wait_until("the list to drop the endpoint", || {
+        !watch::has_endpoint(|listed| listed == client)
+    });
+    // The list lets go first. Asking now would end the service, so the test
+    // stops here if Windows no longer has the device.
+    assert!(super::is_held(id), "Windows still has the device");
+    assert_eq!(
+        VirtualEndpoint::new(declared.clone()).err(),
+        Some(EndpointError::Taken)
+    );
+    leaving.join().expect("the device leaves");
+    wait_until_free(id);
+    VirtualEndpoint::new(declared).expect("the id is free again");
 }
 
 #[test]

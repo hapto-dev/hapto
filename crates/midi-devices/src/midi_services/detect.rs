@@ -133,8 +133,8 @@ impl Detected {
     /// refuses it. The device lasts while a connection to its own side is
     /// open.
     ///
-    /// The service refuses a device whose product instance id another has,
-    /// and every device that the process makes after that refusal fails too.
+    /// The service ends when it is asked for a product instance id that a
+    /// device has, so the caller makes sure that none has it.
     pub(crate) fn create_virtual_device(
         self,
         config: &MidiVirtualDeviceCreationConfig,
@@ -146,12 +146,6 @@ impl Detected {
     /// which makes the app's own endpoints.
     pub(crate) fn makes_virtual_devices(self) -> bool {
         MidiVirtualDeviceManager::IsTransportAvailable()
-    }
-
-    /// Returns the id of `device`'s client side, which other apps list, or
-    /// an empty string while the service hasn't made it.
-    pub(crate) fn client_side_of(self, device: &MidiVirtualDevice) -> String {
-        MidiVirtualDeviceManager::GetAssociatedClientEndpointDeviceId(device.AssociationId())
     }
 
     /// Returns whether Windows MIDI Services is set to its Hybrid mode, in

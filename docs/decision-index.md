@@ -2502,11 +2502,11 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/lib.rs`: module
 - `crates/midi-devices/src/windows_backend.rs`: module, `Reader::list`, `endpoint_ids`, `listed_id`
 - `crates/midi-devices/src/midi_services/mod.rs`: `gave`, `place`, `holds`, `ready`
-- `crates/midi-devices/src/midi_services/own.rs`: module, `OWN`, `Own`, `Own::is_there`, `Own::is_listed`, `Own::names`, `lists`, `place`, `holds`, `Endpoint`, `Endpoint::new`, `Endpoint::is_gone`, `Endpoint::others_devices`, `own_insert`, `configuration`, `Answers`, `Answers::open`, `Answers::answer`, `LISTED`, `KEPT`, `CLIENT_SIDE`, `kept_id`, `listed_product_instance_id`, `Own::holds_id`, `Own::orphan`, `owns`, `pattern`, `orphan`
+- `crates/midi-devices/src/midi_services/own.rs`: module, `OWN`, `Own`, `Own::is_there`, `Own::is_listed`, `Own::names`, `lists`, `place`, `holds`, `Endpoint`, `Endpoint::new`, `Endpoint::is_gone`, `Endpoint::others_devices`, `own_insert`, `configuration`, `Answers`, `Answers::open`, `Answers::answer`, `LISTED`, `KEPT`, `CLIENT_SIDE`, `kept_id`, `listed_product_instance_id`, `is_held`, `TURN`, `Turn`, `Turn::take`, `owns`, `pattern`
 - `crates/midi-devices/src/midi_services/connections.rs`: module, `host`, `Own`, `connect`, `open`, `deliver`, `Connection::drop`
 - `crates/midi-devices/src/midi_services/endpoints.rs`: `Route::Own`, `Route::pass`, `Table::ids`
-- `crates/midi-devices/src/midi_services/watch.rs`: `has_endpoint`, `arrival_where`
-- `crates/midi-devices/src/midi_services/detect.rs`: `Detected::create_virtual_device`, `Detected::makes_virtual_devices`, `Detected::client_side_of`
+- `crates/midi-devices/src/midi_services/watch.rs`: `arrival_where`
+- `crates/midi-devices/src/midi_services/detect.rs`: `Detected::create_virtual_device`, `Detected::makes_virtual_devices`
 - `crates/midi-devices/src/midi_services/input.rs`: `Input::open`, `Input::has_left`
 - `crates/midi-devices/src/midi_services/output.rs`: `Output::open`, `Output::has_left`, `Sender::takes`, `send`
 - `crates/midi-devices/src/midi_services/bindings.rs`: `MidiVirtualDevice`, `MidiVirtualDeviceCreationConfig`, `MidiVirtualDeviceManager`, `MidiDeclaredDeviceIdentity`
