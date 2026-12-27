@@ -401,6 +401,15 @@ impl Room {
         per_second: 3125.0,
         piece: 4000,
     };
+    /// A virtual card's port, which another app reads from a page of bytes.
+    /// Nothing tells what waits there. The pace holds while the app reads every
+    /// 80 ms, and leaves room for what other apps send.
+    const VIRTUAL_CARD: Room = Room {
+        ahead: 768.0,
+        per_second: 38_400.0,
+        piece: 256,
+        ..Room::CARD
+    };
     /// A MIDI 2.0 card's port, with a page of packets of up to eight bytes, of
     /// which it takes as many as a cable carries notes.
     const MIDI2_CARD: Room = Room {
@@ -436,6 +445,7 @@ impl Room {
     /// Returns the room of the port `listed`.
     fn of(listed: &Listed) -> Room {
         match (listed.card.is_some(), listed.version) {
+            (true, _) if !listed.is_hardware => Room::VIRTUAL_CARD,
             (true, Version::Legacy) => Room::CARD,
             (true, Version::UmpMidi1 | Version::UmpMidi2) => Room::MIDI2_CARD,
             (false, Version::Legacy) => Room::APP,
@@ -539,6 +549,20 @@ mod tests {
             pace.room_in(4000, later),
             Some(Duration::from_secs_f64(875.0 / 3125.0))
         );
+    }
+
+    #[test]
+    fn a_virtual_card_takes_a_dense_stream_on_time_and_keeps_room_free() {
+        let mut pace = Pace::new(Room::VIRTUAL_CARD, START);
+        // A second of 3,000 messages a second.
+        for at in 0..3000 {
+            let now = START.after(Duration::from_micros(at * 333));
+            assert_eq!(pace.room_in(3, now), None, "message {at}");
+            pace.sent(3);
+        }
+        // What goes out while the app doesn't read for 80 ms fits its page.
+        let room = Room::VIRTUAL_CARD;
+        assert!(room.ahead + room.per_second * 0.08 < 4096.0);
     }
 
     #[test]

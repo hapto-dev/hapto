@@ -6054,14 +6054,16 @@ as one event of up to 4,000 bytes, because FluidSynth takes each event for a
 whole SysEx, and because another app's message may land between two events and
 break it. To a port that speaks MIDI 2.0 it goes in pieces of 256 bytes, because
 the kernel makes each piece a packet for every 6 bytes, and a packet belongs to
-its SysEx however many events carry it. To a card whose file doesn't tell, such
-as a virtual one, it goes in pieces of 256 bytes too, which fit beside what may
-wait. A device that says it is full is given time to drain. A send waits out the
-pace itself, unless the device has left. A close stops a SysEx between two
-pieces, and a piece of over 256 bytes that still waits is not sent, because the
-notes' ends would wait behind it longer than the close does. The output hears
-the System client's announcements before it connects to the device, and asks
-after an overrun, as the input does.
+its SysEx however many events carry it. To a card whose file doesn't tell it
+goes in pieces of 256 bytes too, which fit beside what may wait. A virtual
+card's file never tells, and an app reads there, not a cable. The output stays
+768 bytes ahead of it, taken to drain 38,400 a second, so the app loses nothing
+while it reads every 80 ms. A device that says it is full is given time to
+drain. A send waits out the pace itself, unless the device has left. A close
+stops a SysEx between two pieces, and a piece of over 256 bytes that still waits
+is not sent, because the notes' ends would wait behind it longer than the close
+does. The output hears the System client's announcements before it connects to
+the device, and asks after an overrun, as the input does.
 
 A close ends the notes and pedals that the output left on, from the feed's
 table, and nothing else. The sequencer shares a device among apps, so turning
