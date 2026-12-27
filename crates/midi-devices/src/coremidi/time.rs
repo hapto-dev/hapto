@@ -2,6 +2,7 @@
 //! conversion to the crate's own clock.
 
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use objc2_core_midi::MIDITimeStamp;
 
@@ -45,12 +46,28 @@ pub(super) fn host_now() -> MIDITimeStamp {
     unsafe { mach_absolute_time() }
 }
 
-/// Returns when a packet stamped `stamp` came, on the crate's clock. A stamp
-/// of 0, which means no stamp, and a stamp later than now both return now.
+/// How far ahead of now a stamp may lie. What came after a message in its
+/// ring waits for it, so one stamped further ahead plays at once.
+const AHEAD: Duration = Duration::from_secs(1);
+
+/// Returns when a packet stamped `stamp` came or is to play, on the crate's
+/// clock. An app that sends ahead of time stamps a packet with a later time,
+/// which is kept up to a second ahead. A stamp of 0, which means no stamp,
+/// and one further ahead return now.
 pub(super) fn instant(stamp: MIDITimeStamp) -> Instant {
+    let now = host_now();
+    if stamp > now {
+        let ahead = Duration::from_nanos(nanos(stamp - now, timebase()));
+        let ahead = if ahead <= AHEAD {
+            ahead
+        } else {
+            Duration::ZERO
+        };
+        return Instant::now().after(ahead);
+    }
     Instant::nanos_ago(match stamp {
         0 => 0,
-        stamp => nanos(host_now().saturating_sub(stamp), timebase()),
+        stamp => nanos(now - stamp, timebase()),
     })
 }
 
@@ -73,8 +90,6 @@ fn ticks(wait: std::time::Duration, base: Timebase) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     #[test]
@@ -93,10 +108,15 @@ mod tests {
     }
 
     #[test]
-    fn a_packet_with_no_stamp_or_a_later_one_came_now() {
+    fn a_packet_with_no_stamp_came_now_and_a_later_one_keeps_its_time() {
         let before = Instant::now();
         assert!(instant(0) >= before);
-        assert!(instant(host_now() + 1_000_000_000) >= before);
+        let wait = Duration::from_millis(500);
+        let later = instant(host_now() + ticks_in(wait));
+        assert!(later >= before.after(wait), "{later:?} {before:?}");
+        // One further ahead than a second plays now.
+        let far = instant(host_now() + ticks_in(Duration::from_secs(60)));
+        assert!(far < before.after(Duration::from_secs(30)), "{far:?}");
         // The crate's clock starts at its first read, so the test waits
         // before it converts a stamp from 10 ms ago, which would otherwise
         // fall before the clock's start.

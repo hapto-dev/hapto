@@ -1974,5 +1974,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   library in the app uses CoreMIDI too.
 - On macOS, an app beside a MIDI server that hangs waits three seconds for it
   once. It never showed its window.
+- On macOS, a note that another app sends ahead of time plays at its time, up to
+  a second ahead. It played at once, and lost its length.
 - On macOS 15, an app can make its `VirtualEndpoint` again after it dropped it.
   `new` returned `EndpointError::Taken` until the app quit.

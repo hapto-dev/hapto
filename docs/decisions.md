@@ -7052,12 +7052,16 @@ of packets on a high-priority thread of its own. The block takes a lock that a
 close also takes, so CoreMIDI's thread can wait briefly for a close, and then
 pushes the packets into the input's ring. Each packet keeps the time that
 CoreMIDI stamped it with, converted from the system's host time to the crate's
-clock, rather than the time the block ran. A list that CoreMIDI hands a block
-may hold a packet longer than the 64 words its type declares, so the backend
-reads each packet by its own word count. A close disposes of the port and takes
-the ring back from the block, so a call that comes after it finds nothing to
-push to. A SysEx under way is left with no end, because the close's mark in the
-ring breaks it in the reader, as on Windows and Linux.
+clock, rather than the time the block ran. An app that sends ahead of time
+stamps its packets with the time that they are to play at, which is kept up to a
+second ahead. What comes after such a packet on its input waits for it. A list
+that CoreMIDI hands a block may hold a packet longer than the 64 words its type
+declares, so the backend reads each packet by its own word count. A close
+disposes of the port and takes the ring back from the block, so a call that
+comes after it finds nothing to push to. A SysEx under way is left with no end,
+because the close's mark in the ring breaks it in the reader, as on Windows and
+Linux. The block is never freed, because nothing says whether CoreMIDI frees its
+copy in the dispose while a call of it still runs.
 
 An output's thread waits on a dispatch semaphore until the next event in its
 ring is due or the audio thread signals it. The audio thread signals it without
