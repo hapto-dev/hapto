@@ -86,6 +86,10 @@ pub(super) fn is_held(kept: &str) -> bool {
 /// make.
 const TURN: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How long the service gets to finish the request of an app that ended in its
+/// [`Turn`], which takes it a few milliseconds.
+const ABANDONED: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// The turn at looking for a free id and making the device with it, which
 /// one thread among the apps of the user's session has at a time.
 pub(super) struct Turn(Owned<HANDLE>);
@@ -102,7 +106,11 @@ impl Turn {
         // SAFETY: the handle is open.
         let waited = unsafe { WaitForSingleObject(*mutex, TURN.as_millis() as u32) };
         // An app that ended in its turn leaves the mutex abandoned, and this
-        // thread has it then too.
+        // thread has it then too. The service may still be making that app's
+        // device, which Windows doesn't have yet.
+        if waited == WAIT_ABANDONED {
+            std::thread::sleep(ABANDONED);
+        }
         matches!(waited, WAIT_OBJECT_0 | WAIT_ABANDONED).then_some(Turn(mutex))
     }
 }

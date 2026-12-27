@@ -288,8 +288,25 @@ fn a_new_endpoint_takes_a_gone_ones_place_while_that_is_still_held() {
     assert!(!new.is_gone());
 }
 
+/// Held by each test that takes the turn, which every app on the computer
+/// shares.
+static TURNS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn a_turn_that_an_app_ended_in_leaves_the_service_time_to_finish_its_device() {
+    let _turns = TURNS.lock();
+    // Windows treats a thread that ends in its turn as it does an app.
+    std::thread::spawn(|| std::mem::forget(super::Turn::take()))
+        .join()
+        .expect("the thread ends in its turn");
+    let start = std::time::Instant::now();
+    let _turn = super::Turn::take().expect("the turn passes on");
+    assert!(start.elapsed() >= super::ABANDONED);
+}
+
 #[test]
 fn one_thread_at_a_time_has_the_turn_to_make_a_device() {
+    let _turns = TURNS.lock();
     let turn = super::Turn::take().expect("the first turn");
     let (tell, told) = std::sync::mpsc::channel();
     let other = std::thread::spawn(move || {
