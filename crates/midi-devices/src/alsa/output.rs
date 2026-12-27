@@ -370,7 +370,7 @@ impl Line {
 
 /// The room of a port for what it hasn't taken yet, counted in units of what
 /// the kernel keeps it in.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Room {
     /// The bytes of a SysEx that one unit holds. Any other message fits one,
     /// except in a buffer of bytes.
@@ -563,6 +563,28 @@ mod tests {
         // What goes out while the app doesn't read for 80 ms fits its page.
         let room = Room::VIRTUAL_CARD;
         assert!(room.ahead + room.per_second * 0.08 < 4096.0);
+    }
+
+    #[test]
+    fn only_a_virtual_card_gets_a_virtual_cards_room() {
+        let card = |is_hardware, version| {
+            Room::of(&Listed {
+                address: Address {
+                    client: 24,
+                    port: 0,
+                },
+                name: String::new(),
+                key: String::new(),
+                place: 0,
+                version,
+                caps: Caps::WRITE,
+                card: Some(1),
+                is_hardware,
+            })
+        };
+        assert_eq!(card(false, Version::Legacy), Room::VIRTUAL_CARD);
+        assert_eq!(card(true, Version::Legacy), Room::CARD);
+        assert_eq!(card(true, Version::UmpMidi2), Room::MIDI2_CARD);
     }
 
     #[test]

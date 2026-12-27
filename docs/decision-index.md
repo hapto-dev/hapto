@@ -1787,7 +1787,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi-devices/src/alsa/tests.rs`: module
 - test `crates/midi-devices/src/alsa/input.rs`: `a_loss_ends_nothing_itself_and_forgets_a_midi_1_sysex_under_way`, `a_close_leaves_a_sysex_under_way_with_no_end`
 - test `crates/midi-devices/src/backend_tests.rs`: module
-- test `crates/midi-devices/src/alsa/output.rs`: `a_card_is_kept_half_a_page_ahead_of_a_cable`, `an_app_is_kept_100_events_ahead`, `the_longest_piece_fits_what_the_kernel_holds`, `a_device_that_says_it_is_full_is_given_time_to_drain`
+- test `crates/midi-devices/src/alsa/output.rs`: `a_card_is_kept_half_a_page_ahead_of_a_cable`, `a_virtual_card_takes_a_dense_stream_on_time_and_keeps_room_free`, `only_a_virtual_card_gets_a_virtual_cards_room`, `an_app_is_kept_100_events_ahead`, `the_longest_piece_fits_what_the_kernel_holds`, `a_device_that_says_it_is_full_is_given_time_to_drain`
 
 ### D119. The app, the dev host and the VST3 editor on Linux
 
