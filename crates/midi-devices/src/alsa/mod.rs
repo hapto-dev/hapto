@@ -162,8 +162,8 @@ fn devices_of(listed: &[Listed], direction: Direction) -> Vec<(Device, &Listed)>
 fn listed() -> Vec<Listed> {
     static LISTER: Mutex<Option<Client>> = Mutex::new(None);
     static PLACES: Mutex<Places<Address>> = Mutex::new(Places::new());
-    // Taken before the ports are read, so an older read never frees the place of
-    // a port that came after it.
+    // Taken before the ports are read, so an older read never frees the place
+    // of a port that came after it.
     let mut places = PLACES.lock().unwrap_or_else(PoisonError::into_inner);
     let entries = {
         let mut lister = LISTER.lock().unwrap_or_else(PoisonError::into_inner);
