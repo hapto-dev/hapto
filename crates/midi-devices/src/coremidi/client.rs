@@ -52,7 +52,7 @@ static ANSWERED: Condvar = Condvar::new();
 /// How long a caller waits for CoreMIDI's server, which a driver can hang.
 const ANSWER_WAIT: Duration = Duration::from_secs(3);
 /// How long a refusal stands before the app asks again.
-const ASK_AGAIN: Duration = Duration::from_mins(1);
+const ASK_AGAIN: Duration = Duration::from_secs(5);
 
 fn lock() -> MutexGuard<'static, Client> {
     CLIENT.lock().unwrap_or_else(PoisonError::into_inner)
@@ -60,9 +60,9 @@ fn lock() -> MutexGuard<'static, Client> {
 
 /// Returns the app's client, made on first use.
 ///
-/// A first ask waits up to [`ANSWER_WAIT`]. The app asks again a minute after
-/// a refusal, and doesn't wait then, because each answer may take as long as
-/// the first and the main thread asks at every look at the list.
+/// A first ask waits up to [`ANSWER_WAIT`]. The app asks again [`ASK_AGAIN`]
+/// after a refusal, and doesn't wait then, because each answer may take as
+/// long as the first and the main thread asks at every look at the list.
 ///
 /// A process that asks while CoreMIDI's server is stopping after its last
 /// client left stays refused until the process starts again.

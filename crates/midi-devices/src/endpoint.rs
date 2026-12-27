@@ -343,8 +343,8 @@ pub enum BlockDirection {
 pub enum EndpointError {
     /// The crate makes no endpoint on this system, such as Linux.
     NotOnThisSystem,
-    /// Windows MIDI Services can't be used, for this reason, and only it
-    /// makes an endpoint on Windows.
+    /// The system's MIDI service can't be used, for this reason. On Windows
+    /// only Windows MIDI Services makes an endpoint.
     Api(ApiError),
     /// CoreMIDI makes an app's own endpoint on macOS 15 and later.
     OldMacOs,

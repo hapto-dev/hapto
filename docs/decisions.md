@@ -7040,11 +7040,11 @@ counts as left once a send finds its destination, its port or the app's client
 gone.
 
 A driver can hang or end CoreMIDI's server. So the app waits three seconds at
-most for its client, once, and reads no device until it has one, since no
-device opens without it. A minute after a refusal it asks again, without
-waiting. A client that CoreMIDI no longer knows, as after the server restarted,
-is replaced at the next open, and the devices, whose old refs went with it, open
-again as devices that left and came back.
+most for its client, once, and reads no device until it has one, since no device
+opens without it. Five seconds after a refusal it asks again, without waiting. A
+client that CoreMIDI no longer knows, as after the server restarted, is replaced
+at the next open, and the devices, whose old refs went with it, open again as
+devices that left and came back.
 
 An input's port receives the source's own MIDI version, which the endpoint's
 protocol property gives, so CoreMIDI translates nothing. A MIDI 1.0 source's
@@ -7177,7 +7177,7 @@ To confirm, the choices made beyond the owners' for the list's reads:
   drops a live endpoint whose app removed its name
 
 To confirm, the times chosen for a server that hangs or ends: three seconds for
-the app's client, a minute before it asks again after a refusal, and half a
+the app's client, five seconds before it asks again after a refusal, and half a
 second between the lookups of the app's own endpoint. The second that a stamp
 may lie ahead of now is chosen too.
 

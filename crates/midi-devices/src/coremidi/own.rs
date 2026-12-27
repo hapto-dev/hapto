@@ -76,6 +76,7 @@ use super::endpoint::{Endpoint as Source, Protocol};
 use super::events::{self, Outgoing};
 use super::signal::Signal;
 use super::{client, time};
+use crate::api::ApiError;
 use crate::endpoint::stream::{Replies, is_stream};
 use crate::endpoint::{BlockDirection, EndpointError, EndpointInfo, FunctionBlock, own_key};
 use crate::error::OpenError;
@@ -384,8 +385,12 @@ impl Endpoint {
         }
         // The app's client comes first, as for a list, so CoreMIDI's
         // notifications reach its thread.
-        client::get()
-            .map_err(|why| refused(&format!("made no client for the app: {why}"), None))?;
+        client::get().map_err(|why| {
+            EndpointError::Api(match why {
+                OpenError::Refused => ApiError::TimedOut,
+                _ => ApiError::ServiceOff,
+            })
+        })?;
         let key = info.product_instance_id.clone();
         // Another app's endpoint with the id is in the manager's list, which
         // a DAW reads and joins endpoints in by their ids.
