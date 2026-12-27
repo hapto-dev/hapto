@@ -31,10 +31,10 @@
 //! - after the service restarts, the endpoint is gone and is made again,
 //!   with an id that the service cuts.
 //!
-//! Three tests need no service: a product instance id kept as the service
+//! Four tests need no service: a product instance id kept as the service
 //! keeps it, and read back from a device's id, the turn that one app at a
-//! time takes to make a device, and an endpoint that is there only while the
-//! list holds it.
+//! time takes to make a device, the wait after an app that ended in its turn,
+//! and an endpoint that is there only while the list holds it.
 //!
 //! The service ends when it is asked twice for one id, so no test asks for
 //! an id before Windows has let the last device with it go.

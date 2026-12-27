@@ -247,10 +247,10 @@ impl Sender {
     /// them.
     ///
     /// A send waits up to a second for room in a full queue, and then until the
-    /// service has read the message, which the API gives up on after one to
-    /// four seconds, by its version. A message that is read later counts as not
-    /// taken, though it still goes out. A result that says the connection is
-    /// closed marks the output left.
+    /// service has read the message. The API gives up on that once the service
+    /// has read nothing for one second, or four in newer versions. A message
+    /// that is read later counts as not taken, though it still goes out. A
+    /// result that says the connection is closed marks the output left.
     fn send(&self, words: &[u32]) -> bool {
         let sent = self.share.outlet().send(self.now, words);
         if sent.contains(MidiSendMessageResults::EndpointConnectionClosedOrInvalid) {

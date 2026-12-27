@@ -107,7 +107,8 @@ impl Turn {
         let waited = unsafe { WaitForSingleObject(*mutex, TURN.as_millis() as u32) };
         // An app that ended in its turn leaves the mutex abandoned, and this
         // thread has it then too. The service may still be making that app's
-        // device, which Windows doesn't have yet.
+        // device, which Windows doesn't have yet. An app that opens the mutex
+        // only after the other ended gets a new one and doesn't wait.
         if waited == WAIT_ABANDONED {
             std::thread::sleep(ABANDONED);
         }

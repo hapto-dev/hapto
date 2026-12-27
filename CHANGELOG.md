@@ -2012,6 +2012,9 @@ Nothing is released yet. Not built: the CLAP exporter.
   out whole while another app plays the synth. The service refused the rest.
 - Through Windows MIDI Services, closing one port of an interface that stays
   open no longer waits for another device that takes a second to close.
+- Through Windows MIDI Services, two ports of one interface can send at the same
+  moment. One of them could stand still for up to four seconds, with a note-off
+  waiting behind it.
 - On Windows, an app keeps to Windows MIDI Services when its first look at the
   service fails. It read through WinMM until it ended.
 - On Windows, an app that opens a MIDI input or output stays in its priority

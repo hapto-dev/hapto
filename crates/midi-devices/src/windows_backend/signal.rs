@@ -161,8 +161,8 @@ pub(crate) fn raise_priority() {
 ///
 /// Microsoft's code raises the whole app's class as it opens a device to read
 /// from, and leaves it there, so a busy window would keep every other program
-/// off its core. That code's threads and this crate's set a priority of their
-/// own, and stay ahead of ordinary threads in any class.
+/// off its core. The threads that carry the notes, that code's and an output's,
+/// set a priority of their own and stay ahead of ordinary threads in any class.
 ///
 /// Thread: main, which opens one device at a time. Of two opens at once, one
 /// could take the raised class for the app's own.

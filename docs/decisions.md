@@ -7414,10 +7414,11 @@ notes and pedals that it starts, and ends them later.
 Sends on one connection take turns, in the order that they came, the replies on
 the app's own endpoint too. Microsoft's code can miss the receipt of one of two
 sends that run at once, and the ports of an interface share a connection. That
-port then stood still for up to four seconds. A turn costs a port 0.2 ms at a
-chord on two ports at once, and about 1 ms on six. A connection for each port
-would cost less, but the service closes one connection at a time, so a port
-would again wait a second for another device that closes slowly.
+port then stood still for up to four seconds. A turn costs a port 0.1 to 0.2 ms
+at a chord of four notes on two ports at once, and about 1 ms on six, and more
+for each further note. A connection for each port would cost less, but the
+service closes one connection at a time, so a port would again wait a second for
+another device that closes slowly.
 
 What an output sends follows what its endpoint takes:
 
@@ -11810,10 +11811,12 @@ was, so the example gain has no new code.
   list isn't enough, because a device comes into it later than it is made and
   leaves it before the service lets the id go. A named mutex gives one app of
   the user's session at a time the turn to ask and to make the device, so two
-  copies that start together can't both find an id free. Microsoft's fix,
-  which refuses the second device alone, reaches Windows 11 25H2 and later
-  through Windows Update in the first quarter of 2027. The check stays,
-  because a computer without the update still fails.
+  copies that start together can't both find an id free. An app that was
+  waiting as another ended in its turn waits 100 ms more, because the service
+  may still be making that app's device. Microsoft's fix, which refuses the
+  second device alone, reaches Windows 11 25H2 and later through Windows Update
+  in the first quarter of 2027. The check stays, because a computer without the
+  update still fails.
   The cut to 30 leaves each copy's id to `_9` its own there. On macOS an id
   that another app's endpoint has is `Taken` too. An id that the author gives
   holds for every copy, so a second copy offers no endpoint, and the author
