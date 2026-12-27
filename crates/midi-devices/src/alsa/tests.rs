@@ -642,3 +642,26 @@ fn a_program_that_puts_its_process_in_its_names_keeps_its_id() {
     assert!(id.contains("(pid:0)"), "{id}");
     assert!(!id.contains(&process.to_string()), "{id}");
 }
+
+#[test]
+fn a_synth_keeps_its_id_once_the_thread_that_opened_it_has_ended() {
+    let name = format!("Worker synth ({}:0)", std::process::id());
+    let (hand, handed) = std::sync::mpsc::channel();
+    let (end, ends) = std::sync::mpsc::channel::<()>();
+    let of = name.clone();
+    let worker = std::thread::spawn(move || {
+        // SAFETY: the call has no conditions.
+        let number = unsafe { libc::gettid() };
+        hand.send((Fake::synth(&of), number)).expect("the test");
+        let _ = ends.recv();
+    });
+    let (_synth, number) = handed.recv().expect("the synth");
+    let id = listed(&name, Direction::Output).id().clone();
+    assert!(id.as_str().contains("(pid:0)"), "{id}");
+    drop(end);
+    worker.join().expect("the thread ends");
+    wait_until("the thread's number to go", || {
+        !std::path::Path::new(&format!("/proc/{number}/status")).exists()
+    });
+    assert_eq!(*listed(&name, Direction::Output).id(), id);
+}

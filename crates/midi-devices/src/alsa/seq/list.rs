@@ -1,7 +1,9 @@
 //! The sequencer's list of ports, read client by client.
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_int};
 use std::ptr;
+use std::sync::{Mutex, PoisonError};
 
 use alsa_sys as sys;
 
@@ -125,15 +127,22 @@ impl ClientInfo {
     /// Returns the number of the client's process, if it is a program.
     ///
     /// The sequencer gives the number of the thread that opened the client,
-    /// which is the process's own only for its main thread.
+    /// which is the process's own only for its main thread. A thread that has
+    /// ended no longer tells its process, so the first answer is kept.
     fn process(&self) -> Option<u32> {
+        static PROCESSES: Mutex<BTreeMap<(Option<u8>, u32), u32>> = Mutex::new(BTreeMap::new());
         // SAFETY: the info, filled.
         let thread = u32::try_from(unsafe { sys::snd_seq_client_info_get_pid(self.0) }).ok()?;
-        let status = std::fs::read_to_string(format!("/proc/{thread}/status")).unwrap_or_default();
-        let process = status
-            .lines()
-            .find_map(|line| line.strip_prefix("Tgid:")?.trim().parse().ok());
-        Some(process.unwrap_or(thread))
+        let mut processes = PROCESSES.lock().unwrap_or_else(PoisonError::into_inner);
+        let process = processes.entry((self.number(), thread)).or_insert_with(|| {
+            let status =
+                std::fs::read_to_string(format!("/proc/{thread}/status")).unwrap_or_default();
+            let process = status
+                .lines()
+                .find_map(|line| line.strip_prefix("Tgid:")?.trim().parse().ok());
+            process.unwrap_or(thread)
+        });
+        Some(*process)
     }
 
     fn version(&self) -> Version {

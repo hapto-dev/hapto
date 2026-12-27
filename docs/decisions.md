@@ -5995,11 +5995,13 @@ any other card is keyed by its controller and its socket there. The number of
 its USB bus is left out, because it follows the order in which the system found
 its controllers. A software port is keyed by `port:`, its client's name and its
 own, with `pid` in the place of its process's number, which FluidSynth puts in
-both names and each start changes. Two keyboards whose maker gave each the same
-serial number share a key, and so do two copies of one synth. The backend tells
-such ports apart by a place, which each keeps from one read of the list to the
-next, so one that stays open keeps its id when another leaves. A device's shown
-name is its port's, or its client's for a MIDI 2.0 device's endpoint.
+both names and each start changes. The sequencer tells only the thread that
+opened the client, so the process is looked up once, while that thread runs. Two
+keyboards whose maker gave each the same serial number share a key, and so do
+two copies of one synth. The backend tells such ports apart by a place, which
+each keeps from one read of the list to the next, so one that stays open keeps
+its id when another leaves. A device's shown name is its port's, or its client's
+for a MIDI 2.0 device's endpoint.
 
 A MIDI 2.0 device shows in the sequencer as one client with a port for the whole
 endpoint and one for each group. Where the app's clients can speak UMP, the list
