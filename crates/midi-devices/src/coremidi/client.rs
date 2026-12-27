@@ -220,6 +220,10 @@ impl InputPort {
         };
         check_with(client, status)?;
         let port = PortRef(port);
+        // CoreMIDI doesn't say whether disposing of a port frees its copy of
+        // the block while a call of it still runs. So this one is never
+        // freed, which costs a few bytes for each open.
+        std::mem::forget(block);
         // SAFETY: the port is this one's own, and no context pointer is
         // given.
         check(unsafe { MIDIPortConnectSource(port.0, source.0, ptr::null_mut()) })?;
