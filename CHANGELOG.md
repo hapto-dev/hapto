@@ -2000,3 +2000,17 @@ Nothing is released yet. Not built: the CLAP exporter.
   earlier build saved doesn't find a software port on Linux, a USB device there
   that has no serial number, a WinMM device with no interface path or the app's
   own endpoint, until it is chosen again.
+- Through Windows MIDI Services, two copies of an app can start or quit at the
+  same moment. One of them could ask the service for the other's MIDI 2.0
+  endpoint again, which ended the service, and every app on the computer lost
+  its MIDI devices.
+- On Windows, `VirtualEndpoint::new` returns an error when the service doesn't
+  show the endpoint to other apps. The app offered one that nobody could open.
+- Through Windows MIDI Services, an output that closes ends its notes on a synth
+  that is behind. The service dropped the note-offs, and the notes stayed on.
+- Through Windows MIDI Services, a long SysEx to a synth on a DIN cable goes
+  out whole while another app plays the synth. The service refused the rest.
+- Through Windows MIDI Services, a device that takes a second to close holds up
+  no other device.
+- On Windows, an app keeps to Windows MIDI Services when its first look at the
+  service fails. It read through WinMM until it ended.

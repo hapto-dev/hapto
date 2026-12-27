@@ -114,7 +114,9 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 ///   [`tick`](Self::tick).
 /// - One that leaves while nothing is sent closes once the system's list
 ///   drops it.
-/// - Every output closes when this drops.
+/// - Every output closes when this drops. An app that ends through
+///   `std::process::exit`, or on macOS through AppKit's Quit, drops nothing by
+///   itself, so it drops this first, or the notes that are on stay on.
 /// - However a device closes, its thread first ends every note and pedal
 ///   that the device holds down of what it sent, as [`OutputsWriter`]
 ///   says. What it can't end, as when the device left, ends once an output

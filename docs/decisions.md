@@ -7480,9 +7480,18 @@ app's SysEx on the same group, and no device here has measured what a long
 SysEx does to a slow MIDI 1.0 cable through the service. So how an output
 sends a long SysEx is undecided.
 
-Open: an open or a close holds the backend's lock while it calls into the
-service, so a service that stalls stalls the thread that opens or closes a
-device, and every other open and close through the backend.
+Open: an open holds the backend's lock while it calls into the service, so a
+service that stalls stalls every other open and close through the backend. An
+open and a close of an input call into the service on the main thread, with no
+limit on the wait.
+
+Open: the service keeps about 7,900 short messages for an app that stands
+still, as in a debugger. It then drops the newest and tells neither side, so a
+note whose note-off is among them sounds on until its input closes.
+
+Open: when Windows' device enumeration fails while the app runs, a list that is
+already there never changes again. Only a later `Devices::new` reads through
+WinMM.
 
 **Alternatives.** The alternatives were:
 
@@ -11918,7 +11927,7 @@ was, so the example gain has no new code.
   again, one that it tries no more, and one for the manufacturer ID `0x7D`.
 
 Built so far: the endpoint on Windows MIDI Services, which the test guest runs
-through `scripts/run-midi-services-tests.sh`, 31 tests in all, a MIDI-CI
+through `scripts/run-midi-services-tests.sh`, 35 tests in all, a MIDI-CI
 Discovery and a Profile Inquiry through it to a plugin's responder among
 them, and on CoreMIDI, whose test binary runs its tests on the main thread
 without libtest's harness. All of them pass on a Mac with macOS 26.3, one
