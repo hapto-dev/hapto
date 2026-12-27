@@ -25,7 +25,7 @@ use super::endpoints::{Place, Route};
 use super::watch;
 use crate::Instant;
 use crate::error::OpenError;
-use crate::id::{Device, DeviceId};
+use crate::id::{Device, DeviceId, Direction};
 use crate::outputs::{Feed, Next, SYSEX_BYTES, Sink, Takes};
 use crate::ring::{Consumer, Reading};
 use crate::thread::{Join, Thread};
@@ -124,7 +124,7 @@ impl Output {
     /// found the connection closed, or the list or the app's own endpoint no
     /// longer holds the device where it opened.
     pub(crate) fn has_left(&self) -> bool {
-        self.shared.left.load(Ordering::Acquire) || !super::holds(&self.device, &self.place)
+        self.shared.left.load(Ordering::Acquire) || !super::holds(Direction::Output, &self.place)
     }
 
     /// Tells the thread to end, which [`close`](Self::close) then waits for.

@@ -57,11 +57,11 @@ pub(super) fn arrival_where(matches: impl Fn(&str) -> bool) -> Option<u64> {
     found.endpoints.get(&id).map(|endpoint| endpoint.arrival)
 }
 
-/// Returns whether the list still holds the device `id` at `place`. It
-/// doesn't if the device has gone, or if its endpoint went and came back,
-/// which ended the connection that `place` was open on.
-pub(super) fn holds(id: &DeviceId, place: &Place) -> bool {
-    found().place(id).as_ref() == Some(place)
+/// Returns whether the list still holds the device in `direction` at
+/// `place`. It doesn't if the device has gone, or if its endpoint went and
+/// came back, which ended the connection that `place` was open on.
+pub(super) fn holds(direction: Direction, place: &Place) -> bool {
+    found().holds(direction, place)
 }
 
 /// Returns the MIDI that the endpoint `id` takes, or `None` if the list no

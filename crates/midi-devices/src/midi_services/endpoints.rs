@@ -62,6 +62,16 @@ impl Found {
             .map(|(_, place)| place)
     }
 
+    /// Returns whether the endpoint at `place` is still there and gives a
+    /// device in `direction` on its route. It builds no other endpoint's
+    /// devices, because every open port asks at every tick.
+    pub(super) fn holds(&self, direction: Direction, place: &Place) -> bool {
+        self.endpoints.get(&place.endpoint).is_some_and(|endpoint| {
+            let entries = self.entries(endpoint, direction);
+            entries.iter().any(|(_, _, at)| at == place)
+        })
+    }
+
     /// Returns each device that the endpoints give, with its place, inputs
     /// first.
     fn listed(&self) -> Vec<(Device, Place)> {
