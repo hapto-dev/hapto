@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use hapto_ump::{MessageType, SysEx7};
+use objc2::rc::autoreleasepool;
 use objc2_core_midi::MIDITimeStamp;
 
 use super::client::OutputPort;
@@ -156,7 +157,9 @@ fn run(
 ) -> Consumer {
     let mut feed = Feed::new(device, sender.line.takes());
     while !stop.is_set() {
-        match feed.step(&mut ring, Instant::now(), &mut sender) {
+        // A pool for what CoreMIDI may autorelease in a send, which would stay
+        // until the thread ends.
+        match autoreleasepool(|_| feed.step(&mut ring, Instant::now(), &mut sender)) {
             Next::Now => {}
             Next::Signal => signal.wait(None),
             Next::After(wait) => signal.wait(Some(wait)),
