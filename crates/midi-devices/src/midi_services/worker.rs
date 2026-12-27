@@ -109,7 +109,8 @@ fn run(detected: Detected) {
     // process, so this thread, which initializes no apartment of its own,
     // runs in it, as Microsoft advises for the API, and no COM reference can
     // outlive the apartment.
-    if !(windows_core::init_mta().is_ok() && detected.ensure_service_available()) {
+    let runs = || looks(|| detected.ensure_service_available());
+    if !(windows_core::init_mta().is_ok() && runs()) {
         report(ServiceState::Unavailable);
         return;
     }
@@ -124,6 +125,19 @@ fn run(detected: Detected) {
     loop {
         thread::park();
     }
+}
+
+/// Calls `look`, which says whether the service runs, until it says yes, up to
+/// five times over a second, and returns whether it did.
+///
+/// One look can fail while the service runs, as just after an app made a
+/// virtual device, and the app would then read through WinMM until it ends.
+fn looks(mut look: impl FnMut() -> bool) -> bool {
+    look()
+        || (0..4).any(|_| {
+            thread::sleep(Duration::from_millis(250));
+            look()
+        })
 }
 
 /// Sets the service's state, unless it is already final, and wakes whoever
@@ -154,6 +168,17 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
+
+    #[test]
+    fn a_look_that_failed_is_made_again() {
+        let mut left = 2;
+        let found = looks(|| {
+            left -= 1;
+            left == 0
+        });
+        assert!(found);
+        assert!(!looks(|| false), "a service that is off stays off");
+    }
 
     #[test]
     fn only_the_first_call_waits_for_a_service_that_hangs() {

@@ -7281,16 +7281,18 @@ service isn't running.
 The first list waits for the thread to start the service and for both watchers
 to find what is there, so a list through the backend holds the devices from the
 start, as a list through WinMM does. On the test guest that took about a third
-of a second, and about a second when the service had to start, against 12 ms and
-0.67 s for a list through WinMM. The API's own `FindAll` took as long. The wait
-lasts three seconds at most. If the service fails in that time, or hasn't listed
-its devices by then, `with_api` returns an `ApiError` and `Devices::new` reads
-through WinMM. Later lists don't wait, whether the service listed its devices or
-the wait ran out, because a service that hangs would otherwise hold the main
-thread at each of them. Nothing joins the thread, so neither a list that drops
-nor the app's exit waits for it, and a panic on the thread is kept as the
-service's state. Once the thread has found that a watcher has stopped,
-`with_api` returns an `ApiError`, so a later list can read through WinMM.
+of a second, and about a second when the service had to start, against 12 ms
+and 0.67 s for a list through WinMM. The API's own `FindAll` took as long. The
+wait lasts three seconds at most. The thread looks for the service up to five
+times over a second, because one look can fail while the service runs. If the
+service fails in that time, or hasn't listed its devices by then, `with_api`
+returns an `ApiError` and `Devices::new` reads through WinMM. Later lists don't
+wait, whether the service listed its devices or the wait ran out, because a
+service that hangs would otherwise hold the main thread at each of them.
+Nothing joins the thread, so neither a list that drops nor the app's exit waits
+for it, and a panic on the thread is kept as the service's state. Once the
+thread has found that a watcher has stopped, `with_api` returns an `ApiError`,
+so a later list can read through WinMM.
 
 The watchers keep what a list reads. The API calls their handlers on
 thread-pool threads of the app's own process. Each one
