@@ -427,7 +427,11 @@ impl Endpoint {
                     events::for_each_packet(list, |stamp, words| receiving.receive(stamp, words));
                 }
             });
-        let endpoint = match autoreleasepool(|_| made(info, &receive, &shared)) {
+        let made = autoreleasepool(|_| made(info, &receive, &shared));
+        // As for an input's block, CoreMIDI doesn't say whether it frees its
+        // copy while a call of it still runs.
+        std::mem::forget(receive);
+        let endpoint = match made {
             Ok(endpoint) => endpoint,
             Err(why) => {
                 shared.dropped.store(true, Ordering::Release);
@@ -435,9 +439,6 @@ impl Endpoint {
                 return Err(why);
             }
         };
-        // As for an input's block, CoreMIDI doesn't say whether it frees its
-        // copy while a call of it still runs.
-        std::mem::forget(receive);
         let is_there = shared.is_listed();
         Ok(Endpoint {
             shared,
