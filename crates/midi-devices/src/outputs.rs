@@ -103,7 +103,7 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 /// [`OutputsWriter::write_to`] the device in one [`OutputSlot`]. A device
 /// takes every message that it is handed, whatever its group. A MIDI 1.0
 /// device has no groups, and a MIDI 2.0 device through Windows MIDI Services
-/// takes each message on its own group.
+/// or CoreMIDI takes each message on its own group.
 ///
 /// Open the outputs that the player chose, not every one that the list has. A
 /// virtual port that is both an input and an output, such as the "Midi
