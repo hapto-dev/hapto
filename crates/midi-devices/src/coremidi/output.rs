@@ -155,7 +155,7 @@ fn run(
     signal: &Signal,
     stop: &Stop,
 ) -> Consumer {
-    let mut feed = Feed::new(device, sender.line.takes());
+    let mut feed = Feed::new(device, sender.line.takes);
     while !stop.is_set() {
         // A pool for what CoreMIDI may autorelease in a send, which would stay
         // until the thread ends.
@@ -177,24 +177,23 @@ struct Sender {
 }
 
 impl Sink for Sender {
-    /// Sends the MIDI 1.0 packet `words` on group 1 to a device, or the
-    /// packet as it is to the app's own endpoint.
+    /// Sends the packet `words` on group 1 to a MIDI 1.0 device, or as it is
+    /// to a MIDI 2.0 one or the app's own endpoint.
     fn packet(&mut self, words: [u32; 4]) -> bool {
-        let words = match self.line.takes() {
-            Takes::Midi2 | Takes::Midi2Only => words,
-            _ => on_group_1(words),
+        let words = match self.line.takes {
+            Takes::Midi1 => on_group_1(words),
+            _ => words,
         };
         self.send(|line| line.add(words))
     }
 
-    /// Sends the SysEx in 7-bit packets, on group 1 to a device and on its
-    /// own group to the app's own endpoint. A SysEx longer than one list
-    /// goes out across lists, and the first list that CoreMIDI refuses drops
-    /// the rest.
+    /// Sends the SysEx in 7-bit packets, on group 1 to a MIDI 1.0 device and
+    /// on its own group to any other. A SysEx longer than one list goes out
+    /// across lists, and the first list that CoreMIDI refuses drops the rest.
     fn sysex(&mut self, group: u8, bytes: &mut Vec<u8>) -> bool {
-        let group = match self.line.takes() {
-            Takes::Midi2 | Takes::Midi2Only => group,
-            _ => 0,
+        let group = match self.line.takes {
+            Takes::Midi1 => 0,
+            _ => group,
         };
         let data = bytes.get(1..bytes.len().saturating_sub(1)).unwrap_or(&[]);
         self.send(|line| {
@@ -241,29 +240,28 @@ enum Target {
 /// Where an output sends, and the list that it fills for each send.
 struct Line {
     target: Target,
+    /// The MIDI that the lists carry.
+    takes: Takes,
     list: Outgoing,
 }
 
 impl Line {
     /// Returns a line to `target`, with lists of MIDI 1.0 for a device,
     /// which CoreMIDI upgrades for a MIDI 2.0 one, and of MIDI 2.0 for the
-    /// app's own endpoint.
+    /// app's own endpoint. A MIDI 2.0 device gets each message on its own
+    /// group, because the list shows no other way to its groups.
     fn new(target: Target) -> Line {
-        let protocol = match target {
-            Target::Port(..) => Protocol::Midi1,
-            Target::Own(_) => Protocol::Midi2,
+        let (protocol, takes) = match &target {
+            Target::Port(_, device) if device.is_whole_device() => {
+                (Protocol::Midi1, Takes::Midi1Packets)
+            }
+            Target::Port(..) => (Protocol::Midi1, Takes::Midi1),
+            Target::Own(_) => (Protocol::Midi2, Takes::Midi2Only),
         };
         Line {
             target,
+            takes,
             list: Outgoing::new(protocol),
-        }
-    }
-
-    /// Returns the MIDI that the line's lists carry.
-    fn takes(&self) -> Takes {
-        match self.target {
-            Target::Port(..) => Takes::Midi1,
-            Target::Own(_) => Takes::Midi2Only,
         }
     }
 

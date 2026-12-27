@@ -1964,7 +1964,8 @@ Nothing is released yet. Not built: the CLAP exporter.
   other one's port stays open. It took the first one's id, so an app that
   follows `Devices::tick` closed it.
 - On macOS, a MIDI 2.0 keyboard is listed once. It was listed for each of its
-  groups too, so an app that opened every input played each note twice.
+  groups too, so an app that opened every input played each note twice. An
+  output to a MIDI 2.0 device now sends each message on its own group.
 - On macOS, the app's own MIDI 2.0 port ends the notes that it sent as it goes.
   A DAW held them for good.
 - On macOS, devices and the app's own MIDI 2.0 port work again after the

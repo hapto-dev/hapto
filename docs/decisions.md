@@ -7078,14 +7078,16 @@ SysEx's group, and keeps what the device holds down. The thread hands CoreMIDI
 each message at once, in an event list of its own, and each SysEx in lists of
 its own. A list holds at most 64 KiB, the most that CoreMIDI takes, so a longer
 SysEx goes out across lists, and a SysEx's packets hold no other message, as
-CoreMIDI asks. Every message goes on group 1, as it would if sent as bytes to a
-MIDI 1.0 device, and CoreMIDI upgrades the lists by its own rules for a MIDI 2.0
-device. Unlike the ALSA backend's output, it paces nothing, and whether a slow
-device keeps up is unchecked, as an Open below says. A close stops the thread,
-which first ends the notes and pedals that the output left on, and nothing else,
-because CoreMIDI shares a device among apps, as the sequencer does on Linux. The
-close then disposes of the port. `MIDIFlushOutput` is never called, because on
-the Mac mini it sent the destination a System Reset.
+CoreMIDI asks. To a MIDI 1.0 device every message goes on group 1, as it would
+if sent as bytes. To the endpoint for a whole MIDI 2.0 device each goes on its
+own group, because the list shows no other way to the device's groups, and
+CoreMIDI upgrades the lists by its own rules. Unlike the ALSA backend's output,
+it paces nothing, and whether a slow device keeps up is unchecked, as an Open
+below says. A close stops the thread, which first ends the notes and pedals that
+the output left on, and nothing else, because CoreMIDI shares a device among
+apps, as the sequencer does on Linux. The close then disposes of the port.
+`MIDIFlushOutput` is never called, because on the Mac mini it sent the
+destination a System Reset.
 
 The backend's tests make virtual endpoints through the app's own client, which
 stand in for devices. These are MIDI 1.0 and MIDI 2.0 sources and MIDI 1.0

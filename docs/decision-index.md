@@ -2512,7 +2512,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/coremidi/mod.rs`: module, `devices_of`, `find`, `endpoint_ids`, `listed_id`
 - `crates/midi-devices/src/coremidi/own.rs`: module, `OWN`, `Shared`, `Shared::receive`, `Shared::answer`, `Shared::send`, `Shared::attach`, `Shared::detach`, `Shared::is_listed`, `find`, `others_id`, `others_side`, `holds`, `Endpoint`, `Endpoint::new`, `Endpoint::is_gone`, `FIRST_WAIT`, `LONGEST_WAIT`, `MOST_WAITING`, `retry_waits`, `retried`, `is_not_permitted`, `tries`, `Endpoint::holds_blocks`, `Endpoint::take_down`, `Endpoint::drop_saying`, `made`, `refused`, `why`, `function_block`, `OFF_MAIN_THREAD`, `Held`, `Held::of`, `Held::is`, `HeldBlock`, `ListedEndpoint`, `listed_endpoints`, `Sides`, `register`, `set_enabled`, `outcome`, `is_for_now`, `made`
 - `crates/midi-devices/src/coremidi/input.rs`: module, `Input`, `From`, `Input::open`, `Input::has_left`, `Input::close`
-- `crates/midi-devices/src/coremidi/output.rs`: module, `Output::open`, `Output::has_left`, `Watched`, `Target`, `Line::new`, `Line::takes`, `Line::flush`, `Line::add`
+- `crates/midi-devices/src/coremidi/output.rs`: module, `Output::open`, `Output::has_left`, `Watched`, `Target`, `Line::new`, `Line::flush`, `Line::add`
 - `crates/midi-devices/src/alsa/mod.rs`: `OwnEndpoint`, `endpoint_ids`, `listed_id`
 - `crates/midi-devices/src/none.rs`: `OwnEndpoint`, `endpoint_ids`, `listed_id`
 - `crates/midi-devices/Cargo.toml`: `hapto-ci`, `MIDIUMPMutableEndpoint`, `objc2-foundation`, `libtest-mimic`, `own_endpoint`
