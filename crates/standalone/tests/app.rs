@@ -23,7 +23,9 @@
 //!
 //! On every system the app also writes the page's bindings when its command
 //! line is `--page-bindings <folder>`, with no window and no device. On Windows
-//! that run also ends while a driver's cleanup at exit waits for good.
+//! that run also ends while a driver's cleanup at exit waits for good, and
+//! while a thread writes to a stdout that nobody reads. An unknown argument
+//! gives the exit code of a failure.
 
 use std::process::{Child, ExitCode, ExitStatus};
 use std::time::{Duration, Instant};
@@ -41,11 +43,17 @@ fn main() -> ExitCode {
             hapto_webview::set_helper(helper.into());
         }
         #[cfg(windows)]
-        on_windows::wait_for_good_at_exit();
+        {
+            on_windows::wait_for_good_at_exit();
+            on_windows::fill_stdout();
+        }
         return hapto_standalone::App::<plugin::FirstBlock>::new().run();
     }
     #[cfg(hapto_app)]
-    writes_the_page_bindings_and_exits();
+    {
+        writes_the_page_bindings_and_exits();
+        fails_on_an_unknown_argument();
+    }
     #[cfg(target_os = "linux")]
     for &run in runs::RUNS {
         on_linux::plays_and_keeps_its_block_once_stdin_closes(run);
@@ -73,6 +81,7 @@ fn writes_the_page_bindings_and_exits() {
         .arg("--page-bindings")
         .arg(&dir)
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("the app started");
     let status = exited(&mut app);
@@ -90,6 +99,20 @@ fn writes_the_page_bindings_and_exits() {
     ] {
         assert!(bindings.contains(part), "{part:?} in {bindings}");
     }
+}
+
+/// An argument that the app doesn't know ends it with the code of a failure.
+#[cfg(hapto_app)]
+fn fails_on_an_unknown_argument() {
+    let mut app = std::process::Command::new(std::env::current_exe().expect("this test's binary"))
+        .env(AS_APP, "1")
+        .arg("--no-such-argument")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("the app started");
+    let status = exited(&mut app);
+    assert_eq!(status.and_then(|status| status.code()), Some(1));
 }
 
 /// Returns how `app` exited, or `None` when it hadn't within [`PATIENCE`] and
@@ -338,6 +361,18 @@ mod on_windows {
             }
         }
         assert_eq!(atexit(wait), 0, "the C runtime took the function");
+    }
+
+    /// Has a thread write lines for as long as the process runs, as a plugin
+    /// that prints its meter does. Once the pipe that stdout goes to is full,
+    /// the thread keeps stdout for good.
+    pub(crate) fn fill_stdout() {
+        std::thread::spawn(|| {
+            loop {
+                println!("a line that nobody reads");
+            }
+        });
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 

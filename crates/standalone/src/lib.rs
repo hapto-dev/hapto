@@ -588,15 +588,15 @@ const FAILURE: u8 = 1;
 /// WinMM's driver has Windows tell it of the devices that come and go, and
 /// stops that only in its cleanup, which waits for a notice that is under way.
 /// By then the exit has ended the notice's thread, so the wait never ends.
+///
+/// What a `print!` left on stdout without the line's end is lost. Writing it
+/// out could wait for good too, for a thread that writes to a pipe that nobody
+/// reads.
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "a system boundary: the block says why it holds")]
 fn end(code: u8) -> ExitCode {
-    use std::io::Write as _;
-
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
-    // Rust's own exit writes out what stdout holds, and this one doesn't.
-    let _ = std::io::stdout().flush();
     // SAFETY: `GetCurrentProcess` has no conditions, and its handle to this
     // process has every right.
     unsafe { TerminateProcess(GetCurrentProcess(), code.into()) };
