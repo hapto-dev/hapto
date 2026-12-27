@@ -149,7 +149,7 @@ fn an_endpoint_that_the_system_removed_is_made_again_a_second_later_keeping_its_
     let first = Rc::new(Cell::new(true));
     let free = Rc::clone(&first);
     let make = maker(&calls, move |id| {
-        if id == "test" && !free.replace(false) {
+        if id == "test_1" && !free.replace(false) {
             Err(EndpointError::Taken)
         } else {
             Ok(())
@@ -158,7 +158,7 @@ fn an_endpoint_that_the_system_removed_is_made_again_a_second_later_keeping_its_
     let (mut offer, line) = Offer::with_maker("Test", info(), false, make, start);
     assert_eq!(
         line,
-        "Test: offers the MIDI 2.0 endpoint Test Endpoint, product instance id test"
+        "Test: offers the MIDI 2.0 endpoint Test Endpoint, product instance id test_1"
     );
     let old: Vec<Device> = offer.devices().to_vec();
     assert_eq!(old.len(), 2);
@@ -173,7 +173,7 @@ fn an_endpoint_that_the_system_removed_is_made_again_a_second_later_keeping_its_
     assert!(came, "{line:?}");
     assert_eq!(
         line.as_deref(),
-        Some("Test: offers the MIDI 2.0 endpoint Test Endpoint, product instance id test-2")
+        Some("Test: offers the MIDI 2.0 endpoint Test Endpoint, product instance id test_2")
     );
     let new: Vec<Device> = offer.devices().to_vec();
     assert!(old.iter().chain(&new).all(|device| offer.is_own(device)));
@@ -181,12 +181,11 @@ fn an_endpoint_that_the_system_removed_is_made_again_a_second_later_keeping_its_
 }
 
 #[test]
-fn the_copies_ids_are_the_first_copys_and_with_2_to_9_unless_the_author_fixed_it() {
+fn the_copies_ids_end_in_1_to_9_and_none_begins_another_unless_the_author_fixed_it() {
     let calls = Rc::new(Calls::default());
     let start = Instant::now();
     let (offer, _) = Offer::with_maker("Test", info(), false, maker(&calls, |_| Ok(())), start);
-    let mut ids = vec!["test".to_owned()];
-    ids.extend((2..=9).map(|copy| format!("test-{copy}")));
+    let ids: Vec<String> = (1..=9).map(|copy| format!("test_{copy}")).collect();
     assert_eq!(offer.copies(), ids);
     let (fixed, _) = Offer::with_maker("Test", info(), true, maker(&calls, |_| Ok(())), start);
     assert_eq!(fixed.copies(), ["test"]);

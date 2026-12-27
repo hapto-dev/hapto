@@ -1989,3 +1989,14 @@ Nothing is released yet. Not built: the CLAP exporter.
 - On Windows, the standalone app ends when a MIDI device leaves as it quits. Its
   window went and its process stayed for good. `App::run` and `main` now end the
   process themselves there, so nothing after them in a binary's `main` runs.
+- On Linux, FluidSynth keeps its device id when it starts again, and a USB
+  device when the system numbers its buses anew. A saved choice was lost.
+- On Windows, quitting one copy of the standalone app leaves the other copies'
+  MIDI 2.0 endpoints. The service removes each one whose id begins with the id
+  that goes, so every copy's id now ends in `_1` to `_9`, the first one's too.
+- Two plugins whose ids begin with the same 30 characters no longer offer their
+  MIDI 2.0 endpoints under one id.
+- The fixes above change ids. A choice of device or a DAW's project that an
+  earlier build saved doesn't find a software port on Linux, a USB device there
+  that has no serial number, a WinMM device with no interface path or the app's
+  own endpoint, until it is chosen again.

@@ -160,21 +160,9 @@ impl<E: Made> Offer<E> {
         self.ids.contains(device.id())
     }
 
-    /// Returns the product instance ids that the app's copies declare: the
-    /// first copy's, and with `-2` to `-9` after it unless the author fixed
-    /// it.
+    /// Returns the product instance ids that the app's copies declare.
     pub(crate) fn copies(&self) -> Vec<String> {
-        let base = &self.info.product_instance_id;
-        let copies = if self.fixed_id { 1 } else { COPIES };
-        (1..=copies)
-            .map(|copy| {
-                if copy == 1 {
-                    base.clone()
-                } else {
-                    format!("{base}-{copy}")
-                }
-            })
-            .collect()
+        copies(&self.info.product_instance_id, self.fixed_id)
     }
 
     /// Notes an endpoint that the system removed, and makes it again when a
@@ -259,22 +247,31 @@ impl<E: Made> Offer<E> {
     }
 }
 
+/// Returns the product instance ids that the app's copies declare: `id` with
+/// `_1` to `_9` after it, or `id` alone if it is the author's.
+///
+/// The Windows MIDI service removes every endpoint whose id begins with the
+/// id of the one that it removes. So no copy's id begins another's, and the
+/// `_`, which `id` never holds, keeps it from beginning another app's.
+fn copies(id: &str, fixed_id: bool) -> Vec<String> {
+    if fixed_id {
+        return vec![id.to_owned()];
+    }
+    (1..=COPIES).map(|copy| format!("{id}_{copy}")).collect()
+}
+
 /// Calls `make` with `info` for each copy's product instance id in turn,
-/// `info`'s own and then with `-2` to `-9` after it, while `make` returns
-/// that the id is taken, and returns what it returned last. With a
-/// `fixed_id`, the author's, it calls `make` once.
+/// while `make` returns that the id is taken, and returns what it returned
+/// last.
 pub(super) fn each_copy<T>(
     info: &EndpointInfo,
     fixed_id: bool,
     mut make: impl FnMut(EndpointInfo) -> Result<T, EndpointError>,
 ) -> Result<T, EndpointError> {
-    let copies = if fixed_id { 1 } else { COPIES };
     let mut tried = info.clone();
     let mut made = Err(EndpointError::Taken);
-    for copy in 1..=copies {
-        if copy > 1 {
-            tried.product_instance_id = format!("{}-{copy}", info.product_instance_id);
-        }
+    for id in copies(&info.product_instance_id, fixed_id) {
+        tried.product_instance_id = id;
         made = make(tried.clone());
         if made.as_ref().err() != Some(&EndpointError::Taken) {
             break;

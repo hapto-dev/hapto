@@ -2518,8 +2518,8 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/none.rs`: `OwnEndpoint`, `endpoint_ids`, `listed_id`
 - `crates/midi-devices/Cargo.toml`: `hapto-ci`, `MIDIUMPMutableEndpoint`, `objc2-foundation`, `libtest-mimic`, `own_endpoint`
 - `xtask/src/generate.rs`: `MIDI_SERVICES_TYPES`
-- `crates/standalone/src/endpoint.rs`: module, `Endpoint`, `Endpoint::new`, `Endpoint::with_name`, `Endpoint::with_product_instance_id`, `Endpoint::with_identity`, `Endpoint::with_block`, `Endpoint::info`, `Endpoint::fixes_its_id`, `product_instance_id`, `RESEARCH`, `MIDI_CI_VERSION`, `MADE_ID_CHARACTERS`, `BLOCK_NAME_BYTES`, `declare_midi_ci`, `what_to_change`, `cut`
-- `crates/standalone/src/endpoint/offer.rs`: module, `Offer`, `Offer::new`, `Offer::devices`, `Offer::is_own`, `Offer::tick`, `Offer::make`, `Offer::say`, `each_copy`, `may_pass`, `COPIES`, `LONGEST_WAIT`, `Made`, `Maker`, `Offer::with_maker`, `Offer::copies`, `FIRST_WAIT`, `AFTER_GONE`, `REFUSALS`
+- `crates/standalone/src/endpoint.rs`: module, `Endpoint`, `Endpoint::new`, `Endpoint::with_name`, `Endpoint::with_product_instance_id`, `Endpoint::with_identity`, `Endpoint::with_block`, `Endpoint::info`, `Endpoint::fixes_its_id`, `product_instance_id`, `fnv1a`, `RESEARCH`, `MIDI_CI_VERSION`, `MADE_ID_CHARACTERS`, `BLOCK_NAME_BYTES`, `declare_midi_ci`, `what_to_change`, `cut`
+- `crates/standalone/src/endpoint/offer.rs`: module, `Offer`, `Offer::new`, `Offer::devices`, `Offer::is_own`, `Offer::tick`, `Offer::make`, `Offer::say`, `copies`, `each_copy`, `may_pass`, `COPIES`, `LONGEST_WAIT`, `Made`, `Maker`, `Offer::with_maker`, `Offer::copies`, `FIRST_WAIT`, `AFTER_GONE`, `REFUSALS`
 - `crates/standalone/src/lib.rs`: module, `App::with_endpoint`, `run`
 - `crates/standalone/src/app.rs`: `MidiSetup`, `run`
 - `crates/standalone/src/midi.rs`: module, `Midi::for_plugin`, `Midi::with_endpoint`, `Midi::refresh`, `Midi::is_own`, `Midi::tick`, `Midi::follow_inputs`, `Midi::follow_outputs`, `Midi::paired_outputs`, `Midi::plan`, `own`, `REFRESH`, `followed`, `passes`
@@ -2539,7 +2539,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/standalone/src/midi.rs`: `the_endpoints_input_and_output_open_whatever_the_filters_say`, `the_endpoints_input_pairs_with_its_output_whatever_the_filter_of_midi_cis_outputs_says`, `a_filter_passes_the_endpoints_input_and_output_and_what_it_passes_itself`, `a_list_that_changed_is_read_again_at_the_next_tick`, `the_endpoints_of_the_apps_other_copies_are_left_out`
 
 - test `crates/midi-devices/src/outputs/feed/tests.rs`: `the_apps_own_endpoint_gets_midi_1_upgraded_and_no_utility_or_stream_message`
-- test `crates/standalone/src/endpoint/offer/tests.rs`: module, `Fake`, `Calls`, `maker`, `tries_at`, `a_failure_that_may_pass_is_tried_again_after_waits_that_double_up_to_a_minute`, `each_line_is_said_once_until_it_changes`, `a_refusal_stops_the_tries_after_three_in_a_row`, `an_endpoint_that_the_system_removed_is_made_again_a_second_later_keeping_its_old_ids`, `the_copies_ids_are_the_first_copys_and_with_2_to_9_unless_the_author_fixed_it`
+- test `crates/standalone/src/endpoint/offer/tests.rs`: module, `Fake`, `Calls`, `maker`, `tries_at`, `a_failure_that_may_pass_is_tried_again_after_waits_that_double_up_to_a_minute`, `each_line_is_said_once_until_it_changes`, `a_refusal_stops_the_tries_after_three_in_a_row`, `an_endpoint_that_the_system_removed_is_made_again_a_second_later_keeping_its_old_ids`, `the_copies_ids_end_in_1_to_9_and_none_begins_another_unless_the_author_fixed_it`
 
 ### D156. The MIDI Message Report
 

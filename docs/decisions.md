@@ -11757,9 +11757,14 @@ was, so the example gain has no new code.
   declares MIDI-CI, no block on group 1 for a plugin that replies to
   MIDI-CI, and `with_endpoint` for a plugin that takes and sends no MIDI.
 - **The product instance id.** The app makes it from the plugin's id, each
-  character other than an ASCII letter, a digit, `-` and `_` made a `-`, cut to
-  30 characters, or `hapto` for an id with no character left. A second copy
-  of the app that runs at once takes `-2`, a third `-3`, and so on to `-9`.
+  character other than an ASCII letter, a digit and `-` made a `-`, or `hapto`
+  for an id with no character left. One longer than 30 characters is cut and
+  ends in a hash of the plugin's id, so two plugins of one maker whose ids begin
+  alike don't share one. The app's first copy adds `_1`, a second that runs at
+  once `_2`, and so on to `_9`. When a device goes, the service removes every
+  device whose id begins with that device's id. So no copy's id begins
+  another's, and no id that the app makes holds a second `_`, so none begins
+  another app's.
   Windows MIDI Services keeps the first 32 characters of an id, in lower
   case, in the virtual device's ids, takes no other character, and refuses a
   second device whose id it keeps the same as one's. After such a refusal
@@ -11769,11 +11774,13 @@ was, so the example gain has no new code.
   Microsoft's fix, which refuses the second device alone, reaches Windows 11
   25H2 and later through Windows Update in the first quarter of 2027. The
   check stays, because a computer without the update still fails.
-  The cut to 30 leaves each copy's id to `-9` its own there. On macOS an id
+  The cut to 30 leaves each copy's id to `_9` its own there. On macOS an id
   that another app's endpoint has is `Taken` too. An id that the author gives
-  holds for every copy, so a second copy offers no endpoint.
+  holds for every copy, so a second copy offers no endpoint, and the author
+  chooses one that no other product's id begins with.
 - **The app's other copies.** The app leaves the endpoints of its other
-  copies, whose ids are its own with `-2` to `-9`, out of what it follows, so
+  copies, whose ids differ from its own in the number alone, out of what it
+  follows, so
   two copies never read each other's MIDI. `endpoint_devices` finds them: on
   Windows by the id that the service puts in a device's own id, for Windows
   MIDI Services' devices and WinMM's ports alike, and on macOS by the tag on
@@ -11992,8 +11999,8 @@ To confirm, the choices made in the implementation beyond the owners':
 - the author's mistakes panicking as the app starts. The alternative was a
   line and no endpoint, which the style guide keeps for failures that
   depend on data
-- the product instance id from the plugin's id, cut to 30 characters, or
-  `hapto`, with `-2` to `-9` for later copies. The alternatives were a new
+- the product instance id from the plugin's id, 30 characters at most, or
+  `hapto`, with `_1` to `_9` for the copies. The alternatives were a new
   random id for each run, which a DAW can't recognise again, the process's
   id, an id kept in the app's data folder, and a cut to 32 on Windows alone,
   where copies' ids collide

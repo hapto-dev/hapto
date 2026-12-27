@@ -21,8 +21,8 @@ use hapto_midi_devices::{FunctionBlock, Identity};
 const MIDI_CI_VERSION: u8 = 2;
 
 /// The longest product instance id that the app makes, which leaves room
-/// for a later copy's `-2` to `-9` within the 32 characters that Windows
-/// MIDI Services keeps.
+/// for each copy's `_1` to `_9` within the 32 characters that Windows MIDI
+/// Services keeps.
 #[cfg(any(hapto_app, test))]
 const MADE_ID_CHARACTERS: usize = 30;
 
@@ -45,11 +45,11 @@ pub(crate) use offer::Offer;
 ///   [`App::with_midi_name`](crate::App::with_midi_name) sets, or else the
 ///   plugin's name.
 /// - The product instance id is made from the plugin's id, with each
-///   character other than an ASCII letter, a digit, `-` and `_` made a `-`,
-///   cut to 30 characters. A second copy of the app that runs at once adds
-///   `-2`, a third `-3`, and so on to `-9`. Windows MIDI Services keeps 32
-///   characters of an id, in lower case, so each copy's id stays its own
-///   there.
+///   character other than an ASCII letter, a digit and `-` made a `-`, and
+///   `_1` after it. One longer than 30 characters is cut and ends in a hash of
+///   the plugin's id. A second copy of the app that runs at once has `_2`, a
+///   third `_3`, and so on to `_9`. Windows MIDI Services keeps 32 characters
+///   of an id, in lower case, so each copy's id stays its own there.
 /// - The device identity is the plugin's MIDI-CI identity
 ///   ([`Plugin::MIDI_CI`]), or else the manufacturer ID that MIDI reserves for
 ///   research and development, `0x7D`, with a family, a model and a revision
@@ -65,9 +65,9 @@ pub(crate) use offer::Offer;
 ///   replies, declares MIDI-CI 1.2 if the plugin replies to MIDI-CI, unless
 ///   the author's block declares a version itself.
 ///
-/// The app's other copies' endpoints, whose product instance ids are this
-/// one's with `-2` to `-9`, stay out of the app's lists, so two copies never
-/// read each other's MIDI.
+/// The app's other copies' endpoints, whose product instance ids differ in
+/// the number alone, stay out of the app's lists, so two copies never read
+/// each other's MIDI.
 ///
 /// # Panics
 ///
@@ -118,7 +118,9 @@ impl Endpoint {
     ///
     /// The id is 1 to 42 printable ASCII characters, and on Windows only
     /// letters, digits, `-` and `_`. Windows MIDI Services keeps its first 32
-    /// characters, in lower case.
+    /// characters, in lower case. When an endpoint goes, the service also
+    /// removes every other endpoint whose id begins with that endpoint's id,
+    /// so choose one that no other product's id begins with.
     #[must_use]
     pub fn with_product_instance_id(mut self, id: impl Into<String>) -> Endpoint {
         self.product_instance_id = Some(id.into());
@@ -301,27 +303,33 @@ fn cut(text: &str, bytes: usize) -> String {
     text[..end].to_owned()
 }
 
-/// Returns the product instance id of the app's first copy, made from
-/// `plugin_id`: each character that isn't an ASCII letter, a digit, `-` or
-/// `_` becomes a `-`, cut to 30 characters, which leaves room for a later
-/// copy's `-2` to `-9` within the 32 characters that Windows MIDI Services
-/// keeps. An id with no character becomes `hapto`.
+/// Returns what the product instance ids of the app's copies begin with, made
+/// from `plugin_id`: each character that isn't an ASCII letter, a digit or `-`
+/// becomes a `-`. An id longer than [`MADE_ID_CHARACTERS`] is cut and ends in a
+/// hash of the whole, so two plugins whose long ids begin alike don't share
+/// one. An id with no character becomes `hapto`.
 #[cfg(any(hapto_app, test))]
 pub(crate) fn product_instance_id(plugin_id: &str) -> String {
-    let id: String = plugin_id
+    let mut id: String = plugin_id
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .take(MADE_ID_CHARACTERS)
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     if id.is_empty() {
-        "hapto".to_owned()
-    } else {
-        id
+        return "hapto".to_owned();
     }
+    if id.len() > MADE_ID_CHARACTERS {
+        let hash = format!("-{:08x}", fnv1a(plugin_id.as_bytes()));
+        id.truncate(MADE_ID_CHARACTERS - hash.len());
+        id.push_str(&hash);
+    }
+    id
+}
+
+/// Returns the 32-bit FNV-1a hash of `bytes`. DAWs store the id made from it,
+/// and the standard library's hash may change from one release to the next.
+#[cfg(any(hapto_app, test))]
+fn fnv1a(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811c_9dc5, |hash, byte| {
+        (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
+    })
 }

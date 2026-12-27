@@ -1208,7 +1208,7 @@ mod tests {
             Device::for_tests(&name, Direction::Input)
         };
         let keys = Device::for_tests("Keys", Direction::Input);
-        let (copy, theirs) = (side("TEST-2"), side("theirs"));
+        let (copy, theirs) = (side("TEST_2"), side("theirs"));
         let listed = [keys.clone(), copy, theirs.clone()];
         let followed = followed(&listed, Some(&offer));
         let [input, output] = devices;

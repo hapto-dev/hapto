@@ -244,13 +244,22 @@ fn the_product_instance_id_keeps_what_every_system_takes_and_leaves_room_for_a_c
     );
     assert_eq!(
         product_instance_id("com.example.my_synth"),
-        "com-example-my_synth"
+        "com-example-my-synth"
     );
     assert_eq!(product_instance_id("caf\u{e9} au lait"), "caf--au-lait");
     // Each copy's id, to -9, within the 32 characters that Windows MIDI
     // Services keeps.
     let long = product_instance_id(&"x".repeat(50));
-    assert_eq!(format!("{long}-9").len(), 32);
+    assert_eq!(format!("{long}_9").len(), 32);
+    // DAWs store it, so it must never change.
+    assert_eq!(
+        product_instance_id("com.longvendorname.instruments.synth"),
+        "com-longvendorname-in-402c409b"
+    );
+    assert_ne!(
+        product_instance_id("com.longvendorname.instruments.synth"),
+        product_instance_id("com.longvendorname.instruments.bass")
+    );
     assert_eq!(product_instance_id(""), "hapto");
 }
 
@@ -272,13 +281,13 @@ fn each_copys_id_is_tried_while_one_is_taken_and_the_authors_alone() {
             Ok(info.product_instance_id)
         }
     });
-    assert_eq!(made.as_deref(), Ok("dev-hapto-endpoint-test-3"));
+    assert_eq!(made.as_deref(), Ok("dev-hapto-endpoint-test_3"));
     assert_eq!(
         tried,
         [
-            "dev-hapto-endpoint-test",
-            "dev-hapto-endpoint-test-2",
-            "dev-hapto-endpoint-test-3"
+            "dev-hapto-endpoint-test_1",
+            "dev-hapto-endpoint-test_2",
+            "dev-hapto-endpoint-test_3"
         ]
     );
     // Another failure ends the tries, and the author's id is tried alone.
@@ -304,7 +313,7 @@ fn each_copys_id_is_tried_while_one_is_taken_and_the_authors_alone() {
         Err(EndpointError::Taken)
     });
     assert_eq!(all, Err(EndpointError::Taken));
-    assert_eq!(last, "dev-hapto-endpoint-test-9");
+    assert_eq!(last, "dev-hapto-endpoint-test_9");
 }
 
 #[cfg(hapto_app)]

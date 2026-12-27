@@ -19,7 +19,7 @@
 //! - an endpoint whose product instance id the service cuts to 32
 //!   characters is left out of the app's lists through either API, and
 //!   other apps' lists hold it;
-//! - each copy's id, from -2 to -9 after an id of 30 characters, is made, and
+//! - each copy's id, from _1 to _9 after an id of 30 characters, is made, and
 //!   an id that the service keeps the same as one that it has is taken;
 //! - a gone endpoint's id hides no other app's later endpoint with that id;
 //! - an id whose device was made and never opened stays taken in the
@@ -465,13 +465,12 @@ fn an_endpoint_whose_id_the_service_cuts_is_left_out_of_the_apps_lists() {
 #[test]
 #[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
 fn each_copys_id_stays_its_own_past_the_services_cut_and_a_kept_one_is_taken() {
-    // 30 characters, as the app makes an id, then its copies to -9.
+    // 30 characters, as the app makes an id, then its copies to _9.
     let base = "hapto-own-copies-thirty-chars-";
     assert_eq!(base.len(), 30);
-    let mut copies = vec![VirtualEndpoint::new(info("Hapto Own Copies", base)).expect("made")];
-    client_side(base);
-    for copy in 2..=9 {
-        let id = format!("{base}-{copy}");
+    let mut copies = Vec::new();
+    for copy in 1..=9 {
+        let id = format!("{base}_{copy}");
         copies.push(VirtualEndpoint::new(info("Hapto Own Copies", &id)).expect("each copy's id"));
         client_side(&id);
     }
@@ -479,7 +478,10 @@ fn each_copys_id_stays_its_own_past_the_services_cut_and_a_kept_one_is_taken() {
     // refuse, and refusing would stop the process making devices: the first
     // copy's in upper case, and the last copy's with more after its 32nd
     // character.
-    for kept_alike in [base.to_ascii_uppercase(), format!("{base}-9xyz")] {
+    for kept_alike in [
+        format!("{base}_1").to_ascii_uppercase(),
+        format!("{base}_9xyz"),
+    ] {
         assert_eq!(
             VirtualEndpoint::new(info("Hapto Own Copies", &kept_alike)).err(),
             Some(EndpointError::Taken),
