@@ -1967,7 +1967,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   groups too, so an app that opened every input played each note twice.
 - On macOS, the app's own MIDI 2.0 port ends the notes that it sent as it goes.
   A DAW held them for good.
+- On macOS, devices and the app's own MIDI 2.0 port work again after the
+  system's MIDI server restarts. Both stayed open and silent until the app
+  started again.
 - On macOS, the list of devices follows what is plugged in and out when another
   library in the app uses CoreMIDI too.
 - On macOS, an app beside a MIDI server that hangs waits three seconds for it
   once. It never showed its window.
+- On macOS 15, an app can make its `VirtualEndpoint` again after it dropped it.
+  `new` returned `EndpointError::Taken` until the app quit.

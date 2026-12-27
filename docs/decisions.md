@@ -7024,10 +7024,22 @@ is left out. An open device's endpoint counts as left by the same rule.
 The watch is the client's notification block. It marks the list for the next
 tick at each notification that an object was added, removed or changed, that
 the setup changed, or that a driver had an I/O error, as WinMM's notice and the
-sequencer's announcements do. At a tick, an open device's endpoint is looked up
-in the list again only if CoreMIDI has sent a change notification since the last
-lookup, and the device closes at that tick if the endpoint has left the list. An
-output also counts as left once a send finds its destination gone.
+sequencer's announcements do. The notifications may never come, because another
+library in the app may have made the process's first client on a thread that
+runs no run loop, and none come once CoreMIDI's server has ended. So the list is
+also read every two seconds, as where a system has no notices. At a tick, an
+open device's endpoint is looked up in the list again only if CoreMIDI has sent
+a change notification or the list was read since the last lookup, and the
+device closes at that tick if the endpoint has left the list. An output also
+counts as left once a send finds its destination, its port or the app's client
+gone.
+
+A driver can hang or end CoreMIDI's server. So the app waits three seconds at
+most for its client, once, and reads no device until it has one, since no
+device opens without it. A minute after a refusal it asks again, without
+waiting. A client that CoreMIDI no longer knows, as after the server restarted,
+is replaced at the next open, and the devices, whose old refs went with it, open
+again as devices that left and came back.
 
 An input's port receives the source's own MIDI version, which the endpoint's
 protocol property gives, so CoreMIDI translates nothing. A MIDI 1.0 source's
@@ -7152,6 +7164,11 @@ To confirm, the choices made beyond the owners' for the list's reads:
   endpoint whose name can't be read with an empty name, the name read first.
   The alternative was leaving out an endpoint whose name can't be read, which
   drops a live endpoint whose app removed its name
+
+To confirm, the times chosen for a server that hangs or ends: three seconds for
+the app's client, a minute before it asks again after a refusal, and half a
+second between the lookups of the app's own endpoint. The second that a stamp
+may lie ahead of now is chosen too.
 
 **Alternatives.**
 
@@ -11840,8 +11857,10 @@ was, so the example gain has no new code.
   started. A refusal is tried three times in a row at most, so a refusal
   that lasts never freezes the window again and again, and then a line says
   that the app tries no more. On the test guest the service refused the
-  first try after a restart and took the next. On macOS the app never makes
-  its endpoint again, because CoreMIDI never removes it while the app runs.
+  first try after a restart and took the next. On macOS the endpoint goes when
+  CoreMIDI's server ends, and the app makes it again in the same way. It
+  counts as gone once CoreMIDI has listed its source and no longer does,
+  which the app looks up twice a second at most.
 - **The dev host.** It offers no endpoint, and a line on the terminal says so,
   because it sends none of the plugin's MIDI-CI to the devices yet (D148).
 - **Lines.** A line says that the app offers the endpoint, with its name and
@@ -11892,10 +11911,9 @@ Discovery still declare the right direction to an app that asks over UMP.
 
 Open: on macOS 15, CoreMIDI's manager keeps a dropped endpoint in its list
 until the app quits, which removes its client's objects, though no source or
-destination is left for another app to open. This matters only within one
-process, because on macOS the app never makes its endpoint again, since
-`is_gone` is always false there, and each copy of the app is a process of
-its own. A test that waits in vain for a dropped endpoint to go says what
+destination is left for another app to open. So an id counts as taken only by an
+endpoint whose source CoreMIDI still lists, and the app can make its endpoint
+again. A test that waits in vain for a dropped endpoint to go says what
 turning it off and disposing its source and destination returned, whether
 they are still CoreMIDI's objects and listed, and whether the manager still
 lists it.

@@ -19,7 +19,8 @@ use objc2_core_foundation::{CFRunLoop, CFString};
 use objc2_core_midi::{
     MIDIClientCreateWithBlock, MIDIClientRef, MIDIEventList, MIDIInputPortCreateWithProtocol,
     MIDINotification, MIDIOutputPortCreate, MIDIPortConnectSource, MIDIPortDispose, MIDIPortRef,
-    MIDISendEventList, kMIDIObjectNotFound, kMIDIUnknownEndpoint,
+    MIDISendEventList, kMIDIInvalidClient, kMIDIInvalidPort, kMIDIObjectNotFound,
+    kMIDIUnknownEndpoint,
 };
 
 use super::endpoint::{Endpoint, Protocol};
@@ -142,14 +143,31 @@ fn create() -> Result<MIDIClientRef, OpenError> {
 }
 
 /// Returns `Ok` for a status of 0, and otherwise the error it means.
-fn check(status: i32) -> Result<(), OpenError> {
+///
+/// A client or a port that CoreMIDI doesn't know went with its server, and so
+/// did every device that the app opened with it.
+#[allow(non_upper_case_globals, reason = "CoreMIDI's own names")]
+pub(super) fn check(status: i32) -> Result<(), OpenError> {
     match status {
         0 => Ok(()),
-        _ if status == kMIDIObjectNotFound || status == kMIDIUnknownEndpoint => {
+        kMIDIObjectNotFound | kMIDIUnknownEndpoint | kMIDIInvalidClient | kMIDIInvalidPort => {
             Err(OpenError::Gone)
         }
         _ => Err(OpenError::System(status.cast_unsigned())),
     }
+}
+
+/// Returns what the `status` of a call with the app's `client` means, as
+/// [`check`] does, and forgets a client that CoreMIDI doesn't know, so the
+/// next call makes another.
+pub(super) fn check_with(client: MIDIClientRef, status: i32) -> Result<(), OpenError> {
+    if status == kMIDIInvalidClient {
+        let mut kept = lock();
+        if matches!(*kept, Client::Made(made) if made == client) {
+            *kept = Client::None;
+        }
+    }
+    check(status)
 }
 
 /// A port of the app's client, which is disposed of when it drops.
@@ -200,7 +218,7 @@ impl InputPort {
                 RcBlock::as_ptr(&block),
             )
         };
-        check(status)?;
+        check_with(client, status)?;
         let port = PortRef(port);
         // SAFETY: the port is this one's own, and no context pointer is
         // given.
@@ -223,7 +241,7 @@ impl OutputPort {
         let status = unsafe {
             MIDIOutputPortCreate(client, &CFString::from_str(name), NonNull::from(&mut port))
         };
-        check(status).map(|()| OutputPort(PortRef(port)))
+        check_with(client, status).map(|()| OutputPort(PortRef(port)))
     }
 
     /// Sends `list` to `destination`, each packet at its stamp.

@@ -476,7 +476,7 @@ impl<P: Plugin> App<P> {
     /// a filter with it. The app's own list leaves the endpoint out, so the
     /// app never reads back what it sends there.
     ///
-    /// The endpoint goes when the app ends. When Windows MIDI Services
+    /// The endpoint goes when the app ends. When the system's MIDI service
     /// restarts and removes it, the app makes it again. Where it can't be
     /// made, a line says why and the app runs without it:
     ///
