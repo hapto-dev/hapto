@@ -22,7 +22,7 @@ mod watch;
 mod worker;
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -240,8 +240,29 @@ fn key(entry: &PortEntry, cards: &mut HashMap<u32, String>) -> String {
             let place = cards.entry(card).or_insert_with(|| card_key(card));
             format!("{place}:{}", entry.address.port)
         }
-        None => format!("{}:{}", entry.client_name, entry.name),
+        None => {
+            let names = format!("port:{}:{}", entry.client_name, entry.name);
+            match entry.process {
+                Some(process) => without_process(&names, process),
+                None => names,
+            }
+        }
     }
+}
+
+/// Returns `names` with `pid` in the place of `process`, the number of the
+/// port's own process, which another start of the program changes. FluidSynth
+/// puts it in both its names.
+fn without_process(names: &str, process: u32) -> String {
+    let process = process.to_string();
+    // Each part is a run of digits and the character behind it.
+    names
+        .split_inclusive(|c: char| !c.is_ascii_digit())
+        .map(|part| match part.strip_prefix(&process) {
+            Some(rest) if !rest.starts_with(|c: char| c.is_ascii_digit()) => format!("pid{rest}"),
+            _ => part.to_owned(),
+        })
+        .collect()
 }
 
 /// Returns sound card `card`'s part of its ports' keys, found in sysfs so it
@@ -252,11 +273,27 @@ fn key(entry: &PortEntry, cards: &mut HashMap<u32, String>) -> String {
 /// place on its bus.
 fn card_key(card: u32) -> String {
     match std::fs::canonicalize(format!("/sys/class/sound/card{card}/device")) {
-        Ok(path) => usb_key(&path).unwrap_or_else(|| path.display().to_string()),
+        Ok(path) => usb_key(&path).unwrap_or_else(|| without_bus(&path)),
         // A card that sysfs can't place keeps its number, which renumbering
         // may change.
         Err(_) => format!("card{card}"),
     }
+}
+
+/// Returns the card's `path` in sysfs without the number of its USB bus, which
+/// follows the order in which the system found its controllers. The path
+/// names the controller too, and the socket on it.
+fn without_bus(path: &Path) -> String {
+    let mut bus = String::new();
+    let parts = path.iter().map(|part| {
+        let part = part.to_string_lossy();
+        if let Some(number) = part.strip_prefix("usb") {
+            bus = format!("{number}-");
+            return "usb".to_owned();
+        }
+        part.strip_prefix(&bus).unwrap_or(&part).to_owned()
+    });
+    parts.collect::<PathBuf>().display().to_string()
 }
 
 /// Returns the key of the card on the USB interface at `interface` in sysfs,

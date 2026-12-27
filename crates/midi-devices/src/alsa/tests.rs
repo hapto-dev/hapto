@@ -560,6 +560,26 @@ fn a_usb_card_is_keyed_by_its_serial_only_where_it_has_one() {
 }
 
 #[test]
+fn a_key_holds_no_number_that_another_start_changes() {
+    let names = "port:FLUID Synth (125):Synth input port (125:0)";
+    assert_eq!(
+        super::without_process(names, 125),
+        "port:FLUID Synth (pid):Synth input port (pid:0)"
+    );
+    assert_eq!(
+        super::without_process(names, 12),
+        names,
+        "a part of a number"
+    );
+    let path = |bus: &str| format!("/sys/devices/pci0/0000:00:14.0/usb{bus}/{bus}-1/{bus}-1.4:1.0");
+    let [first, second] = ["1", "3"].map(|bus| super::without_bus(path(bus).as_ref()));
+    assert_eq!(first, second, "another bus number");
+    assert_eq!(first, "/sys/devices/pci0/0000:00:14.0/usb/1/1.4:1.0");
+    let pci = "/sys/devices/pci0/0000:00:1b.0";
+    assert_eq!(super::without_bus(pci.as_ref()), pci);
+}
+
+#[test]
 fn each_packet_names_the_slot_of_the_device_that_it_came_from() {
     let mut first = Fake::keys("first slot keys");
     let mut second = Fake::keys("second slot keys");

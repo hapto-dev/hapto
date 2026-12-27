@@ -18,6 +18,8 @@ pub(crate) struct PortEntry {
     pub(crate) name: String,
     /// The sound card that the client stands for, if any.
     pub(crate) card: Option<u32>,
+    /// The number of the client's process, which the kernel gives.
+    pub(crate) process: Option<u32>,
     pub(crate) caps: Caps,
     /// Whether the port is a card's own, and not a virtual card's, whose
     /// ports lead to other programs.
@@ -40,6 +42,7 @@ impl Client {
                 continue;
             };
             let (client_name, card, version) = (client.name(), client.card(), client.version());
+            let process = client.process();
             port.start(number);
             while port.next(self) {
                 let Some(place) = port.number() else {
@@ -53,6 +56,7 @@ impl Client {
                     client_name: client_name.clone(),
                     name: port.name(),
                     card,
+                    process,
                     caps: port.caps(),
                     is_hardware: port.is_hardware(),
                     version,
@@ -116,6 +120,12 @@ impl ClientInfo {
     fn card(&self) -> Option<u32> {
         // SAFETY: the info, filled.
         u32::try_from(unsafe { sys::snd_seq_client_info_get_card(self.0) }).ok()
+    }
+
+    /// Returns the number of the client's process, if it is a program.
+    fn process(&self) -> Option<u32> {
+        // SAFETY: the info, filled.
+        u32::try_from(unsafe { sys::snd_seq_client_info_get_pid(self.0) }).ok()
     }
 
     fn version(&self) -> Version {
