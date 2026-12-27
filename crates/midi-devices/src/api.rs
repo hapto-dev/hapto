@@ -73,11 +73,12 @@ pub enum ApiError {
     /// Windows MIDI Services is set to its Legacy mode, which turns the
     /// service off.
     LegacyMode,
-    /// The system's MIDI service is missing, turned off, didn't start or
-    /// refused the app, or the backend can't follow its devices.
+    /// The system's MIDI service is missing or turned off, it didn't start,
+    /// didn't answer or refused the app, or the backend can't follow its
+    /// devices.
     ServiceOff,
-    /// The system's MIDI service hadn't answered after three seconds. A later
-    /// call can still reach it once it has.
+    /// The Windows MIDI service hadn't listed its devices after three
+    /// seconds. A later list can still read through it once it has.
     TimedOut,
     /// The thread that Windows MIDI Services needs couldn't start, or it
     /// stopped.
@@ -96,10 +97,12 @@ impl fmt::Display for ApiError {
             }
             ApiError::LegacyMode => "Windows MIDI Services is set to its Legacy mode",
             ApiError::ServiceOff => {
-                "the system's MIDI service is missing, turned off, didn't start or refused \
-                 the app"
+                "the system's MIDI service is missing or turned off, or it didn't start, \
+                 didn't answer or refused the app"
             }
-            ApiError::TimedOut => "the system's MIDI service hadn't answered after three seconds",
+            ApiError::TimedOut => {
+                "the Windows MIDI service hadn't listed its devices after three seconds"
+            }
             ApiError::NoThread => "the thread for Windows MIDI Services couldn't start or stopped",
         })
     }

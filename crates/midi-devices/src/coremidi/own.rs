@@ -383,12 +383,7 @@ impl Endpoint {
         }
         // The app's client comes first, as for a list, so CoreMIDI's
         // notifications reach its thread.
-        client::get().map_err(|why| {
-            EndpointError::Api(match why {
-                OpenError::Refused => ApiError::TimedOut,
-                _ => ApiError::ServiceOff,
-            })
-        })?;
+        client::get().map_err(|_| EndpointError::Api(ApiError::ServiceOff))?;
         let key = info.product_instance_id.clone();
         // Another app's endpoint with the id is in the manager's list, which
         // a DAW reads and joins endpoints in by their ids.
