@@ -42,22 +42,21 @@ use crate::{ApiError, MidiApi};
 /// CoreMIDI's list, and the watch that marks it when it may have changed.
 #[derive(Debug)]
 pub(crate) struct Reader {
-    /// Marks the list at each of CoreMIDI's change notifications, or `None`
-    /// if the app has no client.
-    watch: Option<Watch>,
+    /// Marks the list at each of CoreMIDI's change notifications.
+    _watch: Watch,
 }
 
 impl Reader {
     pub(crate) fn new(marked: Arc<AtomicBool>) -> Option<Reader> {
         Some(Reader {
-            watch: Watch::new(marked),
+            _watch: Watch::new(marked),
         })
     }
 
     pub(crate) fn with_api(api: MidiApi, marked: Arc<AtomicBool>) -> Result<Reader, ApiError> {
         match api {
             MidiApi::CoreMidi => Ok(Reader {
-                watch: Watch::new(marked),
+                _watch: Watch::new(marked),
             }),
             _ => Err(ApiError::NotOnThisSystem),
         }
@@ -68,11 +67,14 @@ impl Reader {
     }
 
     pub(crate) fn list(&self) -> Vec<Device> {
+        watch::looked();
         list()
     }
 
+    /// Returns `false`, because CoreMIDI's notifications may never come, as
+    /// `watch` says.
     pub(crate) fn is_watched(&self) -> bool {
-        self.watch.is_some()
+        false
     }
 }
 

@@ -7119,11 +7119,6 @@ a process's own sources were listed straight away. It is unchecked whether this
 also holds in a desktop session, where it would hide every other app's virtual
 ports from the app.
 
-Open: if other code in the app, such as a plugin's code in the dev host, makes a
-CoreMIDI client before Hapto does, CoreMIDI delivers the notifications on that
-code's thread, so the list follows changes only if that thread runs its run
-loop.
-
 Open: whether a slow device drops part of a long SysEx that is sent to it at
 once. No device here could check it.
 
