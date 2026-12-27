@@ -27,8 +27,9 @@ impl Reads {
     /// than `wait`.
     ///
     /// Reads take turns. While one that ran out of time still runs, this
-    /// returns `None` at once, because every other read would wait behind it in the driver. So
-    /// a driver that never answers costs one wait and one thread.
+    /// returns `None` at once, because every other read would wait behind it
+    /// in the driver. So a driver that never answers costs one wait and one
+    /// thread.
     ///
     /// Once that read has ended, the driver is slow and not stuck, so each
     /// later read may take [`SLOW_READ`]. A driver that takes longer than
