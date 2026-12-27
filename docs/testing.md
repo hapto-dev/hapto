@@ -193,7 +193,7 @@ What keeps that true:
 
 - **No detached threads.** A test runs its threads in `std::thread::scope` or
   joins them, so their panics reach it. A panic nobody joins is a failure nobody
-  sees. Library code detaches a thread in three places, all in
+  sees. Library code detaches a thread in five places, four of them in
   `hapto-midi-devices`. The close of a device or of the watch on the list waits
   up to two seconds for its thread and then leaves it behind, because a call
   stuck in a driver never returns, and the close must not wait on it. A read of
@@ -201,8 +201,10 @@ What keeps that true:
   backend thread of Windows MIDI Services runs for the rest of the process and
   is never joined, because it starts the service, which can take seconds, and
   then holds the backend's watchers. A panic there sets the service's state,
-  which a test that waits for the service reads. Some tests leave a thread
-  behind. `crates/params/tests/drops.rs` and
+  which a test that waits for the service reads. The thread that makes
+  CoreMIDI's client runs its run loop for the rest of the process. And the
+  standalone app's threads that wake its event loop end with the loop or the
+  process. Some tests leave a thread behind. `crates/params/tests/drops.rs` and
   `a_value_s_drop_may_call_its_handoff_whatever_frees_it`
   (`crates/host/src/handoff/tests.rs`) run each drop on a worker they give up on
   after a bound, and only when they fail, since the regression they pin is a
