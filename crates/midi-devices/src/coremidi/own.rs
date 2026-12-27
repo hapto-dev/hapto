@@ -355,8 +355,6 @@ pub(crate) struct Endpoint {
     shared: Arc<Shared>,
     /// CoreMIDI's endpoint, which `drop` releases inside a pool.
     endpoint: ManuallyDrop<Retained<MIDIUMPMutableEndpoint>>,
-    /// The block that reads what other apps send, which CoreMIDI calls.
-    _receive: RcBlock<dyn Fn(NonNull<MIDIEventList>, *mut c_void)>,
     /// When the source was last looked up, and whether CoreMIDI has listed it
     /// yet.
     looked: Cell<(Instant, bool)>,
@@ -442,11 +440,13 @@ impl Endpoint {
                 return Err(why);
             }
         };
+        // As for an input's block, CoreMIDI doesn't say whether it frees its
+        // copy while a call of it still runs.
+        std::mem::forget(receive);
         let is_there = shared.is_listed();
         Ok(Endpoint {
             shared,
             endpoint: ManuallyDrop::new(endpoint),
-            _receive: receive,
             looked: Cell::new((Instant::now(), is_there)),
             is_down: Cell::default(),
         })
