@@ -329,8 +329,8 @@ fn numbered_counterpart(name: &str) -> Option<String> {
 /// with its data. A device's id comes from its key and its place among the
 /// earlier entries with that key.
 ///
-/// The backends of ALSA and CoreMIDI, where two devices may share a key, keep
-/// each device's place with [`Places`] instead.
+/// The other backends, where two devices may share a key, keep each device's
+/// place with [`Places`] instead.
 #[cfg(any(windows, test))]
 pub(crate) fn named<T>(
     direction: Direction,
@@ -351,11 +351,11 @@ pub(crate) fn named<T>(
 /// The place of each listed port among those with its key, kept from one read
 /// of the list to the next, so a port keeps its id when another with its key
 /// leaves. `A` is what the system knows a port by for as long as it is there.
-#[cfg(any(all(hapto_backend, not(windows)), test))]
+#[cfg(any(hapto_backend, test))]
 #[derive(Debug)]
 pub(crate) struct Places<A>(Vec<(String, A, usize)>);
 
-#[cfg(any(all(hapto_backend, not(windows)), test))]
+#[cfg(any(hapto_backend, test))]
 impl<A: PartialEq> Places<A> {
     pub(crate) const fn new() -> Places<A> {
         Places(Vec::new())

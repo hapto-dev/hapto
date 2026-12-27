@@ -1983,3 +1983,5 @@ Nothing is released yet. Not built: the CLAP exporter.
   `new` returned `EndpointError::Taken` until the app quit.
 - The example on `hapto-midi-devices`'s front page calls `Inputs::tick`. Without
   it, the note of a keyboard that is unplugged sounds on.
+- On WinMM, a port of a MIDI 2.0 device keeps its id when the device turns off
+  another of its ports. The app closed the one that stayed.

@@ -4,12 +4,14 @@
 mod input;
 mod output;
 mod reads;
+#[cfg(test)]
+mod tests;
 mod watch;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use windows::Win32::Media::Audio::{
@@ -25,7 +27,7 @@ use reads::Reads;
 use watch::Watch;
 
 use crate::error::OpenError;
-use crate::id::{Device, DeviceId, Direction, named};
+use crate::id::{Device, DeviceId, Direction, Places};
 
 /// How many times a buffer's unprepare is tried again while the driver says
 /// that it is still busy with the buffer, so a driver that stays busy holds
@@ -112,6 +114,15 @@ fn list() -> Vec<Device> {
 
 /// Returns the devices of `direction`, each with its current WinMM index.
 fn listed(direction: Direction) -> Vec<(Device, u32)> {
+    static INPUTS: Mutex<Places<Port>> = Mutex::new(Places::new());
+    static OUTPUTS: Mutex<Places<Port>> = Mutex::new(Places::new());
+    let places = match direction {
+        Direction::Input => &INPUTS,
+        Direction::Output => &OUTPUTS,
+    };
+    // Taken before the list is read, so an older read never frees the place of
+    // a port that came after it.
+    let mut places = places.lock().unwrap_or_else(PoisonError::into_inner);
     let count = match direction {
         // SAFETY: the call takes no arguments and only counts.
         Direction::Input => unsafe { midiInGetNumDevs() },
@@ -130,7 +141,36 @@ fn listed(direction: Direction) -> Vec<(Device, u32)> {
             .unwrap_or_else(|| name.clone());
         entries.push((name, key, index));
     }
-    named(direction, entries)
+    placed(direction, entries, &mut places)
+}
+
+/// What tells apart the ports that share a key, as those of one device share
+/// its interface path: the port's name, and how many before it have that name.
+type Port = (String, usize);
+
+/// Returns a device for each `(name, key, index)` in `entries`, with its index.
+/// `places` keeps each port's place among those with its key, so a port keeps
+/// its id when its device turns another port off.
+fn placed(
+    direction: Direction,
+    entries: Vec<(String, String, u32)>,
+    places: &mut Places<Port>,
+) -> Vec<(Device, u32)> {
+    let mut ports: Vec<(String, Port)> = Vec::new();
+    for (name, key, _) in &entries {
+        let is_twin = |(of, (named, _)): &&(String, Port)| of == key && named == name;
+        let twins = ports.iter().filter(is_twin).count();
+        ports.push((key.clone(), (name.clone(), twins)));
+    }
+    places.keep(|key, port| ports.iter().any(|(of, listed)| of == key && listed == port));
+    entries
+        .into_iter()
+        .zip(ports)
+        .map(|((name, _, index), (key, port))| {
+            let id = DeviceId::new(direction, &key, places.place(&key, port));
+            (Device::new(id, name, direction), index)
+        })
+        .collect()
 }
 
 /// Returns the current WinMM index of the device of `direction` that `id`

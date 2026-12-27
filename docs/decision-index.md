@@ -1641,7 +1641,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi-devices/tests/losses.rs`: module
 - `crates/ump/src/upgrade.rs`: `Upgrade::reset`
 - `crates/midi-devices/src/ring.rs`: module, `Mark`, `Producer::push`, `Producer::close`, `Producer::renew`, `Consumer::peek_at`, `Consumer::take_loss_at_end`, `Consumer::has_loss_at_end`, `Consumer::reading`, `Reading`
-- `crates/midi-devices/src/winmm/mod.rs`: module, `interface`, `index_of`, `retry`
+- `crates/midi-devices/src/winmm/mod.rs`: module, `listed`, `placed`, `interface`, `index_of`, `retry`
+- test `crates/midi-devices/src/winmm/tests.rs`: module, `a_port_keeps_its_id_while_its_device_turns_another_off_and_on`, `ports_of_one_name_are_told_apart_by_their_order`
 - `crates/midi-devices/src/winmm/reads.rs`: module, `Reads`, `Reads::within`, `SLOW_READ`
 - `crates/midi-devices/src/winmm/watch.rs`: `Watch`, `changed`
 - `crates/midi-devices/src/winmm/input.rs`: module, `Shared::message`, `Shared::cut`, `Shared::into_producer`, `Shared::take_producer`, `Shared::has_left`, `Input::shut`, `ASK_EVERY`, `hand_back`, `callback`
