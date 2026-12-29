@@ -72,10 +72,34 @@ pub(crate) fn sysex(length: usize) -> Vec<u8> {
 
 /// Returns the framed SysEx that `events` join into.
 pub(crate) fn joined(events: &[Event]) -> Option<Vec<u8>> {
+    let (_, framed) = all_joined(events).into_iter().next()?;
+    Some(framed)
+}
+
+/// Returns each framed SysEx that `events` join into, with its group.
+fn all_joined(events: &[Event]) -> Vec<(u8, Vec<u8>)> {
     let mut join = SysExJoin::with_room(64 * 1024);
     events
         .iter()
-        .find_map(|event| join.push(event).whole.map(|whole| whole.framed().to_vec()))
+        .filter_map(|event| {
+            let whole = join.push(event).whole?;
+            Some((whole.group, whole.framed().to_vec()))
+        })
+        .collect()
+}
+
+/// Checks that a MIDI 2.0 device's SysEx on groups 1 and 6 at once each
+/// reach `reader`'s blocks whole, the shorter one first, because its end
+/// comes first. `send` sends the packets from the device.
+pub(crate) fn check_sysex_on_two_groups(reader: &mut InputsReader, send: impl FnOnce(&[Event])) {
+    let (long, short) = (sysex(300), sysex(200));
+    // A packet of each in turn, until the shorter one ends.
+    let (one, other) = (packets(0, &long), packets(5, &short));
+    let mut mixed: Vec<Event> = one.iter().zip(&other).flat_map(|(&a, &b)| [a, b]).collect();
+    mixed.extend_from_slice(&one[other.len()..]);
+    send(&mixed);
+    let read = read_until(reader, |read| all_joined(read).len() >= 2);
+    assert_eq!(all_joined(&read), [(5, short), (0, long)]);
 }
 
 /// Returns the SysEx7 packets on `group` that carry `framed`.

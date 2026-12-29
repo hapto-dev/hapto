@@ -11,7 +11,9 @@ use hapto_testkit::sync::wait_until;
 use hapto_ump::Event;
 
 use super::seq::{Caps, Client, Incoming, Parser, Streams, Version};
-use crate::backend_tests::{joined, listed, packets, read_slots_until, read_until, sysex};
+use crate::backend_tests::{
+    check_sysex_on_two_groups, joined, listed, packets, read_slots_until, read_until, sysex,
+};
 use crate::{Devices, Direction, Instant, inputs, outputs};
 
 /// A test's own device, a client with one port that any app may subscribe
@@ -233,6 +235,25 @@ fn a_midi_2_devices_packets_reach_the_block_unchanged_on_their_groups() {
         read.iter().map(|event| event.words).collect::<Vec<_>>(),
         notes
     );
+}
+
+#[test]
+fn a_midi_2_devices_sysex_on_two_groups_at_once_each_reach_the_block_whole() {
+    let Some(mut keys) = Fake::midi2_keys("two dumps") else {
+        eprintln!("skipped: this alsa-lib or kernel has no UMP");
+        return;
+    };
+    let (mut inputs, mut reader) = inputs(1024);
+    inputs
+        .open(&listed("two dumps", Direction::Input))
+        .expect("the test's keys open");
+    check_sysex_on_two_groups(&mut reader, |sent| {
+        for event in sent {
+            keys.client
+                .send_packet(keys.port, event.words)
+                .expect("the sequencer takes it");
+        }
+    });
 }
 
 #[test]

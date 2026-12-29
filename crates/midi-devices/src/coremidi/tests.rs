@@ -33,7 +33,9 @@ use objc2_core_midi::{
 use super::endpoint::{Endpoint, Protocol};
 use super::events::{self, Outgoing};
 use super::{client, time};
-use crate::backend_tests::{frame, joined, listed, packets, read_slots_until, read_until, sysex};
+use crate::backend_tests::{
+    check_sysex_on_two_groups, frame, joined, listed, packets, read_slots_until, read_until, sysex,
+};
 use crate::id::Entity;
 use crate::{Device, Devices, Direction, Instant, inputs, outputs};
 
@@ -231,6 +233,16 @@ fn a_long_sysex_reaches_the_block_whole() {
     keys.play(&stream(&packets(0, &sent)));
     let read = read_until(&mut reader, |read| joined(read).is_some());
     assert_eq!(joined(&read), Some(sent));
+}
+
+#[test]
+fn a_midi_2_sources_sysex_on_two_groups_at_once_each_reach_the_block_whole() {
+    let keys = Keys::new("two dumps", Protocol::Midi2);
+    let (mut inputs, mut reader) = inputs(1024);
+    inputs
+        .open(&listed("two dumps", Direction::Input))
+        .expect("the test's keys open");
+    check_sysex_on_two_groups(&mut reader, |sent| keys.play(&stream(sent)));
 }
 
 #[test]

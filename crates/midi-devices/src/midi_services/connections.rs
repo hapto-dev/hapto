@@ -38,6 +38,7 @@ use crate::app_name::app_name;
 use crate::endpoint::stream::is_stream;
 use crate::error::OpenError;
 use crate::ring::Producer;
+use crate::ump_feed::UmpFeed;
 
 /// The session and the open connections.
 static CONNECTIONS: Mutex<Connections> = Mutex::new(Connections {
@@ -80,7 +81,8 @@ struct Reading {
     /// The input's number, which `detach` finds its reading by.
     id: u64,
     route: Route,
-    producer: Producer,
+    /// The feed into the input's ring.
+    feed: UmpFeed,
 }
 
 /// Puts an input on the connection to `place`'s endpoint, to read into
@@ -98,7 +100,7 @@ pub(super) fn attach(
     let reading = Reading {
         id,
         route: place.route,
-        producer,
+        feed: UmpFeed::new(producer),
     };
     let mut connections = connections();
     let Connections { session, open } = &mut *connections;
@@ -113,8 +115,8 @@ pub(super) fn attach(
                     entry.insert(connection);
                 }
                 Err(why) => {
-                    let producer = lock(&readings).pop().map(|reading| reading.producer);
-                    return Err((why, producer));
+                    let reading = lock(&readings).pop();
+                    return Err((why, reading.map(|reading| reading.feed.into_ring())));
                 }
             }
         }
@@ -130,7 +132,7 @@ pub(super) fn detach(place: &Place, id: u64) -> Option<Producer> {
     let (producer, unused) = {
         let mut readings = lock(&connection.readings);
         let reading = readings.iter().position(|reading| reading.id == id)?;
-        let producer = readings.swap_remove(reading).producer;
+        let producer = readings.swap_remove(reading).feed.into_ring();
         (producer, readings.is_empty() && connection.outputs == 0)
     };
     if unused {
@@ -345,9 +347,12 @@ fn refusal(endpoint: &str) -> OpenError {
     }
 }
 
-/// Copies the message in `args` into the ring of each input in `readings`
-/// that it reaches, at the service's timestamp. On an own endpoint's device
-/// side, `answers` replies to a UMP Stream message first.
+/// Hands the message in `args`, stamped with the service's timestamp, to each
+/// input in `readings` that it reaches. A MIDI 1.0 cable's goes into the
+/// input's ring. A MIDI 2.0 endpoint's goes through the input's feed, which
+/// keeps each group's SysEx until its end, in one piece and at the end's time.
+/// On an own endpoint's device side, `answers` replies to a UMP Stream message
+/// first.
 ///
 /// Thread: the API's. Allocates nothing.
 fn deliver(
@@ -365,8 +370,12 @@ fn deliver(
     }
     let at = time::instant(detected, args.Timestamp());
     for reading in lock(readings).iter_mut() {
-        if let Some(words) = reading.route.pass(words) {
-            reading.producer.push(at, words);
+        let Some(words) = reading.route.pass(words) else {
+            continue;
+        };
+        match reading.route {
+            Route::Cable(_) => reading.feed.ring().push(at, words),
+            Route::All | Route::Own => reading.feed.push(at, words),
         }
     }
 }

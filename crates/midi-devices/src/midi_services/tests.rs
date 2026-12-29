@@ -18,7 +18,9 @@ use super::bindings::{
 use super::detect::{Detected, detect};
 use super::time::ticks_in;
 use super::watch;
-use crate::backend_tests::{frame, joined, packets, read_slots_until, read_until, sysex};
+use crate::backend_tests::{
+    check_sysex_on_two_groups, frame, joined, packets, read_slots_until, read_until, sysex,
+};
 use crate::{
     ApiError, Device, Devices, Direction, Inputs, InputsReader, Instant, MidiApi, inputs, outputs,
 };
@@ -464,6 +466,17 @@ fn a_long_sysex_sent_into_a_loopback_reaches_an_input_whole() {
     pair.sender.send_events(&packets(2, &long));
     let read = read_until(&mut pair.reader, |read| joined(read).is_some());
     assert_eq!(joined(&read), Some(long));
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn sysex_on_two_groups_at_once_sent_into_a_loopback_each_reach_an_input_whole() {
+    let Pair {
+        ref mut reader,
+        ref sender,
+        ..
+    } = Pair::new("Hapto Two SysEx A", "Hapto Two SysEx B");
+    check_sysex_on_two_groups(reader, |sent| sender.send_events(sent));
 }
 
 #[test]

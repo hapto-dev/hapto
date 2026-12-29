@@ -227,6 +227,24 @@ impl Producer {
         ring.head.store(head.wrapping_add(1), Ordering::Release);
     }
 
+    /// Returns how many entries the ring has room for.
+    #[cfg(any(hapto_backend, test))]
+    pub(crate) fn capacity(&self) -> usize {
+        self.ring.slots.len()
+    }
+
+    /// Returns how many entries wait to be taken, or more if the consumer
+    /// takes some meanwhile.
+    ///
+    /// Thread: the producer's.
+    #[cfg(any(hapto_backend, test))]
+    pub(crate) fn len(&self) -> usize {
+        let ring = &*self.ring;
+        // Nothing is read behind the tail here, so it needs no ordering.
+        let tail = ring.tail.load(Ordering::Relaxed);
+        ring.head.load(Ordering::Relaxed).wrapping_sub(tail)
+    }
+
     /// Marks that a new device pushes from now on, so the consumer reads its
     /// first entry as a new device's.
     ///
