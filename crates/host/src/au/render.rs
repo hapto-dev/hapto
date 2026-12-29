@@ -539,7 +539,7 @@ unsafe fn play<P: Plugin>(
     // The engine replies to MIDI-CI in-band only while its replies have a
     // callback to go to.
     engine.set_midi_ci(callbacks.is_set());
-    let protocol = instance.midi_protocol();
+    let protocol = instance.latched_protocol();
     let midi_out = &mut buffers.midi_out;
     if shared.reset_midi_out.swap(false, Ordering::AcqRel)
         && let Some(lists) = midi_out.as_mut()

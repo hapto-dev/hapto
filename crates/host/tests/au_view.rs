@@ -27,6 +27,9 @@ mod view {
     use std::cell::RefCell;
     use std::error::Error;
     use std::ffi::c_void;
+    use std::ptr::NonNull;
+    use std::sync::Mutex;
+    use std::thread::ThreadId;
 
     use hapto_host::au::{HiddenWindow, Refused, TestHost};
     use hapto_host::layout::{AnyLayout, Width};
@@ -37,7 +40,10 @@ mod view {
     use libtest_mimic::Trial;
     use objc2::rc::{Retained, Weak, autoreleasepool};
     use objc2_app_kit::NSView;
-    use objc2_audio_toolbox::kAudioUnitErr_CannotDoInCurrentContext;
+    use objc2_audio_toolbox::{
+        AudioComponentInstance, AudioUnitAddPropertyListener,
+        kAudioUnitErr_CannotDoInCurrentContext, kAudioUnitProperty_AudioUnitMIDIProtocol,
+    };
     use objc2_foundation::NSSize;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -72,6 +78,7 @@ mod view {
             trial!(
                 an_initialize_from_another_thread_is_refused_when_the_main_thread_never_takes_it
             ),
+            trial!(a_change_of_the_protocol_notifies_on_the_thread_that_made_the_call),
         ]
     }
 
@@ -204,6 +211,33 @@ mod view {
         fn editor(&mut self, _parts: &EditorParts) -> Option<Box<dyn Editor>> {
             record("made".to_owned());
             Some(Box::new(Recorder::default()))
+        }
+    }
+
+    /// An effect that takes MIDI, so the component has a protocol to report.
+    struct Hearing;
+
+    impl Plugin for Hearing {
+        const INFO: PluginInfo = PluginInfo {
+            name: "Hearing",
+            id: "dev.hapto.au-hearing",
+            au_codes: AuCodes {
+                subtype: *b"hear",
+                manufacturer: *b"Hapt",
+            },
+            midi_input: true,
+            ..Viewed::INFO
+        };
+        type Params = ();
+        type Processor = Silent;
+
+        fn new(_: (), _: Parts) -> Self {
+            Hearing
+        }
+
+        fn activate(&mut self, _: &ProcessSetup) -> Silent {
+            record("activate".to_owned());
+            Silent
         }
     }
 
@@ -543,7 +577,10 @@ mod view {
     /// Runs `call` on another thread while this one, the main thread, runs
     /// its loop, as the main thread of macOS's out-of-process hosting does,
     /// and returns what the call returned.
-    fn from_another_thread<R: Send>(host: &TestHost<Viewed>, call: impl FnOnce() -> R + Send) -> R {
+    fn from_another_thread<P: Plugin, R: Send>(
+        host: &TestHost<P>,
+        call: impl FnOnce() -> R + Send,
+    ) -> R {
         std::thread::scope(|scope| {
             let worker = scope.spawn(call);
             assert!(host.pump_until(|| worker.is_finished()), "the call ended");
@@ -596,5 +633,53 @@ mod view {
         assert_eq!(calls(), Vec::<String>::new(), "the plugin wasn't activated");
         host.initialize().expect("initialized on this thread");
         assert_eq!(calls(), ["activate"]);
+    }
+
+    /// Records the thread that a property listener is called on, in the list
+    /// at `data`.
+    #[allow(
+        unsafe_code,
+        reason = "the list comes as a pointer, which only an unsafe call reads"
+    )]
+    unsafe extern "C-unwind" fn heard_on(
+        data: NonNull<c_void>,
+        _unit: AudioComponentInstance,
+        _property: u32,
+        _scope: u32,
+        _element: u32,
+    ) {
+        // SAFETY: the test's own list, which outlives the instance.
+        let threads = unsafe { data.cast::<Mutex<Vec<ThreadId>>>().as_ref() };
+        threads
+            .lock()
+            .expect("the list")
+            .push(std::thread::current().id());
+    }
+
+    /// The host set no protocol, so the one that the component reports changes
+    /// at both calls.
+    #[allow(unsafe_code, reason = "a listener is added with a data pointer")]
+    fn a_change_of_the_protocol_notifies_on_the_thread_that_made_the_call() {
+        let threads = Mutex::new(Vec::<ThreadId>::new());
+        let host = TestHost::<Hearing>::new();
+        host.feed().expect("the input fed");
+        // SAFETY: an open instance, and a list that outlives it.
+        let status = unsafe {
+            AudioUnitAddPropertyListener(
+                host.unit(),
+                kAudioUnitProperty_AudioUnitMIDIProtocol,
+                Some(heard_on),
+                NonNull::from(&threads).cast::<c_void>().as_ptr(),
+            )
+        };
+        assert_eq!(status, 0);
+        let handle = host.handle();
+        let caller = from_another_thread(&host, move || {
+            handle.initialize().expect("initialized");
+            handle.uninitialize().expect("uninitialized");
+            std::thread::current().id()
+        });
+        assert_eq!(calls(), ["activate"], "on this thread, the main one");
+        assert_eq!(*threads.lock().expect("the list"), [caller, caller]);
     }
 }
