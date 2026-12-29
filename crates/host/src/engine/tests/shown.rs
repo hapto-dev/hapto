@@ -6,9 +6,7 @@
 
 use hapto_params::RELAY_IDLE_TICKS;
 
-use super::relay::{
-    EDIT, Own, Relayed, TELL_HOST, assert_heard, controller, kit, map, settled, ticks,
-};
+use super::relay::{EDIT, Own, Relayed, assert_heard, controller, kit, map, settled, ticks};
 use super::{Edit, Shell};
 
 /// How many ticks values wait for a block before the host is asked to re-read
@@ -116,6 +114,7 @@ mod vst3 {
     use ::vst3::Steinberg::{kResultFalse, kResultOk};
     use hapto_params::host_id;
 
+    use super::super::relay::TELL_HOST;
     use super::*;
     use crate::vst3::{Refused, TestHost};
 
