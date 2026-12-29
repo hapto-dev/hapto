@@ -1177,8 +1177,9 @@ fn a_learned_write_that_the_host_hears_and_the_quiet_ticks_after_it_do_not_alloc
     assert_eq!(host.faults(), 0);
 }
 
-/// A VST3 host is shown a learned value with each block, and writes one of
-/// them back after every block.
+/// A VST3 host is shown a learned value with each block, and writes each one
+/// back a block late, as Cubase does. The song is stopped, so only the memory
+/// of the shown values keeps the old ones off.
 #[cfg(all(feature = "vst3", feature = "test-host"))]
 #[test]
 fn a_learned_value_shown_with_each_block_and_written_back_does_not_allocate() {
@@ -1205,10 +1206,14 @@ fn a_learned_value_shown_with_each_block_and_written_back_does_not_allocate() {
     host.calls();
     play(&mut host, 0.5);
     assert_eq!(host.output_changes().len(), 1);
+    let mut late = host.normalized(gain);
     assert_no_allocations("learned values shown with each block", || {
         for step in 1..64_u8 {
             play(&mut host, f64::from(step) / 64.0);
-            host.set_normalized(gain, 0.5).expect("written back");
+            let shown = host.normalized(gain);
+            host.set_normalized(gain, late).expect("written back");
+            assert_eq!(host.normalized(gain), shown, "never stepped back");
+            late = shown;
             host.tick();
         }
     });
