@@ -8519,7 +8519,7 @@ tick, as it reads the latency.
   (D154), and a check by hand can watch it read them again. In Cubase 16.0.10
   that check needs a new track or a reopened project.
 
-To confirm, chosen by one owner on 2026-12-26: that no VST3 host reads a single
+Decided by both owners on 2026-12-28: that no VST3 host reads a single
 articulation in a single variation from the table, which is the cost of not
 crashing Cubase 16.0.10.
 
