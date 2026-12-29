@@ -41,10 +41,10 @@ use hapto_params::{Kind, ParamDecl, ParamId, audio_thread};
 
 pub use abi::{
     ABI_VERSION, CChar, HOST_NO_MIDI_REPORT, HaptoHost, HaptoInstance, HaptoLayout, HaptoPacket,
-    HaptoParamInfo, HaptoPlugin, HaptoProcess, HaptoStr, KIND_BOOL, KIND_CHOICE, KIND_CONTINUOUS,
-    MAX_EVENTS, MAX_FRAMES, MIDI_CI, MIDI_CI_EVENTS, MIDI_OUT_1, PARAM_BYPASS, RESTART_LATENCY,
-    RESTART_STATE, RESTART_VALUES, STATUS_CONTINUE, STATUS_CONTINUE_IF_NOT_QUIET, STATUS_SLEEP,
-    STATUS_TAIL, TAIL_INFINITE, TAIL_NONE, WriteFn,
+    HaptoParamInfo, HaptoPlugin, HaptoProcess, HaptoShown, HaptoStr, KIND_BOOL, KIND_CHOICE,
+    KIND_CONTINUOUS, MAX_EVENTS, MAX_FRAMES, MIDI_CI, MIDI_CI_EVENTS, MIDI_OUT_1, PARAM_BYPASS,
+    RESTART_LATENCY, RESTART_STATE, RESTART_VALUES, STATUS_CONTINUE, STATUS_CONTINUE_IF_NOT_QUIET,
+    STATUS_SLEEP, STATUS_TAIL, TAIL_INFINITE, TAIL_NONE, WriteFn,
 };
 pub use header::header;
 pub use juce::{juce_param_id, juce_settings};
@@ -56,7 +56,7 @@ use crate::boundary::guard;
 use crate::engine::{LOAN_WAIT, Outcome, Release, Setup};
 use crate::layout::Width;
 use crate::{Plugin, widths};
-use instance::{Callbacks, Instance, lent, silence, status_code};
+use instance::{Callbacks, Instance, lent, lent_mut, silence, status_code};
 
 /// Returns a table for `P` whose instances keep the thread that calls `create`
 /// as their main thread.
@@ -118,6 +118,7 @@ const fn table<P: Plugin>(create: Create) -> HaptoPlugin {
         param_info: param_info::<P>,
         get: get::<P>,
         set: set::<P>,
+        take_echo: take_echo::<P>,
         text: text::<P>,
         parse: parse::<P>,
         activate: activate::<P>,
@@ -377,6 +378,27 @@ unsafe extern "C" fn set<P: Plugin>(pointer: *mut HaptoInstance, index: u32, nor
             instance.echoed_write(id, normalized);
         }
     });
+}
+
+/// # Safety
+///
+/// As [`HaptoPlugin::take_echo`] and `hapto.h`'s pointer rules say.
+#[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+unsafe extern "C" fn take_echo<P: Plugin>(
+    pointer: *mut HaptoInstance,
+    index: u32,
+    normalized: f64,
+) -> bool {
+    // SAFETY: the header's contract: `pointer` is null or a live instance
+    // from `create`, and no `destroy` frees it during this call.
+    let Some(instance) = (unsafe { instance::<P>(pointer) }) else {
+        return false;
+    };
+    // As for `set`: the audio thread may call it.
+    let _audio = audio_thread::enter();
+    instance.guard(false, || {
+        param(instance, index).is_some_and(|(id, _)| instance.set().take_echo(id, normalized))
+    })
 }
 
 /// # Safety
@@ -662,6 +684,26 @@ unsafe extern "C" fn process<P: Plugin>(
     // writing one `u32` until this call returns.
     if let Some(count) = unsafe { block.midi_out_count.as_mut() } {
         *count = written;
+    }
+    // SAFETY: the header's contract: `shown_count` is null or valid for
+    // writing one `u32` until this call returns, and shares no byte with
+    // anything else that the block points to.
+    if let Some(count) = unsafe { block.shown_count.as_mut() } {
+        *count = 0;
+        // SAFETY: the header's contract for `HaptoProcess`: `shown` is null
+        // or valid for writing `shown_capacity` values until this call
+        // returns, and nothing else reads or writes them meanwhile.
+        let mut room = unsafe { lent_mut(block.shown, block.shown_capacity) }.iter_mut();
+        instance.show_in_block(|id, normalized| {
+            let slot = room.next();
+            let fits = slot.is_some();
+            if let Some(slot) = slot {
+                let index = id.index() as u32;
+                *slot = HaptoShown { index, normalized };
+                *count = count.saturating_add(1);
+            }
+            fits
+        });
     }
     match outcome {
         Outcome::Empty => STATUS_CONTINUE,

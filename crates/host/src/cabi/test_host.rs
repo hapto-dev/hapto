@@ -39,6 +39,9 @@ pub enum HostCall {
     Begin(u32),
     /// `perform_edit`: the index and the 0..1 value.
     Perform(u32, f64),
+    /// `show_value`: the index and the 0..1 value that the host should show
+    /// and not record.
+    Show(u32, f64),
     /// `end_edit`.
     End(u32),
     /// `restart`, with its flags.
@@ -285,6 +288,7 @@ impl<P: Plugin> TestHost<P> {
             context: Rc::as_ptr(&calls).cast_mut().cast::<c_void>(),
             begin_edit: Some(begin_edit),
             perform_edit: Some(perform_edit),
+            show_value: Some(show_value),
             end_edit: Some(end_edit),
             restart: Some(restart),
             flags,
@@ -841,6 +845,8 @@ impl AudioSide<'_> {
             flags: if midi.midi_1_out { MIDI_OUT_1 } else { 0 }
                 | if self.midi_ci { MIDI_CI } else { 0 },
             midi_in_dropped: midi.midi_in_dropped,
+            // This host is shown values in its tick.
+            ..HaptoProcess::NONE
         };
         // SAFETY: `self.instance` is the host's live instance (see `Send`
         // above). The callers above fill each list with the given count of
@@ -904,6 +910,11 @@ unsafe extern "C" fn begin_edit(context: *mut c_void, index: u32) {
 unsafe extern "C" fn perform_edit(context: *mut c_void, index: u32, normalized: f64) {
     // SAFETY: as in `begin_edit`: the context is this host's recorder.
     unsafe { record(context, HostCall::Perform(index, normalized)) };
+}
+
+unsafe extern "C" fn show_value(context: *mut c_void, index: u32, normalized: f64) {
+    // SAFETY: as in `begin_edit`: the context is this host's recorder.
+    unsafe { record(context, HostCall::Show(index, normalized)) };
 }
 
 unsafe extern "C" fn end_edit(context: *mut c_void, index: u32) {

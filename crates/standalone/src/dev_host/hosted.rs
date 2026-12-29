@@ -415,6 +415,9 @@ impl<P: Plugin> Hosted for Cabi<P> {
                 cabi::HostCall::Perform(index, value) => {
                     Call::edit("perform_edit", self.title(index), Some(value))
                 }
+                cabi::HostCall::Show(index, value) => {
+                    Call::edit("show_value", self.title(index), Some(value))
+                }
                 cabi::HostCall::End(index) => Call::edit("end_edit", self.title(index), None),
                 cabi::HostCall::Restart(flags) => {
                     Call::restart("restart", u64::from(flags), &known)

@@ -32,7 +32,15 @@
 //     buses never reaches the adapter: JUCE drops its MIDI, and for a plugin
 //     that produces MIDI writes it back to the host as the plugin's output.
 //  4. The tick calls idle; edits the plugin made reach the host from inside
-//     it, through JUCE's parameter notifications.
+//     it, through JUCE's parameter notifications. So do the values that the
+//     host should show and not record, except through two of JUCE's wrappers.
+//     The VST3 wrapper makes an edit of a notification that comes on the
+//     message thread, and Cubase records it. So processBlock takes those
+//     values from the plugin and notifies JUCE on the audio thread, and the
+//     wrapper sends them to the host as the block's output parameter changes.
+//     A host that gives the wrapper no list for them, or refuses one, isn't
+//     told, because JUCE doesn't say so. The AAX wrapper makes an edit of
+//     every notification, so Pro Tools isn't told of these values.
 //  5. The destructor stops the tick, then destroys the instance. That ends
 //     any gesture still open with JUCE; JUCE's VST3 wrapper has stopped
 //     listening by then, so the ends keep JUCE's own count balanced rather
@@ -107,6 +115,7 @@ private:
     // the message thread. None may throw: they are called from Rust.
     static void onBeginEdit (void* context, std::uint32_t index) noexcept;
     static void onPerformEdit (void* context, std::uint32_t index, double normalized) noexcept;
+    static void onShowValue (void* context, std::uint32_t index, double normalized) noexcept;
     static void onEndEdit (void* context, std::uint32_t index) noexcept;
     static void onRestart (void* context, std::uint32_t flags) noexcept;
 
@@ -133,6 +142,9 @@ private:
     // In the plugin's order; owned by the AudioProcessor.
     std::vector<Parameter*> parameters_;
     Parameter* bypass_ = nullptr;
+    // Room for a value of every parameter that the host should show and not
+    // record. Used only through JUCE's VST3 wrapper, on the audio thread.
+    std::vector<HaptoShown> shown_;
 
     // The bypassed path's delay line, one channel per bus channel, as long as
     // the latency prepareToPlay last reported; allocated there, used only on

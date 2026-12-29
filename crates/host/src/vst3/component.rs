@@ -26,7 +26,7 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use ::vst3::Steinberg::Linux::IRunLoop;
@@ -34,12 +34,14 @@ use ::vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_::BusFlags_, BusType, BusTypes_,
     IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandler2,
     IComponentHandler2Trait, IComponentHandler3, IComponentHandlerTrait, IComponentTrait,
-    IEditController, IMidiLearn2, IMidiMapping, IMidiMapping2, INoteExpressionController,
-    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, IProcessContextRequirements,
+    IEditController, IHostApplication, IHostApplicationTrait, IMidiLearn2, IMidiMapping,
+    IMidiMapping2, INoteExpressionController, IParamValueQueueTrait, IParameterChanges,
+    IParameterChangesTrait, IProcessContextRequirements,
     IProcessContextRequirements_::Flags_::kNeedTransportState, IProcessContextRequirementsTrait,
     IUnitInfo, IoMode, MediaType, MediaTypes_, NoteOnOrchestralArticulation, ParamID,
     ProcessContext_::StatesAndFlags_, ProcessData, ProcessModes_, ProcessSetup as VstSetup,
-    RestartFlags_, RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_, kInfiniteTail, kNoTail,
+    RestartFlags_, RoutingInfo, SpeakerArrangement, String128, SymbolicSampleSizes_, kInfiniteTail,
+    kNoTail,
 };
 use ::vst3::Steinberg::{
     FIDString, FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, int32, kInternalError,
@@ -67,7 +69,7 @@ mod program;
 use super::view;
 
 use super::stream::{read_all, write_all};
-use super::text::copy_utf16;
+use super::text::{copy_utf16, read_utf16};
 use crate::boundary::{AudioSlot, guard};
 use crate::engine::timer::Source;
 use crate::engine::{
@@ -92,6 +94,22 @@ pub(crate) struct Handler {
     pool: Arc<pool::Pool>,
 }
 
+/// Returns the name that the host gives in `context`, or nothing for a host
+/// that gives none.
+fn host_name(context: Option<ComRef<'_, FUnknown>>) -> String {
+    let Some(host) = context.and_then(|context| context.cast::<IHostApplication>()) else {
+        return String::new();
+    };
+    let mut name: String128 = [0; 128];
+    // SAFETY: the host's live object, and room for the `String128` that it
+    // writes.
+    if unsafe { host.getName(&raw mut name) } != kResultOk {
+        return String::new();
+    }
+    // SAFETY: `name` is readable to its end.
+    unsafe { read_utf16(name.as_ptr(), name.len()) }.unwrap_or_default()
+}
+
 impl Handler {
     /// Returns the host's handler as `IComponentHandler3`, whose menus the
     /// editor's views offer, if the host offers it.
@@ -100,6 +118,8 @@ impl Handler {
     }
 }
 
+/// The host is shown a value only in a block, as an output parameter change
+/// ([`add_change`]), so the defaults of `shows_at_tick` and `show_value` stay.
 impl HostLink for Handler {
     /// A host may have read the latency before activating, as JUCE's
     /// hosting does, so `setActive` tells it of a change.
@@ -251,6 +271,10 @@ pub(crate) struct Component<P: Plugin> {
     /// bus, the inputs' and then the outputs'. Each starts active, as its
     /// flags say.
     active: [AtomicU16; 2],
+    /// Whether the host is REAPER, set at `initialize`. REAPER 7.41 records
+    /// each output parameter change as automation while the plugin's editor is
+    /// open, and its track controls read the values themselves.
+    in_reaper: AtomicBool,
 }
 
 /// The event buses that a block reads or writes in one direction, one bit
@@ -324,6 +348,7 @@ impl<P: Plugin> Component<P> {
                 0
             })),
             active: [AtomicU16::new(u16::MAX), AtomicU16::new(u16::MAX)],
+            in_reaper: AtomicBool::new(false),
         });
         if let Some(this) = component.as_com_ref::<IEditController>() {
             let _ = component.this.set(this.as_ptr() as usize);
@@ -607,23 +632,36 @@ impl<P: Plugin> Component<P> {
         // or an input handed again as its output in place. A host that broke
         // it would get wrong audio, not an unsound access: `Channels` gives
         // no two channels a float in common.
-        match unsafe { engine.process(frames, inputs, outputs, writes, midi, sent) } {
+        let outcome = unsafe { engine.process(frames, inputs, outputs, writes, midi, sent) };
+        // `MuseScore` Studio then plays an effect's channel without the
+        // effect. It keeps a refused block's events for the next one, so an
+        // instrument refuses none: it would start with every note since.
+        let refused = matches!(outcome, Outcome::Silent)
+            && P::INFO.category == Category::Effect
+            && engine.awaits_activation();
+        // A host may drop what comes with a refused block, so the values wait
+        // for the next one.
+        if !refused && self.in_reaper.load(Ordering::Relaxed) {
+            engine.set().skip_values();
+        }
+        // SAFETY: the SDK makes `outputParameterChanges` null or the host's
+        // `IParameterChanges`, alive with every queue it hands out until
+        // `process` returns. `ComRef` borrows it for no longer than that.
+        if !refused && let Some(changes) = unsafe { ComRef::from_raw(data.outputParameterChanges) }
+        {
+            engine.show_in_block(|id, normalized| {
+                // SAFETY: as above.
+                unsafe { add_change(changes, engine.set().host_id(id), normalized) }
+            });
+        }
+        match outcome {
             Outcome::Empty => {}
-            Outcome::Silent => {
-                // SAFETY: as above, as `silence` requires.
-                unsafe { silence(data) };
-                if P::INFO.category == Category::Effect && engine.awaits_activation() {
-                    // `MuseScore` Studio then plays an effect's channel
-                    // without the effect. It keeps a refused block's events
-                    // for the next one, so an instrument refuses none: it
-                    // would start with every note since.
-                    return kResultFalse;
-                }
-            }
+            // SAFETY: as above, as `silence` requires.
+            Outcome::Silent => unsafe { silence(data) },
             // SAFETY: the host's output buses are valid for the call.
             Outcome::Played(_) => unsafe { set_silence_flags(data, false) },
         }
-        kResultOk
+        if refused { kResultFalse } else { kResultOk }
     }
 
     fn param(&self, host_id: ParamID) -> Option<(ParamId, &ParamDecl)> {
@@ -692,6 +730,25 @@ unsafe fn read_changes(
     }
 }
 
+/// Adds `normalized` to the block's output parameter changes as the value of
+/// the parameter that hosts know as `id`, at the block's first frame, and
+/// returns whether the host took it.
+///
+/// A host displays such a change and doesn't record it, unlike an edit
+/// through `IComponentHandler` or a value that it re-reads.
+///
+/// # Safety
+///
+/// `changes` and the queue that it hands out are alive until this call
+/// returns, as the SDK promises for the changes `process` receives.
+unsafe fn add_change(changes: ComRef<'_, IParameterChanges>, id: ParamID, normalized: f64) -> bool {
+    let mut index = 0;
+    // SAFETY: the caller's contract, with `id` and `index` on this stack.
+    let queue = unsafe { ComRef::from_raw(changes.addParameterData(&id, &mut index)) };
+    // SAFETY: as above.
+    queue.is_some_and(|queue| unsafe { queue.addPoint(0, normalized, &mut index) == kResultOk })
+}
+
 impl<P: Plugin> Drop for Component<P> {
     fn drop(&mut self) {
         self.retire();
@@ -742,6 +799,8 @@ impl<P: Plugin> IPluginBaseTrait for Component<P> {
                 // live context during the call. A run loop cast from it gets
                 // the reference that the timer keeps.
                 let context = unsafe { ComRef::from_raw(context) };
+                self.in_reaper
+                    .store(host_name(context) == "REAPER", Ordering::Relaxed);
                 self.start_clock(engine, context);
             }
             kResultOk

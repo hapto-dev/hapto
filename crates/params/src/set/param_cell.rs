@@ -5,12 +5,12 @@
 //! parameters, so its id is filled in once, when the set is built.
 
 #[cfg(loom)]
-use loom::sync::atomic::{AtomicU64, Ordering};
+use loom::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicU32 as HolderCount;
 use std::sync::atomic::AtomicU64 as SerialCounter;
-use std::sync::atomic::AtomicUsize as HolderCount;
-use std::sync::atomic::{AtomicU32 as IdWord, Ordering as IdOrdering};
 #[cfg(not(loom))]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32 as IdWord, Ordering as IdOrdering};
 
 use super::value_cell::{Packed, ValueCell};
 use crate::{Origin, ParamDecl, ParamId, Reading};
@@ -67,6 +67,10 @@ pub(crate) struct ParamCell {
     /// count can rise from zero again, through `ParamSet::bind`, and nothing
     /// reads a listed cell's.
     holders: HolderCount,
+    /// Whether it waits in the set's ring of the parameters that the host is
+    /// to be shown. It is here and not beside the ring, because a write has
+    /// its cell already. In the padding the holder count leaves.
+    waits: AtomicBool,
     decl: ParamDecl,
 }
 
@@ -94,6 +98,7 @@ impl ParamCell {
             id: IdWord::new(UNPLACED),
             instance,
             holders: HolderCount::new(0),
+            waits: AtomicBool::new(false),
             decl,
         }
     }
@@ -125,12 +130,35 @@ impl ParamCell {
 
     /// Writes a learned controller's 0 to 1 as
     /// [`AudioParams::learned_write`](crate::AudioParams::learned_write)
-    /// does: what [`ParamDecl::learned_value`] makes of it, and NaN writes
-    /// nothing. Never allocates, locks or frees: audio thread.
-    pub(crate) fn learned_write(&self, normalized: f64) {
-        if let Some(value) = self.decl.learned_value(normalized) {
-            self.store_then_publish(value, Origin::Learn, || {});
+    /// does: what [`ParamDecl::learned_value`] makes of it. NaN writes
+    /// nothing, and neither does a value that it holds already, because the
+    /// host would then never hear an edit to that value that waits for the
+    /// tick. Returns whether it changed the value. Never allocates, locks or
+    /// frees: audio thread.
+    #[inline]
+    pub(crate) fn learned_write(&self, normalized: f64) -> bool {
+        let Some(value) = self.decl.learned_value(normalized) else {
+            return false;
+        };
+        if value.to_bits() == self.value().to_bits() {
+            return false;
         }
+        self.store_then_publish(value, Origin::Learn, || {});
+        true
+    }
+
+    /// Marks it as waiting for the host to be shown its value, and returns
+    /// whether it waited already.
+    ///
+    /// The caller has stored the value. Whoever shows it clears the mark
+    /// before reading the value, so a write that finds the mark is still read.
+    pub(crate) fn wait(&self) -> bool {
+        self.waits.swap(true, Ordering::AcqRel)
+    }
+
+    /// Clears the mark that [`wait`](Self::wait) made.
+    pub(crate) fn stop_waiting(&self) {
+        self.waits.swap(false, Ordering::AcqRel);
     }
 
     /// Gives the cell its place in the set being built. A builder owns its

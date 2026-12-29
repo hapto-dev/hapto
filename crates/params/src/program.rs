@@ -7,7 +7,10 @@ use crate::{Origin, ParamId, ParamRef, ParamSet, RestoreWriter, audio_thread};
 /// The handle for writes from any thread but audio.
 ///
 /// A sync is the plugin's own write that the host should re-read rather
-/// than record: a preset recall, a randomise. A restore is a saved
+/// than record: a preset recall, a randomise. Cubase records what it re-reads
+/// while it writes automation, though. So a processor that follows MIDI uses
+/// [`AudioParams::sync`](crate::AudioParams::sync), which has the host show
+/// the one value and record nothing. A restore is a saved
 /// state being loaded, written through a [`Load`]. Neither tells the
 /// host a gesture, opens one, or records undo.
 ///
