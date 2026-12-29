@@ -2380,7 +2380,7 @@ had reported MIDI 1.0 when it was opened.
 
 Two more builds were tried in Logic. One always reported MIDI 2.0, and one
 reported it until `Initialize`. Both got the three velocities unrounded. One
-owner chose to report MIDI 2.0 until `Initialize`, which is to confirm.
+owner chose to report MIDI 2.0 until `Initialize`.
 
 An audit by three reviewers the same day, one for correctness with 57
 deliberately broken versions of the code, one against Apple's headers with
@@ -2409,6 +2409,9 @@ followed:
   comparison now hold the instance's lock.
 - A plugin that sends MIDI and takes none notified a change of the protocol that
   it doesn't have.
+
+On 2026-12-28 the other owner accepted what this costs some MIDI 1.0 hosts, and
+confirmed the decision.
 
 ### D123. The Audio Units bundle
 
