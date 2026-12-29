@@ -2629,6 +2629,7 @@ move its line here; when a decision gains code, add one.
 - `crates/bridge/src/dispatcher/presets.rs`: `PresetAccess`, `PresetFailure`, `NoPresets`
 - `crates/bridge/src/dispatcher.rs`: `Dispatcher::with_presets`, `Dispatcher::request_preset`, `Dispatcher::reply`
 - `crates/webview/src/native.rs`: `PartsPresets`, `failure`
+- `crates/params/src/set.rs`: `ParamSet::request_rescan`
 - `page/src/hooks.ts`: `usePresets`, `UsePresetsResult`
 - `page/src/client.ts`: `bindPresets`, `BoundPresets`, `CallError`
 - `page/src/mocks.ts`: `answerPreset`, `goodName`, `listed`

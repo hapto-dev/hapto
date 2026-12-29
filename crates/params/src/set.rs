@@ -750,6 +750,14 @@ impl ParamSet {
         self.host.take_rescan()
     }
 
+    /// Asks the host to re-read every value at the next tick, as a
+    /// [`ProgramParams::sync`] does, where the host shows a program that the
+    /// plugin didn't load. Any thread.
+    #[doc(hidden)]
+    pub fn request_rescan(&self) {
+        self.host.request_rescan();
+    }
+
     /// Returns whether an edit has written a parameter this instance made at
     /// run time since the last call, clearing the mark: a user's gesture,
     /// the plugin's own [`Edit`](crate::Edit) or an undo replay, each of
