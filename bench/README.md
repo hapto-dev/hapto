@@ -182,12 +182,11 @@ wrapper decides it behaves as A does:
    offers no way to set, where B uses Hapto's own hash, so the host addresses
    each by its key's id in that build, never its index.
 2. **Automation through `process` only.** A and C apply a controller write on
-   the message thread whenever the transport is stopped; B ignores one while the
-   host is processing. JUCE's hosting sends every `setValue` both ways: in the
-   next `process` call's parameter queue, and to the controller from a 60 Hz
-   timer on the message thread. The console host reports the transport playing
-   and plays a block before its first write, so A and C take the queue only, as
-   B does.
+   the message thread whenever the transport is stopped, and so does B. JUCE's
+   hosting sends every `setValue` both ways: in the next `process` call's
+   parameter queue, and to the controller from a 60 Hz timer on the message
+   thread. The console host reports the transport playing and plays a block
+   before its first write, so all three take the queue only.
 3. **No resent values.** B's EQ retunes a band at any write, since it compares
    change counters; A only when a value changes, and C's writes come through
    JUCE's wrapper, which drops a value equal to the current one. A host that
@@ -195,8 +194,9 @@ wrapper decides it behaves as A does:
    `compare.py` draws every write from the parity example's table of 0..1 steps
    and the values the EQ stores for them, and sends only one that moves the
    stored value.
-4. **The process context.** A and C ask for a full process context and B for
-   none. The host fills it for every build, so none pays for what another skips.
+4. **The process context.** A and C ask for a full process context and B only
+   for the transport's state. The host fills all of it for every build, so none
+   pays for what another skips.
 5. **Block size.** The host tells every build the largest block it will send. B
    and C play a longer one in pieces, and JUCE treats the size as an estimate.
 6. **Values a `float` holds.** JUCE's wrapper hands A and C a host's 0..1 as

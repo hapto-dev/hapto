@@ -420,13 +420,13 @@ impl Loans {
     }
 }
 
-/// Paces a wait for a loan, so a long one costs no processor time.
+/// Paces a wait, for a loan say, so a long one costs no processor time.
 ///
 /// It spins a few times, for a holder about to let go, then yields a few times,
 /// then sleeps a millisecond at a time. It stops once the patience has passed
 /// since it was made, at the call's first refusal: a call that takes the state
 /// at once never reads the clock.
-struct Wait {
+pub(crate) struct Wait {
     tries: u32,
     deadline: Instant,
 }
@@ -435,7 +435,7 @@ impl Wait {
     const SPINS: u32 = 64;
     const YIELDS: u32 = 16;
 
-    fn new(patience: Duration) -> Self {
+    pub(crate) fn new(patience: Duration) -> Self {
         Wait {
             tries: 0,
             deadline: Instant::now() + patience,
@@ -444,7 +444,7 @@ impl Wait {
 
     /// Pauses before the next try, or answers false once the patience has
     /// passed.
-    fn again(&mut self) -> bool {
+    pub(crate) fn again(&mut self) -> bool {
         if Instant::now() >= self.deadline {
             return false;
         }
@@ -556,7 +556,8 @@ impl<T> AudioSlot<T> {
             })
     }
 
-    /// The value, once the holder lets go. For the main thread.
+    /// The value, once the holder lets go, for a call that may wait for a
+    /// block to end.
     pub(crate) fn hold(&self) -> SlotGuard<'_, T> {
         loop {
             if let Some(guard) = self.try_hold() {

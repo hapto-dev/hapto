@@ -10,12 +10,15 @@
 //! `Arc`, before anything holds its address. A shell frees it only when
 //! [`Engine::release`] says it may.
 
+#[cfg(feature = "vst3")]
+mod activation;
 mod automation;
 mod blocks;
 #[cfg(hapto_editor)]
 mod editor;
 mod midi_ci;
 mod presets;
+mod request;
 mod tied;
 
 #[cfg(feature = "vst3")]
@@ -76,6 +79,8 @@ pub(crate) use midi_ci::takes_part_in_midi_ci;
 use midi_ci::{CiMain, CiQueues};
 #[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
 pub(crate) use process::Arrivals;
+#[cfg(feature = "vst3")]
+use process::BuiltFrom;
 #[cfg(any(hapto_hosted, feature = "standalone"))]
 pub(crate) use process::MidiIn;
 #[cfg(hapto_exporter)]
@@ -87,6 +92,7 @@ pub(crate) use process::sysex_data;
 use process::{Active, PendingReset, hand_back, install};
 #[cfg(feature = "vst3")]
 pub(crate) use process::{Rank, Role};
+use request::Finish;
 #[cfg(hapto_native_format)]
 use timer::{Handle, Timer};
 #[cfg(feature = "vst3")]
@@ -244,7 +250,8 @@ impl BitOrAssign for Restart {
 pub(crate) trait HostLink: Clone + 'static {
     /// Whether the host reads the latency as an activation returns, so an
     /// activation's latency counts as told. A host that may have asked
-    /// before activating is told of a change at the next tick instead.
+    /// before activating is told of a change instead, by its shell inside
+    /// the activation or at the next tick.
     const ACTIVATION_TELLS_LATENCY: bool;
 
     /// Whether the host sends its automation as queues of points with each
@@ -344,8 +351,8 @@ pub(crate) enum Release {
 }
 
 /// What the host may read on any thread. The main thread keeps it up to
-/// date: at creation, at each activation and deactivation, at each tick,
-/// and when a shell arranges the bus layout.
+/// date: at creation, at each activation and tick, the tail at each
+/// deactivation too, and the layout when a shell arranges it.
 #[derive(Debug)]
 struct Answers {
     /// The main bus layout: inputs in the high half, outputs in the low.
@@ -391,10 +398,15 @@ impl Answers {
     /// Reads the plugin's latency and tail, returning the latency.
     fn read(&self, plugin: &impl Plugin) -> u32 {
         let latency = plugin.latency();
-        let tail = tail_answer(plugin.tail());
+        self.read_tail(plugin);
         self.latency.store(latency, Ordering::Release);
-        self.tail.store(tail, Ordering::Release);
         latency
+    }
+
+    /// Reads the plugin's tail alone.
+    fn read_tail(&self, plugin: &impl Plugin) {
+        self.tail
+            .store(tail_answer(plugin.tail()), Ordering::Release);
     }
 }
 
@@ -441,20 +453,19 @@ fn tail_answer(tail: Tail) -> u32 {
 /// plugin or the drain borrowed refuses or skips, where a second `&mut`
 /// would be undefined behaviour.
 pub(crate) struct Main<P: Plugin, H> {
-    plugin: RefCell<P>,
+    /// Boxed, so that moving this struct into the engine moves a pointer and
+    /// not the plugin.
+    plugin: Box<RefCell<P>>,
     drain: RefCell<HostEventDrain>,
     /// Read afresh for each call to the host: a release inside a tick
     /// clears it, so the tick calls the host no more.
     host: RefCell<Option<H>>,
-    /// The next activation's setup, for a shell whose host sets it apart
-    /// from activating (VST3's `setupProcessing`).
-    #[cfg(feature = "vst3")]
-    setup: Cell<Option<Setup>>,
     active: Cell<bool>,
     /// The upgrade of the host's MIDI 1.0 that a deactivation took back with
     /// the processor, for the next activation's processor to take.
     upgrade: Cell<Option<Upgrade>>,
-    /// The latency the host last read or was told.
+    /// The latency that the host was last told of, or the one that it could
+    /// read before that.
     reported: Cell<u32>,
     /// The articulations that the plugin played on each channel of each of
     /// its groups, if its host reads them, as read at creation or at the
@@ -470,8 +481,9 @@ pub(crate) struct Main<P: Plugin, H> {
     /// The profiles that the plugin offered, if its host reads them, as
     /// read at creation or at the last tick that had a host to tell.
     profiles: RefCell<Vec<Offer>>,
-    /// Inside a tick: a release from one of the host's callbacks then
-    /// leaks the engine, since the tick is still using it.
+    /// Inside a tick, or while [`tell_latency`](Engine::tell_latency) calls
+    /// the host: a release from one of the host's callbacks then leaks the
+    /// engine, since the call is still using it.
     ticking: Cell<bool>,
     /// How many times the instance had named a preset when the host was
     /// last told of one.
@@ -521,18 +533,11 @@ impl<P: Plugin, H> Main<P, H> {
     pub(crate) fn holds_on_thread(&self) -> bool {
         self.on_thread.is_some()
     }
-}
 
-#[cfg(feature = "vst3")]
-impl<P: Plugin, H> Main<P, H> {
-    /// Whether a processor is built.
-    pub(crate) fn active(&self) -> bool {
-        self.active.get()
-    }
-
-    /// The setup the next activation is built for, as the shell last set it.
-    pub(crate) fn setup(&self) -> Option<Setup> {
-        self.setup.get()
+    /// Whether `latency` isn't the one that the host was last told of, which
+    /// it then is.
+    fn latency_is_news(&self, latency: u32) -> bool {
+        self.reported.replace(latency) != latency
     }
 }
 
@@ -544,8 +549,9 @@ impl<P: Plugin, H> Main<P, H> {
 ///   authors, and `hapto.h` for C users, at `HaptoPlugin`). A shell builds the
 ///   engine bound to the calling thread ([`new`](Self::new)): VST3 at
 ///   `initialize`, the C interface at `create` for a plugin that is not `Send`.
-///   A main-thread call on any other thread is refused. For a `Send` plugin,
-///   the C interface builds the engine bound to no thread, for good
+///   A main-thread call on any other thread is refused, except a VST3 host's
+///   setup and activation ([`set_active`](Self::set_active)). For a `Send`
+///   plugin, the C interface builds the engine bound to no thread, for good
 ///   ([`new_unbound`](Self::new_unbound)). Each main-thread call then takes the
 ///   plugin on loan for its length, on whichever thread it arrives. One that
 ///   meets another thread's loan waits up to [`LOAN_WAIT`]
@@ -559,7 +565,7 @@ impl<P: Plugin, H> Main<P, H> {
 ///   load the host made since the last tick is applied before the plugin
 ///   builds from it, and the first block plays the loaded session. That is
 ///   the parts' tick alone: the plugin's idle does not run, and the host,
-///   which is inside its own call, is told nothing until the next tick. The
+///   which is inside its own call, hears at the next tick what they did. The
 ///   activation then builds a fresh processor for the setup and layout it is
 ///   given and hands it to the audio thread, replacing any running one,
 ///   which goes back to the plugin. With it goes a fresh audio side of
@@ -567,18 +573,20 @@ impl<P: Plugin, H> Main<P, H> {
 ///   before the processor. The processor stays in a box from the plugin's
 ///   `activate` until it goes back to the plugin's `deactivate`, so the
 ///   activation moves a pointer, and its frames don't grow with the
-///   processor's size. An activation while active rebuilds, so a processor
+///   processor's size. An activation while active hands the processor back
+///   first, as a deactivation does, and then builds a new one, so a processor
 ///   that panicked recovers at any activation. A reset asked of the
 ///   processor it replaces is dropped, because the new one has nothing to
-///   clear. A panic in the plugin's `deactivate` as the replaced processor
-///   goes back counts as a fault, and the activation still succeeds, because
-///   the new processor already plays.
+///   clear. A panic in the plugin's `deactivate` there counts as a fault, and
+///   the activation goes on.
 /// - **Host writes** from the audio thread always land. A write through a
-///   controller lands too, except while the host says it is processing
-///   (VST3's `setProcessing`). The host then sends the same value through
-///   `process`, in order with its automation. Writing it here as well could
-///   land it after a newer one. A shell with no processing state (the C
-///   interface) never ignores one.
+///   controller lands too, except while the host plays its song, as its last
+///   block said (VST3's process context). The host then sends the same value
+///   through `process`, in order with its automation. Writing it here as well
+///   could land it after a newer one. With the song stopped, or once no block
+///   has played for half a second, no block may come to bring the value, so
+///   it lands. A shell whose blocks don't tell of the song (the C interface)
+///   never ignores one.
 /// - **Reset** may be asked for on any thread; the next block runs it first.
 /// - **Blocks.** A block that does not play (no processor, a processor that
 ///   panicked, or one an activation holds) is silence, which the shell
@@ -586,8 +594,10 @@ impl<P: Plugin, H> Main<P, H> {
 /// - **Live values** are taken once a tick, the newest that the processor
 ///   wrote. While the plugin isn't active, or once no block has played for
 ///   half a second ([`Blocks`]), it is each one's resting value.
-/// - **Latency** is told at a tick when it moved since the host last read
-///   it. Whether an activation counts as read is the shell's
+/// - **Latency** is told at a tick when it moved since the host was last
+///   told, and a shell whose host may be called from inside an activation
+///   tells it there ([`tell_latency`](Self::tell_latency)). Whether an
+///   activation counts as told is the shell's
 ///   [`HostLink::ACTIVATION_TELLS_LATENCY`].
 /// - **Articulations** are read at creation and at each tick, for a shell
 ///   whose host reads them ([`HostLink::READS_ARTICULATIONS`]) and a plugin
@@ -612,13 +622,14 @@ impl<P: Plugin, H> Main<P, H> {
 ///   [`release`](Self::release).
 /// - **Teardown** ([`release`](Self::release)) never waits for the
 ///   main-thread state. On the main thread outside a tick, the processor
-///   goes back to the plugin, open gestures are ended for the host, and the
-///   engine is freed. From a host callback inside a tick, it deactivates,
-///   calls the host no more, and leaks, since the tick goes on using it. A
-///   release cannot take the state at once on a thread a bound engine
-///   refuses, or while another thread's call has an unbound one's. Then it
-///   counts a fault, the plugin and everything a tick can reach leak, and
-///   the processor drops there, inside the panic guard.
+///   goes back to the plugin, open gestures are ended for the host if one is
+///   still linked, and the engine is freed. Inside a tick or a call of the
+///   plugin's, it deactivates if it can, calls the host no more, and leaks,
+///   since that call goes on using it. A release cannot take the state at
+///   once on a thread a bound engine refuses, or while another thread's call
+///   has an unbound one's. Then it counts a fault, the plugin and everything
+///   a tick can reach leak, and the processor drops there, inside the panic
+///   guard.
 pub(crate) struct Engine<P: Plugin, H> {
     /// Names the instance in its reports.
     number: u64,
@@ -628,9 +639,8 @@ pub(crate) struct Engine<P: Plugin, H> {
     /// Host-shaped writes, from the audio thread and from controllers.
     host: AudioParams,
     answers: Answers,
-    /// Between the host's start and stop of processing, or the deactivation
-    /// that ends it too.
-    processing: AtomicBool,
+    /// Whether the host's song plays, as its last block said.
+    song_plays: AtomicBool,
     /// A reset asked for, which the next block runs first.
     reset: PendingReset,
     /// Whether blocks play, which the plugin's live values follow.
@@ -638,6 +648,14 @@ pub(crate) struct Engine<P: Plugin, H> {
     /// Set once the shell released the engine and it leaks: its tick does
     /// nothing more.
     released: AtomicBool,
+    /// What the host said about the next activation, for a shell whose host
+    /// sets a plugin up apart from activating it.
+    #[cfg(feature = "vst3")]
+    activation: activation::Activation,
+    /// Whether a wait for a tick ran out, and none has come since
+    /// ([`await_tick`](Self::await_tick)).
+    #[cfg(hapto_native_format)]
+    tickless: AtomicBool,
     /// The running timer's handle, which detaches it from any thread.
     #[cfg(hapto_native_format)]
     timer_handle: Mutex<Option<Handle>>,
@@ -755,19 +773,20 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // Taken before the plugin takes the parts, which it may drop.
         #[cfg(hapto_editor)]
         let editor_parts = EditorParts::of(&parts);
-        let plugin = P::new(params, parts);
+        let mut boxed = boxed::<P>(params, parts);
+        let plugin = &*boxed.get_mut();
         // Before the first activation, so its first block shares them.
-        driver.read_shared_controllers(&plugin);
+        driver.read_shared_controllers(plugin);
         let layout = const { first_width::<P>() };
-        let answers = Answers::new(layout, &plugin);
+        let answers = Answers::new(layout, plugin);
         let mut played = played_room::<P, H>();
-        read_articulations(&plugin, &mut played);
+        read_articulations(plugin, &mut played);
         let reports = host.as_ref().is_none_or(HostLink::reports_midi);
         let ci =
             CiQueues::of::<P>(H::ANSWERS_MIDI_CI, reports, H::MIDI_CI_REPLY_BUDGET).map(Arc::new);
         let ci_main = ci
             .as_deref()
-            .map(|queues| CiMain::new(&plugin, queues, &set));
+            .map(|queues| CiMain::new(plugin, queues, &set));
         let tied = tied::Tied::of::<P>(&set);
         if let Some(ci) = &ci_main {
             tied.follow(ci.listed());
@@ -785,11 +804,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             fresh: RefCell::new(played),
             ci: RefCell::new(ci_main),
             profiles: RefCell::new(profiles),
-            plugin: RefCell::new(plugin),
+            plugin: boxed,
             drain: RefCell::new(drain),
             host: RefCell::new(host),
-            #[cfg(feature = "vst3")]
-            setup: Cell::new(None),
             active: Cell::new(false),
             upgrade: Cell::new(None),
             ticking: Cell::new(false),
@@ -817,10 +834,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             set,
             saved,
             answers,
-            processing: AtomicBool::new(false),
+            song_plays: AtomicBool::new(false),
             reset: PendingReset::new(),
             blocks: Blocks::default(),
             released: AtomicBool::new(false),
+            #[cfg(feature = "vst3")]
+            activation: activation::Activation::new(),
+            #[cfg(hapto_native_format)]
+            tickless: AtomicBool::new(false),
             #[cfg(hapto_native_format)]
             timer_handle: Mutex::new(None),
             automation: AudioSlot::new(automation),
@@ -861,17 +882,20 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// Loads a block the host handed over, or says why it did not take. The
-    /// first refusal of an instance writes a line with the reason, as
-    /// [`faults`](crate::faults) says; it is not a fault. Any thread but
-    /// audio.
+    /// Loads a block the host handed over, or says why it did not take. A
+    /// Program Change that no tick has selected yet is forgotten, since the
+    /// block is newer. The first refusal of an instance writes a line with
+    /// the reason, as [`faults`](crate::faults) says; it is not a fault. Any
+    /// thread but audio.
     pub(crate) fn load_saved(&self, bytes: &[u8]) -> Result<(), LoadError> {
         self.saved.load(bytes).inspect_err(|error| {
             self.faults.report_refused_load(
                 || format!("{} (instance {})", P::INFO.name, self.number),
                 error,
             );
-        })
+        })?;
+        self.forget_requested();
+        Ok(())
     }
 
     /// The main bus layout. Any thread.
@@ -899,13 +923,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         self.host.host_write(id, normalized);
     }
 
-    /// A host write through a controller: ignored while the host is
-    /// processing, since it sends the same value through `process`, and
+    /// A host write through a controller: ignored while blocks play the
+    /// host's song, since the host sends the same value through `process`, and
     /// while the relay tells the host of the parameter, since a VST3 host
     /// sends each told value back. Any thread.
     #[cfg(feature = "vst3")]
     pub(crate) fn controller_write(&self, id: ParamId, normalized: f64) {
-        if !self.processing.load(Ordering::Acquire) && !self.host.relaying(id) {
+        let song_plays = self.song_plays.load(Ordering::Relaxed) && self.blocks.playing();
+        if !song_plays && !self.host.relaying(id) {
             self.host.host_write(id, normalized);
         }
     }
@@ -921,14 +946,18 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// The host starts or stops processing. A stop asks the next block to
-    /// reset the processor. Any thread: only atomics.
+    /// Notes whether the host's song plays, as a block says before it plays.
+    /// Any thread: only an atomic.
+    pub(crate) fn set_song_plays(&self, plays: bool) {
+        self.song_plays.store(plays, Ordering::Relaxed);
+    }
+
+    /// The host stops processing, which asks the next block to reset the
+    /// processor. Any thread: only atomics.
     #[cfg(feature = "vst3")]
-    pub(crate) fn set_processing(&self, processing: bool) {
-        self.processing.store(processing, Ordering::Release);
-        if !processing {
-            self.request_reset();
-        }
+    pub(crate) fn stop_processing(&self) {
+        self.set_song_plays(false);
+        self.request_reset();
     }
 
     /// Asks the next block to reset the processor first. Any thread.
@@ -958,6 +987,13 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             return None;
         };
         Some(f(&mut plugin))
+    }
+
+    /// Has the next block take the notes that the plugin sent, however many
+    /// ticks ago.
+    #[cfg(feature = "test-host")]
+    pub(crate) fn forget_ticks(&self) {
+        self.midi_inbox.forget_ticks();
     }
 
     /// Returns what `read` makes of the profiles that the plugin offered and
@@ -1037,21 +1073,16 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         }
     }
 
-    /// Sets the setup the next activation is built for; false while active,
-    /// when it would not apply.
-    #[cfg(feature = "vst3")]
-    pub(crate) fn set_setup(&self, main: &Main<P, H>, setup: Setup) -> bool {
-        if main.active.get() {
-            return false;
-        }
-        main.setup.set(Some(setup));
-        true
-    }
-
-    /// Sets the main bus layout for the next activation; false while active
-    /// or for a layout the plugin does not declare.
+    /// Sets the main bus layout for the next activation, true at once for the
+    /// one it already has. False while active, or for a layout the plugin does
+    /// not declare.
     #[cfg(feature = "vst3")]
     pub(crate) fn arrange(&self, main: &Main<P, H>, layout: Width) -> bool {
+        // WaveLab asks for this one from inside the call that tells it of a
+        // latency.
+        if layout == self.answers.layout() {
+            return true;
+        }
         if main.active.get() || !widths::<P>().contains(&layout) {
             return false;
         }
@@ -1074,10 +1105,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// panics at learn's poll, the take of learn's audio side panics on the
     /// same borrow, and the activation is refused with a second fault.
     ///
-    /// An activation while active hands the processor that it replaces back
-    /// to the plugin's `deactivate` once the new one is installed. A panic
-    /// there counts as a fault and the activation goes on, so it answers true
-    /// and reads the latency again, because the new processor already plays.
+    /// An activation while active first hands the processor back to the
+    /// plugin's `deactivate`, so `activate` finds in the plugin what it moved
+    /// into that processor. Blocks are silent until the new one is installed.
+    /// A panic in `deactivate` counts as a fault and the activation goes on.
     pub(crate) fn activate(&self, main: &Main<P, H>, setup: Setup, layout: Width) -> bool {
         if !widths::<P>().contains(&layout) {
             return false;
@@ -1086,6 +1117,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             self.faults.record(Fault::Reentered);
             return false;
         };
+        self.guard((), || self.take_back(main, &mut *plugin));
+        // Before the parts' tick, so a load that comes during it is newer.
+        #[cfg(feature = "vst3")]
+        let loads = self.loads();
         // Before the plugin builds its processor, so it builds from a
         // session the host loaded since the last tick. Inside the plugin's
         // borrow, as every tick of the parts is.
@@ -1093,6 +1128,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             self.guard((), || on_thread.driver.tick_parts());
         }
         let mut audio = Active::new(&mut *plugin, setup, layout, events_room, self.ci.clone());
+        #[cfg(feature = "vst3")]
+        {
+            audio.built_from = Some(BuiltFrom {
+                setup,
+                latency: plugin.latency(),
+                loads,
+            });
+        }
         // The new processor read the plugin's offers as it was built, so the
         // next tick passes it each change from those.
         if let Ok(mut ci) = main.ci.try_borrow_mut()
@@ -1106,7 +1149,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             .on_thread
             .as_ref()
             .and_then(|on_thread| on_thread.driver.learn_audio());
-        let previous = install(
+        install(
             &self.audio,
             &self.reset,
             &self.midi_inbox,
@@ -1115,12 +1158,6 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         );
         self.answers.set_layout(layout);
         main.active.set(true);
-        // The new processor already plays, so a panic in the plugin's
-        // `deactivate` is counted here and the activation goes on. Through the
-        // exporter's guard, it would answer the host as refused.
-        if let Some(previous) = previous {
-            self.guard((), || hand_back(&mut *plugin, previous.processor));
-        }
         let latency = self.answers.read(&*plugin);
         if H::ACTIVATION_TELLS_LATENCY {
             main.reported.set(latency);
@@ -1128,30 +1165,67 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         true
     }
 
+    /// Tells the host of a latency that an activation changed, before the
+    /// shell's call returns: a host that renders offline may never let a
+    /// tick run.
+    ///
+    /// An activation that the host makes from inside that call, or from
+    /// inside a tick's, tells it nothing, so a host that restarts the plugin
+    /// whenever it is told can't recurse. The next tick tells what is left.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn tell_latency(&self, main: &Main<P, H>) {
+        if main.ticking.replace(true) {
+            return;
+        }
+        let _ticking = Clear(&main.ticking);
+        if let Some(host) = Self::linked(main)
+            && main.latency_is_news(self.latency())
+        {
+            host.restart(Restart {
+                latency: true,
+                ..Restart::default()
+            });
+        }
+    }
+
     /// Takes the processor back from the audio thread, once a running block
     /// finishes, and hands it to the plugin.
     ///
-    /// Deactivating ends processing, though a host may not have said so. False
-    /// when the plugin is busy in a call that reached the host, which counts as
-    /// a fault.
+    /// The host's song counts as stopped then, whatever its last block said.
+    /// False when the plugin is busy in a call that reached the host, which
+    /// counts as a fault.
     pub(crate) fn deactivate(&self, main: &Main<P, H>) -> bool {
         if !main.active.get() {
+            // An activation that panicked while active leaves it set.
+            self.set_song_plays(false);
             return true;
         }
         let Ok(mut plugin) = main.plugin.try_borrow_mut() else {
             self.faults.record(Fault::Reentered);
             return false;
         };
-        self.processing.store(false, Ordering::Release);
+        self.take_back(main, &mut *plugin);
+        // After the block that ran, which may have set it.
+        self.set_song_plays(false);
+        // The latency stays the activation's until the next tick. A host that
+        // is told of a latency may restart the plugin and read it here,
+        // between the two calls. From a plugin that has none while it isn't
+        // active, it would otherwise plan for none.
+        self.answers.read_tail(&*plugin);
+        true
+    }
+
+    /// Takes the processor out of the audio slot, if there is one, and hands
+    /// it to the plugin. The instance is inactive by then, so a panic in the
+    /// plugin's `deactivate` leaves it so. Thread: main.
+    fn take_back(&self, main: &Main<P, H>, plugin: &mut P) {
         let audio = self.audio.hold().take();
         main.active.set(false);
         if let Some(audio) = audio {
             let (processor, upgrade) = audio.into_parts();
             main.upgrade.set(Some(upgrade));
-            hand_back(&mut *plugin, processor);
+            hand_back(plugin, processor);
         }
-        self.answers.read(&*plugin);
-        true
     }
 
     /// Links the host, first ending every gesture still open with the one
@@ -1160,6 +1234,17 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     pub(crate) fn connect(&self, main: &Main<P, H>, host: Option<H>) {
         self.finish_edits(main);
         *main.host.borrow_mut() = host;
+    }
+
+    /// Lets the host go, telling it nothing, not even that an open gesture
+    /// ended. A [`release`](Self::release) after it calls no host.
+    #[cfg(feature = "vst3")]
+    pub(crate) fn disconnect(&self) {
+        if let Ok(main) = self.main.lend() {
+            // Taken first, so no borrow is held while the host's side drops.
+            let host = main.host.borrow_mut().take();
+            drop(host);
+        }
     }
 
     /// One tick, as a shell or its timer calls it, under the threading rule
@@ -1190,17 +1275,44 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// host's callbacks does nothing. The outer tick is still running, and the
     /// next one runs as usual.
     pub(crate) fn tick(&self, main: &Main<P, H>) {
-        if main.ticking.get() || self.released.load(Ordering::Acquire) {
+        let Some(_ticking) = self.tick_plugin(main) else {
             return;
+        };
+        self.tell_host(main);
+        #[cfg(hapto_editor)]
+        self.tick_editors(main);
+    }
+
+    /// The tick up to where the host is told of it, which calls no host.
+    ///
+    /// Returns what keeps another tick from running until it drops, or
+    /// `None` when this one didn't run: inside another tick, once the
+    /// instance is released, or while the plugin is busy.
+    fn tick_plugin<'a>(&self, main: &'a Main<P, H>) -> Option<Clear<'a>> {
+        if main.ticking.get() || self.released.load(Ordering::Acquire) {
+            return None;
         }
         main.ticking.set(true);
-        let _ticking = Clear(&main.ticking);
+        let ticking = Clear(&main.ticking);
+        #[cfg(hapto_native_format)]
+        self.tickless.store(false, Ordering::Relaxed);
         self.midi_inbox.tick();
+        // Before the plugin is borrowed, which an activation does itself.
+        #[cfg(feature = "vst3")]
+        self.activate_asked(main);
+        // An offline render waits until this whole tick has run.
+        let _finish = Finish(&self.programs.requested);
         match main.plugin.try_borrow_mut() {
             Ok(mut plugin) => {
                 // First, so that the plugin's code reads what the page shows.
-                let playing = main.active.get() && self.blocks.tick();
+                // The count goes on while inactive, so that a host's writes
+                // land even if it still sends blocks, which play nothing.
+                let playing = self.blocks.tick() && main.active.get();
                 self.set.tick_live(playing);
+                #[cfg(feature = "vst3")]
+                if playing {
+                    self.count_adopt_tick();
+                }
                 // Before the parts' tick, which applies the sections of a
                 // preset that the program loads.
                 let selected = self.select_requested(&mut plugin);
@@ -1239,14 +1351,12 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                 // After MIDI-CI's part, so what learn shares follows a profile
                 // that an initiator turned on or off in this tick.
                 self.read_shared(main, &*plugin);
+                Some(ticking)
             }
             // A host's callback into the plugin from inside one of its own:
             // the next tick runs instead.
-            Err(_) => return,
+            Err(_) => None,
         }
-        self.tell_host(main);
-        #[cfg(hapto_editor)]
-        self.tick_editors(main);
     }
 
     /// Replies to the MIDI-CI that came since the last tick and passes what
@@ -1531,15 +1641,10 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             note_expressions: false,
             preset,
         };
-        if let Some(latency) = latency
-            && latency != main.reported.get()
-        {
-            main.reported.set(latency);
-            restart.latency = true;
-        }
         // Kept only for a host to tell, as the values are, so a host that
         // links later is told at its first tick.
         if linked {
+            restart.latency = latency.is_some_and(|latency| main.latency_is_news(latency));
             restart |= self.tell_lists(main, latency.is_some());
         }
         if restart != Restart::default()
@@ -1714,7 +1819,9 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                     return self.leak_refused();
                 }
             };
-            if main.ticking.get() {
+            // A tick, or a call of the plugin's such as its activation, goes
+            // on using the engine once this returns.
+            if main.ticking.get() || main.plugin.try_borrow_mut().is_err() {
                 self.leave();
                 main.host.borrow_mut().take();
                 self.deactivate(&main);
@@ -1760,6 +1867,14 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         #[cfg(hapto_native_format)]
         self.detach_timer();
     }
+}
+
+/// Makes the plugin and puts it in a box. `#[inline(never)]` keeps the copy
+/// of the plugin that `new` returns in this function's own frame, which is
+/// freed when it returns, so the engine is built around a pointer.
+#[inline(never)]
+fn boxed<P: Plugin>(params: P::Params, parts: Parts) -> Box<RefCell<P>> {
+    Box::new(RefCell::new(P::new(params, parts)))
 }
 
 /// Writes a line that says no instance of `P` was built because of `error`,

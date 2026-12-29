@@ -1698,6 +1698,13 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- A MIDI Program Change of the current program no longer loads its factory
+  preset again while that preset is in effect. A DAW sends a track's Program
+  Change at each start of playback, which undid what the player had changed in
+  the preset and cleared undo.
+- A project that a host loads right after a block with a Program Change keeps
+  its state, and so does a factory preset that the user picks in the host then.
+  The next tick loaded the Program Change's preset over it.
 - A VST3 instrument that declares no orchestral articulations no longer crashes
   Cubase 16.0.10 as it is added to an instrument track. Cubase asks such a
   plugin for its table of articulations and crashes when the table is empty,
@@ -1711,11 +1718,46 @@ Nothing is released yet. Not built: the CLAP exporter.
   that is in a window, when the view first moves into one, and a view that a
   host never puts in a window opens no editor. The view is freed when the host
   lets it go, though the page's WebView holds the view that it opens in.
+- A VST3 plugin plays at the right sample rate in a host that sets it up again
+  while it is active and then activates it with no deactivation between.
+  Pedalboard does so for a file of another rate with `reset=False`, and a host
+  built with JUCE up to 7.0.2 when it prepares a plugin twice. The plugin
+  refused that setup, and the activation then built the processor for the old
+  rate and said that all was well. The setup now counts at that activation.
 - Undoing a change to a plain value that follows a gesture goes back to the
   value that the change replaced. When `Value::set_from` wrote a host's or
   learned value during the gesture, after the gesture's own last write, undo
   went back to that last write, which the value no longer held, and a change
   back to it recorded no step.
+- A plugin that a host activates again while it is active gets its processor
+  back before it builds the next one, as after a deactivation. JUCE's Audio
+  Units wrapper activates so at the start and the end of a bounce. A plugin that
+  moves its recording or its voices into the processor built the next one
+  without them, or panicked. Blocks are silent until the new processor is in.
+- A host that ends an instance at the wrong moment no longer makes Hapto use a
+  freed engine, or free it twice. An instance that is ended inside a call of the
+  plugin's own, such as its activation, leaks its engine. A VST3 component
+  released for the last time without `terminate` tells the host's handler
+  nothing more, not even that an open gesture ended. One released inside its own
+  `terminate` or `setActive` is let go only as that call ends.
+- In Ardour and Mixbus, an instrument keeps its volume and its other controllers
+  when the player picks a preset or opens the session again. Those hosts send
+  back the value of each parameter that a VST3 plugin lists, and the hidden ones
+  that carry a track's controllers keep none, so each controller went to 0. The
+  hidden parameters now have titles such as "MIDI CC 7, channel 1", which those
+  hosts leave out.
+- A drag of a control made with `useControl` goes on when it starts on a
+  picture or on selected text inside the control. The browser started a drag of
+  its own there, which took the pointer after the first pixels, and on macOS and
+  Linux the host's gesture stayed open. Text in a control can no longer be
+  selected.
+- A `select` marked `data-hapto-keys` keeps the keyboard after a pick, as its
+  mark asks, so the arrow keys step through it. It gave the keyboard back to the
+  host after the first step.
+- `Play::render` plays a note that the plugin sent itself, however long
+  `Play::tick_until` waited before it. A wait of more than 30 ticks, about 50
+  ms, dropped the note, so a test could pass on a fast machine and fail on a
+  slow one.
 - A plugin whose processor is large no longer overflows the stack when a host
   activates it. The engine held several copies of the processor on the stack, so
   a processor of about 90 KB could overflow the main thread of a Windows
@@ -1723,11 +1765,31 @@ Nothing is released yet. Not built: the CLAP exporter.
   a `Box` while the plugin is active. `Plugin::activate` still returns the
   processor by value, so a processor with a large array should keep it in a
   `Box` or a `Vec`.
+- A plugin whose own struct is large and a `List` with large elements need no
+  more stack in an optimised build than the same data in plain Rust. Hapto's own
+  code held up to three more copies of it on the stack, so a plugin's struct or
+  a list's element of 256 KB could overflow the main thread of a Windows
+  program. In a build without optimisation, a `Handoff` holds two copies of a
+  value that it sends, where it held five.
+- An insert's undo step no longer takes an element's worth of memory while the
+  element is in the list, nor counts as one towards the undo limit. With
+  elements of 1 KiB, the default limit keeps 750 adds, where it kept 30.
 - `hapto_ump::Upgrade` scales an RPN of index 0 to 31, such as the pitch bend
   range or the fine tuning, up to 32 bits by zero extension, as MIDI 2.0's bit
   scaling requires, where it used Min-Center-Max, which put noise in the low
   bits of a value above the centre. `hapto-midi` sends the pitch bend range
   the same way. A value read back at 14 bits is unchanged.
+- `hapto-midi` sends a coarse tuning at the semitone that the plugin set. It
+  scaled the number of semitones so that every tuning from 1 to 63 semitones up
+  reached another instrument a semitone flat, and an octave up arrived as 11
+  semitones. MIDI tuning programs and banks above 64 arrived one lower the same
+  way. `Poly` and `NoteTracker` now read a coarse tuning as the whole semitones
+  in its top 7 bits, where a MIDI 1.0 sender's data entry low byte could round
+  it up to the next one.
+- `Expression::damper` rests on the string of a note whose key is struck again
+  under the sustain or the sostenuto pedal. It stayed off the string while the
+  pedal was down, so in an instrument whose voices damp by it, each repeat of a
+  key left one more voice ringing.
 - A new crate's page, the example gain's and `@hapto/page` use Vite 8.3.7,
   past the advisory GHSA-p4f5-76q4-ffq7, under which a development server
   that listens on the network lets anyone who reaches it run code. Vite 8.3.0
@@ -1736,11 +1798,51 @@ Nothing is released yet. Not built: the CLAP exporter.
 - `hapto_host::play::Sound::sent` gives each packet at its frame of its own
   render, as its docs say. A render after a play's first gave the frame of the
   whole play, so a packet's frame didn't index the render's samples.
+- A VST3 host hears of a latency that an activation changed inside that
+  activation, where it was told at the next tick. A host that reads the latency
+  before it activates and then renders with no tick, as Pedalboard does, played
+  the audio out of time by the difference. In every format, the latency that a
+  host reads stays the activation's once the plugin is deactivated, until the
+  next tick. A host that reads it before it activates the plugin again then has
+  the right one from a plugin that reports none while inactive.
+- A VST3 host that asks for the bus layout that the plugin already has is
+  answered with success while the plugin is active too. WaveLab asks for it
+  when it is told of a latency.
+- The standalone app hands its plugin a SysEx of up to 8 KiB from a MIDI
+  device whole, the longest that a plugin reads. An input held half a block, so
+  a synth's dump of more than about 5 KB arrived in parts when it came fast or
+  another keyboard played meanwhile, and the plugin got none of it.
 - On Linux, the page's helper no longer makes a lock file in another
   helper's temporary data folder as it checks whether that folder was left
   behind. A helper that was removing its own folder at that moment failed
   with "Directory not empty", though the checking helper still removed the
   folder, so only one of the helper's tests saw the error.
+- A parameter that the user moves in a VST3 host's own panel keeps its value
+  while the host sends no blocks, and the host's next save has it. Hapto ignored
+  each such write from the host's `setProcessing(true)` to its
+  `setProcessing(false)`, as the next block brings the same value, but a plugin
+  that is switched off in its host, or a script that sets a value after its
+  render, gets no next block. Hapto now ignores the write only while blocks play
+  the host's song.
+- A VST3 plugin plays in MuseScore Studio 4, which sets up and activates it on
+  its audio engine's thread. Hapto refused both calls there, so an instrument
+  was silent and an effect did nothing. The activation still runs on the
+  plugin's main thread, at the next tick, and the host's call waits for it. On
+  Linux, MuseScore gives a plugin a timer only while its editor is open, so
+  there an instrument stays silent, and an effect does nothing, until the
+  editor opens.
+- An offline render in VST3 and Audio Units plays the preset of a Program Change
+  from the next block on, as playback does. The preset loads at the plugin's
+  next tick, about 60 of which run in a second, and a render faster than real
+  time was many notes further by then, or finished.
+- A VST3 host's program list shows the preset that plays after a pick that
+  Hapto took for the program stored with the project. It kept showing the pick.
+- In a VST3 host, the first preset that the user picks in the host's program
+  list after a project opens loads if audio has played for about a second. It
+  loaded nothing, however late it came, unless the host had sent back the
+  program that it stored with the project. A pick before that second still
+  loads nothing, and so does any first pick in a host where the plugin has no
+  timer, as in some on Linux while the plugin's window is closed.
 - On Linux, with `$XDG_RUNTIME_DIR` unset, a helper that keeps its pages'
   data in a temporary folder, as when two hosts show the same plugin's page,
   no longer waits on a FIFO that another user made as the lock file of a

@@ -712,11 +712,16 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/vst3/tests/midi.rs`: `a_note_reaches_the_plugin_as_midi_2_named_by_the_hosts_id`, `a_note_on_s_tuning_is_its_pitch_and_its_expressions_name_it`, `pan_vibrato_and_expression_reach_the_plugin_on_their_controllers`, `a_volume_expression_reads_on_controller_7_s_curve`, `a_sysex_reaches_the_plugin_whole`, `every_channel_offers_the_note_expressions_a_plugin_reads`, `a_note_expression_from_before_an_activation_names_no_note`, `a_note_s_expressions_after_its_note_off_reach_the_plugin_under_its_id`, `a_chord_held_under_many_later_notes_keeps_its_ids`, `past_the_exporter_s_room_the_oldest_sounding_note_gives_its_place_up`, `an_id_used_again_names_its_new_note`, `an_expression_for_an_id_never_seen_is_dropped_uncounted`, `a_legacy_controller_event_reaches_the_plugin_as_the_midi_1_it_carries`, `a_note_on_at_velocity_0_ends_the_note_sounding_on_its_key`, `a_stale_note_off_ends_the_key_s_sounding_note_in_the_exporter_s_table_too`
 - `crates/host/src/boundary.rs`: `MainThread`, `AudioSlot`
 - `crates/host/src/engine/automation.rs`: module, `Point`, `Points::queue`, `Points::apply`
-- `crates/host/src/engine/mod.rs`: module, `Engine`, `Engine::new`, `Engine::release`, `Engine::leave`, `Engine::controller_write`, `Engine::set_processing`, `Engine::tick`
+- `crates/host/src/engine/mod.rs`: module, `Engine`, `Engine::new`, `Engine::release`, `Engine::leave`, `Engine::controller_write`, `Engine::set_song_plays`, `Engine::stop_processing`, `Engine::tick`, `Engine::tell_latency`
+- `crates/host/src/engine/activation.rs`: module, `Activation`, `Engine::set_setup`, `Engine::set_active`, `Engine::activate_asked`
+- `crates/host/src/engine/blocks.rs`: `Blocks::playing`
 - `crates/host/src/engine/module.rs`: `keep_loaded`
 - `crates/host/src/engine/timer.rs`: `Handle::detach`
-- `crates/host/src/vst3/component.rs`: module, `Component`, `Component::initialize`, `read_changes`
-- test `crates/host/src/engine/tests.rs`: module, `a_plugin_created_on_one_thread_runs_on_the_thread_that_calls_it_first`, `a_controller_write_while_processing_is_held_off_only_where_the_host_sends_it_again`, `created_on_one_thread_driven_from_a_second_and_played_on_a_third`
+- `crates/host/src/vst3/component.rs`: module, `Component`, `Component::initialize`, `Component::guard_held`, `Component::retire`, `read_changes`
+- test `crates/host/src/vst3/tests/controller_writes.rs`: module
+- test `crates/host/src/vst3/tests/threads.rs`: module
+- test `crates/host/src/vst3/tests/latency.rs`: module
+- test `crates/host/src/engine/tests.rs`: module, `a_plugin_created_on_one_thread_runs_on_the_thread_that_calls_it_first`, `a_controller_write_while_the_song_plays_is_held_off_only_where_the_host_sends_it_again`, `created_on_one_thread_driven_from_a_second_and_played_on_a_third`
 - test `crates/host/src/vst3/tests.rs`: `the_plugin_is_built_at_initialize_on_the_thread_that_calls_it`, `a_release_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`, `a_processor_that_panics_as_it_drops_on_another_thread_is_caught_there`, `a_release_inside_a_tick_leaks_what_the_tick_still_uses`, `a_tick_nested_inside_a_tick_does_nothing`, `the_last_point_of_a_queue_wins`, `every_point_keeps_its_offset_and_each_queue_lands_its_last`
 
 ### D60. A panic inside a host's call
@@ -910,11 +915,12 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d73-what-an-activation-makes-of-an-open-setup)
 
 - `crates/host/src/cabi/mod.rs`: `activate`
-- `crates/host/src/engine/mod.rs`: `Setup::new`, `Setup::FALLBACK`, `Engine::activate`, `Engine::deactivate`
+- `crates/host/src/engine/activation.rs`: `Engine::set_setup`
+- `crates/host/src/engine/mod.rs`: `Setup::new`, `Setup::FALLBACK`, `Engine::activate`, `Engine::deactivate`, `Engine::take_back`
 - `crates/host/src/vst3/component.rs`: `setupProcessing`, `setActive`
 - test `crates/host/src/cabi/tests.rs`: `an_activation_with_no_block_size_takes_the_fallbacks`, `an_activation_drops_a_reset_asked_of_the_processor_it_replaces`
 - test `crates/host/src/engine/tests.rs`: `an_activation_while_active_rebuilds_and_recovers_a_panicked_processor`, `a_reset_runs_before_the_next_block_unless_an_activation_replaced_the_processor`
-- test `crates/host/src/vst3/tests.rs`: `a_setup_with_no_block_size_keeps_its_rate_and_one_past_the_limit_is_built_for_the_limit`
+- test `crates/host/src/vst3/tests.rs`: `a_setup_with_no_block_size_keeps_its_rate_and_one_past_the_limit_is_built_for_the_limit`, `a_setup_while_active_counts_at_the_next_activation`
 
 ### D74. What export_vst3! refuses to build
 
@@ -1056,7 +1062,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/cabi/test_host.rs`: `Refused`, `Refused::check`, `TestHost::activate`, `TestHost::load`
 - `crates/host/src/au/test_host.rs`: `Refused`, `Refused::check`, `REFUSALS`, `TestHost::load`
 - test `crates/host/src/engine/tests.rs`: `Shell::Refused`, `a_block_padded_with_nuls_loads_and_one_followed_by_anything_else_fails`
-- test `crates/host/src/vst3/tests.rs`: `the_host_writes_through_process_and_through_the_controller`, `layouts_follow_the_declaration`, `a_panicking_entry_point_answers_an_error`, `state_round_trips_through_streams_on_any_thread`, `setup_is_refused_while_active`, `a_setup_with_no_block_size_keeps_its_rate_and_one_past_the_limit_is_built_for_the_limit`
+- test `crates/host/src/vst3/tests.rs`: `the_host_writes_through_process_and_through_the_controller`, `layouts_follow_the_declaration`, `a_panicking_entry_point_answers_an_error`, `state_round_trips_through_streams_on_any_thread`, `a_setup_with_no_block_size_keeps_its_rate_and_one_past_the_limit_is_built_for_the_limit`
 - test `crates/host/src/cabi/tests.rs`: `activation_builds_a_processor_for_the_setup_and_layout`, `a_panic_in_activate_or_idle_is_answered`, `the_saved_block_round_trips_and_a_stranger_changes_nothing`, `an_instrument_plays_with_no_input_or_a_narrower_one`
 
 ### D89. How plugin code names a parameter
@@ -1246,7 +1252,7 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d101-the-vst3-editor-view)
 
-- `crates/host/src/vst3/view.rs`: module, `View`, `View::call`, `View::call_held`, `View::only_holder`, `View::retire`, `ComponentRef`, `View::rect`, `View::size`, `View::ask_to_resize`, `create`, `is_offered`, `is_platform_type`
+- `crates/host/src/vst3/view.rs`: module, `View`, `View::call`, `View::call_held`, `View::retire`, `ComponentRef`, `View::rect`, `View::size`, `View::ask_to_resize`, `create`, `is_offered`, `is_platform_type`
 - `crates/host/src/vst3/view/win32.rs`: module, `PLATFORM_TYPE`, `TAKES_SCALE`, `parent_window`
 - `crates/host/src/vst3/view/x11.rs`: module, `PLATFORM_TYPE`, `TAKES_SCALE`, `parent_window`
 - `crates/host/src/vst3/view/appkit.rs`: module, `PLATFORM_TYPE`, `TAKES_SCALE`, `parent_window`
@@ -1650,8 +1656,8 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi-devices/src/thread.rs`: module
 - `crates/midi-devices/build.rs`: module
 - `crates/midi-devices/src/windows_backend/signal.rs`: module, `Signal`, `Timer::wait`, `raise_priority`
-- `crates/standalone/src/midi.rs`: module, `Midi::streams`, `Midi::stop`, `Midi::watch`, `Midi::tick`, `listed`, `follow`, `none_passes`, `say_none`, `drop_lines`, `look_at_drops`, `Said`, `Retry`, `LEFT_WAIT`, `RETRY`, `DROPS_LOOK`, `OUT_ROOM`
-- test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`, `a_device_kept_out_after_it_left_is_neither_listed_nor_named`, `a_device_that_another_app_holds_is_tried_until_it_opens`, `a_direction_whose_filter_passes_no_device_says_so_and_names_them`, `a_refused_device_is_tried_a_second_later_until_every_one_opens`, `each_kind_of_drop_is_said_once_until_its_count_moves`, `the_drops_are_looked_at_once_a_second_at_most`
+- `crates/standalone/src/midi.rs`: module, `ROOM`, `Midi::streams`, `Midi::stop`, `Midi::watch`, `Midi::tick`, `listed`, `follow`, `none_passes`, `say_none`, `drop_lines`, `look_at_drops`, `Said`, `Retry`, `LEFT_WAIT`, `RETRY`, `DROPS_LOOK`, `OUT_ROOM`
+- test `crates/standalone/src/midi.rs`: `a_device_is_said_open_or_refused_once_until_it_changes`, `an_input_holds_whole_the_longest_sysex_that_a_plugin_reads`, `a_device_kept_out_after_it_left_is_neither_listed_nor_named`, `a_device_that_another_app_holds_is_tried_until_it_opens`, `a_direction_whose_filter_passes_no_device_says_so_and_names_them`, `a_refused_device_is_tried_a_second_later_until_every_one_opens`, `each_kind_of_drop_is_said_once_until_its_count_moves`, `the_drops_are_looked_at_once_a_second_at_most`
 - `crates/standalone/src/app.rs`: `start_audio`, `App::silence`
 - `crates/standalone/src/routing.rs`: `Filters`, `plan`
 - `crates/standalone/src/lib.rs`: `App`
@@ -1685,8 +1691,8 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/message.rs`: `NoteOn::with_key`, `NoteOn::with_id`, `NoteOn::with_pitch`, `NoteOff::attribute`, `NoteKey::new`
 - test `crates/midi/tests/decode.rs`: `a_note_off_keeps_its_attribute_in_and_out`
 - `crates/midi/src/controller.rs`: `Controller::registered`
-- `crates/midi/src/encode.rs`: `bend_range`, `NO_VELOCITY`, `velocity`, `pitch_7_25`
-- test `crates/midi/tests/send.rs`: module, `a_note_moved_to_another_key_moves_its_own_pitch_with_it`, `a_nan_pitch_is_the_key_s_own_and_a_nan_velocity_the_one_of_no_velocity`, `a_note_of_the_plugins_own_never_meets_a_hosts_or_a_made_up_one`, `a_bend_range_carries_its_cents_and_a_nan_is_none`, `a_registered_controller_on_the_bend_range_is_refused`
+- `crates/midi/src/encode.rs`: `bend_range`, `registered`, `NO_VELOCITY`, `velocity`, `pitch_7_25`
+- test `crates/midi/tests/send.rs`: module, `a_note_moved_to_another_key_moves_its_own_pitch_with_it`, `a_nan_pitch_is_the_key_s_own_and_a_nan_velocity_the_one_of_no_velocity`, `a_note_of_the_plugins_own_never_meets_a_hosts_or_a_made_up_one`, `a_bend_range_carries_its_cents_and_a_nan_is_none`, `a_registered_controller_that_holds_a_number_goes_out_with_it_in_its_top_7_bits`, `a_registered_controller_on_the_bend_range_is_refused`
 - `crates/ump/src/lib.rs`: `Origin`
 - test `crates/midi/tests/decode.rs`: `a_note_its_host_named_keeps_that_id_and_its_note_off_ends_it_alone`, `a_notes_own_message_its_host_named_finds_that_note_and_not_the_newest`, `a_stale_note_off_under_the_pedal_ends_the_note_that_sounds_on_its_key`, `a_notes_own_message_its_host_named_names_it_after_the_table_gave_its_place_up`
 - test `crates/host/src/vst3/tests/midi.rs`: `a_stale_note_off_under_the_pedal_ends_the_note_sounding_on_its_key`, `a_note_s_expressions_after_its_note_off_reach_the_plugin_under_its_id`
@@ -1709,7 +1715,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi/src/voices/mod.rs`: module, `Voice`, `Voice::start`
 - `crates/midi/src/voices/poly.rs`: module, `Poly`, `Poly::play`, `Poly::handle`, `Poly::render`
 - `crates/midi/src/voices/tracker.rs`: `NoteTracker::start`, `NoteTracker::strike_again`, `NoteTracker::each_note`, `NoteTracker::each_note_and_key`, `NoteTracker::detach`, `NoteTracker::reset_key`
-- `crates/midi/src/voices/tracker/note.rs`: module, `Hold`, `Sounding::rank`, `Sounding::takes`
+- `crates/midi/src/voices/tracker/note.rs`: module, `Hold`, `Hold::Struck`, `Sounding::rank`, `Sounding::takes`
 - `crates/midi/src/voices/state.rs`: module, `ChannelState`, `NoteControls`, `Keys`, `NOTE_CONTROLS`
 - `crates/midi/src/voices/expression.rs`: module, `Expression`, `Expression::get`
 - `crates/midi/src/voices/audio.rs`: module, `VoiceAudio`, `VoiceFrame`
@@ -1729,7 +1735,7 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/template/instrument/src/lib.rs.tmpl`: `bypass`, `block.audio.clear()`
 - test `crates/cli/template/instrument/tests/plugin.rs.tmpl`: `a_note_let_go_while_bypassed_is_silent_once_the_bypass_ends`
 - test `crates/midi/src/voices/tests.rs`: `a_reset_ends_every_note_and_keeps_what_a_sender_sets_once`
-- test `crates/midi/src/voices/tests.rs`: `a_key_the_sostenuto_holds_rings_on_when_struck_again`
+- test `crates/midi/src/voices/tests.rs`: `a_key_the_sostenuto_holds_rings_on_when_struck_again`, `a_note_whose_key_is_struck_again_is_damped_whatever_its_pedals_do`, `repeats_with_the_pedal_changed_between_them_leave_one_voice_ringing`
 - test `crates/midi/tests/tracker.rs`: `a_message_reaches_only_the_notes_of_its_own_group_and_channel`, `the_sostenuto_pedal_holds_only_the_keys_that_are_down_as_it_goes_down`, `a_key_struck_again_keeps_the_sostenuto_pedal_s_hold_from_any_of_its_notes`, `a_note_off_releases_both_of_a_key_s_notes_with_its_id`, `a_note_that_its_host_names_starts_from_none_of_its_key_s_controllers`, `a_master_s_pedals_and_all_notes_off_reach_its_members_notes`, `a_member_s_note_is_held_until_its_own_pedal_and_its_master_s_are_up`
 - `crates/midi/src/voices/tracker.rs`: `notes_for`
 - test `crates/midi/src/voices/tests.rs`: `a_host_s_id_used_again_names_its_newest_note`, `a_note_off_ends_the_note_its_id_names_on_its_key`
@@ -2601,8 +2607,9 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/editor.rs`: `EditorParts::presets`
 - `crates/session/src/session.rs`: `Session::changes_except`, `Claim::changes`, `State::end`
 - `crates/session/src/ui.rs`: `SessionUi::capture_held_up`, `SessionUi::take_failed_apply`
-- `crates/host/src/engine/presets.rs`: module, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::select_program`, `Engine::load_factory`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
-- `crates/host/src/engine/mod.rs`: `Restart::preset`, `Engine::tell_host`, `Engine::tick`
+- `crates/host/src/engine/request.rs`: module, `Request`, `Engine::await_tick`
+- `crates/host/src/engine/presets.rs`: module, `ADOPT_TICKS`, `PROGRAM_WAIT`, `Programs`, `Chosen`, `Engine::program`, `Engine::adopt_program`, `Engine::count_adopt_tick`, `Engine::select_program`, `Engine::choose_factory`, `Engine::load_factory`, `Engine::select_requested`, `Engine::await_program`, `Engine::forget_requested`, `Engine::take_preset_named`, `Engine::current_preset`, `Engine::preset_names`
+- `crates/host/src/engine/mod.rs`: `Restart::preset`, `Engine::load_saved`, `Engine::tell_host`, `Engine::tick`
 - `crates/host/src/engine/process.rs`: `Engine::play`
 - `crates/host/src/faults.rs`: `Faults::report_refused_preset`
 - `crates/host/src/vst3/component/program.rs`: module, `PROGRAM`, `programs`, `routes_program_change`, `fill_program`, `Component::getUnitByBus`, `Component::getProgramListInfo`
@@ -2631,6 +2638,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/tests/program_change.rs`: module
 - test `crates/host/tests/alloc_gate.rs`: `a_block_with_a_program_change_does_not_allocate`, `an_idle_tick_with_a_preset_loaded_does_not_allocate`
 - test `crates/host/src/vst3/tests/presets.rs`: module
+- test `crates/host/src/vst3/tests/offline.rs`: module
 - test `crates/host/src/au/tests/presets.rs`: module
 - test `crates/session/tests/changed.rs`: `the_count_of_changes_leaves_out_the_keys_named_and_outlives_a_registration`, `held_up_participants_are_captured_without_an_apply_pass`
 - test `crates/bridge/tests/presets.rs`: module
@@ -2687,8 +2695,9 @@ move its line here; when a decision gains code, add one.
 
 - `crates/host/src/engine/process.rs`: `Active::processor`, `Active::new`, `Active::around`, `Active::into_parts`, `pieces`
 - `crates/host/src/engine/process/boxed.rs`: module, `build`, `hand_back`
-- `crates/host/src/engine/mod.rs`: `Engine`, `Engine::activate`, `Engine::deactivate`
+- `crates/host/src/engine/mod.rs`: `Engine`, `Engine::activate`, `Engine::deactivate`, `Main`, `boxed`
 - `crates/host/src/plugin.rs`: `Plugin::activate`, `Processor`
+- test `crates/host/tests/large_plugin.rs`: module, `vst3_makes_a_large_plugin_on_a_small_stack`, `the_c_interface_makes_a_large_plugin_on_a_small_stack`, `the_standalone_app_makes_a_large_plugin_on_a_small_stack`, `audio_units_makes_a_large_plugin_on_a_small_stack`
 - test `crates/host/tests/large_processor.rs`: module, `vst3_activates_a_large_processor_on_a_small_stack`, `the_c_interface_activates_a_large_processor_on_a_small_stack`, `the_standalone_app_activates_a_large_processor_on_a_small_stack`, `audio_units_activates_a_large_processor_on_a_small_stack`
 - test `crates/host/src/engine/tests.rs`: `a_panic_in_deactivate_is_a_fault_and_the_processor_drops_once`, `reactivations_while_another_thread_plays_hand_each_processor_back_once`
 
@@ -3088,9 +3097,10 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#u17-lists)
 
 - `crates/params/src/lib.rs`: module
-- `crates/params/src/list.rs`: module, `TrackedList`
+- `crates/params/src/list.rs`: module, `TrackedList`, `ListCommit`
 - `crates/undo/src/lib.rs`: module
-- `crates/undo/src/list.rs`: module, `ClearStep`, `History::enroll_list`
+- `crates/undo/src/list.rs`: module, `ClearStep`, `InsertStep`, `RemoveStep`, `History::enroll_list`
+- test `crates/undo/tests/list_stack.rs`: module, `large_elements_go_through_each_verb_and_its_undo_on_a_small_stack`
 - test `crates/undo/src/list.rs`: `a_clear_undone_into_a_list_that_is_not_empty_keeps_its_elements`
 - test `crates/undo/tests/list.rs`: module, `a_reset_records_nothing_and_makes_earlier_steps_replay_as_nothing`, `every_element_drops_exactly_once_whatever_drops_first`, `every_guard_on_a_steps_handle_makes_it_a_no_op`
 - test `crates/undo/tests/restore.rs`: `list_verbs_made_after_a_reset_an_apply_or_a_restore_undo_as_usual`
@@ -3607,6 +3617,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/parts.rs`: `Parts::handoff`, `Driver::tick`
 - `crates/host/src/engine/mod.rs`: `Engine::tick`
 - test `crates/host/src/handoff/tests.rs`: module, `a_processor_holds_the_newest_value_that_it_took`, `a_value_that_the_processor_replaced_is_freed_at_the_next_tick`, `a_send_frees_a_value_that_the_processor_replaced_or_never_took`, `a_take_waits_for_the_tick_while_the_value_replaced_before_is_not_freed`, `a_value_waits_for_the_first_processor`, `the_next_processor_gets_the_value_of_the_last_one`, `the_next_processor_gets_a_value_that_the_last_one_never_took`, `a_dropped_processor_frees_each_value_that_a_newer_one_replaced`, `a_processor_gets_the_value_of_the_one_it_replaces_while_that_plays`, `a_new_processor_gets_a_value_that_the_one_it_replaces_never_took`, `a_value_sent_after_a_new_processor_is_made_goes_to_that_one`, `a_value_goes_to_the_next_processor_though_the_last_to_drop_had_it`, `a_clear_takes_the_value_from_the_processor`, `a_clear_frees_a_value_that_no_processor_took`, `a_value_cleared_for_an_activation_does_not_reach_its_processor`, `the_last_value_is_freed_with_the_last_handle`, `a_tick_forgets_a_handoff_that_has_dropped`, `a_value_whose_drop_panics_leaves_the_others_to_the_next_tick`, `a_drop_that_panics_in_a_tick_leaves_the_other_handoffs_to_the_next_one`, `a_value_s_drop_may_call_its_handoff_whatever_frees_it`, `a_value_may_be_one_that_only_one_thread_at_a_time_may_use`, `a_handoff_is_refused_on_the_audio_thread`, `every_value_is_freed_once_while_two_threads_hand_them_over`
+- test `crates/host/tests/large_plugin.rs`: `a_handoff_takes_a_large_value_on_a_small_stack`
 - test `crates/host/src/engine/tests/handoff.rs`: module, `a_processor_plays_a_value_from_the_block_after_the_send`, `a_tick_frees_the_value_that_the_processor_replaced`, `a_deactivation_frees_the_value_that_the_processor_replaced`, `a_value_plays_on_after_a_deactivation_and_an_activation`, `a_value_sent_while_inactive_plays_once_active`, `a_value_plays_on_after_an_activation_while_active`, `a_value_cleared_plays_no_more_and_the_tick_frees_it`, `the_last_value_is_freed_as_the_instance_ends`, `a_value_whose_drop_panics_is_one_fault`, `a_tick_of_an_instance_bound_to_no_thread_frees_the_value_replaced_too`
 - test `crates/host/tests/alloc_gate.rs`: `a_processor_s_take_of_a_value_handed_to_it_does_not_allocate`, `an_idle_tick_of_a_plugin_s_parts_does_not_allocate`
 

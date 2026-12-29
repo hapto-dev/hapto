@@ -22,7 +22,7 @@ pub(crate) struct Mark {
     pub(crate) modified: bool,
     /// The place in the host's program list of the factory preset loaded
     /// last. The list shows it while no factory preset is current, and the
-    /// first program that a VST3 host sets after it restores a block is
+    /// first program that a VST3 host sets soon after it restores a block is
     /// taken as this one sent back.
     pub(crate) program: u32,
     /// The fields that a newer build wrote and this one doesn't read, which

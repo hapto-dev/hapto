@@ -90,7 +90,7 @@ impl RestoreWriter {
     /// Returns how many restores have been stored: every load's write and
     /// every session restore moves it.
     ///
-    /// Thread: any but audio.
+    /// Thread: any.
     pub fn stored_count(&self) -> u64 {
         self.clock.stored.load(Ordering::Acquire)
     }

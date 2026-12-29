@@ -3,14 +3,15 @@
 //! that loads a preset and asks the host to read the values again, a block's
 //! program change that loads nothing, a host's load that restores the program
 //! that it names, a preset that the page loads moving the program and
-//! telling the host its project changed, and Program Change routed to the
-//! list only for a plugin that turned it on and whose programs are their
-//! places.
+//! telling the host its project changed, a host's choice that stays over an
+//! older Program Change, and Program Change routed to the list only for a
+//! plugin that turned it on and whose programs are their places.
 //!
 //! The program shows the factory preset in effect by its name, so a newer
 //! list shows it at its new place. While none is in effect, on a fresh
 //! instance or with a user's preset, any choice loads. The first program
-//! that a host sets after it loads the state loads nothing.
+//! that a host sets after it loads the state loads nothing, until blocks have
+//! played for a second.
 
 use std::cell::RefCell;
 
@@ -57,7 +58,7 @@ macro_rules! presets_plugin {
         presets_plugin!($name, $presets, 1);
     };
     ($name:ident, $presets:expr, $groups:expr) => {
-        struct $name;
+        pub(super) struct $name;
 
         impl Plugin for $name {
             // MIDI in, which a host routes Program Change through.
@@ -126,7 +127,7 @@ fn folder(test: &str) -> std::path::PathBuf {
 }
 
 /// Returns the gain's value in dB, as the host reads it.
-fn gain<P: Plugin>(host: &TestHost<P>) -> f64 {
+pub(super) fn gain<P: Plugin>(host: &TestHost<P>) -> f64 {
     let id = host.parameter(0).expect("listed").id;
     host.plain(id, host.normalized(id))
 }
@@ -347,6 +348,70 @@ fn the_first_program_after_a_hosts_load_loads_nothing() {
     assert_eq!(gain(&other), 12.0, "the user chose Loud");
 }
 
+/// The host's list shows the program that it set, so the host reads the
+/// values again, unless the plugin shows that program too.
+#[test]
+fn a_program_taken_as_sent_back_asks_the_host_to_read_the_values_again() {
+    let first = TestHost::<Three>::new();
+    first.select_program(1).expect("chosen");
+    let saved = first.save().expect("saved");
+    for (sent, asked) in [(1, false), (2, true)] {
+        let host = TestHost::<Three>::new();
+        host.load(&saved).expect("loaded");
+        host.select_program(sent).expect("taken as sent back");
+        host.tick();
+        let reads = host.calls().contains(&HostCall::Restart(RESTART_VALUES));
+        assert_eq!(reads, asked, "program {sent}");
+        assert_eq!(host.program(), Some(1), "what the host reads");
+    }
+}
+
+/// A host may take long to open the rest of a project, so a tick counts only
+/// while blocks play.
+#[test]
+fn once_blocks_have_played_for_a_second_the_first_program_after_a_load_loads() {
+    let first = TestHost::<Three>::new();
+    first.select_program(1).expect("chosen");
+    let saved = first.save().expect("saved");
+    let cases = [(59, 12.0), (60, -12.0), (61, -12.0)];
+    // Miri takes a minute for all three.
+    let cases = if cfg!(miri) { &cases[1..2] } else { &cases[..] };
+    for &(ticks, expected) in cases {
+        let mut host = TestHost::<Three>::new();
+        host.load(&saved).expect("loaded");
+        host.setup(48_000.0, 4).expect("set up");
+        host.activate().expect("active");
+        host.start().expect("started");
+        for _ in 0..61 {
+            host.tick();
+        }
+        for _ in 0..ticks {
+            let (mut left, mut right) = ([0.0_f32; 4], [0.0_f32; 4]);
+            let block = &mut [&mut left[..], &mut right[..]];
+            host.process_events(block, 4, &[], &[]).expect("played");
+            host.tick();
+        }
+        host.select_program(2).expect("taken");
+        assert_eq!(gain(&host), expected, "after {ticks} ticks");
+    }
+}
+
+/// A refused load expects no program, and the program in effect counts as the
+/// one sent back, so the user's next choice loads after both.
+#[test]
+fn a_choice_after_a_refused_load_or_after_the_program_in_effect_loads() {
+    let host = TestHost::<Three>::new();
+    host.load(b"no block").expect_err("refused");
+    host.select_program(1).expect("chosen");
+    assert_eq!(gain(&host), 12.0, "after a refused load");
+
+    let saved = host.save().expect("saved");
+    host.load(&saved).expect("loaded");
+    host.select_program(1).expect("sent back");
+    host.select_program(2).expect("chosen");
+    assert_eq!(gain(&host), -12.0, "after the program in effect");
+}
+
 #[test]
 #[cfg_attr(miri, ignore = "it reads a folder, which the interpreter refuses")]
 fn a_preset_that_the_page_loads_or_saves_tells_the_host_its_project_changed() {
@@ -418,6 +483,32 @@ fn a_program_change_event_loads_its_preset_and_moves_the_program() {
     let calls = host.calls();
     assert!(calls.contains(&HostCall::Restart(RESTART_VALUES)));
     assert!(!calls.contains(&HostCall::Dirty(true)), "{calls:?}");
+}
+
+/// The player may pick a program between a block with a Program Change and
+/// the next tick. The pick is newer, also when its preset is in effect.
+#[test]
+fn a_program_that_the_host_chooses_after_a_program_change_stays() {
+    let mut host = TestHost::<Changed>::new();
+    host.setup(48_000.0, 4).expect("set up");
+    host.activate().expect("active");
+    host.start().expect("started");
+    let (mut left, mut right) = ([0.0_f32; 4], [0.0_f32; 4]);
+    let block = &mut [&mut left[..], &mut right[..]];
+    let change = BusEvent::Controller {
+        offset: 0,
+        channel: 0,
+        controller: 130,
+        value: 2,
+        value2: 0,
+    };
+    for what in ["loads", "is in effect"] {
+        host.process_events(block, 4, &[change], &[])
+            .expect("played");
+        host.select_program(1).expect("taken");
+        host.tick();
+        assert_eq!(host.program(), Some(1), "a choice that {what}");
+    }
 }
 
 #[test]

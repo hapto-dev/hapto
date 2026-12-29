@@ -118,6 +118,7 @@ describe("watchKeys", () => {
     keys.dispose();
     (document.activeElement as HTMLElement | null)?.blur();
     document.body.innerHTML = "";
+    document.body.removeAttribute("data-hapto-keys");
     vi.useRealTimers();
   });
 
@@ -229,6 +230,19 @@ describe("watchKeys", () => {
     nextTask();
     get("slider").focus();
     select.focus();
+    const key = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+    select.dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(false);
+  });
+
+  test.each(["the select", "the body"])("a select marked data-hapto-keys, on %s, keeps its keys after a pick", (on) => {
+    const select = get("select");
+    const marked = on === "the body" ? document.body : select;
+    marked.setAttribute("data-hapto-keys", "");
+    select.focus();
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    nextTask();
+    expect(sent).toBe(0);
     const key = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
     select.dispatchEvent(key);
     expect(key.defaultPrevented).toBe(false);

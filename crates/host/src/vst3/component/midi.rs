@@ -328,17 +328,22 @@ impl GridProxy {
 
     /// Returns its title, which names its controller and its channel, and
     /// its group past the first.
+    ///
+    /// Each starts with "MIDI CC ", as JUCE's do. Ardour leaves such a
+    /// parameter out of its list. It sends the plugin back the value of every
+    /// other one after a preset, and a proxy keeps no value to send.
     fn title(self) -> String {
         let channel = Channel::from_wire(self.channel);
         let place = match self.group {
             0 => format!("channel {channel}"),
             group => format!("group {}, channel {channel}", Group::from_wire(group)),
         };
-        match self.controller {
-            PRESSURE => format!("Channel Pressure, {place}"),
-            BEND => format!("Pitch Bend, {place}"),
-            number => format!("Controller {number}, {place}"),
-        }
+        let name = match self.controller {
+            PRESSURE => " (Channel Pressure)",
+            BEND => " (Pitch Bend)",
+            _ => "",
+        };
+        format!("MIDI CC {}, {place}{name}", self.controller)
     }
 
     /// Returns its largest MIDI 1.0 value, 16383 for the pitch bend and 127

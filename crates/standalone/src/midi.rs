@@ -37,7 +37,11 @@ use crate::routing::{Filters, MidiCiOutputs, plan};
 
 /// How many packets each input holds between two blocks, beyond which they
 /// are dropped and counted.
-const ROOM: usize = 1024;
+///
+/// A block's worth, which holds whole the longest SysEx that a plugin reads.
+/// With more, one input's SysEx could fill the block's list and leave another
+/// keyboard's note-off no room.
+const ROOM: usize = MAX_EVENTS;
 
 /// How many events each output holds before sending: two blocks of the most
 /// that a block sends, because a block's events wait for their frames' times
@@ -848,8 +852,8 @@ mod tests {
     use hapto_midi_devices::OutputSlot;
 
     use super::{
-        Midi, RETRY, Retry, Said, drop_lines, follow, listed, look_at_drops, none_passes, own,
-        passes,
+        Midi, RETRY, ROOM, Retry, Said, drop_lines, follow, listed, look_at_drops, none_passes,
+        own, passes,
     };
     use crate::block::Dropped;
     use crate::endpoint::Offer;
@@ -867,6 +871,15 @@ mod tests {
         Midi::new("Test", true, false, filters, None)
             .expect("the list reads")
             .with_midi_ci(MidiCiOutputs(Arc::new(|_| false)))
+    }
+
+    /// A dump of a synth's patches may be as long as a plugin reads, and a
+    /// reader sends a SysEx on unfinished once its input has room for less
+    /// than a device's largest buffer, 172 packets.
+    #[test]
+    fn an_input_holds_whole_the_longest_sysex_that_a_plugin_reads() {
+        let packets = hapto_host::midi::SYSEX_BYTES.div_ceil(6);
+        assert!(packets + 172 <= ROOM, "{packets} packets in {ROOM}");
     }
 
     #[test]

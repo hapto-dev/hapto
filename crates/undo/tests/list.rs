@@ -367,7 +367,7 @@ fn every_guard_on_a_steps_handle_makes_it_a_no_op() {
     let (_, target) = tracker.take();
     assert!(target.remove(2).is_none());
     let back = target
-        .insert(3, Sample::new(9, &rig.drops))
+        .insert(3, Box::new(Sample::new(9, &rig.drops)))
         .expect_err("past the end");
     assert_eq!(back.id, 9);
     drop(back);

@@ -7,9 +7,10 @@
 //! the plugin share one parameter set, listed in declaration order and
 //! identified by a fixed hash of each key.
 //!
-//! - A controller write while the host is processing is ignored, because the
+//! - A controller write while the host's song plays is ignored, because the
 //!   host sends the same value through `process`, in order with its
-//!   automation.
+//!   automation. While the song is stopped, or from half a second after the
+//!   host's last block, the write lands, so the next save has it.
 //! - Edits the plugin makes on the main thread reach the host after each
 //!   tick as `beginEdit`, `performEdit` and `endEdit`.
 //! - One timer per instance calls [`Plugin::idle`] about 60 times a second

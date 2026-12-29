@@ -121,10 +121,12 @@ A right-click on either kind opens the parameter's menu.
 The steps of a held key and of a run of wheel events are one gesture, so one
 undo step. It ends when the keys are released and the wheel has been quiet for
 a moment. The keys and the wheel do nothing during a drag. A slider gets the CSS
-`touch-action: none`, so that a touch drag doesn't scroll the page. `useControl`
-adds the ARIA role, state and name, and keeps the keyboard only while the
-control has the focus from the keyboard and no pointer has pressed it. A text
-field stays an `<input>` that calls `enter`.
+`touch-action: none`, so that a touch drag doesn't scroll the page. The
+browser's own drag, of a picture or of selected text, would take the pointer
+from a control, so `useControl` stops it, and text in a control can't be
+selected. It also adds the ARIA role, state and name, and keeps the keyboard
+only while the control has the focus from the keyboard and no pointer has
+pressed it. A text field stays an `<input>` that calls `enter`.
 
 ## Menus and MIDI learn
 

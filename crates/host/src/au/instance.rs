@@ -119,8 +119,6 @@ pub(super) struct State {
     /// MIDI, a save of the user's preset, or a rename of the current one,
     /// the current preset is the present one instead.
     pub(super) named_at: u64,
-    /// Whether the host renders offline, as it does for a bounce.
-    pub(super) offline: bool,
     /// The host's callbacks for its tempo and transport, as the bytes of the
     /// `HostCallbackInfo` that it set.
     pub(super) host_callbacks: [u8; size_of::<HostCallbackInfo>()],
@@ -134,6 +132,8 @@ pub(super) struct Shared {
     pub(super) max_frames: AtomicU32,
     /// Whether the host bypasses a plugin that has no bypass parameter.
     pub(super) bypass: AtomicBool,
+    /// Whether the host renders offline, as it does for a bounce.
+    pub(super) offline: AtomicBool,
     /// The first error that a render returned since the host last read it.
     pub(super) last_error: AtomicI32,
     /// Where the input comes from.
@@ -223,13 +223,13 @@ impl<P: Plugin> Instance<P> {
                 preset: UNTITLED.to_owned(),
                 preset_number: -1,
                 named_at: 0,
-                offline: false,
                 host_callbacks: [0; _],
             }),
             shared: Shared {
                 initialized: AtomicBool::new(false),
                 max_frames: AtomicU32::new(DEFAULT_MAX_FRAMES),
                 bypass: AtomicBool::new(false),
+                offline: AtomicBool::new(false),
                 last_error: AtomicI32::new(OK),
                 source: Swap::new(Source::None),
                 notifies: Swap::new(Vec::new()),

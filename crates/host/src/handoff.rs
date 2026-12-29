@@ -267,11 +267,16 @@ impl<T: Send> Handoff<T> {
     /// it has. If the processor hasn't taken the one sent before, that one is
     /// freed before this returns.
     ///
+    /// `value` is on the calling thread's stack until this moves it to the
+    /// heap, so keep a large array in it in a `Box` or a `Vec`.
+    ///
     /// Thread: any but audio.
     pub fn send(&self, value: T) {
+        // Boxed before anything else, so that the calls below move a pointer.
+        let mut sent = Box::new(Sent { number: 0, value });
         self.shared.update(|state| {
-            let number = state.next_number();
-            state.give(Some(Box::new(Sent { number, value })));
+            sent.number = state.next_number();
+            state.give(Some(sent));
         });
     }
 
@@ -421,10 +426,9 @@ impl<T: Send> Handoff<T> {
     /// last activation's processor had, or a newer one.
     ///
     /// Call it once for each activation, because a new receiver takes the
-    /// place of the one before. If a host activates the plugin while it is
-    /// active, the new processor may play a block before it gets the value,
-    /// because the old one keeps it until it drops. If that activation panics,
-    /// the old one plays on and gets no more values until one succeeds.
+    /// place of the one before. A plugin that keeps its last processor past
+    /// [`deactivate`](crate::Plugin::deactivate) keeps the value with it, and
+    /// the new processor gets it only once the old one drops.
     ///
     /// Thread: main.
     pub fn receiver(&self) -> HandoffReceiver<T> {

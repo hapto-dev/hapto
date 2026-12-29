@@ -466,7 +466,7 @@ fn a_new_writer_replaces_the_one_before_which_may_still_write() {
     let mut old = keys.writer();
     old.write(1);
     assert_eq!(ticked(&set, &keys), 1);
-    // An activation makes the new processor while the old one plays on.
+    // A plugin may keep its last processor as it builds the next one.
     let mut new = keys.writer();
     old.write(2);
     assert_eq!(ticked(&set, &keys), 0, "neither shows");

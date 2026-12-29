@@ -6,6 +6,7 @@ import {
   useCallback,
   useLayoutEffect,
   useRef,
+  type DragEvent,
   type FocusEvent,
   type HTMLAttributes,
   type KeyboardEvent,
@@ -128,10 +129,12 @@ interface Steps {
  *
  * The element gets the ARIA role, state and name (the parameter's name), and
  * joins the tab order. A slider gets `touch-action: none`, so that a touch
- * drag doesn't scroll the page. The element keeps the keyboard from the host
- * only while it has the focus from the keyboard and no pointer has pressed it
- * since, so a click leaves the host's keys with the host, as a range input
- * does (`keys.ts`).
+ * drag doesn't scroll the page. The browser's own drag, of a picture or of
+ * selected text, would take the pointer away from the control, so the element
+ * stops it and its text can't be selected. The element keeps the keyboard from
+ * the host only while it has the focus from the keyboard and no pointer has
+ * pressed it since, so a click leaves the host's keys with the host, as a range
+ * input does (`keys.ts`).
  *
  * ```tsx
  * const gain = useParam("gain");
@@ -167,6 +170,8 @@ export function useControl(param: AnyParam, options: ControlOptions = {}): Contr
     (element: HTMLElement | null) => {
       if (!element) return;
       const detach = attach(theirs, element);
+      // The prefixed name, which WebKit needs and Chromium reads too.
+      element.style.setProperty("-webkit-user-select", "none");
       if (!slider) return detach;
       element.style.touchAction = "none";
       const wheel = (event: WheelEvent) => {
@@ -212,6 +217,7 @@ export function useControl(param: AnyParam, options: ControlOptions = {}): Contr
     onFocus: claimKeys,
     onBlur: releaseKeys,
     onContextMenu,
+    onDragStart: (event: DragEvent<HTMLElement>) => event.preventDefault(),
   };
   return param.kind === "bool"
     ? { ...common, ...switchProps(param) }

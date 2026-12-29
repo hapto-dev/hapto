@@ -500,10 +500,12 @@ loads as a host's block does, so `migrate` upgrades one that an older version
 of the plugin saved. The load leaves three things as they are: the bypass, MIDI
 learn's mappings, and the keys that the plugin names with `Presets::with_kept`,
 such as a window's size. `with_program_change` lets MIDI Program Change load a
-preset by its program, which by default is its place in the list. Leave it out
-and Program Change reaches only the processor. A page's preset browser is a
-few lines on `usePresets`, which the
-[page's README](../page/README.md#presets) shows.
+preset by its program, which by default is its place in the list. The program
+of the preset in effect loads nothing, so what the player changed stays when a
+DAW sends the track's Program Change again. Leave `with_program_change` out and
+Program Change reaches only the processor. A page's preset browser is a few
+lines on `usePresets`, which the [page's README](../page/README.md#presets)
+shows.
 
 To make a factory preset, set the sound in the standalone app, save it as a
 user preset from a page that calls `usePresets`'s `saveAs`, or from a test
@@ -602,9 +604,11 @@ what a host can reach: it sets up, activates and starts the host, each call
 answering `Ok(())` or the plugin's refusal, then calls `process_in_place` with
 changes given by host id, in the host's 0 to 1 (`normalize` converts dB first),
 reads the modes' names through `parameter` and `text`, and carries the saved
-block through `save` and `load`. Once the host has started, a test passes a
-change with a block, because `set_normalized` is the write of a host's
-controller, which Hapto ignores while the host processes.
+block through `save` and `load`. A test passes a change with a block, as a host
+sends its automation. `set_normalized` is the write of a host's controller, as
+its own panel makes one. It lands at once, because the test host's song never
+plays: while a song does, Hapto ignores such a write, since the host sends the
+value with a block too.
 
 Learn and undo are driven on the plugin itself, since a host cannot reach
 them. The test builds the plugin as an exporter does,

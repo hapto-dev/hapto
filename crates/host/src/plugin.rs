@@ -29,7 +29,8 @@ use crate::values::Values;
 ///
 /// - **Main thread:** every method here, and the plugin's drop. It is the
 ///   thread that initializes a VST3 instance or calls the C interface's
-///   `create`. A call that arrives on another thread is refused.
+///   `create`. A call that arrives on another thread is refused, except that
+///   a VST3 host's activation there waits for the next tick here.
 /// - **Any thread, one call at a time:** a plugin that is `Send` has no main
 ///   thread through the C interface. Where a method says "Thread: main",
 ///   each call, and the drop, may come on a different thread. Two never run
@@ -223,6 +224,10 @@ pub trait Plugin: Sized + 'static {
     /// The plugin keeps what it uses, and [`Parts`] says when it keeps the
     /// parts.
     ///
+    /// Hapto keeps the plugin on the heap, but `new` returns it by value, so it
+    /// is on the calling thread's stack first. Keep a large array in a `Box` or
+    /// a `Vec`, as [`activate`](Self::activate) advises for the processor.
+    ///
     /// Thread: main, or for a plugin that is `Send` the thread that calls
     /// the C interface's `create`.
     fn new(params: Self::Params, parts: Parts) -> Self;
@@ -283,7 +288,8 @@ pub trait Plugin: Sized + 'static {
     /// Thread: main.
     fn activate(&mut self, setup: &ProcessSetup) -> Self::Processor;
 
-    /// Takes the processor back when the host deactivates.
+    /// Takes the processor back when the host deactivates, or activates again
+    /// without that, just before the next [`activate`](Self::activate).
     ///
     /// What it holds is freed here, and never on the audio thread. The value
     /// of a [`Handoff`](crate::Handoff) isn't freed, because the next
@@ -296,9 +302,9 @@ pub trait Plugin: Sized + 'static {
 
     /// Returns the processing delay, in frames, for the host to compensate.
     ///
-    /// The exporter reads it at creation, after each activation and each
-    /// deactivation, and at each [`idle`](Self::idle) tick, and tells the
-    /// host when it changes.
+    /// The exporter reads it at creation, after each activation and at each
+    /// [`idle`](Self::idle) tick, and tells the host when it changes. After a
+    /// deactivation, the host reads the activation's until the next tick.
     ///
     /// Thread: main.
     fn latency(&self) -> u32 {
@@ -848,7 +854,9 @@ pub trait Plugin: Sized + 'static {
     /// preset at `place`, which the default `programs` lists there. Without
     /// Program Change it returns `None`. A plugin that overrides `programs`
     /// overrides this too. It selects the program itself and returns `None`,
-    /// or returns the place of a factory preset to load.
+    /// or returns the place of a factory preset to load. The engine doesn't
+    /// load the preset in effect again for the program that is already
+    /// current.
     ///
     /// Thread: main.
     fn select_program(&mut self, place: usize) -> Option<usize> {
@@ -1111,18 +1119,20 @@ pub trait Plugin: Sized + 'static {
     /// destruction, editor open or not, for the plugin's own work. By
     /// default it does nothing.
     ///
+    /// An offline render on the main thread also runs it inside the block that
+    /// brought a Program Change. The host may hold a lock there, so `idle`
+    /// opens no dialog that it waits for.
+    ///
     /// Hapto's own work comes first, in the same tick. It
     /// [ticks](crate::Driver::tick) the instance's [`Parts`], which applies a
     /// session that the host's load restored and runs undo and learn. Then it
-    /// runs
-    /// the calls of the plugin's [commands](Self::COMMANDS) that its editors
-    /// made, and the closures that the plugin's
+    /// runs the calls of the plugin's [commands](Self::COMMANDS) that its
+    /// editors made, and the closures that the plugin's
     /// [handles](crate::PluginHandle) sent. So `idle` sees a restore applied,
     /// a learned mapping committed and what the commands and the closures
-    /// did. Afterwards the exporter tells the
-    /// host of the edits the plugin made. A tick that meets the plugin busy
-    /// in a call of its own runs none of it, and the next tick runs all of
-    /// it.
+    /// did. Afterwards the exporter tells the host of the edits the plugin
+    /// made. A tick that meets the plugin busy in a call of its own runs none
+    /// of it, and the next tick runs all of it.
     ///
     /// A surface the plugin draws itself polls its
     /// [watches](hapto_params::Watch) here. An open [`Editor`]'s own tick
@@ -1661,7 +1671,10 @@ pub trait Processor: Send + 'static {
     /// without reallocating.
     ///
     /// The exporter calls it before the next block, after the host stops
-    /// processing.
+    /// processing. A VST3 host's quick deactivation and activation on another
+    /// thread than the instance's comes to a call of it too, unless the setup
+    /// or the plugin's latency changed, or a session or a preset was loaded,
+    /// since the processor was built.
     ///
     /// Thread: audio.
     fn reset(&mut self) {}

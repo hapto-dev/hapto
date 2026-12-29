@@ -230,6 +230,13 @@ impl MidiInbox {
         self.ticks.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Counts from 0 again, for a play, whose ticks come faster than a host's
+    /// and so don't time how long it has run no block.
+    #[cfg(feature = "test-host")]
+    pub(crate) fn forget_ticks(&self) {
+        self.ticks.store(0, Ordering::Relaxed);
+    }
+
     /// Adds `message`, or returns `false` if there is no room for it.
     fn push(&self, message: Message<'_>) -> bool {
         let packets: Vec<Timed> = packets_of([(0, message)])

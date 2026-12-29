@@ -23,8 +23,9 @@ pub enum ListCommit<T> {
     Remove {
         /// Where it was.
         index: usize,
-        /// The element itself.
-        element: T,
+        /// The element itself, boxed, so that a verb takes the same room
+        /// whatever the element's size.
+        element: Box<T>,
     },
     /// The element at `from` moved to `to`.
     Move {
@@ -91,6 +92,10 @@ impl<T> Shared<T> {
 /// [`derived`](Self::derived), a [`reset`](Self::reset), and any verb made
 /// while a restore applies. Each makes every step recorded before it replay as
 /// nothing, since those steps index into contents that have changed.
+///
+/// An element goes in by value, so it is on the calling thread's stack first,
+/// as with a `Vec`. Keep a large array in it, such as a sample, in a `Box` or a
+/// `Vec`.
 ///
 /// # Examples
 ///
@@ -411,6 +416,9 @@ impl<T> Derived<'_, T> {
     /// # Errors
     ///
     /// Hands `element` back when `index` is past the end.
+    // Out of line, a call holds the element twice: as the argument, and as the
+    // room for the `Err` that hands it back.
+    #[inline]
     pub fn insert(&self, index: usize, element: T) -> Result<(), T> {
         let shared = &self.list.shared;
         let mut state = shared.lock();
@@ -440,7 +448,7 @@ impl<T> Derived<'_, T> {
         if index >= state.items.len() {
             return false;
         }
-        let element = state.items.remove(index);
+        let element = Box::new(state.items.remove(index));
         self.commit(state, ListCommit::Remove { index, element });
         true
     }
@@ -622,7 +630,7 @@ impl<T> TrackedList<T> {
     ///
     /// Hands `element` back when the step is stale or `index` is past the
     /// end.
-    pub fn insert(&self, index: usize, element: T) -> Result<(), T> {
+    pub fn insert(&self, index: usize, element: Box<T>) -> Result<(), Box<T>> {
         let Some(shared) = self.shared.upgrade() else {
             return Err(element);
         };
@@ -632,20 +640,20 @@ impl<T> TrackedList<T> {
         if index > state.items.len() {
             return Err(element);
         }
-        state.items.insert(index, element);
+        state.items.insert(index, *element);
         state.origin = Origin::Replay;
         shared.publish(state);
         Ok(())
     }
 
     /// Takes the element at `index` out, or nothing when the step is stale.
-    pub fn remove(&self, index: usize) -> Option<T> {
+    pub fn remove(&self, index: usize) -> Option<Box<T>> {
         let shared = self.shared.upgrade()?;
         let mut state = self.current(shared.lock())?;
         if index >= state.items.len() {
             return None;
         }
-        let element = state.items.remove(index);
+        let element = Box::new(state.items.remove(index));
         state.origin = Origin::Replay;
         shared.publish(state);
         Some(element)

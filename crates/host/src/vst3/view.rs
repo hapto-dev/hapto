@@ -35,10 +35,9 @@ use ::vst3::Steinberg::{
     IPlugViewContentScaleSupportTrait, IPlugViewTrait, TBool, ViewRect, char16, int16,
     kInternalError, kInvalidArgument, kResultFalse, kResultOk, kResultTrue, tresult,
 };
-use ::vst3::com_scrape_types::Unknown;
 use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
 
-use super::component::Handler;
+use super::component::{Handler, only_holder};
 use super::menu::ViewMenus;
 use crate::boundary::MainThread;
 use crate::engine::{EditorSlot, Engine, Opened};
@@ -228,7 +227,7 @@ impl<P: Plugin> View<P> {
         let Some(held) = held else {
             return answer;
         };
-        if Self::only_holder(&held) {
+        if only_holder(&held) {
             self.retire();
             // The component, and the engine with it, may go here: nothing
             // touches either after.
@@ -238,22 +237,6 @@ impl<P: Plugin> View<P> {
             drop(held);
         }
         answer
-    }
-
-    /// Whether `held` is the only reference to the view: the host released
-    /// every one of its own. Counted by adding a reference and taking it
-    /// back, which COM answers with the count, on the main thread, where a
-    /// host holds its views.
-    fn only_holder(held: &ComPtr<IPlugView>) -> bool {
-        let this = held.as_ptr();
-        // SAFETY: `held` keeps the view alive across both calls, and the
-        // reference added is taken back at once.
-        let count = unsafe {
-            let count = IPlugView::add_ref(this);
-            IPlugView::release(this);
-            count
-        };
-        count == 2
     }
 
     /// Closes the editor and lets it go, with the frame, on the main thread

@@ -330,7 +330,7 @@ fn a_value_cleared_for_an_activation_does_not_reach_its_processor() {
     assert!(!take(&mut second));
     handoff.send(freed.value(2));
     take(&mut second);
-    // Its processor drops last, as an activation while active has it.
+    // Its processor drops last, as in a plugin that keeps it for a while.
     handoff.clear();
     let mut third = handoff.receiver();
     drop(second);

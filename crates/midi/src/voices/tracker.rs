@@ -533,7 +533,7 @@ impl NoteTracker {
         let lift = depths.fold(0.0, f32::max);
         let mut dampers = [1.0 - lift; 128];
         let notes = self.slots.iter().flatten();
-        for note in notes.filter(|note| note.hold != Hold::Released) {
+        for note in notes.filter(|note| note.is_held()) {
             if let Some(damper) = dampers.get_mut(usize::from(note.on.key.wire())) {
                 // The pedals' lift is already in, so this one adds none.
                 *damper = damper.min(note.damper(|| Pedal::UP));
@@ -581,19 +581,23 @@ impl NoteTracker {
         self.keys.centre_bends();
     }
 
-    /// Releases the notes on the key of `on` that only a pedal holds, because
-    /// the key is struck again, and returns whether the sostenuto pedal holds
-    /// the key.
+    /// Damps for good the notes of `on`'s key that it no longer holds, because
+    /// it is struck again, and releases those that a pedal held. Returns
+    /// whether the sostenuto pedal holds the key.
     fn strike_again(&mut self, on: &NoteOn, report: &mut impl FnMut(NoteEvent<'_>)) -> bool {
         let mut sostenuto = false;
         for (index, slot) in self.slots.iter_mut().enumerate() {
             if let Some(note) = slot
-                && let Hold::Pedal(off) = note.hold
+                && !matches!(note.hold, Hold::Key)
                 && note.on.key == on.key
                 && note.is_on(on.group, on.channel)
             {
-                sostenuto |= note.sostenuto;
-                report(note.release(index, off, &self.shared));
+                let held = std::mem::replace(&mut note.hold, Hold::Struck);
+                if let Hold::Pedal(off) = held {
+                    sostenuto |= note.sostenuto;
+                    let note = TrackedNote::new(index, note, &self.shared);
+                    report(NoteEvent::Release { note, off });
+                }
             }
         }
         sostenuto

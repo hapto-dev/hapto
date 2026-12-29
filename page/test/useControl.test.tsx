@@ -373,6 +373,27 @@ describe("a slider", () => {
     expect(called).toBeNull();
   });
 
+  // Once a browser starts a drag of its own, Chromium cancels the pointer and
+  // WebKit sends the page nothing more.
+  test("keeps its pointer from the browser's own drag of a picture or of selected text", () => {
+    const { useParam, sent } = connected();
+    function Knob() {
+      return (
+        <div data-testid="knob" {...useControl(useParam("gain"))}>
+          <img alt="" />
+        </div>
+      );
+    }
+    const view = render(<Knob />);
+    const picture = view.container.querySelector("img")!;
+    fireEvent.pointerDown(picture, { ...pointer, clientY: 100 });
+    fireEvent.pointerMove(picture, { ...pointer, clientY: 80 });
+    expect(fireEvent.dragStart(picture)).toBe(false);
+    fireEvent.pointerUp(picture, pointer);
+    expect(sent()).toEqual(["gestureBegin", "set:0.6", "gestureEnd"]);
+    expect(view.getByTestId("knob").style.getPropertyValue("-webkit-user-select")).toBe("none");
+  });
+
   test("a double-click resets it", () => {
     const { element, sent } = setup("gain");
     fireEvent.doubleClick(element);

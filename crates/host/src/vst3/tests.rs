@@ -24,7 +24,7 @@ use ::vst3::Steinberg::{
     TUID, int32, kInternalError, kInvalidArgument, kNoInterface, kNotImplemented, kNotInitialized,
     kResultFalse, kResultOk, tresult,
 };
-use ::vst3::{Class, ComPtr, ComWrapper, Interface};
+use ::vst3::{Class, ComPtr, ComRef, ComWrapper, Interface};
 use hapto_params::{
     AudioParams, Declarer, Gesture, Kind, ParamDecl, ParamId, Params, ProgramParams, host_id,
 };
@@ -43,15 +43,19 @@ use crate::{
 
 mod articulations;
 mod attributes;
+mod controller_writes;
 mod groups;
+mod latency;
 mod learn;
 mod midi;
 mod midi_out;
 mod note_controllers;
+mod offline;
 mod presets;
 mod profiles;
 mod registered;
 mod run_loop;
+mod threads;
 mod told;
 
 const PARAMS: &[ParamDecl] = &[
@@ -453,6 +457,7 @@ fn text_and_values_convert_through_the_declaration() {
 #[test]
 fn the_host_writes_through_process_and_through_the_controller() {
     let mut host = running(64);
+    host.play_song(true);
     let (mut left, mut right) = ([0.0f32; 8], [0.0f32; 8]);
     assert_eq!(
         host.process_in_place(
@@ -471,7 +476,7 @@ fn the_host_writes_through_process_and_through_the_controller() {
     assert_eq!(host.normalized(MODE), 1.0, "a flush of parameters");
     assert_eq!(probe(|state| state.blocks.len()), 1, "with no block");
 
-    // While processing, a controller write is ignored: the host sends the
+    // While the song plays, a controller write is ignored: the host sends the
     // same value through `process`.
     assert_eq!(host.set_normalized(GAIN, 0.5), Ok(()));
     assert_eq!(host.normalized(GAIN), 0.75);
@@ -539,6 +544,7 @@ fn layouts_follow_the_declaration() {
         Err(Refused(kResultFalse)),
         "not while active"
     );
+    assert_eq!(host.arrange(Width::MONO), Ok(()), "the one it has");
     assert_eq!(
         probe(|state| state.setups.last().map(|setup| setup.layout)),
         Some(Width::MONO)
@@ -777,18 +783,17 @@ fn a_main_thread_call_from_another_thread_is_refused() {
     let host = TestHost::<Probe>::new();
     // On the other thread; the host's check sees every thread's.
     host.expect_faults(1);
-    let (plugin, _, controller) = host.interfaces();
-    let (plugin, controller): (ComPtr<IComponent>, ComPtr<IEditController>) =
-        (plugin.clone(), controller.clone());
+    let controller: ComPtr<IEditController> = host.interfaces().2.clone();
     std::thread::scope(|scope| {
         scope.spawn(|| {
             let faults = thread_faults();
-            // SAFETY: the component is alive while `plugin` and
-            // `controller` hold their references, and no call passes a
-            // pointer; from this thread, which is not its main one, it must
-            // refuse the main-thread call without touching that state.
+            // SAFETY: the component is alive while `controller` holds its
+            // reference, and no call passes a pointer but a null one, which
+            // the SDK allows. From this thread, which is not its main one, it
+            // must refuse the main-thread call without touching that state.
             unsafe {
-                assert_eq!(plugin.setActive(1), kResultFalse);
+                let handler = controller.setComponentHandler(std::ptr::null_mut());
+                assert_eq!(handler, kResultFalse);
                 assert_eq!(thread_faults(), faults + 1);
                 assert_eq!(controller.getParameterCount(), 3, "no main-thread state");
                 assert_eq!(controller.getParamNormalized(GAIN), 0.5);
@@ -1379,21 +1384,30 @@ fn a_controller_write_after_deactivation_lands() {
 }
 
 #[test]
-fn setup_is_refused_while_active() {
+fn a_setup_while_active_counts_at_the_next_activation() {
+    // Pedalboard plays a file of another rate in this order, and so does a
+    // host built with JUCE up to 7.0.2 that prepares a plugin twice.
     let host = TestHost::<Probe>::new();
     assert_eq!(host.setup(48_000.0, 64), Ok(()));
     assert_eq!(host.activate(), Ok(()));
-    assert_eq!(host.setup(96_000.0, 32), Err(Refused(kResultFalse)));
+    assert_eq!(host.setup(96_000.0, 32), Ok(()));
+    let built = || {
+        probe(|state| {
+            let setups = state.setups.iter();
+            setups
+                .map(|setup| (setup.sample_rate, setup.max_frames))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(built(), [(48_000.0, 64)], "the running processor stays");
+    assert_eq!(host.activate(), Ok(()), "with no deactivation first");
+    assert_eq!(built(), [(48_000.0, 64), (96_000.0, 32)]);
+
+    assert_eq!(host.setup(44_100.0, 16), Ok(()));
+    assert!(host.setup(0.0, 8).is_err(), "changes nothing");
     assert_eq!(host.deactivate(), Ok(()));
-    assert_eq!(host.activate(), Ok(()));
-    let setups = probe(|state| {
-        state
-            .setups
-            .iter()
-            .map(|setup| (setup.sample_rate, setup.max_frames))
-            .collect::<Vec<_>>()
-    });
-    assert_eq!(setups, [(48_000.0, 64), (48_000.0, 64)]);
+    assert_eq!(host.activate(), Ok(()), "after a deactivation");
+    assert_eq!(built()[2..], [(44_100.0, 16)]);
 }
 
 #[test]
@@ -1511,16 +1525,14 @@ fn the_plugin_is_built_at_initialize_on_the_thread_that_calls_it() {
             .spawn(|| {
                 let faults = thread_faults();
                 // SAFETY: as above, from a thread that is not the main one.
-                let answers =
-                    unsafe { (plugin.initialize(std::ptr::null_mut()), plugin.setActive(1)) };
-                (answers, thread_faults() - faults)
+                let answer = unsafe { plugin.initialize(std::ptr::null_mut()) };
+                (answer, thread_faults() - faults)
             })
             .join()
             .expect("the other thread")
     });
-    assert_eq!(plugin, (kResultFalse, kResultFalse), "refused elsewhere");
-    assert_eq!(faults, 2);
-    assert_eq!(probe(|state| state.setups.len()), 0);
+    assert_eq!(plugin, kResultFalse, "refused elsewhere");
+    assert_eq!(faults, 1);
 }
 
 /// Activates a component, releases it on another thread, and answers the
@@ -1620,7 +1632,7 @@ fn a_tick_that_panicked_leaves_the_instance_to_drop_normally() {
 }
 
 /// A host's handler that holds the instance's last reference and drops it
-/// at the first edit it hears of, inside the tick that sends it.
+/// at the first call it gets.
 #[derive(Default)]
 struct Releaser {
     instance: RefCell<Option<ComPtr<IComponent>>>,
@@ -1647,12 +1659,70 @@ impl IComponentHandlerTrait for Releaser {
 
     unsafe fn endEdit(&self, id: ParamID) -> tresult {
         self.calls.borrow_mut().push(HostCall::End(id));
+        drop(self.instance.borrow_mut().take());
         kResultOk
     }
 
     unsafe fn restartComponent(&self, flags: int32) -> tresult {
         self.calls.borrow_mut().push(HostCall::Restart(flags));
+        drop(self.instance.borrow_mut().take());
         kResultOk
+    }
+}
+
+/// `setActive` tells of a latency and `terminate` ends an open gesture. The
+/// host calls each with no reference of its own and lets the last one go
+/// inside.
+#[test]
+fn a_release_inside_a_call_of_the_component_s_own_frees_the_plugin_after_it() {
+    for terminates in [false, true] {
+        let component = initialized();
+        let tick = component.ticker();
+        let plugin = component.to_com_ptr::<IComponent>().expect("a component");
+        let controller = component
+            .to_com_ptr::<IEditController>()
+            .expect("its own controller");
+        drop(component);
+        let releaser = ComWrapper::new(Releaser::default());
+        let handler = releaser
+            .as_com_ref::<IComponentHandler>()
+            .expect("a handler")
+            .as_ptr();
+        // SAFETY: the component is alive while `plugin` and `controller` hold
+        // their references, and `handler` is a live `IComponentHandler` that
+        // the component takes a reference to.
+        unsafe { assert_eq!(controller.setComponentHandler(handler), kResultOk) };
+        drop(controller);
+        let drops = probe(|state| {
+            state.latency = 64;
+            state.hold = terminates;
+            state.drops
+        });
+        if terminates {
+            tick();
+        }
+
+        let raw = plugin.as_ptr();
+        *releaser.instance.borrow_mut() = Some(plugin);
+        // SAFETY: the component is alive as the call starts, and this is its
+        // main thread.
+        let answer = unsafe {
+            let plugin = ComRef::from_raw(raw).expect("a live component");
+            if terminates {
+                plugin.terminate()
+            } else {
+                plugin.setActive(1)
+            }
+        };
+        assert_eq!(answer, kResultOk);
+        assert!(releaser.instance.borrow().is_none(), "released inside");
+        let told = if terminates {
+            HostCall::End(GAIN)
+        } else {
+            HostCall::Restart(RESTART_LATENCY)
+        };
+        assert_eq!(releaser.calls.borrow().last(), Some(&told));
+        assert_eq!(probe(|state| state.drops), drops + 1, "freed after it");
     }
 }
 
@@ -1817,6 +1887,41 @@ impl IComponentHandlerTrait for Reentering {
         self.calls.borrow_mut().push(HostCall::Restart(flags));
         kResultOk
     }
+}
+
+/// The component's reference count is 0 in its last release, so a handler that
+/// held the component inside a call from there would free it again.
+#[test]
+fn the_last_release_of_a_component_calls_its_handler_no_more() {
+    let component = initialized();
+    let tick = component.ticker();
+    let controller = component
+        .to_com_ptr::<IEditController>()
+        .expect("its own controller");
+    let listener = ComWrapper::new(Reentering::default());
+    let handler = listener
+        .as_com_ref::<IComponentHandler>()
+        .expect("a handler")
+        .as_ptr();
+    // SAFETY: the component is alive while `controller` holds its reference,
+    // `handler` is a live `IComponentHandler` the component takes a reference
+    // to, and this is the component's main thread.
+    let linked = unsafe { controller.setComponentHandler(handler) };
+    assert_eq!(linked, kResultOk);
+    probe(|state| state.hold = true);
+    tick();
+    drop((tick, component));
+    assert_eq!(probe(|state| state.drops), 0, "one reference is left");
+    let told = listener.calls.take();
+    assert_eq!(told.first(), Some(&HostCall::Begin(GAIN)), "a gesture open");
+
+    drop(controller);
+    assert_eq!(probe(|state| state.drops), 1, "freed, with no `terminate`");
+    assert_eq!(
+        listener.calls.take(),
+        [],
+        "and the open gesture ended untold"
+    );
 }
 
 #[test]
@@ -2380,4 +2485,20 @@ fn with_no_window_type_a_plugin_with_an_editor_offers_no_view() {
     let host = TestHost::<WithEditor>::new();
     assert!(host.view().is_none());
     assert!(!ASKED.with(Cell::get), "the plugin was not asked");
+}
+
+/// A host activates again while it processes, and the plugin panics as it
+/// builds. The host then deactivates without `setProcessing(0)`, which ends
+/// processing all the same, so its next write lands.
+#[test]
+fn a_deactivation_ends_processing_after_an_activation_that_panicked() {
+    let host = running(64);
+    host.start().expect("processing");
+    host.expect_faults(1);
+    probe(|state| state.panic_in_activate = true);
+    assert_eq!(host.activate(), Err(Refused(kInternalError)));
+    probe(|state| state.panic_in_activate = false);
+    assert_eq!(host.deactivate(), Ok(()));
+    assert_eq!(host.set_normalized(GAIN, 0.75), Ok(()));
+    assert_eq!(host.normalized(GAIN), 0.75, "the write lands");
 }

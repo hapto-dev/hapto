@@ -488,9 +488,9 @@ every shell.
 | --- | --- | --- | --- | --- | --- |
 | One block, with its automation | `process` | `process` | `Render`, with no automation | `StandaloneAudio::process`, with no automation | `process` |
 | A write outside a block | `setParamNormalized` | `set` | `SetParameter`, `ScheduleParameters` | none | `controller_write` (VST3), `host_write` (C, Audio Units) |
-| Start or stop processing | `setProcessing` | none | none | none | `set_processing` |
+| Stop processing | a stop in `setProcessing` | none | none | none | `stop_processing` |
 | Reset the processor | a stop in `setProcessing` | `reset` | `Reset` | `reset` | `request_reset` |
-| Activate or deactivate | `setActive` | `activate`, `deactivate` | `Initialize`, `Uninitialize` | `activate`, `deactivate` | `activate`, `deactivate` |
+| Activate or deactivate | `setActive`, through `set_active` | `activate`, `deactivate` | `Initialize`, `Uninitialize` | `activate`, `deactivate` | `activate`, `deactivate` |
 | A tick | the exporter's timer | `idle` | the exporter's timer | the app's `tick` | `tick`, `idle` |
 | The editor's view | `createView`, then the view's `attached`, `onSize`, `setContentScaleFactor`, `removed` (`vst3/view.rs`) | none | the `CocoaUI` property's view factory, then the view's `viewDidMoveToWindow`, `setFrameSize:` and `dealloc` (`au/view.rs`) | `editor`, then `StandaloneEditor`'s `open`, `set_size`, `set_scale`, `close` | `editor`, then the view's `EditorSlot` |
 
@@ -589,9 +589,10 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   at activation, with learn's audio side when the parts have learn on, and takes
   both back at deactivation. The processor stays in a `Box` in between, so an
   activation moves a pointer, however large the processor is ([where the engine
-  keeps a processor][boxed]). An activation ticks the parts first, so a load the
-  host made just before it is applied when the plugin builds, and plays from the
-  first block. A tick, about 60 times a second, takes the plugin's live
+  keeps a processor][boxed]). The plugin itself is in a box from the moment it
+  is made, for the same reason. An activation ticks the parts first, so a load
+  the host made just before it is applied when the plugin builds, and plays from
+  the first block. A tick, about 60 times a second, takes the plugin's live
   values, ticks the instance's parts, then runs the page's calls and the
   closures that the plugin's handles
   sent, then calls `Plugin::idle`, then, for a plugin that names a MIDI-CI
@@ -616,7 +617,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   other than Windows, macOS and Linux. There nothing would tick it: no edit
   would reach the host, and a load would never apply session sections to their
   participants ([what ticks a plugin][tick], [when a restore applies][applies]).
-- Audio: owns the processor and learn's audio side, and never waits. A host
+- Audio: owns the processor and learn's audio side, and never waits, except that
+  an offline render waits after a block with a Program Change until a tick has
+  loaded its preset ([factory presets][presets-record]). A host
   write may arrive here, and so may the C interface's `get`, which the JUCE
   adapter's parameter reads call there ([the C interface][cabi]). The audio
   thread reads parameter values straight from the set's atomic cells, and
@@ -639,7 +642,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   declaration's format and parse run on the thread of the host's call, so they
   must not read the plugin's state ([a parameter's own text][text]).
 - Which thread is main: VST3 builds the plugin at `initialize`, on the thread
-  that calls it, which stays its main thread, and the Audio Units exporter
+  that calls it, which stays its main thread. A `setActive` from another thread
+  is left to the next tick there (`engine/activation.rs`), as MuseScore Studio
+  needs. The Audio Units exporter
   builds it at `Open` the same way. When that thread is the process's main
   thread, an Audio Units `Initialize` or `Uninitialize` from another thread
   runs there, as macOS's out-of-process hosting needs. The C interface keeps a
@@ -702,6 +707,7 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 [header]: docs/decisions.md#d63-keeping-the-c-header-true
 [heap]: docs/decisions.md#d164-where-a-live-value-is-kept
 [live]: docs/decisions.md#d140-values-that-the-processor-writes
+[presets-record]: docs/decisions.md#d160-factory-presets-and-the-hosts-program-list
 [load]: docs/decisions.md#d39-a-load-between-a-replays-check-and-its-write
 [mark]: docs/decisions.md#d67-checking-the-audio-thread-locking-rule
 [migration]: docs/decisions.md#d80-upgrading-an-older-saved-block

@@ -259,6 +259,8 @@ impl<P: Plugin> Play<P> {
     ///
     /// It is for work that ends away from the test's thread, such as a file
     /// that a worker loads, and `what` names that work in the panic's message.
+    /// No block plays meanwhile, so after 30 ticks a live value goes to its
+    /// resting value, as in a host that runs no block for half a second.
     ///
     /// # Panics
     ///
@@ -567,6 +569,7 @@ impl<P: Plugin> Play<P> {
     /// Plays the next `frames` frames of `input`, a slice of at least
     /// `frames` for each input channel, in blocks.
     fn play_blocks(&mut self, frames: usize, input: &[&[f32]]) -> Sound {
+        self.app.forget_ticks();
         let mut channels = vec![vec![0.0_f32; frames]; self.layout.outputs];
         let faults = self.app.faults();
         let mut sent = Vec::new();

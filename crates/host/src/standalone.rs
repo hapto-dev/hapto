@@ -154,9 +154,8 @@ pub enum Refused {
     /// inside it; counted as a fault.
     Busy,
     /// The plugin panicked as it activated; counted as a fault. A panic after
-    /// the new processor was in place, as the plugin took back the one before
-    /// or was asked its latency, answers this too, though blocks then play
-    /// through the new processor.
+    /// the new processor was in place, as the plugin was asked its latency,
+    /// answers this too, though blocks then play through the new processor.
     Panicked,
 }
 
@@ -367,6 +366,13 @@ impl<P: Plugin> Standalone<P> {
     #[cfg(feature = "test-host")]
     pub(crate) fn with_plugin<R>(&self, f: impl FnOnce(&mut P) -> R) -> Option<R> {
         self.engine.with_plugin(f)
+    }
+
+    /// Has the next block take the notes that wait, however many ticks ago
+    /// they were sent, for [`Play`](crate::play::Play).
+    #[cfg(feature = "test-host")]
+    pub(crate) fn forget_ticks(&self) {
+        self.engine.forget_ticks();
     }
 }
 

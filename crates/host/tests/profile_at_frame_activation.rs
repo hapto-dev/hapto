@@ -1,8 +1,9 @@
 //! How a new processor keeps in step with the plugin's offers, through the
 //! C interface:
-//! - A block on the old processor that passes a request at its frame while
-//!   an activation builds the new one, after the new one read the plugin's
-//!   offers, leaves the new processor in step once the tick has read it.
+//! - A block that carries a request while an activation builds the new
+//!   processor, after the new one read the plugin's offers, meets no
+//!   processor. The request is dropped with the block, so the plugin and the
+//!   new processor stay in step.
 //! - A new processor built while the plugin's offers differ from those of
 //!   the last tick hears of the plugin's change back at the next tick.
 
@@ -31,8 +32,6 @@ static SEEN: [Mutex<Vec<(usize, bool)>>; SLOTS] = [const { Mutex::new(Vec::new()
 /// The piano's state in the plugin in slot `N`, which the plugin's
 /// `profiles` reads as it would read a parameter that the host sets.
 static ON: [AtomicBool; SLOTS] = [const { AtomicBool::new(true) }; SLOTS];
-/// Set to have the plugin in slot `N` leave its profile as it is.
-static REFUSE: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
 /// How many processors slot `N`'s plugin has built.
 static BUILT: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
 /// The hand-over between the activation's read of the offers and a block:
@@ -96,7 +95,7 @@ impl<const N: usize> Plugin for Piano<N> {
     }
 
     fn set_profile(&mut self, change: &ProfileChange) {
-        if !REFUSE[N].load(Ordering::Relaxed) && change.offer.profile == PIANO {
+        if change.offer.profile == PIANO {
             ON[N].store(change.on, Ordering::Relaxed);
         }
     }
@@ -232,12 +231,10 @@ fn last(id: usize, start: bool, seen: &[(usize, bool)]) -> bool {
 }
 
 /// Activates again while active, and while the activation reads the offers
-/// for its new processor, plays a block with a Set Profile Off on the old
-/// one. Returns what each processor received and the plugin's state at the
-/// end.
-fn a_block_inside_an_activation<const N: usize>(refuse: bool) -> (Vec<(usize, bool)>, bool) {
+/// for its new processor, plays a block with a Set Profile Off. Returns what
+/// each processor received and the plugin's state at the end.
+fn a_block_inside_an_activation<const N: usize>() -> (Vec<(usize, bool)>, bool) {
     let (host, piano) = found::<N>();
-    REFUSE[N].store(refuse, Ordering::Relaxed);
     let audio = host.audio_side();
     std::thread::scope(|scope| {
         scope.spawn(move || {
@@ -268,16 +265,10 @@ fn a_block_inside_an_activation<const N: usize>(refuse: bool) -> (Vec<(usize, bo
 }
 
 #[test]
-fn a_block_on_the_old_processor_inside_an_activation_leaves_the_new_one_in_step() {
-    // Granted: the old processor took it at its frame, and the new one,
-    // which read the piano on, hears it from the tick.
-    let (seen, on) = a_block_inside_an_activation::<0>(false);
-    assert!(!on);
-    assert_eq!(seen, [(1, false), (2, false)]);
-    // Refused: the new one read the piano on and hears nothing.
-    let (seen, on) = a_block_inside_an_activation::<1>(true);
+fn a_block_inside_an_activation_while_active_leaves_the_new_processor_in_step() {
+    let (seen, on) = a_block_inside_an_activation::<0>();
     assert!(on);
-    assert_eq!(seen, [(1, false)]);
+    assert_eq!(seen, []);
 }
 
 #[test]

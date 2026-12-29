@@ -109,7 +109,7 @@ comments never cite an id: they state the reason in words, and
 | D70 | [How does learn read MIDI 1.0's paired controllers and parameter numbers where MIDI 1.0 leaves room? (L2, L3, D30)](#d70-learns-reading-of-midi-10-pairs) | Per group and channel, each NRPN address byte replaces its own and keeps the other, so the two come in either order or one at a time, 127 with 127 selects nothing, and data increment and decrement are never learned. A controller 32 to 63 right after the controller 32 below it learns that one as a 7-bit controller. A learned pair plays at 7 bits: 14-bit controller playback is open, to be built when an exporter delivers MIDI. | decided |
 | D71 | [What does learn route after a restore whose `midiLearn` section it cannot read? (L9, D14, H2)](#d71-learn-after-an-unreadable-midilearn-section) | Nothing from before it. Learn ends the arm, clears every mapping and held entry and publishes the empty table, then closes open bursts (D82) and fails the apply, so the session keeps the section. | decided |
 | D72 | [How much may a host ask of an instance? (H2, D59, D62)](#d72-how-much-a-host-may-ask) | Fixed limits: a processor is built for at most 65,536 frames a block, a setup that promises more being built for that many, a saved block is at most 64 MiB, and a block's automation has room for 8 points per parameter on average, shared by its queues. | decided |
-| D73 | [What does an activation make of what the host's setup leaves open? (D58, D59, D62)](#d73-what-an-activation-makes-of-an-open-setup) | An activation while active builds a fresh processor and hands the old one back to the plugin, in both exporters. A setup whose block size is 0, or negative in VST3, takes 1,024 frames. | decided |
+| D73 | [What does an activation make of what the host's setup leaves open? (D58, D59, D62)](#d73-what-an-activation-makes-of-an-open-setup) | An activation while active hands the processor back to the plugin and then builds a fresh one, in every exporter. A setup whose block size is 0, or negative in VST3, takes 1,024 frames. A VST3 setup that comes while the plugin is active counts at the next activation. | decided |
 | D74 | [Which plugins and platforms does `export_vst3!` refuse to build? (D53, D58, D119, D120)](#d74-what-export_vst3-refuses-to-build) | A main bus wider than stereo, any platform but Windows, macOS and Linux, a plugin that declares no layout, and a crate built with `panic = "abort"`. | decided |
 | D75 | [How does a fault the exporters catch become visible outside a test? (D60)](#d75-making-a-caught-fault-visible) | It is counted, and its kind reported once. Each instance counts its faults from every thread, wait-free, and the first fault of each kind in an instance is written as one line. | decided |
 | D76 | [What does a panic leave queued while the exporter tells the host of edits? (P9, P11)](#d76-a-panic-while-edits-are-told-to-the-host) | Everything not yet told: the parameter keeps the flags whose events it had not handed out and the queue is marked to be scanned again, so the host still hears a balanced bracket. | decided |
@@ -542,7 +542,10 @@ proxies per group (D133), not automatable, after the plugin's own, and names
 them through `IMidiMapping`. A proxy's value is its MIDI 1.0 controller's, which
 the host divided by 127, or by 16383 for the bend, and it shows as that number,
 so the exporter rounds it back to those bits and the engine upgrades it as it
-does any MIDI 1.0 (D114): learn then narrows it exactly. The proxies and the
+does any MIDI 1.0 (D114): learn then narrows it exactly. Its title starts with
+"MIDI CC ", as JUCE's do. Ardour leaves such a parameter out, where it would
+send back every listed value after a preset, and a proxy keeps none, so the
+preset would set the volume to 0. The proxies and the
 host's notes come in lists of their own, so the engine puts a block's MIDI in
 time order, those at one frame in the order the exporter handed them over: the
 controllers first, as JUCE's wrapper hands them. Each controller comes in a
@@ -1780,20 +1783,21 @@ bus widths the plugin runs at, the first by default, which the processor's
 layout gives unless it is `AnyLayout` (D112).
 
 `Plugin` gains `latency` and `tail`, read on the main thread (the exporter reads
-both at creation and at each activation, deactivation and tick, answers the host
-from that on any thread, and tells the host when the latency moves, an
-activation's included), and `deactivate`, which takes the processor back on the
-main thread so what it holds is never freed on the audio thread; only a host
-that releases an instance on another thread gets it dropped there instead (D59).
+both at creation and at each activation and tick, and the tail at each
+deactivation too, answers the host from that on any thread, and tells the host
+when the latency moves, an activation's included), and `deactivate`, which takes
+the processor back on the main thread so what it holds is never freed on the
+audio thread; only a host that releases an instance on another thread gets it
+dropped there instead (D59).
 
 `Processor::process` returns a `Status`, the process status a CLAP exporter
 is to read once one is built (D68); no built exporter acts on it, and VST3
 ignores it. What every exporter does without being asked: a declared bypass
 parameter is the host's bypass and no exporter adds a hidden one (JUCE's VST3
 wrapper did); one program, none offered to choose; 32-bit float only. Deferred:
-whether the host is rendering offline or in real time. `ProcessSetup` has no
-field for it and VST3's `processMode` is ignored; it is settled with CLAP and
-the C interface.
+telling the plugin whether the host is rendering offline or in real time.
+`ProcessSetup` has no field for it, and only a Program Change's preset follows
+VST3's `processMode` (D160); it is settled with CLAP and the C interface.
 
 **Alternatives.** The alternatives were format-specific category strings in
 `PluginInfo`, or a hidden bypass parameter as JUCE adds.
@@ -1825,6 +1829,36 @@ no plugin (no parameters, no latency, the first declared layout). Main-thread
 state is reached only on that thread, and a call that must run there and arrives
 elsewhere is refused and counted.
 
+`setupProcessing` and `setActive` are the exception (the owner's choice,
+2026-12-25). The SDK puts both on the main thread, but MuseScore Studio 4 makes
+them on its audio engine's thread: both as it loads a plugin and when its output
+changes, and an instrument's `setActive` at each start and stop of playback.
+Without them an instrument is silent there and an effect does nothing. A setup
+is only stored, so any thread stores it. An activation or a deactivation runs
+the plugin's own code, so the next tick does it on the main thread, and the last
+such call wins. An activation's call waits for that tick, for 100 ms at most,
+and for a second more once the tick is activating the plugin, so that the host's
+first block plays. Past that no later call waits until a tick comes, because the
+main thread may be waiting for the caller. An instance that nothing ticks (D53)
+stays inactive in such a host. On Linux, MuseScore Studio offers a run loop only
+through the editor's frame, so an instance there stays inactive until its editor
+opens. Until the tick a block answers `kResultFalse`, with which MuseScore
+leaves an effect's channel as it was. With `kResultOk` and silence it would mute
+the channel. An instrument answers `kResultOk`, because MuseScore keeps the
+notes of a refused block for the next one, where they all start at once and some
+of their note-offs are lost. The price is that a note which starts during the
+wait is never heard.
+
+JUCE's hosting resets a plugin with a deactivation and an activation in a row,
+on its audio thread at times. When no tick comes between the two, the running
+processor stays and its next block resets it, so that the audio thread doesn't
+wait for a tick. It is built again if the setup or the plugin's latency changed,
+or if a session or a preset was loaded since, because a plugin may build it from
+those, or if it panicked. Such a restart waits for the tick as every activation
+does, so the first one after each load may hold up the host's audio thread. With
+no tick, as in a script whose main thread waits for its render, the old
+processor plays on.
+
 This refines D51: the plugin still need not be `Send`, and the exporter checks
 the thread at run time rather than ask it to be. The bus layout, latency and
 tail are answered on any thread, from what the main thread last read. An
@@ -1842,22 +1876,40 @@ invalidates the run loop timer.
 A release from a host callback inside a tick deactivates, makes no further call
 to the host and leaks, and a tick that a nested message loop delivers from
 inside a host callback does nothing, so a release later in the outer tick still
-leaks. The processor sits in a box of its own (D163), in a slot
-that the audio thread takes with one compare-and-swap that never waits.
+leaks. A release inside a call of the plugin's, such as its activation, leaks
+the engine too, because that call goes on using it. In VST3, each of the
+component's own calls that may reach the host holds a reference to it for its
+length: `terminate`, `setActive` and `setComponentHandler`. A host that drops
+its last one inside, which COM forbids, has the engine freed as the call ends,
+and the component's own few bytes stay. The component's last release lets the
+host's handler go first and tells it nothing: its reference count is 0 there, so
+a handler that held the component inside a call would free it twice. So a host
+that skips `terminate` isn't told that an open gesture ended. The processor sits
+in a box of its own (D163), in a slot that the audio thread takes with one
+compare-and-swap that never waits.
 
 The host's automation reaches the core as queues of points, each at its sample
 offset: the core carries every point it has room for (D72), in the host's order,
 and applies each queue's last point before the block, as JUCE's wrapper does, so
 the processor still sees one value per parameter per block. `process` and
-`setProcessing` run under the audio-thread mark (D67). A host write through the
-controller lands at once while the host is not processing.
+`setProcessing` run under the audio-thread mark (D67).
 
-While it is, from `setProcessing(true)` to `setProcessing(false)` or
-deactivation, the write is ignored, since the host sends the same value through
-`process` in order with its automation. JUCE's wrapper applies it at once unless
-the transport plays, so a host that reads the value straight back sees the new
-one there and the old one here until its next block. A block longer than the
-setup promised plays in pieces.
+A host write through the controller lands at once, except while the host's song
+plays (the owner's choice, 2026-12-25). While it does, automation may already
+have moved the parameter past the value, and the host sends the same value
+through `process`, in order with that automation, so the write is ignored. With
+the song stopped the write is the user's own, made in the host's panel. A host
+that sends no block then would never bring the value another way, and its save
+would miss it. JUCE's hosting is such a host between `prepareToPlay` and
+`releaseResources`, whenever no block runs. The song plays when the last block's
+process context said so, and no longer once no block has played for half a
+second, or at `setProcessing(false)` or a deactivation, since a host may stop
+its blocks and never say that the song stopped. The exporter asks for the
+transport's state through `IProcessContextRequirements`, for a host that fills
+in only what a plugin asks for. A block with no context counts as the song
+stopped.
+
+A block longer than the setup promised plays in pieces.
 
 **MIDI.** For a plugin that takes MIDI, the host's events become MIDI 2.0
 packets (C5): a note-on and a note-off, each with its attribute (D131), a note's
@@ -1930,15 +1982,33 @@ host deactivated, with a SysEx counted once. Each packet goes out on its group's
 bus (D133), and the engine drops one on a group past the plugin's.
 
 Edits reach the host right after each tick (C2), and so does a latency that
-moved, an activation's included, as `kLatencyChanged`. D53's timer is a
-message-only window per instance on Windows. It asks for 15 ms, which the system
-clock's 15.6 ms tick gives: about 64 Hz, so learn's burst of 15 ticks lasts
-about 234 ms, not D53's 250. On macOS it is a run loop timer at 60 Hz, and for
-any other platform the exporter does not build (D74).
+moved, as `kLatencyChanged`. One that an activation changed reaches it inside
+`setActive`, as from a plugin built with JUCE. A host may read the latency
+before it activates, as JUCE's hosting does, and one that renders offline may
+never run a tick, so Pedalboard's renders came out of time by the difference.
+The component compares with the latency that it last told, not with what the
+host read. So a host that first reads it after activating hears of it once for
+nothing, and one that never read it still hears of each change. The latency
+stays the activation's until the first tick after a deactivation. A host told of
+a latency may deactivate, read it and activate, the order that Steinberg gives,
+and from a plugin that has none while inactive it would otherwise plan for none.
+Asking for the layout that it already has succeeds while active too, because
+WaveLab does so from inside that call. D53's timer is a message-only window per
+instance on Windows. It asks for 15 ms, which the system clock's 15.6 ms tick
+gives: about 64 Hz, so learn's burst of 15 ticks lasts about 234 ms, not D53's
+250. On macOS it is a run loop timer at 60 Hz, and for any other platform the
+exporter does not build (D74).
 
 **Alternatives.** The alternative was a separate controller class, as JUCE built
 it, which needs a second copy of every value kept in step through the host; for
-the main thread, the thread that creates the instance.
+the main thread, the thread that creates the instance. For an activation on
+another thread: refusing it, as Hapto did; activating on the calling thread,
+which only a plugin that is `Send` allows; and a queue of every such call, which
+the last one makes needless. For a controller write while the host processes:
+ignoring every one, as Hapto did, which lost what the user set while no block
+ran; landing every one, which lets an old value replace newer automation; and
+keeping each until a block or a save, which would land an old value over a
+project loaded in between.
 
 [History](decision-history.md#d59-the-shape-of-the-vst3-exporter)
 
@@ -2048,8 +2118,9 @@ that breaks the rule meets.
 
 **Teardown from a callback.** A destroy from a host callback inside `idle` leaks
 it deactivated, and the tick makes no further callback, since the host may be
-gone. An `idle` called from inside one of those callbacks, as a nested message
-loop delivers JUCE's timer, does nothing.
+gone. A destroy inside a call of the plugin's, such as its activation, which
+the header forbids, leaks it too. An `idle` called from inside one of those
+callbacks, as a nested message loop delivers JUCE's timer, does nothing.
 
 **AAX.** JUCE's AAX wrapper calls `prepareToPlay` on the render thread when a
 longer block arrives: a plugin that is `Send` takes it there, waiting there for
@@ -2227,6 +2298,14 @@ later is delayed by at most the reported one until the next `prepareToPlay`. As
 a bypass starts it asks the plugin's reset, which the first block after the
 bypass runs, because the plugin's `process` does not run while bypassed and so
 misses the note-offs the host sends meanwhile.
+
+Open: a host may call `prepareToPlay` on a thread of its own, as an Audio Units
+host does. A plugin that is not `Send` refuses to activate there, and any plugin
+refuses while a long tick holds it. The processor that runs then plays on, at
+its old sample rate if that changed, and a plugin that has none stays silent
+until the host prepares it on the message thread. Activating it at the next tick
+instead takes a processor that may be the right one away in the middle of a
+render.
 
 JUCE hands the host's 0..1 values over as `float`, so a host write reaches Hapto
 rounded to `f32` where Hapto's own exporters pass the host's `double`, and its
@@ -2517,11 +2596,14 @@ rather than built for the limit.
 **Question and C++ Seam.** What does an activation make of what the host's setup
 leaves open? (D58, D59, D62) Not checked against C++.
 
-**Rust.** An activation while active builds a fresh processor and hands the old
-one back to the plugin, in both exporters, so a processor that panicked recovers
-at any activation; a reset asked of the processor it replaces is dropped, since
-the new one has nothing to clear. A deactivation ends processing, though a host
-may not have said so.
+**Rust.** An activation while active hands the processor back to the plugin and
+then builds a fresh one, in every exporter, so a processor that panicked
+recovers at any activation; a reset asked of the processor it replaces is
+dropped, since the new one has nothing to clear. The processor goes back first,
+because a plugin may have moved something into it, such as a recording, that
+`activate` moves into the next. Blocks are silent in between, and an
+activation that panics as the plugin builds leaves the instance inactive. A
+deactivation ends processing, though a host may not have said so.
 
 A setup whose block size is 0, or negative in VST3, keeps its sample rate and
 takes 1,024 frames, and one past D72's limit takes that limit, a longer block
@@ -2529,8 +2611,17 @@ playing in pieces either way; one whose rate is not positive and finite is
 refused. A VST3 activation never given a setup builds for 44.1 kHz and 1,024
 frames.
 
+A VST3 setup that comes while the plugin is active counts at the next
+activation, and the running processor plays on as it was built. The SDK allows
+the call only while the plugin is inactive, but Pedalboard, and JUCE's host up
+to 7.0.2, set a plugin up again and activate it with no deactivation between.
+Refusing the setup made that activation build for the old sample rate and
+answer that all is well.
+
 **Alternatives.** The alternatives were an activation while active that does
-nothing, and a setup with no block size refused.
+nothing, one that builds the new processor before the old one goes back, which
+plays on meanwhile but leaves the plugin without what it moved in there, a
+setup with no block size refused, and a setup while active refused.
 
 [History](decision-history.md#d73-what-an-activation-makes-of-an-open-setup)
 
@@ -3102,7 +3193,7 @@ goes on from what the tick reached, so a bug there costs the rest of one tick,
 as at an idle, and not the activation. Learn borrowed then is the one exception,
 below. A panic in the plugin's `deactivate`, as an activation while active hands
 back the processor that it replaces, counts as a fault in the same way, and the
-activation goes on, because the new processor already plays (D163). A
+activation goes on and builds the new one (D163). A
 participant that is busy then, held by an editor's code that reached the host,
 keeps its section owed as at any tick: the processor is built from what it held,
 the load's parameters made at run time wait with it, and the next tick applies
@@ -5528,11 +5619,14 @@ id, so its host knows it as the note it came from; its note-off and its own
 messages move with it, or MIDI 1.0, which ends a note by its key, leaves it
 sounding. A note it sends beside one it read, a chord's say, takes an id of its
 own, `NoteId::own`, which never meets a host's or one the decoder makes up.
-`Controller::registered` refuses 0/0, the bend range, which would never read. A
-note-off keeps its attribute, which Hapto doesn't read, in a private field with
-an accessor, as a note-on does, so a note-off sent on carries it back. `NoteKey`
-is non-exhaustive and made with `NoteKey::new`, so both types can gain a field
-without breaking a plugin.
+`Controller::registered` refuses 0/0, the bend range, which would never read.
+Registered controllers 0/2 to 0/7, such as the coarse tuning, hold a number in
+their top 7 bits, so their value goes out as a share of 2^32 and every other
+controller's as a share of 2^32 - 1, on which a number above 64 lands just below
+itself. A note-off keeps its attribute, which Hapto doesn't read, in a private
+field with an accessor, as a note-on does, so a note-off sent on carries it
+back. `NoteKey` is non-exhaustive and made with `NoteKey::new`, so both types
+can gain a field without breaking a plugin.
 
 A SysEx comes whole once its last packet does, from a buffer the decoder made.
 A 7-bit SysEx comes whole up to `SYSEX_BYTES`, 8,192 bytes, which admits a
@@ -5610,9 +5704,9 @@ A note-on takes an idle voice, then a released one, then one only a pedal
 holds, then one whose key is held, the oldest of each first. A second note-on
 on a key that sounds starts a second note beside the first, as MIDI 2.0 and a
 merged track send, but a note only a pedal holds is released when its key is
-struck again, so a key played again and again under the pedal doesn't stack
-its notes until they take every voice. JUCE's `Synthesiser`, which a reader
-may know, does the same.
+struck again, and its damper falls whatever the pedals do, so a key played again
+and again under the pedal doesn't stack its notes until they take every voice.
+JUCE's `Synthesiser`, which a reader may know, does the same.
 A note-off ends the note that its id names on its key, so notes that share an
 id, as `NoteOn::new` makes them, end one key at a time. The sustain pedal is
 continuous: a voice is released once neither its key nor a pedal holds it, and
@@ -5665,17 +5759,18 @@ expression for that note. A message with a host's id is for the newest note
 with that id on its key, a releasing one included when it is the newest,
 because a host may give a new note the id of one still in its release.
 
-`Expression` is what a note plays at, worked out for each span. Its pitch
-starts from its key in equal temperament, or from its note-on's pitch
-attribute, or from its own pitch message, and adds its own bend times the
-per-note bend range (registered controller 0/7, 48 semitones until set, as
-MPE's notes have), the channel's bend times its range, and the channel's fine
-and coarse tuning. Pressure, timbre (controller 74) and pan (controller 10)
-are the note's own once it has had one, its channel's until then, and `get`
-reads any control change the same way, falling back to the controller's
-default. A voice reads a parameter with the parameter's own `get`, so
-`hapto-midi` depends on no parameter crate. Polyphonic modulation, which CLAP
-sends and Hapto's other formats don't, waits for the CLAP exporter.
+`Expression` is what a note plays at, worked out for each span. Its pitch starts
+from its key in equal temperament, or from its note-on's pitch attribute, or
+from its own pitch message, and adds its own bend times the per-note bend range
+(registered controller 0/7, 48 semitones until set, as MPE's notes have), the
+channel's bend times its range, and the channel's fine and coarse tuning, the
+coarse one as the whole semitones in its top 7 bits, because MIDI 2.0 leaves the
+bits below them undefined. Pressure, timbre (controller 74) and pan (controller
+10) are the note's own once it has had one, its channel's until then, and `get`
+reads any control change the same way, falling back to the controller's default.
+A voice reads a parameter with the parameter's own `get`, so `hapto-midi`
+depends on no parameter crate. Polyphonic modulation, which CLAP sends and
+Hapto's other formats don't, waits for the CLAP exporter.
 
 A voice renders into a `VoiceAudio`, the span's audio in the processor's own
 layout with a gain for each channel from the note's pan, at constant power:
@@ -5740,9 +5835,11 @@ closure with the plugin on its main thread, and `tick_until` ticks the plugin
 until its work is done or the play's patience runs out, which is 10 seconds
 unless `with_patience` sets it. A test of learn, or of the MIDI that a command
 sends the processor, then has the engine run learn and that MIDI in their
-places. `with_plugin` takes the play by `&mut`, so the closure can't reach the
-play again. `tick_until` fails the test when a tick had a fault, as a render
-does for a block.
+places. A render plays the notes that the plugin sent before it however many
+ticks ago, because a play ticks about ten times faster than a host, whose block
+drops a note after 30. `with_plugin` takes the play by `&mut`, so the closure
+can't reach the play again. `tick_until` fails the test when a tick had a fault,
+as a render does for a block.
 
 An effect's test plays through `Play` as well. `render_through` takes a slice
 for each input channel of the play's layout and plays them in the play's
@@ -7398,6 +7495,9 @@ so a page writes a parameter one way.
   of one parameter each take a `useParam` of their own, because one result has
   one gesture. The keys and the wheel do nothing during a drag. A slider gets
   `touch-action: none`, so that a touch drag doesn't scroll the page. The
+  browser's own drag, of a picture or of selected text, takes the pointer that a
+  control captured, so either kind stops it, and text in a control can't be
+  selected. The
   element gets its ARIA role, state and the parameter's name, and joins the tab
   order. It needs keys (D107)
   while it has the focus from the keyboard, which `:focus-visible` matches,
@@ -8848,8 +8948,8 @@ model, while the processor plays? (D9, D127) Not checked against C++.
   deactivate the plugin to change the block size, and a plugin that lost its
   impulse response then would go quiet until the user loaded it again. As a
   receiver drops, it leaves its value for the next one, unless a newer value was
-  sent. An activation while active makes the new processor before the old one
-  drops, so the new one may play a block before it gets the value.
+  sent. A plugin that keeps its last processor past `deactivate` keeps the value
+  with it until that processor drops.
 - **A value for one sample rate.** The plugin calls `Handoff::clear` in its
   `activate`, and sends another value. A clear also reaches a processor that is
   running, so it unloads a sample too. A load for an old rate may end after the
@@ -9242,14 +9342,11 @@ rather than a piano's keys.
   read, so a plugin on `Poly` tells a note that is held from one that sounds
   on through its release, which `Poly::notes` lists alike.
 
-Open: a note released because its key was struck again keeps the sostenuto
-pedal's mark, which an MPE zone change doesn't clear. Its `Expression::damper`
-then stays at 0 while it fades. `dampers` skips released notes, but clearing
-the mark would change what `Poly`'s voices read. A note that `retain` drops
-while it is held is held no more, so a plugin that reads the dampers, or plays
-the notes held, has to keep its held notes even when they are silent. All Sound
-Off cuts the notes tracked, so a plugin whose sound goes on with no note, as a
-piano's sympathetic strings do, reads the message itself.
+Open: a note that `retain` drops while it is held is held no more, so a plugin
+that reads the dampers, or plays the notes held, has to keep its held notes even
+when they are silent. All Sound Off cuts the notes tracked, so a plugin whose
+sound goes on with no note, as a piano's sympathetic strings do, reads the
+message itself.
 
 To confirm, the choices made beyond the owner's:
 
@@ -11023,7 +11120,8 @@ select one of its programs in every plugin, with an identity or without.
   channel, or bank 0, and keeps the last, without allocating. At the next
   tick it reads the plugin's programs, calls `Plugin::select_program` with
   the place of the first program of that bank and program, and loads the
-  factory preset whose place the method returns, if any. By default it
+  factory preset whose place the method returns, if any, unless the program
+  is already current and that preset in effect (D160). By default it
   returns the place when the presets turn Program Change on, which is that
   factory preset's place in the default list. A plugin that lists its own
   programs selects them itself and returns `None`. A Program Change that
@@ -12125,9 +12223,25 @@ block, so a plugin's migration upgrades an old one.
   that its channel selected last, or bank 0, as the UMP specification says.
   The next tick finds the program among the plugin's programs and selects it
   through `Plugin::select_program`, whose default loads the factory preset
-  of that number (D157), and the processor still gets the message. VST3 has
-  no Program Change event of its own, but a legacy controller event
-  (`kCtrlProgramChange`) carries one, which hosts built on JUCE send and
+  of that number (D157), and the processor still gets the message. The
+  current program's preset isn't loaded again while it is in effect, as in
+  VST3's program list, so what the player changed in it stays when a DAW
+  sends a track's Program Change at each start of playback. A host's load,
+  or its choice of a factory preset, that comes before that tick is newer, so
+  the Program Change then selects nothing.
+
+  An offline render runs ahead of the ticks, so in VST3 and Audio Units its
+  block with a Program Change returns once the preset has loaded, and the next
+  block plays it (the owner's choice, 2026-12-25). A render on a thread of its
+  own waits for the tick, up to a second. Past that no later block waits until
+  a tick comes, since the host's main thread may be waiting for the render. A
+  render on the main thread, where no tick can come until the block returns,
+  runs the plugin's part of a tick itself and leaves telling the host to the
+  next one, because the host may hold a lock around the block. A block in real
+  time never waits.
+
+  VST3 has no Program Change event of its own, but a legacy controller
+  event (`kCtrlProgramChange`) carries one, which hosts built on JUCE send and
   which reaches the engine like any MIDI. A VST3 host may also route Program
   Change to the program parameter below.
 - **VST3.** The component implements `IUnitInfo` with one unit, the root, and
@@ -12149,10 +12263,26 @@ block, so a plugin's migration upgrades an old one.
   guards, so while none is in effect any choice loads. The first program that
   a host sets after its `setState` loads nothing, as clap-wrapper adopts it,
   because a host may send back the value that it stored with the project,
-  which would replace the state that it just restored. A preset that doesn't
-  load answers `kResultFalse`. The processor ignores its queue in `process`,
-  as JUCE's, iPlug2's and DPF's wrappers do, so nothing runs on the audio
-  thread for it. After a preset load, the next tick calls
+  which would replace the state that it just restored. One owner chose on
+  2026-12-25 that this ends after 60 ticks with blocks playing, about a
+  second. With no end, the user's first choice after a project opens loaded
+  nothing, however late it came, in a host that sends no value back, as JUCE's
+  hosting sends none. Ticks with no block playing don't count, because a host
+  may take long to open the rest of a project: Ardour sends a MIDI track's
+  program with the first block after the whole session has loaded. A choice
+  within that second still loads nothing, and a host that sends its value back
+  later replaces the state. Where the plugin doesn't tick, the first choice
+  still loads nothing, however late it comes: in a host that renders with no
+  message loop, and on Linux in one that passes its run loop only with a window.
+  The alternatives were no end, as clap-wrapper has none, and adopting only a
+  value equal to the place that the block recorded, which a host that stored the
+  value that it set rather than the one that it read gets wrong, as Qtractor
+  does. A preset that doesn't load answers `kResultFalse`. The processor ignores
+  its queue in `process`, as JUCE's, iPlug2's and DPF's wrappers do, so nothing
+  runs on the audio thread for it. A choice taken as sent back that isn't the
+  program that the plugin shows asks the host to read the values again, because
+  its list then shows a program that isn't playing. After a preset load, the
+  next tick calls
   `restartComponent(kParamValuesChanged)`, so the host reads the parameters
   and the program again, and after one that the host didn't choose, from the
   page or the plugin's code, or a save or rename of the current user's
@@ -12311,6 +12441,15 @@ To confirm, the choices made beyond the owners':
 - MIDI Program Change off until a plugin turns it on, and the processor still
   given the message. The alternatives were on for every plugin with presets,
   and the message taken out of the block once it loads a preset.
+- a Program Change of the current program loading nothing while its factory
+  preset is in effect, though the player changed it. The alternative was loading
+  it again, which brings the untouched preset back but undoes the player's
+  changes at each start of playback, and a preset load clears undo.
+- an offline render that waits for a Program Change's preset. The alternatives
+  were naming the limit in the docs, under which a bounce played whole notes on
+  the old preset that the same track played right in real time, and loading the
+  preset on the audio thread, which allocates and runs the plugin's own code
+  there. Open: the C interface has no way to say that its host renders offline.
 - Program Change read on every channel and group of the plugin. The
   alternative was the first channel alone, or a channel per program list, as
   a multitimbral plugin needs.
@@ -12327,14 +12466,6 @@ To confirm, the choices made beyond the owners':
   and a user's preset with a menu entry that loads nothing, iPlug2's and
   DPF's load at every set, which a host that sends the value back replaces a
   project with, and a modified factory preset that the same choice reloads.
-- the first program that a host sets after its `setState` adopted without a
-  load, as clap-wrapper does, until that set comes. In a host that sends no
-  value back, the user's first choice from the menu after a project opens
-  then loads nothing. The alternatives were adopting only a value equal to
-  the place that the block recorded, which a host that stored the value that
-  it set rather than the one that it read gets wrong, and adopting only until
-  a few ticks have passed, which a host that sends the value later gets
-  wrong.
 - the host told that its project changed (`setDirty` in VST3, the class
   info's listeners in Audio Units) after a preset that the page or the
   plugin's code loaded, and after a save or rename of the current user's
@@ -12809,8 +12940,7 @@ value.
   `deactivate` frees the box as it unwinds, and the processor drops once. At a
   deactivation, the exporter's guard counts it as a fault and answers the host
   as for any panic. At an activation while active, the engine counts it itself,
-  and the activation succeeds and reads the latency again, because the new
-  processor already plays.
+  and the activation goes on to build the new processor (D73).
 - **`#[inline(never)]`.** Both functions are marked `#[inline(never)]`, so a
   copy of the processor in either is in a frame of its own, which is freed when
   the function returns, however the code around them changes. Neither mark is
@@ -12824,6 +12954,13 @@ value.
 - **The audio thread.** A block follows one more pointer to reach the processor.
   Nothing on the audio thread allocates or frees the box, and the audio slot's
   hand-off is unchanged.
+- **The plugin's own struct.** The engine keeps it in a box too, for the
+  engine's whole life. A function of its own, marked `#[inline(never)]`, calls
+  `Plugin::new` and moves the plugin into the box, and the engine is then built
+  around the pointer. So a plugin's struct is on the stack there once in an
+  optimised build, as when plain Rust makes a `Box` of it. The engine used to
+  hold the struct itself, and each part that it was built into copied it once
+  more.
 
 `Plugin::activate` tells authors to keep a large array in a `Box` or a `Vec`,
 because the plugin's own code may still copy the processor on the stack as it
@@ -12837,12 +12974,16 @@ debug build and one in an optimised build, so one more copy of the processor at
 once overflows it. The Linux lane's release step runs it on every pull request,
 because a debug build inlines nothing and so can't show a lost
 `#[inline(never)]`. The test has a binary of its own, because a stack overflow
-ends the process.
+ends the process. A second test, run the same way, makes a plugin whose own
+struct is 1 MiB, on a stack of three and a half of it in a debug build and one
+and a half in an optimised one.
 
 To confirm, chosen by one owner:
 
 - the processor kept in a box on every path that builds, moves or hands it back,
   with the trait unchanged
+- a plugin's own struct, a list's element and a handoff's value that need no
+  more stack in an optimised build than plain Rust does
 
 To confirm, each chosen in the implementation:
 
@@ -12851,6 +12992,8 @@ To confirm, each chosen in the implementation:
 - the box made with `Box::new` once the plugin's `activate` returns, which keeps
   one copy of the processor on the stack there
 - the two functions marked `#[inline(never)]`
+- the plugin's `RefCell` inside its box, so the code that borrows the plugin is
+  unchanged
 - the two functions in a module of their own, `engine/process/boxed.rs`, because
   `process.rs` was already past 500 lines of code
 - the test's sizes, a processor of 1 MiB on a stack of two and a half processors
@@ -13116,7 +13259,9 @@ Open:
 - The compiler names the plugin's line for the first call over the limit with
   a given type only. Each later build names the next.
 - The plugin's struct and a handoff's value still cross Hapto's API by value
-  (`Plugin::new`, `Handoff::send`), and nothing measures them yet.
+  (`Plugin::new`, `Handoff::send`). Each goes into a box at once, and a test
+  makes both with 1 MiB on a small stack ([where the engine keeps a
+  processor](#d163-where-the-engine-keeps-a-processor)).
 - The frame check reads only a debug build for x86_64 Linux, so the guard
   tests' optimised run, on every system, stands in for the rest. It checks
   each frame alone, so a chain of calls whose frames each hold an allowed
@@ -14106,18 +14251,21 @@ undefined behaviour (`7d1a44e`). The C++ list verbs restored by identity, but
 `UndoList::update`, an arbitrary edit, recorded and restored whole-vector copies
 (`seam_UndoList.h:280-299`).
 
-**Rust.** `Option<T>` take and put inside the step gives single ownership. Lists
-are the only collection kind; the C++ passive whole-collection snapshot existed
-to retrofit containers whose type could not change. Give the clear step the same
-staleness guard as the others (C++ did not). A verb made while a restore
-applies, or any verb through `List::derived` (D43), goes stale like a reset. The
-list hands each batch of verbs to undo with the generation they were made at,
-checked under the list's lock at each replay. A step that finds the list holding
-a verb the history has not taken yet, one another thread made after the tick
-began (D42's cut leaves those waiting), drops that verb and goes stale with
-every earlier step of the list (D41). A replay of a plain value drops its
-waiting commits the same way, so another thread's write the replay wrote over
-never records on top of it.
+**Rust.** `Option<Box<T>>` take and put inside the step gives single ownership.
+A removed element is boxed as it leaves the list, so a verb waiting for undo and
+a step are small whatever the element's size. Each used to have room for a whole
+element inside it, even for an insert. A remove allocates once for the box,
+whether undo tracks the list or not. Lists are the only collection kind; the C++
+passive whole-collection snapshot existed to retrofit containers whose type
+could not change. Give the clear step the same staleness guard as the others
+(C++ did not). A verb made while a restore applies, or any verb through
+`List::derived` (D43), goes stale like a reset. The list hands each batch of
+verbs to undo with the generation they were made at, checked under the list's
+lock at each replay. A step that finds the list holding a verb the history has
+not taken yet, one another thread made after the tick began (D42's cut leaves
+those waiting), drops that verb and goes stale with every earlier step of the
+list (D41). A replay of a plain value drops its waiting commits the same way, so
+another thread's write the replay wrote over never records on top of it.
 
 ### U18. The history listing
 

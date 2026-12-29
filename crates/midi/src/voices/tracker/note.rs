@@ -34,8 +34,12 @@ pub(super) enum Hold {
     /// Its key is up and a pedal holds it, with the note-off kept for the
     /// release.
     Pedal(NoteOff),
-    /// Nothing, and its release has been reported.
+    /// Nothing, and its release has been reported. A pedal pressed again
+    /// still lifts its damper.
     Released,
+    /// Nothing, and its release has been reported, because its key was struck
+    /// again. No pedal lifts its damper.
+    Struck,
 }
 
 impl Sounding {
@@ -45,6 +49,11 @@ impl Sounding {
             index,
             started: self.started,
         }
+    }
+
+    /// Returns whether the note's key or a pedal holds it.
+    pub(super) fn is_held(&self) -> bool {
+        matches!(self.hold, Hold::Key | Hold::Pedal(_))
     }
 
     pub(super) fn is_on(&self, group: Group, channel: Channel) -> bool {
@@ -68,7 +77,7 @@ impl Sounding {
     /// Returns the note's rank when a place must be taken, lowest first.
     pub(super) fn rank(&self) -> (u8, u64) {
         let hold = match self.hold {
-            Hold::Released => 1,
+            Hold::Released | Hold::Struck => 1,
             Hold::Pedal(_) => 2,
             Hold::Key => 3,
         };
@@ -83,6 +92,7 @@ impl Sounding {
     pub(super) fn damper(&self, sustain: impl FnOnce() -> Pedal) -> f32 {
         match self.hold {
             Hold::Key => 0.0,
+            Hold::Struck => 1.0,
             _ if self.sostenuto => 0.0,
             _ => 1.0 - sustain().depth(),
         }

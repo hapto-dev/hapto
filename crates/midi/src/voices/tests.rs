@@ -229,6 +229,58 @@ fn a_key_the_sostenuto_holds_rings_on_when_struck_again() {
     assert!(playing(&mut voices, 2).released.is_some());
 }
 
+/// The damper falls on a note whose key is struck again, so that a voice that
+/// damps by it doesn't pile up under a pedal that is down.
+#[test]
+fn a_note_whose_key_is_struck_again_is_damped_whatever_its_pedals_do() {
+    for pedal in [number::SUSTAIN, number::SOSTENUTO] {
+        let mut voices = poly(4);
+        send(
+            &mut voices,
+            &[on(60, 1), control(pedal, 1.0), off(60, 1), on(60, 2)],
+        );
+        let voice = playing(&mut voices, 1);
+        assert!(voice.released.is_some());
+        assert_eq!(voice.damper, 1.0, "pedal {pedal} is down");
+        assert_eq!(playing(&mut voices, 2).damper, 0.0);
+        // The pedal pressed again catches only the note that its key let go.
+        send(
+            &mut voices,
+            &[
+                off(60, 2),
+                control(pedal, 0.0),
+                control(number::SUSTAIN, 1.0),
+            ],
+        );
+        assert_eq!(playing(&mut voices, 1).damper, 1.0);
+        assert_eq!(playing(&mut voices, 2).damper, 0.0);
+    }
+}
+
+/// The same with the pedal changed on each note: the key comes up with the
+/// pedal up, and the pedal goes down before the key is struck again.
+#[test]
+fn repeats_with_the_pedal_changed_between_them_leave_one_voice_ringing() {
+    let mut voices = poly(16);
+    for id in 1..=8 {
+        send(
+            &mut voices,
+            &[
+                on(60, id),
+                control(number::SUSTAIN, 0.0),
+                off(60, id),
+                control(number::SUSTAIN, 1.0),
+            ],
+        );
+    }
+    render(&mut voices);
+    let ringing = voices
+        .voices_mut()
+        .filter(|voice| voice.note.is_some() && voice.damper == 0.0)
+        .count();
+    assert_eq!(ringing, 1);
+}
+
 #[test]
 fn all_sound_off_frees_the_channel_at_once_and_all_notes_off_leaves_the_pedal_its_notes() {
     let mut voices = poly(4);
@@ -597,6 +649,28 @@ fn the_pitch_adds_the_bends_and_tunings_to_the_key_s_pitch() {
         (pitch - (60.0 + 6.0 - 6.0 + 0.5 + 2.0)).abs() < 1e-4,
         "{pitch}"
     );
+}
+
+/// MIDI 2.0 leaves the 25 bits below the semitones undefined, and a MIDI 1.0
+/// sender may fill them with a data entry low byte.
+#[test]
+fn a_coarse_tuning_is_its_whole_semitones_whatever_the_bits_below_them() {
+    let mut voices = poly(1);
+    let mut tuned = |value: f32| {
+        let coarse = Message::Registered {
+            group: Group::FIRST,
+            channel: Channel::FIRST,
+            bank: 0,
+            index: 2,
+            value,
+        };
+        send(&mut voices, &[coarse, on(60, 1)]);
+        playing(&mut voices, 1).pitch
+    };
+    assert_eq!(tuned(76.0 / 128.0), 72.0);
+    assert_eq!(tuned((76.0 + 100.0 / 128.0) / 128.0), 72.0);
+    assert_eq!(tuned(0.0), 60.0 - 64.0);
+    assert_eq!(tuned(1.0), 60.0 + 63.0);
 }
 
 #[test]

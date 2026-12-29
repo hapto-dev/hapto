@@ -36,16 +36,17 @@ use ::vst3::Steinberg::Vst::{
     IComponentHandler2Trait, IComponentHandler3, IComponentHandlerTrait, IComponentTrait,
     IEditController, IMidiLearn2, IMidiMapping, IMidiMapping2, INoteExpressionController,
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, IProcessContextRequirements,
-    IProcessContextRequirementsTrait, IUnitInfo, IoMode, MediaType, MediaTypes_,
-    NoteOnOrchestralArticulation, ParamID, ProcessData, ProcessSetup as VstSetup, RestartFlags_,
-    RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_, kInfiniteTail, kNoTail,
+    IProcessContextRequirements_::Flags_::kNeedTransportState, IProcessContextRequirementsTrait,
+    IUnitInfo, IoMode, MediaType, MediaTypes_, NoteOnOrchestralArticulation, ParamID,
+    ProcessContext_::StatesAndFlags_, ProcessData, ProcessModes_, ProcessSetup as VstSetup,
+    RestartFlags_, RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_, kInfiniteTail, kNoTail,
 };
 use ::vst3::Steinberg::{
     FIDString, FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, int32, kInternalError,
     kInvalidArgument, kNotImplemented, kNotInitialized, kResultFalse, kResultOk, kResultTrue,
     tresult, uint32,
 };
-use ::vst3::{Class, ComPtr, ComRef, ComWrapper};
+use ::vst3::{Class, ComPtr, ComRef, ComWrapper, Interface};
 use hapto_ci::Offer;
 use hapto_learn::Learn;
 use hapto_midi::{Articulations, Group};
@@ -75,7 +76,7 @@ use crate::engine::{
 };
 use crate::faults::{Fault, Faults, report_line};
 use crate::layout::Width;
-use crate::{MAX_STATE_BYTES, Plugin, first_width, widths};
+use crate::{Category, MAX_STATE_BYTES, Plugin, first_width, widths};
 use buses::{arrangement, bus_channels, channels_of, has_input, set_silence_flags, silence};
 use profiles::Told;
 
@@ -101,7 +102,7 @@ impl Handler {
 
 impl HostLink for Handler {
     /// A host may have read the latency before activating, as JUCE's
-    /// hosting does, so an activation's is told at the next tick.
+    /// hosting does, so `setActive` tells it of a change.
     const ACTIVATION_TELLS_LATENCY: bool = false;
     /// `process` brings the host's parameter changes as queues.
     const QUEUES: bool = true;
@@ -153,7 +154,7 @@ impl HostLink for Handler {
             flags |= RestartFlags_::kNoteExpressionChanged;
         }
         // SAFETY: as in `tell`: a live handler, called on the main thread
-        // inside a tick, with no borrow held.
+        // inside a tick or `setActive`, with no borrow held.
         unsafe { self.host.restartComponent(flags) };
     }
 
@@ -371,6 +372,47 @@ impl<P: Plugin> Component<P> {
         }
     }
 
+    /// As [`guard`](Self::guard), holding a reference to the component for
+    /// the body's length: for a call whose body may reach the host, which may
+    /// release its last reference from inside it.
+    ///
+    /// The one held here is then the last. Dropping it would free the
+    /// component under its own call, which Rust's aliasing rules forbid, so
+    /// the engine goes now and the component's own few bytes never.
+    fn guard_held(&self, body: impl FnOnce() -> tresult) -> tresult {
+        let held = self.this();
+        let answer = self.guard(kInternalError, body);
+        if let Some(held) = held
+            && only_holder(&held)
+        {
+            self.retire();
+            std::mem::forget(held);
+        }
+        answer
+    }
+
+    /// Lets the engine go, once: nothing reads it through this component
+    /// after.
+    fn retire(&self) {
+        guard((), || {
+            let Some(owned) = self.engine.get() else {
+                return;
+            };
+            // SAFETY: as in `engine`: the box is live until freed below.
+            let engine = unsafe { owned.0.as_ref() };
+            // In `drop` the reference count is 0, so a handler that held the
+            // component inside a call would free it a second time.
+            engine.disconnect();
+            if engine.release() == Release::Free {
+                // SAFETY: the box came from `Box::leak` in `initialize` and
+                // is freed once, here. `release` said nothing reaches it any
+                // more: this is the main thread, outside any tick, and the
+                // timer whose tick held its address is dropped.
+                drop(unsafe { Box::from_raw(owned.0.as_ptr()) });
+            }
+        });
+    }
+
     /// How many faults the instance has had, on every thread; none before
     /// `initialize`.
     #[cfg(any(test, feature = "test-host"))]
@@ -457,6 +499,7 @@ impl<P: Plugin> Component<P> {
     /// valid for reads and writes until it returns. Its buses, channel
     /// buffers, parameter changes and events are valid as the VST3 SDK
     /// promises for that call. The host touches none of them meanwhile.
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     unsafe fn process_block(&self, data: *mut ProcessData) -> tresult {
         // SAFETY: the caller's contract, and `data` is used only inside this
         // call.
@@ -466,6 +509,12 @@ impl<P: Plugin> Component<P> {
         let Some(engine) = self.engine() else {
             return kNotInitialized;
         };
+        // SAFETY: the SDK makes `processContext` null or valid for reads until
+        // `process` returns.
+        let context = unsafe { data.processContext.as_ref() };
+        engine.set_song_plays(
+            context.is_some_and(|context| context.state & StatesAndFlags_::kPlaying as uint32 != 0),
+        );
         let changes = data.inputParameterChanges;
         // A host may move every hidden proxy in a block, before the
         // plugin's own parameters.
@@ -560,8 +609,17 @@ impl<P: Plugin> Component<P> {
         // no two channels a float in common.
         match unsafe { engine.process(frames, inputs, outputs, writes, midi, sent) } {
             Outcome::Empty => {}
-            // SAFETY: as above, as `silence` requires.
-            Outcome::Silent => unsafe { silence(data) },
+            Outcome::Silent => {
+                // SAFETY: as above, as `silence` requires.
+                unsafe { silence(data) };
+                if P::INFO.category == Category::Effect && engine.awaits_activation() {
+                    // `MuseScore` Studio then plays an effect's channel
+                    // without the effect. It keeps a refused block's events
+                    // for the next one, so an instrument refuses none: it
+                    // would start with every note since.
+                    return kResultFalse;
+                }
+            }
             // SAFETY: the host's output buses are valid for the call.
             Outcome::Played(_) => unsafe { set_silence_flags(data, false) },
         }
@@ -636,20 +694,24 @@ unsafe fn read_changes(
 
 impl<P: Plugin> Drop for Component<P> {
     fn drop(&mut self) {
-        guard((), || {
-            let Some(owned) = self.engine.get() else {
-                return;
-            };
-            // SAFETY: as in `engine`: the box is live until freed below.
-            if unsafe { owned.0.as_ref() }.release() == Release::Free {
-                // SAFETY: the box came from `Box::leak` in `initialize` and
-                // is freed once, here. `release` said nothing reaches it any
-                // more: this is the main thread, outside any tick, and the
-                // timer whose tick held its address is dropped.
-                drop(unsafe { Box::from_raw(owned.0.as_ptr()) });
-            }
-        });
+        self.retire();
     }
+}
+
+/// Whether `held` is the only reference to its object: the host released
+/// every one of its own. Counted by adding a reference and taking it back,
+/// which COM answers with the count. A host calls on its main thread, or on
+/// another while it holds a reference of its own.
+pub(super) fn only_holder<I: Interface>(held: &ComPtr<I>) -> bool {
+    let this = held.as_ptr();
+    // SAFETY: `held` keeps the object alive across both calls, and the
+    // reference added is taken back at once.
+    let count = unsafe {
+        let count = I::add_ref(this);
+        I::release(this);
+        count
+    };
+    count == 2
 }
 
 impl<P: Plugin> std::fmt::Debug for Component<P> {
@@ -687,7 +749,7 @@ impl<P: Plugin> IPluginBaseTrait for Component<P> {
     }
 
     unsafe fn terminate(&self) -> tresult {
-        self.guard(kInternalError, || {
+        self.guard_held(|| {
             let Some(engine) = self.engine() else {
                 return kNotInitialized;
             };
@@ -817,23 +879,21 @@ impl<P: Plugin> IComponentTrait for Component<P> {
     }
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
-        self.guard(kInternalError, || {
+        self.guard_held(|| {
             let Some(engine) = self.engine() else {
                 return kNotInitialized;
             };
-            let Some(main) = engine.main() else {
-                return kResultFalse;
-            };
-            let done = if state != 0 {
+            let active = state != 0;
+            if active {
                 // The kept notes belong to the last activation.
                 self.notes.hold().clear();
                 self.midi_out.hold().clear();
-                let setup = main.setup().unwrap_or(Setup::FALLBACK);
-                engine.activate(&main, setup, engine.layout())
+            }
+            if engine.set_active(active) {
+                kResultOk
             } else {
-                engine.deactivate(&main)
-            };
-            if done { kResultOk } else { kResultFalse }
+                kResultFalse
+            }
         })
     }
 
@@ -891,9 +951,6 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
             let Some(main) = engine.main() else {
                 return kResultFalse;
             };
-            if main.active() {
-                return kResultFalse;
-            }
             let expected_inputs = int32::from(has_input::<P>());
             if input_count != expected_inputs || output_count != 1 || outputs.is_null() {
                 return kResultFalse;
@@ -972,9 +1029,6 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
             let Some(engine) = self.engine() else {
                 return kNotInitialized;
             };
-            let Some(main) = engine.main() else {
-                return kResultFalse;
-            };
             if setup.symbolicSampleSize != SymbolicSampleSizes_::kSample32 as int32 {
                 return kResultFalse;
             }
@@ -983,11 +1037,8 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
             let Some(setup) = Setup::new(setup.sampleRate, max_frames) else {
                 return kInvalidArgument;
             };
-            if engine.set_setup(&main, setup) {
-                kResultOk
-            } else {
-                kResultFalse
-            }
+            engine.set_setup(setup);
+            kResultOk
         })
     }
 
@@ -999,20 +1050,29 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
         let _audio = audio_thread::enter();
         match self.engine() {
             Some(engine) => {
-                engine.set_processing(state != 0);
+                if state == 0 {
+                    engine.stop_processing();
+                }
                 kResultOk
             }
             None => kNotInitialized,
         }
     }
 
-    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
         // SAFETY: the SDK's contract for `process`: `data` is null or the
         // host's process data for this call. Its buses and changes are valid
         // until it returns and untouched by the host meanwhile, which is
         // `process_block`'s contract.
-        self.guard(kInternalError, || unsafe { self.process_block(data) })
+        let result = self.guard(kInternalError, || unsafe { self.process_block(data) });
+        // SAFETY: as above.
+        let mode = unsafe { data.as_ref() }.map(|data| data.processMode);
+        if mode == Some(ProcessModes_::kOffline as int32)
+            && let Some(engine) = self.engine()
+        {
+            engine.await_program();
+        }
+        result
     }
 
     unsafe fn getTailSamples(&self) -> uint32 {
@@ -1021,8 +1081,9 @@ impl<P: Plugin> IAudioProcessorTrait for Component<P> {
 }
 
 impl<P: Plugin> IProcessContextRequirementsTrait for Component<P> {
+    /// The transport's state, which tells a block whether the song plays.
     unsafe fn getProcessContextRequirements(&self) -> uint32 {
-        0
+        kNeedTransportState as uint32
     }
 }
 
