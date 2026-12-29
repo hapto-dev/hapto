@@ -37,7 +37,7 @@ comments never cite an id: they state the reason in words, and
 
 | Id | Question | Decision | Status |
 | --- | --- | --- | --- |
-| D1 | [Does a write by the plugin's own code tell the host? (P6)](#d1-a-plugins-own-write-and-the-host) | The write states one of two intents, and neither records undo. An edit reaches the host as one gesture; a sync changes values with no gesture and asks the host to re-read them. | decided |
+| D1 | [Does a write by the plugin's own code tell the host? (P6)](#d1-a-plugins-own-write-and-the-host) | The write states one of two intents, and neither records undo. An edit reaches the host as one gesture; a sync changes values with no gesture and asks the host to re-read them, or shows it the one value that the audio thread wrote (D167). | decided |
 | D2 | [Where does undo's before-state come from when enrollment happens mid-gesture? (U3)](#d2-undos-before-state-on-mid-gesture-enrollment) | The value when the gesture opened, which the Rust gesture record carries, so undo returns to the pre-drag value. A change from C++. | decided |
 | D3 | [Undo or redo requested while a replay is applying? (U12)](#d3-undo-during-a-replay) | Refuse with `HistoryError::Replaying`. | decided |
 | D4 | [Unknown parameter ids in a loaded block? (H2)](#d4-unknown-parameter-ids-in-a-loaded-block) | Keep them and save them back after the declared ones, like session sections. A load replaces the kept set, so the same block always gives the same state. | decided |
@@ -97,7 +97,7 @@ comments never cite an id: they state the reason in words, and
 | D58 | [What does the plugin trait tell every host, beyond its parameters and state? (H5)](#d58-what-the-plugin-trait-tells-every-host) | `PluginInfo` gains the vendor's addresses, a description, `Feature`s and the main bus widths (D112); `Plugin` gains `latency`, `tail` and `deactivate`; `Processor::process` returns a `Status`. Deferred: whether the host is rendering offline or in real time, which `ProcessSetup` has no field for. | decided |
 | D59 | [What shape does the VST3 exporter give a plugin? (D51, D53, P7, C2)](#d59-the-shape-of-the-vst3-exporter) | One object that is both the audio processor and its own edit controller, a thin shell over an exporter core it shares with the C interface. The plugin is built at `initialize`, on the thread that calls it. The host's notes, note expressions and SysEx come in as MIDI 2.0, each note named by its `noteId`, and the plugin's go back out as VST3's own events, its controllers as MIDI 1.0. | decided |
 | D60 | [What happens when plugin code panics inside a host's call? (P9)](#d60-a-panic-inside-a-hosts-call) | It is caught at every entry point that can panic and never unwinds into the host. A panic in the processor silences the instance's output until the next activation. | decided |
-| D61 | [Who flushes denormals to zero? (the comparison's fairness row)](#d61-who-flushes-denormals) | Every exporter, around every `process` call: FTZ and DAZ on x86, FZ on AArch64, restoring the host's setting after, so no plugin has to. | decided |
+| D61 | [Who flushes denormals to zero? (the comparison's fairness row)](#d61-who-flushes-denormals) | Every exporter, around every `process` call: FTZ and DAZ on x86, FZ on AArch64 and Arm64EC, restoring the host's setting after, so no plugin has to. | decided |
 | D62 | [What shape is the C interface the JUCE adapter is driven by? (H5, D51, D60)](#d62-the-c-interface-for-the-juce-adapter) | One exported symbol, `hapto_plugin`, answering a table of function pointers, as CLAP's entry point does: the plugin's layouts and every call into an instance, each with the thread it may run on. A block's MIDI passes as UMP both ways: MIDI 1.0 or 2.0 in, and out downgraded for a caller that takes MIDI 1.0 alone. | decided |
 | D63 | [How is the C header kept true to the Rust side? (D27)](#d63-keeping-the-c-header-true) | Hapto's own generator writes `crates/host/include/hapto.h` from the Rust declarations, and the header asserts every struct's size and every field's offset as Rust laid them out. | decided |
 | D64 | [How does the JUCE adapter build a plugin? (H5, D18)](#d64-how-the-juce-adapter-builds-a-plugin) | It links the plugin crate as a static library built with only its `cabi` feature. A plugin's `hapto-juce.cmake` is its own `juce_settings` test's to write, which `cargo hapto juce` writes the first time and runs, and `hapto_add_juce_plugin` runs cargo and adds the adapter's one processor class. | decided |
@@ -158,7 +158,7 @@ comments never cite an id: they state the reason in words, and
 | D119 | [How do the standalone app, the dev host and a plugin's VST3 editor run on Linux? (D53, D74, D101, D110, D111)](#d119-the-app-the-dev-host-and-the-vst3-editor-on-linux) | In X11 windows, through XWayland on a Wayland desktop, with the page in WebKitGTK in a helper process, one for each plugin in a host, so the host's process loads no GTK. The app plays through cpal's ALSA host at normal priority, or, with the `pipewire` feature, as a node of its own in PipeWire's graph, with JACK to add later. | decided |
 | D120 | [How do the standalone app, the dev host and a plugin's VST3 editor run on macOS? (D53, D74, D101, D103, D105, D110, D111)](#d120-the-app-the-dev-host-and-the-vst3-editor-on-macos) | On macOS 14 and later, in AppKit windows, with the page in WKWebView in the host's process and a WebKit data store of its own for each plugin, which WebKit keeps per host. The app plays through cpal's CoreAudio host, and a VST3 bundle holds a universal binary and is signed ad hoc. | to confirm |
 | D121 | [How does the app reach a Mac's MIDI devices? (D114, D115, D118)](#d121-the-computers-midi-devices-on-macos) | Through CoreMIDI. The app has one client, made on a thread of its own that runs its run loop, with an input port for each open source and an output port and a thread for each open destination. An input port receives the source's own MIDI version, so a MIDI 1.0 device goes through D114's `Upgrade` as on Windows and Linux, and a MIDI 2.0 device's packets arrive as they came. Every packet keeps the time that CoreMIDI stamped it with. An output's thread hands CoreMIDI each message once it is due, and an output's close ends only the notes and pedals that it left on. A device's endpoint is keyed by CoreMIDI's unique id and a virtual endpoint by its name, and the list keeps each device endpoint's entity, by which `Device::pair_among` pairs a device's source and destination (D115). | to confirm |
-| D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. It reports MIDI 2.0 to a host that sets MIDI 2.0 as its own protocol, and MIDI 1.0, which the engine upgrades, to any other. It sends the plugin's MIDI and MIDI-CI's replies through the output callback that the host set, the event list's when it set both, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, offers the editor as a Cocoa view, and lists the plugin's factory presets (D160). The context name, the CPU load and AUv3 are to come. | to confirm |
+| D122 | [How does a plugin reach Logic, GarageBand and the other Audio Units hosts without JUCE? (D53, D59, D62, D86, D100, D101, D114, D120)](#d122-the-audio-units-exporter) | Through `au`, a native exporter of Audio Units version 2 on macOS. A plugin's component is an `aufx`, `aumf` or `aumu` by its category and MIDI, and its engine is bound to the thread that opens it, where `Initialize` from another thread runs when that is the main thread. While uninitialized, it reports MIDI 2.0 to any host that hasn't set MIDI 1.0. While initialized, it reports MIDI 2.0 to a host that set MIDI 2.0 as its own protocol, and MIDI 1.0, which the engine upgrades, to any other. It sends the plugin's MIDI and MIDI-CI's replies through the output callback that the host set, the event list's when it set both, keeps Hapto's saved block in the class info, announces state through the present preset for Logic, offers the editor as a Cocoa view, and lists the plugin's factory presets (D160). The context name, the CPU load and AUv3 are to come. | decided |
 | D123 | [How does `cargo hapto` lay out, install and validate a plugin's Audio Unit? (D120, D122)](#d123-the-audio-units-bundle) | On macOS, as a `.component` beside the VST3 bundle, holding the same universal module, with an `AudioComponents` entry read from a record that `export_au!` puts in the module. An install has macOS read its components again, and `cargo hapto validate` runs `auval -strict` in and out of process. Off macOS `export_au!` exports nothing. | to confirm |
 | D124 | [How does the app reach MIDI 2.0 devices on Windows? (D115, D118)](#d124-the-computers-midi-devices-through-windows-midi-services) | Through a Windows MIDI Services backend beside WinMM. A list reads through Windows MIDI Services where the PC can use it outside Hybrid mode, and through WinMM otherwise, and an app can ask for either. The first list waits for the service to list its devices. The bindings are generated from Microsoft's metadata. One backend thread for the process owns the watchers, and the session and each endpoint's connection open on the thread that opens a device. A MIDI 1.0 endpoint is listed once for each cable and a MIDI 2.0 one whole. A MIDI 2.0 endpoint gets the block's MIDI 2.0 as it is, unless it takes MIDI 1.0. Hapto ships no copy of Microsoft's DLL, so an app uses Windows' own copy, which Microsoft plans for 2027, or one that its author puts beside it. | decided |
 | D125 | [How does a page step a parameter, reset it or set it from typed text, and give a control of its own drawing the pointer and the keys? (B2, B3, D83, D107)](#d125-typed-parameters-and-the-control-hook) | Through `useParam`'s result, typed by the parameter's kind from the generated map that `createHooks` now takes, whose `step`, `reset` and `enter` the native side answers by the parameter's own step, default and units, and through `useControl`, which turns a drag, the keys, the wheel and a double-click into those calls for an element that the page draws. The template's page and the example gain's draw their controls on it, and no package of widgets ships. | decided |
@@ -166,9 +166,9 @@ comments never cite an id: they state the reason in words, and
 | D127 | [How does a command do long work, such as loading a file, without blocking the page or the host, and bring its result back? (D99, D105, D126)](#d127-long-work-as-async-commands) | As Tauri does it. An `async fn` command runs on a tokio runtime of two workers that Hapto starts once per plugin binary, reaches the plugin through `PluginHandle::with`, which runs a closure at the plugin's next tick, and streams progress through an `ipc::Channel<T>` that the page passes, whose sends drop once the page is gone, as Tauri's do. The instance's end aborts its commands, and tests call through `Driver::call`. | to confirm |
 | D128 | [How does a page show the plugin's values and call its commands with types that follow the plugin's code, with nothing typed by hand? (D106, D126, D127)](#d128-generated-values-and-one-bindings-file) | As tauri-specta does it, through one generated file of bindings. A struct of the plugin's `Value<T>` fields derives `ValueFields`, each keyed by its field's name, and the plugin names it in `Plugin::VALUES`. The editor binds the struct with `Page::values`, which checks that it is the one named. The standalone app writes `hapto.ts`, which holds the parameter map, the `Commands` and `Values` types, the types they name and the page's hooks, whose client on the WebView is made when a hook first runs. | to confirm |
 | D129 | [How does a test render a page's component that imports its hooks from the page's bindings? (D128)](#d129-a-fake-webview-for-a-pages-tests) | As Tauri's mocks do it. The window holds its page's one client, which `clearMocks` closes, and `mockWebView` from `@hapto/page/mocks` fakes the window's `ipc`. The fake sends a snapshot of the test's parameters and values in reply to `ready`, and replies to each command through one handler, as Tauri's `mockIPC` does. | to confirm |
-| D130 | [Which MIDI 2.0 per-note controllers can a host send a plugin's notes? (D59, D116)](#d130-the-per-note-controllers-a-plugin-reads) | Those that the plugin declares in `PluginInfo::note_controllers`, beside VST3's six note expressions. A registered controller takes its name in MIDI 2.0, and an assignable one the plugin's title. The VST3 exporter lists each as a note expression after the six, under VST3's type for it, on every channel unless a profile that the plugin offers claims it (D154), and doesn't list again a registered controller that one of the six stands for. A declared controller that the plugin sends goes out under the same type. Open: `Poly` keeps no assignable per-note controller, nor playing position or the piano profile's positions. | decided |
+| D130 | [Which MIDI 2.0 per-note controllers can a host send a plugin's notes? (D59, D116)](#d130-the-per-note-controllers-a-plugin-reads) | Those that the plugin declares in `PluginInfo::note_controllers`, beside VST3's six note expressions. A registered controller takes its name in MIDI 2.0, and an assignable one the plugin's title. The VST3 exporter lists each as a note expression after the six, under VST3's type for it, on every channel unless a profile that the plugin offers claims it (D154), and doesn't list again a registered controller that one of the six stands for. A host may also send one as VST 3.8's integer note expression, which holds the controller's 32 bits. A declared controller that the plugin sends goes out under the same type. Open: `Poly` keeps no assignable per-note controller, nor playing position or the piano profile's positions. | decided |
 | D131 | [How does a note's MIDI 2.0 attribute pass between a VST3 host and a plugin? (D59, D130)](#d131-a-notes-attribute-through-vst3) | As VST 3.8's integer note expression for the note's id, both ways, of type 203000 plus the attribute type for a note-on and 204000 plus it for a note-off, with the attribute's 16 bits in the value's low bits. The component reads it as a VST3 plugin that isn't public reads what Cubase 16 sends. A note-on has one attribute, so the host's takes it, and a tuning beside it comes as the note's own pitch. | decided |
-| D132 | [How does a plugin tell a host which orchestral articulations it plays, when those change with the sound it loads? (D24, D58, D131)](#d132-the-articulations-a-plugin-plays) | Through `Plugin::articulations(&self, group, channel)`, which returns a `hapto_midi::Articulations`, the Orchestral Articulation Profile's table of variations by classification and subclass. For a shell whose host reads them, the engine reads them at creation and at each tick, as it reads the latency, and tells the host when they changed. VST3's `NoteOnOrchestralArticulation::IInfo` returns them on every channel unless a profile that the plugin offers claims them (D154), and a change that a host can see sets `kNoteExpressionChanged` and `kKeyswitchChanged`, because VST3 names no flag of its own. | decided |
+| D132 | [How does a plugin tell a host which orchestral articulations it plays, when those change with the sound it loads? (D24, D58, D131)](#d132-the-articulations-a-plugin-plays) | Through `Plugin::articulations(&self, group, channel)`, which returns a `hapto_midi::Articulations`, the Orchestral Articulation Profile's table of variations by classification and subclass. For a shell whose host reads them, the engine reads them at creation and at each tick, as it reads the latency, and tells the host when they changed. VST3's `NoteOnOrchestralArticulation::IInfo` returns them on every channel unless a profile that the plugin offers claims them (D154). It leaves out a single articulation in a single variation, because Cubase 16.0.10 crashes on it. A change that a host can see sets `kNoteExpressionChanged` and `kKeyswitchChanged`, because VST3 names no flag of its own. | decided |
 | D133 | [How many UMP groups of MIDI does a plugin take and send, and how does VST3 carry them? (D22, D59, D116)](#d133-a-plugins-groups-as-vst3-event-buses) | As many as `PluginInfo::midi_groups` declares, 1 to 16, which `manifest_info!` makes 1 unless it is given. Every format drops a packet on a group past them. The VST3 exporter offers an event bus for each group, in and out as the plugin takes and sends MIDI, named Group 1 onward, carries each bus's MIDI on its group, and gives each group 2,080 hidden controller proxies of its own, the first group's at the ids that a host saved. Learn's MIDI 2.0 assignable controllers take the pool's proxies on each group, and a mapping on one channel of any group takes one on each of the plugin's groups. | decided |
 | D134 | [How does a page arm and forget MIDI learn on a parameter, and what menu does a right-click on a control open? (M1 to M3, L10, D125)](#d134-a-parameters-menu-and-midi-learn) | Through the page protocol. A parameter's state carries its learn, and the page arms and forgets it with a message, so a plugin's only learn code is `midi_learn`. A right-click opens the parameter's menu, with Learn, Forget and the page's own items. It is the host's own menu where a VST3 host offers one, as JUCE's is, and the system's menu elsewhere, drawn by hand on each system. A page that draws its own menu gets the same items. | to confirm |
 | D135 | [How does the dev host play the computer's MIDI devices into the plugin in each format, and show each message? (D111, D114, D115, D116)](#d135-midi-in-the-dev-host) | As the app opens them, with a host's translation in each format. In VST3 the test host turns MIDI into note events, points on the plugin's MIDI mapping and data events with the exporter's own conversions, and turns the plugin's events back into UMP. The C interface gets UMP as the app hands it over. The MIDI tab switches each device, the session keeps the switches, and Activity shows each message in and out. | to confirm |
@@ -180,12 +180,12 @@ comments never cite an id: they state the reason in words, and
 | D141 | [How does a plugin give its processor something large that a worker thread loaded, such as a sample, while the processor plays? (D9, D127)](#d141-values-that-the-plugin-hands-its-processor) | Through a `Handoff<T>`, which `Parts::handoff` returns. Its `send` hands over a value from any thread but audio, and each activation's processor takes the newest from a `HandoffReceiver<T>` of its own, which it plays through `&mut T`. The audio thread never drops a value, and Hapto frees one that was replaced at the next tick. A value outlives the activation, unless the plugin clears it. | to confirm |
 | D142 | [Can a plugin keep a learned controller out of the MIDI that it reads? (L5)](#d142-a-learned-controller-and-the-plugins-midi) | Yes, with `Config::exclusive`, which is off by default. Before the processor reads a block, learn then removes each message that a mapping matches, and each that it captures while a target is armed. A note-off still reaches the processor, and so do a footswitch that comes up to 0, a channel mode message and a controller that the plugin shares (D155). | to confirm |
 | D143 | [How does a user teach an instrument which controller is its sustain pedal? (L1, L5, L9, D134, D142)](#d143-a-remap) | Through a remap, a controller that the plugin reads and that the user may replace with another one, which `Plugin::REMAPS` names with a key. It's one of learn's targets. Learn rewrites the other controller's messages into the plugin's own, so the processor needs no code, and the page shows and teaches it with `useRemap`. A controller that the user taught to a remap does nothing else, unless the plugin shares it, and the newer mapping wins. The plugin's shared controllers stay in the block (D155). | to confirm |
-| D144 | [Does the host hear a parameter write made on the audio thread? (H4, D1, D28, P6)](#d144-the-audio-threads-writes-and-the-host) | Yes, through H4's relay at the main thread's tick, which tells the host each burst of writes as one gesture that ends about a second after the last value. The processor's own `AudioParams::edit` is always relayed, and a learned write is relayed when the plugin sets learn's `Config::tell_host`, which is off by default. | to confirm |
+| D144 | [Does the host hear a parameter write made on the audio thread? (H4, D1, D28, P6)](#d144-the-audio-threads-writes-and-the-host) | Yes, through H4's relay at the main thread's tick, which tells the host each burst of writes as one gesture that ends about a second after the last value. The processor's own `AudioParams::edit` is always relayed, and a learned write is relayed when the plugin sets learn's `Config::tell_host`, which is off by default. Without it, the host shows the value and records nothing (D167). | to confirm |
 | D145 | [How does a plugin show a parameter's value as text of its own, such as "12.00 kHz" or a key's name, and read typed text back? (P17, D90, D93, D125)](#d145-a-parameters-own-text) | A float's declaration takes a format, `fn(f32) -> String`, and a parse, `fn(&str) -> Option<f32>`, as JUCE's `stringFromValue` and `valueFromString`, and `format_real` and `parse_real` call them, so every host, the C interface and the page use them. The text comes before the unit, a bool and a choice keep their labels, and `hapto_params::text` has pairs for hertz, milliseconds and decibels. | to confirm |
 | D146 | [What does `hapto-ci` hold, and what does it depend on? (D24, D25)](#d146-the-midi-ci-crate) | Every MIDI-CI v1.2 message read and written, a responder and an initiator, a conformance suite, and each published profile's IDs, details replies and profile data as types. It doesn't depend on `hapto-host`, and its message layer reads without allocating and builds without `std`. Property Exchange sits behind a `pe` feature, on `serde_json` and `miniz_oxide`. What a profile's messages mean to a receiver stays in the plugin. The messages, the rules, the profile modules, and the responder, the initiator and the conformance suite for management, Profile Configuration, Property Exchange and Process Inquiry are built. | to confirm |
 | D147 | [How does a plugin offer MIDI-CI profiles, answer their details and hear them turn on and off? (D24, D132, D146)](#d147-the-profiles-a-plugin-offers) | Through `Plugin::profiles`, which the engine reads at creation and at each tick, as it reads the articulations, and `set_profile`, `profile_details` and `profile_data` on the main thread. `set_profile` returns nothing, and the profiles that the plugin lists next show what it did. A processor receives an initiator's Set Profile On or Off through `Processor::profile` at the request's frame where the engine replies in-band, and any other change before `process` in the block after the tick that read it, and writes a MIDI Message Report through `Processor::report` (D156). Built through the C interface, and VST3's own signal to its host through the VST3 exporter (D154), apart from the details that a profile sends as notifications and another format's signal, such as a CLAP host's extension. | to confirm |
 | D148 | [How does a plugin's author test MIDI-CI without a device or a DAW? (D24, D135, D146)](#d148-the-dev-host-as-a-midi-ci-initiator) | Through the dev host's MIDI-CI tab, an initiator built on `hapto-ci`. It discovers the plugin, turns its profiles on and off, decodes each details reply, browses its Property Exchange resources, asks for a MIDI Message Report, runs the conformance suite and logs each transaction. In VST3 it plays the DAW from the plugin's declarations, and only there can a switch turn on the plugin's in-band answering, for experiments. Built through the C interface, apart from details decoded by the profile modules' types, Property Exchange, VST3 and replies on a device's paired output. | to confirm |
-| D150 | [Which MIDI 2.0 registered controllers does a host send to a plugin's parameters? (D22, D130, D133)](#d150-the-registered-controllers-a-plugin-ties-to-its-parameters) | Those that the plugin declares in `PluginInfo::registered_controllers`, each a `RegisteredController` of a bank, an index and a parameter's key. The VST3 exporter lists each through `IMidiMapping2` on every channel of each of the plugin's event buses unless a profile that the plugin offers claims it (D154), before the pool's proxies, so a host that reads the list can send it to the parameter at full resolution. An RPN through the grid reaches the plugin's MIDI at 14 bits. Wherever the controller reaches the plugin's MIDI from the host, in every format, the engine moves the parameter in its block as the plugin's own sync, which the host re-reads at most about six times a second, with M2-115's bins for a stepped parameter, and takes the message out of the block. A bank or an index past 127, the null function, MPE's bipolar pressure and third dimension, an empty key, a plugin without MIDI input, a controller declared twice and two controllers on one parameter fail the build, and a key that names no parameter builds no instance. Open: no host has been checked to send a registered controller to a listed parameter. | to confirm |
+| D150 | [Which MIDI 2.0 registered controllers does a host send to a plugin's parameters? (D22, D130, D133)](#d150-the-registered-controllers-a-plugin-ties-to-its-parameters) | Those that the plugin declares in `PluginInfo::registered_controllers`, each a `RegisteredController` of a bank, an index and a parameter's key. The VST3 exporter lists each through `IMidiMapping2` on every channel of each of the plugin's event buses unless a profile that the plugin offers claims it (D154), before the pool's proxies, so a host that reads the list can send it to the parameter at full resolution. An RPN through the grid reaches the plugin's MIDI at 14 bits. Wherever the controller reaches the plugin's MIDI from the host, in every format, the engine moves the parameter in its block as the plugin's own sync, which the host shows and doesn't record (D167), with M2-115's bins for a stepped parameter, and takes the message out of the block. A bank or an index past 127, the null function, MPE's bipolar pressure and third dimension, an empty key, a plugin without MIDI input, a controller declared twice and two controllers on one parameter fail the build, and a key that names no parameter builds no instance. Cubase 16 sends an RPN to its listed parameter itself, and is shown the value (D167). Open: no host has been checked to send a MIDI 2.0 registered controller there at full resolution, and Logic's MIDI 2.0 delivers an RPN in a form that moves nothing. | to confirm |
 | D154 | [What does a plugin's MIDI-CI profile bring to VST3, which lists no profiles? (D24, D130, D132, D147, D150)](#d154-what-a-plugins-profiles-bring-to-vst3) | The items that the profile's specification defines and the plugin declares, listed through VST3's own interfaces only where an offer of the profile that is on reaches: the Orchestral Articulation Profile's articulations, their note-on attribute types, playing position and the mute's controllers, the Piano Profile's positions and bank 0x41, the Drawbar Organ's bank 0x40 and the Rotary Speaker's bank 0x60. An item that no offer claims lists as before, a profile with no counterpart lists nothing, and a change restarts the component once, with the flags of the lists that it moved. | to confirm |
 | D155 | [Which controllers can a plugin keep working beside the user's learned mappings, as a profile requires? (D142, D143, D147)](#d155-controllers-that-learn-shares) | Those that `Plugin::shared_controllers` names, by group and channel, which the engine reads at creation and at each tick, so the list follows a profile as it turns on and off. A shared message moves its target and stays in the block, a remap whose own controller is shared plays from both controllers, and a shared message that plays a remap on another controller is followed by a copy as that remap, so a shared controller taught to a pedal plays both. Learn captures and maps a shared message as it does any other, and the list is empty by default. | to confirm |
 | D156 | [How does a plugin reply to MIDI-CI's MIDI Message Report with its state? (D24, D146, D147)](#d156-the-midi-message-report) | A plugin declares the kinds that it reports in `Plugin::MIDI_REPORT`, and its processor writes its state through `Processor::report` into a `MidiReport`, in any order. The responder replies at the tick, and the next block calls `report` before `process` and sends the report whole, at frame 0 after the replies and ahead of the plugin's own MIDI, to the port that asked: the beginning, the messages that the request covers in MIDI-CI's order with a note-off after each note-on, and the end. A report that never fits the replies' room gets a NAK, and one that doesn't fit beside the block's other replies waits for the next block. Built through the C interface, the standalone app and the dev host. | to confirm |
@@ -198,6 +198,8 @@ comments never cite an id: they state the reason in words, and
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
 | D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Guard tests run each path with a large value on a small stack, and CI checks the stack frames of the functions that those tests instantiate. Where a plain value is kept is [a separate decision](#d165-where-a-plain-value-is-kept). | to confirm |
 | D165 | [Where does Hapto keep a plain value, so that a large one doesn't overflow the stack? (D139, D164)](#d165-where-a-plain-value-is-kept) | Inline, and `Value::new` doesn't compile for a value of more than 8 KiB, with a build error that says to keep its longest array in a `Vec`. Undo's commits keep the values that the writes replace, so no write clones the value. serde's `rc` feature is on. | to confirm |
+| D167 | [How does a host show a value that MIDI moved, without recording automation of it? (D1, D28, D65, D144, D150, H4)](#d167-a-value-that-the-host-shows-and-doesnt-record) | A learned controller's write, a tied registered controller's and `AudioParams::sync` have the host show the value: VST3 in the block's output parameter changes, Audio Units as a value event at the tick, and the C interface through `show_value` or a list in the block. Cubase 16 and Logic Pro 12.2 show these and record none, where Cubase records a request to re-read every value. A VST3 host that sends a tied controller to its parameter itself, as Cubase does, is shown the value too. REAPER, which records them, is shown nothing. Once no block has run for half a second, a VST3 host is asked for that re-read instead. A host's write that only repeats a value shown in the last half second is ignored once. | to confirm |
+| D168 | [How does a VST3 plugin reach Windows on Arm? (D61, D109, D120, D162)](#d168-windows-on-arm) | One bundle holds a module for each processor that `cargo hapto build --arch` names, of `x64`, `arm64ec` and `arm64`, each in the folder that a host of its kind looks in. Without the option the module is for the PC that builds it, and on an Arm PC that means Arm64 and Arm64EC. The app stays for the PC's own processor. CI lints for both Arm targets on each pull request, and tests and validates on an Arm PC in the full run. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -237,9 +239,12 @@ begin or end.
 **Rust.** The write states one of two intents, and neither records undo. An edit
 reaches the host as one gesture; several values changed together share it. A
 sync (preset recall, randomise) changes values with no gesture and asks the host
-to re-read them (VST3's values-changed restart, CLAP's value rescan), so no
-automation lane is touched. An edit that the processor makes on the audio thread
-reaches the host at the next tick, one gesture for each burst (D144).
+to re-read them (VST3's values-changed restart, CLAP's value rescan). That was
+meant to touch no automation lane, but Cubase 16 records what it re-reads while
+it writes automation (D167). An edit that the processor makes on the audio
+thread reaches the host at the next tick, one gesture for each burst (D144). A
+sync that it makes there follows from MIDI that the host records, so the host
+shows that one value and records nothing (D167).
 
 ### D2. Undo's before-state on mid-gesture enrollment
 
@@ -1201,10 +1206,11 @@ but audio; only a UI-thread write told the host (D1).
 parameter's gesture count (P11), so an edit during a user's drag shares the
 drag's bracket. The processor's own `AudioParams::edit` runs on the audio
 thread, joins no count, and reaches the host through the relay at the next tick
-(D144). A sync through `ProgramParams` runs on any thread but audio, and the
-processor's `AudioParams::sync` on the audio thread. Its request that the host
-re-read values is a flag each exporter reads on its own main thread, not a
-queued event, since CLAP allows its rescan only there.
+(D144). A sync through `ProgramParams` runs on any thread but audio. Its request
+that the host re-read values is a flag each exporter reads on its own main
+thread, not a queued event, since CLAP allows its rescan only there. The
+processor's `AudioParams::sync` runs on the audio thread and asks for no
+re-read, because each exporter shows the host its value (D167).
 
 ### D29. Gestures on plain values
 
@@ -2051,11 +2057,11 @@ fairness row) Each JUCE plugin's own `processBlock`, through
 wrapper sets nothing.
 
 **Rust.** Every exporter, around every `process` call: FTZ and DAZ on x86, FZ on
-AArch64, restoring the host's setting after, so no plugin has to. The flush
-starts after the host's parameter changes are read, as JUCE's wrapper reads them
-outside the plugin's `processBlock`. The JUCE build in the comparison starts its
-`processBlock` with `ScopedNoDenormals`, as JUCE's template does, so both sides
-flush; the bench's parity check still matches bit for bit with it.
+AArch64 and Arm64EC, restoring the host's setting after, so no plugin has to.
+The flush starts after the host's parameter changes are read, as JUCE's wrapper
+reads them outside the plugin's `processBlock`. The JUCE build in the comparison
+starts its `processBlock` with `ScopedNoDenormals`, as JUCE's template does, so
+both sides flush; the bench's parity check still matches bit for bit with it.
 
 **Alternatives.** The alternative was to leave it to each plugin, as JUCE does,
 which in Rust would put inline assembly in every plugin.
@@ -2318,10 +2324,13 @@ wrapper sets its own copy and, while the transport is stopped, writes it back,
 which stores what the store already holds unless a host write landed since. JUCE
 has no "re-read every value" for a plugin with one program, so a sync (D1)
 reaches the host as a value notification for each parameter that moved, which
-JUCE sends on as an edit outside any gesture; a host in latch mode may record
-those, to check with AU in Logic and Pro Tools (C4). A change to state no
-parameter holds (D108) reaches JUCE's VST3 wrapper, which tells the host; its
-AU wrapper tells an AU host nothing.
+JUCE sends on as an edit outside any gesture. Cubase 16 records such an edit in
+every automation mode, and Logic Pro 12.2 records none (D167). Whether Pro Tools
+does isn't checked (C4). A value that the host should show and not record goes
+to JUCE's VST3 wrapper from `processBlock`, so that it leaves as an output
+parameter change, to no AAX host, and to the other wrappers at the tick (D167).
+A change to state no parameter holds (D108) reaches JUCE's VST3 wrapper, which
+tells the host; its AU wrapper tells an AU host nothing.
 
 The host's state is Hapto's block followed by JUCE's own trailer, so a state
 saved through JUCE does not load into Hapto's native build (H2). A text that
@@ -4357,10 +4366,10 @@ changed and however often since the last tick.
 - **What does not.** A load: neither the restore, nor the capture after an
   apply, nor the values and mappings a load assigns to parameters made at run
   time. A registration's first capture. A capture that saves what was saved
-  already, or that is refused. A learned controller's write, which a host hears
-  of a listed parameter only as an edit, while learn's relay is on (D144).
-  Anything written to a listed parameter, since its edit or its sync (D1)
-  reaches the host already.
+  already, or that is refused. A learned controller's write, which a host shows
+  and doesn't record for a listed parameter (D167), or hears as an edit while
+  learn's relay is on (D144). Anything written to a listed parameter, since its
+  edit or its sync (D1) reaches the host already.
 - **A load drops what was not told before it.** It replaces the state, so a
   change that no tick had told yet is not told after it. Otherwise a plugin
   that changes anything as it is made would open every project as changed.
@@ -4557,9 +4566,10 @@ lockfile pins the crates it builds.
   from where Cargo's messages say it wrote it, whatever target folder and target
   Cargo was given. It takes the bundle's layout and install
   folders from a table with a row for each system's module format: PE, ELF and
-  Mach-O. On Windows and Linux it reads the module's processor from its header,
-  and on macOS it joins a build for each processor into one universal module and
-  signs the bundle (D120). Linux's folder for every user is
+  Mach-O. On Windows and Linux it reads the module's processor from its file. A
+  Windows bundle can hold a module for each of several processors, which
+  `--arch` names (D168). On macOS it joins a build for each processor into one
+  universal module and signs the bundle (D120). Linux's folder for every user is
   `/usr/local/lib/vst3`, because the system's packages own `/usr/lib/vst3`. When
   an ELF module links `hapto-webview`, the page's helper goes beside it, built
   as `dev` builds it. An install makes the installed bundle hold what the built
@@ -4581,7 +4591,10 @@ lockfile pins the crates it builds.
 - **`validate`** builds the release bundle and runs pluginval on it, at
   strictness level 5, in pluginval's own process and without its GUI tests,
   keeping its logs in a folder when asked. `--pluginval` takes pluginval's
-  program or its macOS app. On macOS it also runs `auval` on the Audio Units
+  program or its macOS app. The bundles go in `target/hapto/validate/`, so the
+  run doesn't replace the ones in `target/bundle/`, which can hold more modules
+  (D168). On an Arm PC it builds the x86-64 module, because pluginval is an
+  x86-64 program there (D168). On macOS it also runs `auval` on the Audio Units
   component, in process and out of process (D123). CI's validator lane runs it
   on Windows, Linux and macOS, so the options are written once, in the command.
 - **`check`** checks the page's bindings against the plugin's code and writes
@@ -4601,21 +4614,23 @@ lockfile pins the crates it builds.
   `apt install` line of them. It checks Rust against Hapto's `rust-version`,
   the tools that Rust links with, Node against the oldest that Vite 8 runs on,
   and npm. On Windows it checks the WebView2 Runtime against the Chromium that
-  a page is built for. On macOS it checks the macOS version and Rust's two
-  targets of a universal module, and on Linux pkg-config, the libraries that
-  the app, the page's helper and the dev host build with, and libxkbcommon-x11,
-  which the app's windows load. The command links no library that it checks,
-  so it builds on a machine that lacks them. It runs each tool, and finds a
-  library through pkg-config or `ldconfig`, Visual Studio through vswhere, and
-  the WebView2 Runtime and the Windows SDK through the registry. It reads all
-  of this through a trait, so a test answers for each system. CI's Linux lane
-  runs the command itself, after the lane installs the libraries that it
-  checks, beside the runner's own libclang. It fails when something that Hapto
-  needs is missing, too old or unusable. The pluginval that `validate` runs and
-  the libraries of `hapto-standalone`'s `pipewire` feature are optional. It
-  lists no MIDI devices. Listing them would link the device layer, which links
-  ALSA on Linux, so the command would need to build with the headers that it
-  checks for. The app and the dev host list the devices that they open.
+  a page is built for, and the Rust targets and build tools of a module for
+  Windows on Arm, which are optional on an x86-64 PC (D168). On macOS it
+  checks the macOS version and Rust's two targets of a universal module, and
+  on Linux pkg-config, the libraries that the app, the page's helper and the
+  dev host build with, and libxkbcommon-x11, which the app's windows load. The
+  command links no library that it checks, so it builds on a machine that
+  lacks them. It runs each tool, and finds a library through pkg-config or
+  `ldconfig`, Visual Studio through vswhere, and the WebView2 Runtime and the
+  Windows SDK through the registry. It reads all of this through a trait, so a
+  test answers for each system. CI's Linux lane runs the command itself, after
+  the lane installs the libraries that it checks, beside the runner's own
+  libclang. It fails when something that Hapto needs is missing, too old or
+  unusable. The pluginval that `validate` runs and the libraries of
+  `hapto-standalone`'s `pipewire` feature are optional. It lists no MIDI
+  devices. Listing them would link the device layer, which links ALSA on
+  Linux, so the command would need to build with the headers that it checks
+  for. The app and the dev host list the devices that they open.
 - **Versions.** The command warns when the workspace's lockfile pins a
   `hapto-host` of another version than its own, and goes on: before 1.0, a
   bundle's layout may change between versions.
@@ -6200,6 +6215,15 @@ and a desktop raises that DPI with its scale, so the text would be scaled twice
 and wrap where it doesn't on Windows. The helper sets its own font DPI to 96, so
 the text grows only with the rest of the page.
 
+GTK makes each side of a window at least 200 pixels long when the window has no
+default size and its content asks for no size. WebKitGTK's view asks for none. A
+normal window needs its default size only until it is mapped, but GTK keeps
+using a plug's at every layout. So the helper sets the plug's default size to
+the page's size each time it places the page, and places the page before it
+shows the plug. Without that, a page with a side shorter than 200 pixels, such
+as the dev host's bar, could grow to 200 pixels a few milliseconds after it was
+placed.
+
 The page holds the keyboard from a click until the hand-back (D107) by
 selecting key events on its plug's window only then. X sends a key to the
 window under the pointer when that window is inside the focused one, and
@@ -6565,28 +6589,42 @@ ramp lands at its end value, and a scheduled event that names no parameter
 leaves the others to apply. An edit that the plugin makes reaches the host
 through `AUEventListenerNotify`, as a gesture's begin, value and end.
 
-The component reports MIDI 2.0 as its protocol to a host that sets MIDI 2.0
-as its own (`kAudioUnitProperty_HostMIDIProtocol`), and MIDI 1.0 to every other
-host. AudioToolbox converts the MIDI that a host sends to the protocol that the
-component reports, as `MusicDevice.h` says. So a MIDI 2.0 host's MIDI arrives as
-it was sent, and a MIDI 1.0 host's arrives as MIDI 1.0, which the engine
-upgrades (D114), as D121 chose for CoreMIDI, so that a keyboard plays the same
-in every format.
+While it is initialized, the component reports MIDI 2.0 as its protocol to a
+host that set MIDI 2.0 as its own (`kAudioUnitProperty_HostMIDIProtocol`), and
+MIDI 1.0 to every other host. AudioToolbox converts the MIDI that a host sends
+to the protocol that the component reports, as `MusicDevice.h` says. So a MIDI
+2.0 host's MIDI arrives as it was sent, and a MIDI 1.0 host's arrives as MIDI
+1.0, which the engine upgrades (D114), as D121 chose for CoreMIDI, so that a
+keyboard plays the same in every format.
 
-Apple's header says that a host sets its protocol before it initializes the
-instance. AudioToolbox on macOS 26.3 returns no error to a host whose value the
-component refuses, and keeps the host's value as its own, so the component
-takes every value that a host sets:
+While it is uninitialized, the component reports MIDI 2.0 to every host that
+hasn't set MIDI 1.0. AudioToolbox on macOS 26.3 reads the protocol of a
+component that it opens out of process before the host can set its own, and
+converts the host's MIDI to that one first. When the component reported MIDI 1.0
+there, a host that set MIDI 2.0, such as Logic Pro 12.2, lost all but 7 bits of
+each velocity, although the component reported MIDI 2.0 to it from then on. The
+cost is that AudioToolbox now converts the MIDI of some MIDI 1.0 hosts to MIDI
+2.0 and back.
+
+Apple's header says that a host sets its protocol before it reads the
+component's and before it initializes the instance. It also says that the
+component's protocol shouldn't change after the audio has been initialized. For
+a host that set none, the component's changes inside `Initialize`, and
+AudioToolbox on macOS 26.3 reads it again after that. AudioToolbox there returns
+no error to a host whose value the component refuses, and keeps the host's value
+as its own, so the component takes every value that a host sets:
 
 - A value other than MIDI 1.0 and MIDI 2.0 counts as no protocol, which gives
-  MIDI 1.0.
+  MIDI 2.0 while the instance is uninitialized and MIDI 1.0 while it is
+  initialized.
 - While the instance is uninitialized, the component reports from the value
   that the host set last.
 - `Initialize` latches that value, and the component reports from it until
   `Uninitialize`, because AudioToolbox reads the component's protocol at each
   `Initialize`.
 - When the protocol that the component reports changes, the listeners of
-  `kAudioUnitProperty_AudioUnitMIDIProtocol` are notified.
+  `kAudioUnitProperty_AudioUnitMIDIProtocol` are notified. For a host that set
+  no protocol, it changes at each `Initialize` and `Uninitialize`.
 
 The component takes the host's messages and event lists at their frames of the
 next render, before `Initialize` too, as JUCE's wrapper takes them. It takes a
@@ -6708,12 +6746,13 @@ because a VST3 view keeps its component alive.
 
 On a Mac mini with macOS 26.3, `auval -strict` passed the example gain as an
 `aumf` and the example EQ as an `aufx`, each built into a bundle by hand.
-AudioToolbox there hands a host's `MusicDeviceMIDIEvent` and `MusicDeviceSysEx`
-to the event-list selector, one packet a call, and refuses a SysEx before
-`Initialize` itself. The exporter's tests register their plugins in the test's
-own process with `AudioComponentRegister` and drive them through AudioToolbox,
-and the engine's shared tests run through it as well. The allocation gate
-renders through it, with MIDI out through each callback.
+AudioToolbox there hands a host's `MusicDeviceMIDIEvent` to the message selector
+until the first `Initialize`, and from then on hands that and
+`MusicDeviceSysEx` to the event-list selector, one packet a call. A SysEx before
+the first `Initialize` is refused. The exporter's tests register their plugins
+in the test's own process with `AudioComponentRegister` and drive them through
+AudioToolbox, and the engine's shared tests run through it as well. The
+allocation gate renders through it, with MIDI out through each callback.
 
 AudioToolbox on that Mac also stands between a host and the component's MIDI,
 as follows. Apple's headers document the conversions.
@@ -6722,6 +6761,25 @@ as follows. Apple's headers document the conversions.
   returns the value that the host set. It passes every value that a host sets
   to the component, returns no error to the host whatever the component
   returns, and reads the component's protocol at each `Initialize`.
+- AudioToolbox first converts a host's MIDI to a protocol that it read earlier,
+  and then to the one that the component reports while initialized. Out of
+  process, it reads the first one as it opens the component. For a host that
+  uses `AUAudioUnit`, in process or out of it, the first one is what the
+  component reported when the host fetched its MIDI block, or in process just
+  before `Initialize`.
+- So MIDI 1.0 from a host that set MIDI 1.0 or no protocol goes to MIDI 2.0 and
+  back when that first protocol is MIDI 2.0. Its notes, controllers and pitch
+  bends arrive with the values that were sent. A data entry of a parameter
+  number arrives twice, first with its high byte alone, and a bank select or a
+  parameter number's address arrives with the message that uses it. A bank
+  select sent with its high byte alone gains a low byte of 0.
+- A host that fetches `AUAudioUnit`'s `scheduleMIDIEventBlock` again for each
+  message, in process and with no protocol set, loses its bank selects and the
+  addresses of its parameter numbers on that way, because each block converts
+  its messages apart from the others'. Apple's header tells a host to fetch the
+  block once.
+- Out of process, a host's listener of the component's protocol wasn't called
+  for the change at `Initialize`.
 - AudioToolbox converts a MIDI 2.0 event list to MIDI 1.0 for a component that
   reports MIDI 1.0. For one that reports MIDI 2.0, it converts MIDI 1.0
   messages and event lists by CoreMIDI's rules, so MIDI 1.0 that a MIDI 2.0
@@ -6773,8 +6831,10 @@ recorded against the JUCE-built component doesn't reach this one's parameters,
 because JUCE names each parameter by a hash of its own. The context name, the
 CPU load and AUv3 are to come.
 
-Open: no real host has been checked to set MIDI 2.0 as its protocol, so MIDI
-2.0 in is checked only through the test host and AudioToolbox.
+Open: MIDI 2.0 in is checked in one real host, Logic Pro 12.2 with its MIDI 2.0
+setting on, and there for velocities alone. What Logic does with that setting
+off is unchecked, and so is every other host that loads the component out of
+process.
 
 Open: MIDI out is unchecked in a real host, and so is the packet list's
 callback alone, which AudioToolbox on macOS 26.3 never sets alone. On macOS
@@ -6782,10 +6842,12 @@ callback alone, which AudioToolbox on macOS 26.3 never sets alone. On macOS
 at the component's next MIDI out, as it did with Hapto's component, and whether
 a host clears one is unchecked.
 
-To confirm, each chosen by one owner:
+Decided by both owners, and confirmed on 2026-12-28:
 
-- MIDI 2.0 reported only to a host that sets MIDI 2.0 as its own protocol, and
-  MIDI 1.0, which the engine upgrades, to every other host
+- MIDI 2.0 reported while initialized only to a host that set MIDI 2.0 as its
+  own protocol, and MIDI 1.0, which the engine upgrades, to every other host
+- MIDI 2.0 reported while uninitialized to every host that hasn't set MIDI 1.0,
+  at the cost of a conversion to MIDI 2.0 and back for some MIDI 1.0 hosts
 - every value of the host's protocol taken, a value other than MIDI 1.0 and
   MIDI 2.0 counted as no protocol
 - the host's protocol latched at `Initialize` until `Uninitialize`
@@ -6836,6 +6898,12 @@ To confirm, each chosen by one owner:
 - MIDI 2.0 reported to every host, which would have AudioToolbox upgrade a
   MIDI 1.0 host's MIDI by CoreMIDI's rules, so a keyboard would play
   differently in Audio Units than in every other format.
+- MIDI 2.0 reported while uninitialized only to a host that has set MIDI 2.0,
+  which left the velocities of MIDI 2.0 hosts such as Logic Pro at 7 bits.
+- MIDI 2.0 reported while uninitialized only inside macOS's hosting service,
+  which would spare the hosts that load the component in their own process the
+  conversion there and back. The component would have to know the service by the
+  name of its process, which Apple doesn't document.
 - Both callbacks called when a host sets both, which sends a host that keeps
   both every message twice, or the one that the host set last.
 - One list for each render, sized for the block's whole room, which a MIDI 1.0
@@ -7647,12 +7715,14 @@ so a page writes a parameter one way.
   or `onBlur` calls the returned one, which ends the gesture, and two controls
   of one parameter each take a `useParam` of their own, because one result has
   one gesture. The keys and the wheel do nothing during a drag. A slider gets
-  `touch-action: none`, so that a touch drag doesn't scroll the page. The
-  browser's own drag, of a picture or of selected text, takes the pointer that a
-  control captured, so either kind stops it, and text in a control can't be
-  selected. The
-  element gets its ARIA role, state and the parameter's name, and joins the tab
-  order. It needs keys (D107)
+  `touch-action: none`, so that a touch drag doesn't scroll the page. During a
+  drag it cancels the document's `selectstart` event, so that the drag selects
+  none of the page's text. The CSS `user-select: none` on the slider doesn't do
+  that in WebKit, where a drag that begins on such an element still selects the
+  text that it passes. The browser's own drag, of a picture or of selected text,
+  takes the pointer that a control captured, so either kind stops it, and text
+  in a control can't be selected. The element gets its ARIA role, state and the
+  parameter's name, and joins the tab order. It needs keys (D107)
   while it has the focus from the keyboard, which `:focus-visible` matches,
   until a pointer presses it. So a click leaves the host's keys with the host,
   as a range input does. The page's own ref for the element goes in
@@ -7880,7 +7950,9 @@ streams progress through a channel that the page passes.
   on every path of its release, the closures still waiting never run, even those
   that the tick already took, and the handle returns `Ended`, which converts
   into a `String` too. A panic in the drop of what a waiting closure captured
-  is a fault of the instance, and the rest of the release still runs.
+  is a fault of the instance, and the rest of the release, or of the tick that
+  took the closure, still runs. So is a panic in the drop of a result that
+  nothing awaits.
 - **Channels.** A command that takes a `hapto_host::ipc::Channel<T>` streams
   messages to the page that called it, as Tauri's `tauri::ipc::Channel` does,
   and the module keeps it apart from `hapto_host::midi::Channel`. The page
@@ -8472,6 +8544,14 @@ a plugin's notes? (D59, D116) Not checked against C++.
   position and the piano's positions list only where the profile that claims
   them is on, once the plugin offers it (D154). An expression of a type that
   is neither one of the six nor declared is dropped.
+- **An integer note expression.** A host may also send a controller as VST 3.8's
+  `NoteExpressionIntValueEvent`, under VST3's type for that MIDI 2.0 controller.
+  The component reads the low 32 bits of its value as the controller's own, for
+  the six and the declared ones alike. No document says so, but it is what
+  Cubase 16.0.10 sent on 2026-12-25: a MIDI 2.0 device's 0x12345678 on
+  registered controller 1 came as 0x12345678 under type 202001. Cubase sends it
+  in this form both live and from a recording. It sends the six as VST3's own
+  types, from 0 to 1.
 - **Out.** A per-note controller that the plugin sends goes out as its note
   expression, under the same type, if it is one of the six or declared, on
   any channel, and the host named the note. Any other is dropped and counted,
@@ -8482,19 +8562,18 @@ a plugin's notes? (D59, D116) Not checked against C++.
 Open: `Poly` keeps no assignable per-note controller. It doesn't keep playing
 position or the piano profile's positions either, because `Expression::get`
 would read them as the channel controllers of the same numbers. So a voice
-can't read any of these through `Expression::get`. Open: VST 3.8 added
-`NoteExpressionIntValueEvent`, a note expression with a 64-bit value, which the
-component reads only for a note's attribute (D131), because no document says
-how a host scales a per-note controller in it. Open:
-whether Cubase lists the declared controllers, sends them, and records the ones
-that the plugin sends, because the route hasn't been checked in a host yet.
+can't read any of these through `Expression::get`. Open: whether to list the
+declared controllers under types of the plugin's own too, from 100000. Cubase
+16.0.10 records the ones that the plugin or a MIDI 2.0 device sends, and lets a
+user edit them, but it offers a declared controller only on a note that already
+holds it. It offered the same controller on every note under type 100001.
 
 **Alternatives.** The component could list all 512 of VST3's types for
 MIDI 2.0's per-note controllers for every plugin that takes MIDI. It could
 instead list the 17 registered controllers that MIDI 2.0 defines and the six
-don't stand for, with all 256 assignable ones. A host such as Cubase shows
-every listed type in its list of note expressions, so either buries the six,
-and an assignable controller would have no title. The declaration could be a
+don't stand for, with all 256 assignable ones. In a host that shows every
+listed type in its list of note expressions, either would bury the six, and an
+assignable controller would have no title. The declaration could be a
 const of `Plugin` with a default, which breaks no code but splits what a
 plugin takes between `PluginInfo` and the trait. A registered controller that
 one of the six stands for could be listed under MIDI 2.0's type too, so a host
@@ -8553,9 +8632,10 @@ A host reads which articulations a plugin plays through
 `NoteOnOrchestralArticulation::IInfo` (D132). Open:
 `hapto-midi` gives a plugin no way to set an attribute other than a pitch on a
 note that it makes, so only a note that a plugin passes on carries one out.
-Open: none of this has been checked with Cubase 16 and a Hapto plugin, so
-whether Cubase sends a note-off's attribute, and records the ones that a plugin
-sends, is open too.
+Cubase 16.0.10 sent a note-on's articulation in this form on 2026-12-25, after
+the note-on. It passed a MIDI 2.0 device's articulation on live, but recorded
+none, neither the device's nor the plugin's. Open: whether Cubase sends a
+note-off's attribute, which that check didn't cover.
 
 **Alternatives.** The tuning could keep the slot and the host's attribute be
 dropped, or the attribute take it and the tuning be dropped, and each loses
@@ -8596,32 +8676,42 @@ tick, as it reads the latency.
 - **VST3.** Only the VST3 exporter's host reads them today. The component
   implements `NoteOnOrchestralArticulation::IInfo`, whose `getVariationsInfo`
   returns what the engine kept for each channel of each group's event bus. It
-  returns `kResultFalse` for a channel with no articulations, and for a call
-  that the threading rule refuses. The SDK also allows a table of zeros for such
-  a channel, but Cubase 16.0.10 crashes on one. It asks for the table as it adds
-  an instrument track and builds an Expression Map from it, which needs at least
-  two subclasses, and it uses the map without checking that it got one. Once the
-  plugin offers the Orchestral Articulation Profile, it returns them only where
-  the profile is on, and the component lists their note-on attribute types there
-  as note expressions (D154). VST3 numbers its classifications from 0 for
-  attribute type 0x10, so the reserved ones and VST3's seventeenth stay empty.
-  VST3 names no restart flag for it, so a change that a host can see sets
-  `kNoteExpressionChanged`, because note expressions carry a note's
-  articulation, and `kKeyswitchChanged`, because key switches are VST3's older
-  articulations. A change on a channel where a profile keeps them off sets
-  neither (D154).
+  returns `kResultFalse` for a channel with no articulations, for one that plays
+  a single articulation in a single variation, and for a call that the threading
+  rule refuses. The SDK also allows a table of zeros and a table with that
+  single variation, but Cubase 16.0.10 crashes on both. It asks for the table as
+  it adds an instrument track or loads a project and builds an Expression Map
+  from it, which needs at least two variations in all, and it uses the map
+  without checking that it got one. It took a table of two variations of one
+  articulation. So no VST3 host reads a single articulation from the table,
+  though its note expression is still listed where the plugin's profile is on
+  (D154). Once the plugin offers the Orchestral Articulation Profile, it returns
+  them only where the profile is on, and the component lists their note-on
+  attribute types there as note expressions (D154). VST3 numbers its
+  classifications from 0 for attribute type 0x10, so the reserved ones and
+  VST3's seventeenth stay empty. VST3 names no restart flag for it, so a change
+  that a host can see sets `kNoteExpressionChanged`, because note expressions
+  carry a note's articulation, and `kKeyswitchChanged`, because key switches are
+  VST3's older articulations. A change between no articulation and a single one,
+  or on a channel where a profile keeps them off, sets neither (D154).
 - **The MIDI probe.** Its one parameter picks which of two sets of
   articulations it plays on every channel, and it offers the Orchestral
   Articulation Profile on channel 1, so a VST3 host reads them there alone
-  (D154), and a check by hand can watch it read them again.
+  (D154), and a check by hand can watch it read them again. In Cubase 16.0.10
+  that check needs a new track or a reopened project.
 
-Open: which of the two flags makes Cubase 16 read `IInfo` again, because neither
-has been checked in a host. Open: whether to return `kResultFalse` for a table
-with a single subclass too, on which Cubase 16.0.10 would crash in the same way.
-Open: `hapto-midi` decodes no articulation from a note-on, so a plugin reads the
-bits of a note's attribute to learn which one the note asks for. Open: the
-profile's details reply also declares optional features beside its sounds, such
-as its mute controllers and playing position. A plugin declares those through
+Decided by both owners on 2026-12-28: that no VST3 host reads a single
+articulation in a single variation from the table, which is the cost of not
+crashing Cubase 16.0.10.
+
+Open: how Cubase 16 can follow a change of articulations. With both flags set,
+Cubase 16.0.10 read the note expressions again on 2026-12-25 but not `IInfo`,
+which it reads as it makes a track or loads a project. So a track keeps the
+articulations that it began with, and a new one gets the new ones. Open:
+`hapto-midi` decodes no articulation from a note-on, so a plugin reads the bits
+of a note's attribute to learn which one the note asks for. Open: the profile's
+details reply also declares optional features beside its sounds, such as its
+mute controllers and playing position. A plugin declares those through
 `registered_controllers` and `note_controllers`, which D154 lists where the
 profile is on, but no MIDI-CI responder returns the details reply from the
 declarations yet (D24).
@@ -9562,12 +9652,12 @@ stores the value again.
   that changes nothing isn't relayed, and the host hears the snapped value that
   the store holds. Undo records none of it. A parameter made at run time, which
   no host lists, is stored, and the host hears only that its project changed.
-- **A sync from the audio thread.** `AudioParams::sync` writes as
-  `ProgramParams::sync` does: the host re-reads every value at the next tick and
-  records no automation. It's for a change that follows from MIDI that the host
-  records itself, such as a message that changes an instrument's setting. An
-  edit there would put the message's effect in an automation lane too, which
-  Touch would undo a moment later and every playback would write again.
+- **A sync from the audio thread.** `AudioParams::sync` has the host show the
+  value and record no automation (D167). It's for a change that follows from
+  MIDI that the host records itself, such as a message that changes an
+  instrument's setting. An edit there would put the message's effect in an
+  automation lane too, which Touch would undo a moment later and every playback
+  would write again.
 - **Bursts.** Each burst reaches the host as one gesture: a begin, the newest
   value at each tick, and an end at the 60th tick with no new value
   (`RELAY_IDLE_TICKS`), about a second. A controller turned a step at a time, a
@@ -9592,7 +9682,8 @@ stores the value again.
   host's writes of it, all of them and not only those equal to a told value,
   because an echo of an older value would step the parameter back. An Audio
   Units host reads a parameter that it's told of and sends nothing back, so its
-  writes always land.
+  writes always land. A VST3 host also sends back a value that it's only shown,
+  which those shells find by its value (D167).
 - **Edge cases.** A deactivation doesn't end a burst, which ends at its 60th
   quiet tick, because ticks go on. A release, or a host's new handler, ends it
   as it ends a user's gesture. On Linux, a VST3 host that ticks the instance
@@ -9609,12 +9700,14 @@ Open:
 
 - VST3 also has `outputParameterChanges`, which is sample-accurate, and which
   the specification intends for a change that the processor makes. A host that
-  records only those hears nothing of the relay.
+  records only those hears nothing of the relay. Cubase 16 records none of them,
+  so Hapto uses them for a value that the host shouldn't record (D167).
 - The host gets one value per tick, so it records a burst at the tick's rate,
   about 60 a second, and not at the block's.
 - While the relay tells a VST3 host or the JUCE adapter of a parameter, the
-  host's own automation of it is ignored too. Whether a host sends back each
-  told value, and how late, isn't checked against Cubase, Live or Reaper.
+  host's own automation of it is ignored too. Cubase 16 sent back each value
+  that a test plugin told it with `performEdit` (D167). How late isn't measured,
+  and Live and Reaper aren't checked.
 
 To confirm, the choices made beyond the owners':
 
@@ -9631,15 +9724,15 @@ To confirm, the choices made beyond the owners':
 
 **Alternatives.** The relay could have been VST3's `outputParameterChanges`, as
 JUCE's is, which is sample-accurate. But it carries no gesture, which a host's
-touch and latch modes need, and Audio Units and the C interface have nothing
-like it. The option could have covered the processor's own edits too, but a
-processor that calls `edit` asks for the host to record it, and one that doesn't
-calls `sync`. The tick could have scanned every parameter for a flag, as the
-drain does for the UI's edits, but a plugin with thousands of parameters would
-then pay for that at every tick while a controller moves, so the audio thread
-puts each parameter that it writes in a ring, once. The shells could have
-ignored only an echo equal to the last told value, but an echo of an older value
-would still step the parameter back.
+touch and latch modes need, and Cubase 16 doesn't record it (D167). The option
+could have covered the processor's own edits too, but a processor that calls
+`edit` asks for the host to record it, and one that doesn't calls `sync`. The
+tick could have scanned every parameter for a flag, as the drain does for the
+UI's edits, but a plugin with thousands of parameters would then pay for that at
+every tick while a controller moves, so the audio thread puts each parameter
+that it writes in a ring, once. The shells could have ignored only an echo equal
+to the last told value, but an echo of an older value would still step the
+parameter back.
 
 [History](decision-history.md#d144-the-audio-threads-writes-and-the-host)
 
@@ -10314,12 +10407,14 @@ C++.
   proxies (D22). A controller that a profile claims lists only where the
   profile is on, once the plugin offers it, so the declared part changes
   only when the plugin's profiles move one, and the component then restarts
-  with `kMidiCCAssignmentChanged` (D154). Cubase reads the list (D22), but
-  no host has been checked to send a registered controller to a listed
-  parameter or to record one. A host that
-  does is expected to send the controller's 32-bit value over its full scale
-  as the parameter's 0 to 1, which the parameter takes as automation. So 0 is
-  the range's start, full scale its end, and MIDI 2.0's centre
+  with `kMidiCCAssignmentChanged` (D154). Cubase reads the list (D22). On 25
+  December 2026, Cubase 16 sent the RPN of a MIDI file to the listed parameter
+  itself, among the block's parameter changes, each 7-bit value `n` as `n /
+  127`, and recorded no automation of the parameter. It didn't update its own
+  display, so the exporter has it shown the value (D167). A host that sends a
+  MIDI 2.0 controller there is expected to send its 32-bit value over its full
+  scale as the parameter's 0 to 1, which the parameter takes as automation. So 0
+  is the range's start, full scale its end, and MIDI 2.0's centre
   (`0x8000_0000`) just past the normalized middle, which is the centre of a
   linear range and the skew centre of a skewed one. The value keeps the
   precision of the parameter's `f32`, past MIDI 1.0's 14 bits.
@@ -10373,15 +10468,11 @@ C++.
     through the parameter, and `Poly`, which reads the tuning, the pitch bend
     ranges and MPE's configuration itself, doesn't apply a tied one too.
   - **The host.** The engine writes the parameter as the plugin's own sync
-    that asks for no re-read (`AudioParams::sync_untold`), so the host
-    records no automation, because it recorded the message. The tick then
-    asks the host to re-read every value at once for a first move, at most
-    every 10 ticks while tied controllers move, and once more at the first
-    tick after they stop (`Tied::rescan_due`), so a sweep costs a host about
-    six re-reads a second. The JUCE adapter tells its host each moved value,
-    because JUCE has no re-read, and ignores the host's write of the value
-    that it was last told while the plugin's value has moved since, because
-    JUCE's VST3 wrapper writes its copy back.
+    (`AudioParams::sync`), so the host shows the value and records no
+    automation, because it recorded the message (D167). The JUCE adapter
+    ignores the host's write of the value that it was last told while the
+    plugin's value has moved since, because JUCE's VST3 wrapper writes its
+    copy back.
   - **A Program Change.** A tied controller that follows a Program Change in
     the host's MIDI keeps its value when the preset that the Program Change
     loads arrives at the next tick: the tick that takes the Program Change
@@ -10432,7 +10523,7 @@ To confirm, each chosen by one owner:
 To confirm, each chosen by one owner on 2026-12-17 for the engine's route:
 
 - the engine moving a declared controller's parameter in every format, as a
-  sync that the host re-reads and records no automation for, rather than an
+  sync that the host shows and records no automation for, rather than an
   edit that a host in write mode records, or a write that the host isn't
   told of
 - the message taken out of the block once it moves the parameter, as a VST3
@@ -10444,12 +10535,9 @@ To confirm, each chosen by one owner on 2026-12-17 for the engine's route:
   counts and labels promise, rather than its own nearest step
 - the route following VST3's channels, every channel but a profile's claimed
   controller only where the profile is on
-- the host's re-reads at most every 10 ticks while tied controllers move,
-  and once when they stop, with the JUCE adapter ignoring its host's echo of
-  a value that it was told (added by the audit, which found a re-read of
-  every value at every tick during a sweep, about 257,000 reads a second in
-  a VST3 host that lists the controller proxies, and a JUCE host stepping a
-  moving parameter back to the value that it was told)
+- the JUCE adapter ignoring its host's echo of a value that it was told
+  (added by the audit, which found a JUCE host stepping a moving parameter
+  back to the value that it was told)
 - a tied controller after a Program Change written again once the preset
   loads, so the later message wins (added by the audit, which found the
   preset's value overwriting it at the next tick)
@@ -10500,10 +10588,7 @@ entries, where the SDK's conversion truncates the value times the number of
 entries. So a controller that holds an entry of a list lands in another entry,
 which this change leaves as it is, because the conversion is every discrete
 parameter's in VST3. The engine's own route takes M2-115's bins instead, which
-the SDK's truncation matches. Open: the route tells the host of a moved
-parameter through a re-read of every value. A format with a per-parameter event
-that the host doesn't record, such as CLAP's, would tell it of that parameter
-alone, which needs such an event at the C interface first.
+the SDK's truncation matches.
 
 **Alternatives.**
 
@@ -10532,9 +10617,10 @@ alone, which needs such an event at the C interface first.
 - The message could still reach the processor, as it first did. `Poly` and
   a plugin that reads the controller would then apply it twice, once through
   the parameter, as a synth written from the docs' first example did.
-- The host could re-read every value at every tick that follows a move, as
-  a sync asks, which costs a VST3 host that lists the controller proxies a
-  read of thousands of values 60 times a second.
+- The host could re-read every value while tied controllers move, as it did
+  at most about six times a second before it was shown each value (D167).
+  Cubase 16 records those re-reads, and a VST3 host that lists the controller
+  proxies reads thousands of values at each one.
 - Learn could take the route's writes in message order, so the later
   message in a block wins, which would need learn's pass to call the route
   for each message that it doesn't map. A block is a few milliseconds, so
@@ -10556,6 +10642,15 @@ alone, which needs such an event at the C interface first.
   would change which slot learn takes next.
 
 [History](decision-history.md#d150-the-registered-controllers-a-plugin-ties-to-its-parameters)
+
+Open:
+
+- No host has been checked to send a MIDI 2.0 registered controller to a listed
+  parameter at its full resolution.
+- Logic Pro 12.2 with its MIDI 2.0 setting on. It passes each byte message of an
+  RPN on as a MIDI 2.0 control change of its own, which the block's upgrade
+  doesn't join, so the controller doesn't move its parameter there. It drops a
+  registered controller that a device sends it as one MIDI 2.0 message.
 
 ### D154. What a plugin's profiles bring to VST3
 
@@ -10657,8 +10752,10 @@ declares, and lists each profile's items where the profile is on.
   `IMidiMapping2`'s already did (D22), and a note expression's index past the
   new count is refused.
 - **The audio thread.** It reads no profiles, so it takes and sends a
-  declared per-note controller on every channel, because a host sends only
-  the types that it finds listed. The VST3 test host's audio side takes the
+  declared per-note controller on every channel, also where a profile leaves
+  it unlisted. A host may send one that it doesn't find listed. Cubase 16.0.10
+  passed on a device's assignable controller 5 on 2026-12-25 though the plugin
+  listed no such type. The VST3 test host's audio side takes the
   controllers from the plugin's info (D150), so it sends a declared
   registered controller to its parameter on every channel.
 
@@ -12199,13 +12296,12 @@ is unchanged, and it builds everything that ships. The nightly workflow's
   only a release build compiles allocates nothing. So no gate depends on the
   optimiser removing an allocation, and LTO can't change what a gate finds.
 - **Floating point.** Rust doesn't let the optimiser reorder or fuse
-  floating-point operations, so inlining leaves each result as it was. It
-  could change one only by folding a call to the C runtime's `sinf`, `cosf` or
-  `tanf` whose argument became a constant. The example EQ already calls
-  `powf` through `black_box`, so the compiler never folds that one. The
-  golden-file test, which compares the EQ's output exactly and runs on Windows
-  alone, passes in debug, which folds nothing, with the release profile and
-  with this one.
+  floating-point operations, so inlining leaves each result as it was. It could
+  change one only by folding a call to the C runtime's `sinf`, `cosf` or `tanf`
+  whose argument became a constant. The example EQ already calls `powf` through
+  `black_box`, so the compiler never folds that one. The golden-file test, which
+  compares the EQ's output exactly and runs on x86-64 Windows alone, passes in
+  debug, which folds nothing, with the release profile and with this one.
 - **Nothing else depends on the profile.** No test reads the LTO setting, the
   number of codegen units, a binary's size or its symbol names. The `linux`
   job's check of the VST3 module's entry points reads the dynamic symbols of a
@@ -13598,6 +13694,363 @@ a copy, waits for a type that needs it.
 
 [History](decision-history.md#d165-where-a-plain-value-is-kept)
 
+### D167. A value that the host shows and doesn't record
+
+**Question and C++ Seam.** How does a host show a value that MIDI moved, without
+recording automation of it? (D1, D28, D65, D144, D150, H4) The host records the
+MIDI already, so automation of the parameter would hold the movement twice and
+would play against the controller. Before this decision, a learned controller
+told the host nothing, so the host showed the old value. A tied registered
+controller and `AudioParams::sync` asked the host to re-read every value, which
+Cubase records. The C++ Seam told the host nothing of a learned write, or
+relayed it as a gesture (H4).
+
+**Rust.** Each exporter shows the value in the way that its hosts were measured
+to show and not to record. VST3 sends an output parameter change with the block,
+and Audio Units one value event for each parameter at the tick.
+
+- **What was measured.** On 24 December 2026, a test plugin moved five
+  parameters and told the host of each in a way of its own. Cubase 16 on Windows
+  11 recorded it in Touch, Auto-Latch and Cross-Over, and Logic Pro 12.2 on
+  macOS 26.3 in Touch, Latch and Write. In every mode the host recorded the
+  parameter with a gesture and not the one that it wasn't told of, which shows
+  that the test works.
+
+  | Way | Cubase 16 | Logic Pro 12.2 |
+  | --- | --- | --- |
+  | a request to re-read every value | shows it in steps and records it | shows it, records nothing |
+  | an output parameter change, or a value event at the tick | shows it, records nothing | shows it, records nothing |
+  | `performEdit` alone, or a value event on the audio thread | shows it and records it | shows it, records nothing |
+  | a gesture | shows it and records it | shows it and records it |
+  | nothing | shows the old value | shows the old value |
+
+  On 25 December 2026 the finished exporters ran in the same modes. Both hosts
+  showed a learned controller, a sync and a tied controller, and recorded none
+  of them. In Logic the tied controller was seen in Touch alone, because few of
+  its messages arrive (D150).
+- **Which writes.** A learned controller's write while learn's
+  `Config::tell_host` is off, a tied registered controller's (D150), and
+  `AudioParams::sync`. So the rule is that a sync of one parameter shows that
+  parameter, and that a sync through `ProgramParams`, a preset, a loaded state
+  or a host's program asks the host to re-read every value (D1). Undo tells the
+  host of a gesture, and `AudioParams::edit` and learn with `tell_host` on tell
+  it of a burst (D144). A parameter made at run time, which no host lists, isn't
+  shown.
+- **How it travels.** The write puts its parameter in a ring with one place for
+  each parameter, once until it's taken, so nothing is dropped and the number of
+  waiting values has no other limit. `ParamSet::show_values` takes what waits
+  and reads the value then, so a parameter that moved several times is shown
+  once with its newest value. VST3 calls it after each block, and Audio Units at
+  the tick. It is wait-free. If a block and a tick call it at once, one of them
+  takes nothing.
+- **A held parameter.** While the host is in a gesture on the parameter, or has
+  yet to hear of one of the user's, the value waits too, because a value inside
+  a gesture would be recorded with it. An `AudioParams::edit` that waits for the
+  tick holds nothing back, because an edit in every block would then hold a
+  value back for good. A gesture that opens on the main thread at the moment
+  that a block shows a value can still have it inside. A value that the user,
+  the host or a load has replaced since isn't shown.
+- **A tied controller that the host sends itself.** The VST3 exporter lists each
+  tied controller with its parameter, and Cubase 16 sends one there itself,
+  among the block's parameter changes (D150). It records no automation of it and
+  leaves its own display as it was. So once a host has read the list, it's shown
+  each value that it writes to a tied parameter in a block, if the write changed
+  the value (`AudioParams::mapped_write`, with an origin of its own,
+  `Origin::Mapped`). The host doesn't say whether the controller, automation or
+  its user wrote the value, so it's shown the last two as well. In Cubase 16,
+  automation of such a parameter played back smoothly, and a drag of the
+  parameter's slider in Cubase's own window was followed and recorded as before.
+  A host that hasn't read the list is shown none of its own writes.
+- **While no block runs.** A VST3 host takes output parameter changes only
+  during `process`. Once no block has taken what waits for 30 ticks, half a
+  second, the tick drops it and asks the host to re-read every value, once. That
+  is longer than any block that a host plays live. A value that moves in a block
+  leaves with that block, so this is for a sync on another thread while the host
+  doesn't process, and for a host that gives the plugin no list or refuses the
+  value. In such a host a learned controller asks for the re-read too, at most
+  about twice a second, where it told the host nothing before this decision.
+  Cubase may record that re-read, as it recorded each one before.
+- **A refused block shows nothing.** Until the tick that activates it, a VST3
+  effect answers a block with `kResultFalse` (D59), and a host may drop what
+  comes with one. The values wait for the next block.
+- **A value that the host writes back.** Cubase writes each value that it's
+  shown back through `setParamNormalized`, in order and outside the process
+  call. Of 3,763 such writes, half came within 7 ms and the last after 29 ms,
+  and 1,362 came after the plugin had shown a newer value. Hapto's controller
+  writes into the plugin's own store, so an old value would step the parameter
+  back. While the host's song plays, the exporter ignores every controller write
+  anyway (D59). With the song stopped it takes them, so there only this rule
+  keeps an old value off, as it does in the JUCE adapter, whose shell can't tell
+  whether the song plays. The engine keeps the last 64 values that each
+  parameter was shown with for 30 ticks, half a second, and ignores a controller
+  write that repeats one exactly, once for each time it was shown, also when it
+  comes while the song plays. That takes 512 bytes for each parameter. Every
+  other controller write lands as before, and automation through `process`
+  always does. An edit in the host to exactly a value that the host was shown in
+  the last half second and hasn't written back is lost once. Logic wrote nothing
+  back.
+- **The C interface.** `HaptoHost::show_value`, which the plugin calls from
+  `idle`, or a list in the block, `HaptoProcess::shown`, for a caller that can
+  pass the value on only from the thread that processes. A caller that takes
+  neither is asked to re-read every value after half a second, as in a VST3 host
+  that takes no list, and so may one be whose list has no room for every
+  parameter. `HaptoPlugin::take_echo` tells a caller whether a write that it's
+  about to make only sends a shown value back. So `HAPTO_ABI_VERSION` is 5.
+- **JUCE.** JUCE's VST3 wrapper sends a parameter notification as an output
+  parameter change when it comes on the audio thread, and as `performEdit` when
+  it comes on the message thread, which Cubase records. So the adapter takes the
+  block's list in VST3 and notifies JUCE from `processBlock`, and uses the
+  callback in its other formats. The notification takes JUCE's lock on its
+  listeners, as JUCE does itself for the host's automation. The adapter calls
+  `take_echo` for a write on the message thread only, because JUCE brings the
+  host's automation on the audio thread. JUCE drops a write of the value that
+  the parameter already has, so the newest shown value stays remembered after
+  the host has written it back, and an edit back to it within half a second is
+  lost once. JUCE's AAX wrapper sends every notification on as a touch, a value
+  and a release, which is a user's edit to Pro Tools, so the adapter tells Pro
+  Tools of none of these values. Pro Tools then shows the value that it last
+  had, as it did for a learned controller before.
+- **REAPER.** The VST3 exporter shows REAPER nothing, and knows it by the name
+  that the host gives `initialize`. On 29 December 2026, REAPER 7.41 on Windows
+  11 recorded a learned controller in Touch, Latch and Write from the output
+  parameter changes, but only while the plugin's editor was open, and in Touch
+  its automation then held the parameter against the controller. With nothing
+  shown, it recorded none of it in the same modes. The knob that REAPER puts on
+  its track panel follows the plugin's value either way, because REAPER reads it
+  there itself. Its list of sliders in place of the editor follows no value that
+  the plugin moves, a gesture's included. The values are taken and forgotten
+  (`ParamSet::skip_values`), so none counts as shown and no re-read is asked
+  for. The JUCE adapter's VST3 still passes REAPER its values, and REAPER
+  recorded none of those, for a reason that isn't known.
+- **The other shells.** The standalone app has no host, so its tick takes the
+  values and shows them to nobody. In CLAP these would be output events from
+  `process` with no gesture, which its hosts would have to be measured for.
+
+Tests run a learned write and a sync through the VST3, Audio Units and C
+interface test hosts, and a tied controller through the C interface. The VST3
+one also sends a tied controller to its parameter itself, writes the values back
+late, stops processing, gives the plugin no list, refuses the values and takes
+only some of them. `loom` models race a sync against a thread that shows it, two
+threads that show values, a block against the end of a gesture, and a host that
+writes a value back at once against a tick. Allocation tests cover a block that
+shows a value and the write that comes back.
+
+To confirm, chosen by one owner on 24 December 2026:
+
+- output parameter changes for VST3, and one value event for each parameter at
+  the tick for Audio Units
+- the results from Cubase and Logic taken as enough
+- the name `show_value` in the engine and in the C interface
+- version 5 of the C interface, and a re-read for a caller that passes no
+  callback, which is new for a learned controller's write
+- learn's writes shown while `Config::tell_host` is off, and nothing changed
+  while it's on
+- no limit on the number of values that wait
+- the plugin's own `AudioParams::sync` shown too, with the re-read kept for
+  presets, loaded states and `ProgramParams::sync`
+
+To confirm, each chosen in the implementation:
+
+- the re-read after 30 ticks with no block, as for the live values and the MIDI
+  that other threads send
+- a write that repeats a shown value ignored for 30 ticks, with each parameter's
+  last 64 kept
+- a held parameter's value shown only after the gesture
+- the block's list and `take_echo` in the C interface, beside the callback
+- nothing shown in Pro Tools through the JUCE adapter
+- a VST3 host that has read the list of controllers shown each value that it
+  writes to a tied parameter in a block, its own automation included (added on
+  25 December 2026, after Cubase 16 didn't show one)
+- nothing shown in REAPER, which is known by its name (added on 29 December
+  2026, after REAPER 7.41 recorded what it was shown)
+
+Open:
+
+- The other hosts. Live, Studio One, FL Studio, Bitwig and Pro Tools aren't
+  measured, nor is REAPER with a tied controller or a sync. One that ignores
+  output parameter changes shows the old value while it processes, where the
+  re-read reached it. One that records them, or a value event with no gesture,
+  records the movement.
+- The JUCE adapter in a DAW. Its VST3 passes Steinberg's validator, and a small
+  test host outside this repository checked that it shows values, tells the host
+  of no edit and ignores the values written back late. Cubase and Logic haven't
+  run it.
+- What JUCE's VST3 wrapper keeps from the adapter. It doesn't say whether the
+  host gave a list or refused a value, so such a host isn't told at all. In a
+  host that processes on the message thread, it sends each value as an edit. On
+  Linux, a host with no run loop writes the values back on a thread that isn't
+  JUCE's message thread, and an old one then steps the parameter back.
+- A sync while a VST3 host isn't processing reaches the host as a re-read half a
+  second later, where it was the next tick.
+- The dev host logs what a plugin shows through the C interface, but not a VST3
+  plugin's output parameter changes.
+
+**Alternatives.** The engine could have kept the re-read and limited it, as the
+tied controllers' did, but Cubase records one re-read too. The exporter could
+have called `performEdit` alone, which Cubase records. Audio Units could have
+sent its event from the audio thread, which Logic handles the same, but it sends
+one for each block where the tick sends one for each tick, and a listener of the
+host's would run on the audio thread. The write-back could have been ignored
+while the parameter moves, as the relay's is (D144), but the host would then
+lose the user's own edits for as long as a controller moves, and the last value
+comes back after the movement has ended. It could have been compared with the
+newest shown value alone, but up to three were on their way at once. One list of
+the last 256 values of all parameters takes less memory, but twelve parameters
+that move in every block of 64 frames use it up within 29 ms, and old values
+then step them back. The re-read could have come after a sixth of a second, but
+a block of 8,192 frames at 44.1 kHz is longer than that. `sync` could have kept
+its re-read, with a second call for a value to show, but every plugin that moves
+a setting from MIDI would need to know that Cubase records the first one.
+`ProgramParams::sync` could have shown its values too, but it writes a whole
+preset at once, where a re-read costs the host one request, and it runs on
+threads where no block follows. A tied parameter that the host moves itself
+could have been left out of the list, so that the engine's route moves it, but
+the value would then have 14 bits at most. The VST3 shell could have sent the
+host's own value straight back, but the store then wouldn't know it when the
+host writes it back late.
+
+### D168. Windows on Arm
+
+**Question and C++ Seam.** How does a VST3 plugin built with Hapto reach PCs
+with Windows on an Arm processor? (D61, D109, D120, D162) Not checked against
+the C++ Seam. On Windows, JUCE's CMake builds a plugin for one processor at a
+time.
+
+**The two kinds of Arm code.** A process built as Arm64 loads only Arm64
+modules. A process built as Arm64EC loads Arm64EC and x86-64 modules, and
+Windows emulates the x86-64 code in it. It loads no Arm64 module. So a host that
+loads its users' x86-64 plugins in its own process is built as Arm64EC, as
+Cubase is. An Arm64 host, such as Bitwig, needs a separate process for them. A
+plugin that runs as Arm code in every host on an Arm PC therefore needs both.
+Microsoft asks plugin makers for Arm64EC and x86-64. A VST3 bundle keeps each
+processor's module in a folder of its own, and Steinberg's hosting code looks in
+these, in this order:
+
+- an x86-64 host, emulated or not: `x86_64-win`
+- an Arm64EC host: `arm64ec-win`, `arm64x-win`, `x86_64-win`
+- an Arm64 host: `arm64-win`
+
+**Rust.** `cargo hapto build --arch` takes a list of `x64`, `arm64ec` and
+`arm64`, and lays out one bundle that holds a module for each.
+
+- **No `--arch`.** On an x86-64 PC the module is for the target that Cargo is
+  set to. On an Arm PC the bundle holds an Arm64 and an Arm64EC module, because
+  a developer there may have a host of either kind. An x86-64 host that Windows
+  emulates needs `--arch x64` too. An Arm PC here is one whose Rust builds for
+  Arm by default, as rustup sets it up there.
+- **The builds.** Each processor is one `cargo build` with its `--target`, so
+  each has a folder of its own in Cargo's target folder. The command first
+  checks that Rust's standard library is installed for each, and says how to
+  install a missing one before it builds anything. It reads each built module,
+  and fails when one isn't for its processor.
+- **The build tools.** Visual Studio's C++ build tools for ARM64/ARM64EC are one
+  component, which links both. Without it rustc runs whatever `link.exe` the
+  PATH holds, such as Git's, whose error doesn't say what is missing. So a build
+  that fails without the component ends with its name, and `cargo hapto info`
+  has a line, `windows-arm`, for the component and the two Rust targets. The
+  line is optional on an x86-64 PC, and an error on an Arm one.
+- **Telling the modules apart.** The command reads a module's processor from the
+  file. An Arm64EC module's header names x86-64, so the command also reads the
+  module's load configuration, whose pointer to the metadata of mixed code is
+  null in an x86-64 module.
+- **Denormals.** An Arm64EC build flushes them as an Arm64 one does, through
+  the processor's own control register, FPCR. Microsoft's page on the Arm64EC
+  ABI advises against reading or writing that register directly, because
+  Windows maps it to x86-64's MXCSR for emulated code and may use more of its
+  bits later. Windows 11 24H2's own helper for that mapping reads and writes
+  the same register. Hapto sets one bit in it and puts the whole register back
+  after each call from the host.
+- **The page's size.** An Arm64EC module calls WebView2, which is x86-64 code,
+  through small functions that the compiler writes, one for each combination of
+  argument sizes. rustc 1.101 uses one name for two of them that read different
+  registers. One is for a call that takes a pointer and a `RECT`, such as
+  WebView2's `SetBounds`, and the other is for a call that takes a pointer and a
+  `u128`. The linker keeps only one, so the page could get a wrong size, and
+  debug builds of the page's tests and of two example plugins kept the wrong
+  one. After each `SetBounds` by wry, the editor therefore sets the size again
+  with `SetBoundsAndZoomFactor`, whose function has a name of its own.
+- **`validate`.** pluginval's release for Windows is an x86-64 program, which
+  can't load an Arm64 module. So on an Arm PC the command builds the x86-64
+  module alone, and says that it is the one checked. The bundles that `validate`
+  checks go in a folder of their own, `target/hapto/validate/`. In
+  `target/bundle/` they would replace a bundle that holds more modules, and an
+  author who validates last would ship one module.
+- **The app.** `--arch` doesn't change it. winit 0.30 needs a version of
+  windows-sys that doesn't build as Arm64EC. An app loads no plugins, so it
+  needs no Arm64EC build, and one built as Arm64 serves every Arm PC.
+
+CI lints the VST3 exporter, the page's web view, the MIDI device layer and the
+example EQ for both targets on each pull request, from Linux. The full run has a
+lane on GitHub's Arm runner, which runs the tests as Arm64 and as Arm64EC and
+opens the page in WebView2, and a leg of the validators there. Steinberg's
+validator, built as each, loads each module of the example EQ and of the MIDI
+probe. On x86-64 Windows the full run builds both plugins for all three
+processors and checks the bundles' folders. The golden-file parity test runs on
+x86-64 alone, because its file was written with that processor's C runtime.
+
+On 2026-12-25 the tests and the validators passed on the Arm runner, as Arm64
+and as Arm64EC. The tests check there that denormals are flushed and that the
+audio path allocates nothing. The page opened there at the size it was given, as
+Arm64 in debug, and as Arm64EC in debug and in release. `webview2-com-sys` links
+the x86-64 WebView2 loader into an Arm64EC module, and that loader works there.
+Nobody has run an Arm64EC build without the second setting of the size, so what
+the page would look like then isn't known.
+
+Decided by both owners on 2026-12-28:
+
+- The processors are an option of the command and not a key of the manifest.
+- An Arm PC builds Arm64 and Arm64EC.
+- `validate` lays its bundles out apart from the author's on every system.
+- An Arm64EC build writes FPCR directly, against Microsoft's advice.
+- An Arm64EC build sets the page's size a second time, until Hapto's minimum
+  Rust has the compiler's fix.
+
+To confirm, each chosen in the implementation:
+
+- The names `x64`, `arm64ec` and `arm64`, which are Visual Studio's, and not
+  Rust's `x86_64` and `aarch64`.
+- A plain build on an x86-64 PC makes no Arm module, and says nothing about it.
+- A run with `--arch`, and a plain build on an Arm PC, ignore the target that
+  Cargo is set to for the module, as a macOS build does.
+- `--arch` is an error off Windows, and for a run narrowed to the app alone.
+- `validate` checks the x86-64 module on an Arm PC.
+
+Open:
+
+- No DAW on an Arm PC has loaded a Hapto plugin or opened its page yet.
+- The compiler's fault behind the page's size. LLVM fixed it on its main branch
+  on 2026-11-10 (llvm/llvm-project#238613), but LLVM 23, which Rust 1.101 uses,
+  doesn't have the fix. The second setting of the size can go once Hapto's
+  minimum Rust has it. Until then the fault can also affect a plugin's own calls
+  to x86-64 code, when one passes a pointer and then a structure of 16 bytes by
+  value.
+- Whether each DAW on Arm loads the Arm64EC module when the bundle also holds an
+  x86-64 one. In early 2025 a developer reported that REAPER took the x86-64
+  one.
+- pluginval may be able to check the Arm64EC module on an Arm PC too, because it
+  tries every module in a bundle and an x86-64 process can load that one there.
+  Nobody has tried it.
+- The app for an Arm PC from an x86-64 one. On an Arm PC the command builds it
+  as Arm64.
+- The JUCE adapter. On Windows its CMake builds the Rust library for the PC's
+  own processor, whatever processor CMake builds the plugin for.
+
+**Alternatives.** Arm64X is one file that holds an Arm64 and an Arm64EC module,
+and Steinberg's documentation recommends it. Rust has no target for it, so the
+command would build both modules as static libraries and link them itself. Two
+folders give a host the same choice, in files that together are somewhat larger.
+Steinberg's own hosting code looks for Arm64X only in a host built as Arm64EC. A
+key in the manifest could list the processors, so that every build of the crate
+makes them all. But a build for three processors takes three times as long, and
+most builds are for the author's own host. The app's key is in the manifest
+because it says what ships (D162), and a release script can name the processors.
+The command could build an Arm module on every PC whose Rust has the target, but
+then what a build makes would depend on which Rust targets are installed. A
+plugin could ship x86-64 alone, which Windows emulates in an Arm64EC host. But
+an Arm64 host wouldn't load it, and emulation costs the audio thread time.
+`validate` could take `--arch` and go on using `target/bundle/`, but an author
+who left the option out would still lose modules.
+
 ## How to read this
 
 Each rule has an id, the **invariant**, **why** it exists, and its **Rust**
@@ -13739,11 +14192,11 @@ it.
 | --- | --- | --- | --- |
 | Thread | any, the audio thread included | UI | UI for an edit, audio for the processor's `AudioParams::edit` and `sync`, any but audio for a sync (D28, D144) |
 | Snaps | yes | yes | yes |
-| Host told | never, except a learned write through the relay while learn's `Config::tell_host` is on (D144) | begin, value, end | see D1 |
+| Host told | never, except a learned write, which the host shows and doesn't record (D167), or hears through the relay while learn's `Config::tell_host` is on (D144) | begin, value, end | see D1 |
 | Gesture | never | yes, counted (P11) | an edit joins the count (D28); a sync never |
 | Undo | never | one step per gesture | never for a parameter |
 | Surfaces see it | on their next poll, held back while a gesture is open (P12) | at once | an edit at once; a sync on the next poll, held back while a gesture is open (P12, D34) |
-| Must never | block, allocate, make a system call, echo to the host but for a learned write through the relay (D144), open a gesture | run on the audio thread, open a gesture for a click that changes nothing (P5, D32) | record a parameter step |
+| Must never | block, allocate, make a system call, echo to the host but for a learned write (D144, D167), open a gesture | run on the audio thread, open a gesture for a click that changes nothing (P5, D32) | record a parameter step |
 
 An undo or redo replay is a user edit to the host (one complete gesture) and is
 never recorded (U9). A restore and a learned write use the real-units write
@@ -13756,16 +14209,16 @@ silent and leave undo clean. A learned controller must reach the DSP in the
 block it arrived in without touching undo.
 
 **Rust.** The origin is part of the type: the audio thread holds a handle whose
-writes are host-shaped, apart from the processor's own `edit` and `sync`, which
-the host hears at the next tick (D144); the UI handle's user write needs a
-gesture token or a one-shot call; a program write states its intent (D1). C++'s
-"only on the UI thread" gate on host notification was a VST3 artefact. In Rust
-an edit runs on the UI thread, and a sync's re-read request is a flag each
-exporter reads on its own main thread (D28), so the gate goes and the intent
-replaces it. The types that lock (a plain value, a list, the session, a load)
-are `Send` and `Sync`, so the compiler cannot keep them off the audio thread; a
-debug build checks it with the audio-thread mark the exporters hold around the
-block (D67).
+writes are host-shaped, apart from the processor's own `edit`, which the host
+hears at the next tick (D144), and `sync`, which it is shown (D167); the UI
+handle's user write needs a gesture token or a one-shot call; a program write
+states its intent (D1). C++'s "only on the UI thread" gate on host notification
+was a VST3 artefact. In Rust an edit runs on the UI thread, and the re-read
+request of `ProgramParams::sync` is a flag each exporter reads on its own main
+thread (D28), so the gate goes and the intent replaces it. The types that lock
+(a plain value, a list, the session, a load) are `Send` and `Sync`, so the
+compiler cannot keep them off the audio thread; a debug build checks it with the
+audio-thread mark the exporters hold around the block (D67).
 
 Pinned by: `undo_host_param_test` "host automation on an enrolled parameter
 records NOTHING"; `host_parameter_test` "a UI edit notifies the host; a host
@@ -13806,13 +14259,14 @@ does not fan out onChanged; the drain reconciles it once".
 
 [History](decision-history.md#p7-the-host-write-sanitise-clamp-convert-snap-store-publish)
 
-### P8. The restore and learned write: real units, silent
+### P8. The restore and learned write: real units, no gesture
 
 **Invariant.** A restore writes real units directly, with no 0..1 round trip:
 snap, store, publish. A learned controller converts its 0..1 value to real units
-once and writes the same way. Both have every guarantee of P7. A learned write
-stays silent unless learn's `Config::tell_host` is on, and then the relay tells
-the host (H4).
+once and writes the same way, unless the store holds that value already. Both
+have every guarantee of P7. Neither opens a gesture. The host shows a learned
+write and doesn't record it (D167), or hears it from the relay while learn's
+`Config::tell_host` is on (H4).
 
 **Why.** Real to 0..1 to real is not the identity in float on a skewed range,
 which would break "a saved block round-trips exactly".
@@ -13824,10 +14278,11 @@ on a linear, a skewed, and a stepped range".
 
 **Invariant.** User and program writes go through one place, in this order:
 snap; if unchanged, stop; store; queue the host event (user and program edits; a
-sync raises the re-read flag instead, D28); publish to surfaces. Store comes
-before anything can observe the change. Host-shaped writes never pass through
-it, which is structurally why automation cannot echo back to the host. The host
-event carries the snapped value.
+`ProgramParams::sync` raises the re-read flag instead, D28, and an
+`AudioParams::sync` has the host show the value, D167); publish to surfaces.
+Store comes before anything can observe the change. Host-shaped writes never
+pass through it, which is structurally why automation cannot echo back to the
+host. The host event carries the snapped value.
 
 **Why.** Store-before-notify: no reader ever sees a notification older than the
 value (`e3980d1`). One path means one place to get the order right. For user and
@@ -14921,13 +15376,14 @@ documented".
 ### L7. Which origin a learned write uses
 
 **Invariant.** A host-projected parameter is written on the audio thread in the
-block the message arrived in, as a learned write (P8): no gesture, no undo, no
-host notification (unless the relay is on, H4); surfaces follow on their next
-poll. Any other target is written on the UI thread inside one gesture per burst,
-so a sweep is one undo step. A burst opens once and closes once: after an idle
-period (15 poll ticks), an unmap, a detach or the engine's end
-(`seam_MidiLearnEngine.h:138-145`); a close that arrives inside the open lands
-after it. Which tier a target uses is decided once, at registration.
+block the message arrived in, as a learned write (P8): no gesture and no undo.
+The host shows the value and doesn't record it (D167), or hears it as an edit
+while the relay is on (H4); surfaces follow on their next poll. Any other target
+is written on the UI thread inside one gesture per burst, so a sweep is one undo
+step. A burst opens once and closes once: after an idle period (15 poll ticks),
+an unmap, a detach or the engine's end (`seam_MidiLearnEngine.h:138-145`); a
+close that arrives inside the open lands after it. Which tier a target uses is
+decided once, at registration.
 
 **Why.** Learned control must reach the DSP without a UI round trip. It must add
 no undo step on the audio-thread tier, and at most one per sweep on the UI tier
@@ -15166,11 +15622,11 @@ before any session participant".
 
 ### H4. The learn host relay
 
-**Invariant.** Telling the host about learned writes is off by default. When on,
-it brackets each burst as one host gesture (begin, the latest value per tick,
-end on idle), skips a burst that starts while the user holds a gesture, stands
-down at the tick when a drag has begun mid-burst, and always sends begin before
-end.
+**Invariant.** Telling the host about learned writes as edits is off by default.
+When on, it brackets each burst as one host gesture (begin, the latest value per
+tick, end on idle), skips a burst that starts while the user holds a gesture,
+stands down at the tick when a drag has begun mid-burst, and always sends begin
+before end.
 
 **Why.** Most hosts do their own MIDI mapping and do not want a competing edit
 stream. C++ checked for a drag only on a tick that carried a value
@@ -15181,7 +15637,8 @@ Pinned by: `midi_membrane_test` "midi: the host-notify relay is off by default",
 the relay stays out of the way while the user owns the value".
 
 **Rust.** Learn's `Config::tell_host` turns the relay on, and the processor's
-own `AudioParams::edit` shares it (D144). The relay only notifies; it never
+own `AudioParams::edit` shares it (D144). While it's off, the host shows a
+learned value and doesn't record it (D167). The relay only notifies; it never
 stores again. The C++ relay re-entered the host write from the UI thread, which
 could overwrite a newer value the audio thread had stored, and sent the
 unsnapped value for stepped parameters. The Rust relay tells the host the

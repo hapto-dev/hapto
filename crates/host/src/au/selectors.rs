@@ -200,7 +200,9 @@ pub(super) unsafe extern "C-unwind" fn lookup<P: Plugin>(selector: i16) -> Audio
 /// Builds the processor for the buses' formats and the maximum frames per
 /// slice, and the render's buffers.
 extern "C-unwind" fn initialize<P: Plugin>(instance: &Instance<P>) -> i32 {
-    instance.call_main(kAudioUnitErr_FailedInitialization, |engine| {
+    let _entered = instance.enter();
+    let mut reports_another = false;
+    let status = instance.call_main(kAudioUnitErr_FailedInitialization, |engine| {
         if instance.is_initialized() {
             return Ok(());
         }
@@ -220,9 +222,6 @@ extern "C-unwind" fn initialize<P: Plugin>(instance: &Instance<P>) -> i32 {
         // one that it sets later finds room.
         let midi_out =
             sends_midi::<P>().then(|| Lists::new(engine.midi_out_room(), P::INFO.midi_groups));
-        // Before the instance counts as initialized, so a render reads the
-        // latched protocol.
-        instance.latch_protocol();
         // A render refuses a block until the instance is initialized, so it
         // holds no buffers now and this doesn't wait.
         *instance.shared.buffers.hold() = Some(Buffers::new(
@@ -231,9 +230,16 @@ extern "C-unwind" fn initialize<P: Plugin>(instance: &Instance<P>) -> i32 {
             max_frames,
             midi_out,
         ));
-        instance.shared.initialized.store(true, Ordering::Release);
+        reports_another = instance.mark_initialized();
         Ok(())
-    })
+    });
+    if reports_another {
+        // Notified here and not in the body, which can run on the main thread
+        // while this thread waits for it. A listener there that needed a lock
+        // of this thread's would never get it.
+        instance.notify(Property::MidiProtocol, kAudioUnitScope_Global, 0);
+    }
+    status
 }
 
 /// Takes the processor back, and frees the render's buffers and the MIDI
@@ -245,15 +251,13 @@ extern "C-unwind" fn uninitialize<P: Plugin>(instance: &Instance<P>) -> i32 {
     if instance.shared.render_thread.load(Ordering::Acquire) == render::this_thread() {
         return kAudioUnitErr_CannotDoInCurrentContext;
     }
-    instance.call_main(OK, |engine| {
-        if !instance.shared.initialized.swap(false, Ordering::AcqRel) {
+    let _entered = instance.enter();
+    let mut reports_another = false;
+    let status = instance.call_main(OK, |engine| {
+        let Some(another) = instance.mark_uninitialized() else {
             return Ok(());
-        }
-        if instance.unlatches_another() {
-            // The component reports the protocol that the host set while the
-            // instance was initialized.
-            instance.notify(Property::MidiProtocol, kAudioUnitScope_Global, 0);
-        }
+        };
+        reports_another = another;
         // A render that runs holds the buffers, and this waits for it with no
         // lock held, because its notifications may call back in.
         let mut buffers = instance.shared.buffers.hold();
@@ -264,7 +268,14 @@ extern "C-unwind" fn uninitialize<P: Plugin>(instance: &Instance<P>) -> i32 {
             engine.deactivate(&main);
         }
         Ok(())
-    })
+    });
+    if reports_another {
+        // Notified here for the reason that `initialize` gives, and because a
+        // listener may initialize the instance again, which needs the body to
+        // have taken the processor back.
+        instance.notify(Property::MidiProtocol, kAudioUnitScope_Global, 0);
+    }
+    status
 }
 
 /// Returns a property's size and whether a host may set it. Both are written

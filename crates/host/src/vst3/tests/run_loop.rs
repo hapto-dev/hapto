@@ -1,10 +1,11 @@
 //! Tests the engine's timer on a host's run loop, through a component: a timer
 //! that runs until release, a second start, a tick on the wrong thread, a
 //! release inside a tick or on another thread, a release past panics as
-//! waiting closures drop, a release under the audio thread's mark, and a run
-//! loop that refuses the timer. Then where a Linux host passes its run loop:
-//! in the factory's context, in `initialize`'s, only in views' frames, or
-//! nowhere.
+//! waiting closures drop, a release from inside one of the closures, a release
+//! under the audio thread's mark, and a run loop that refuses the timer. Then
+//! where a
+//! Linux host passes its run loop: in the factory's context, in
+//! `initialize`'s, only in views' frames, or nowhere.
 
 use std::cell::{Cell, RefCell};
 
@@ -199,6 +200,38 @@ fn panics_as_two_waiting_closures_drop_each_count_and_the_release_still_runs() {
         run_loop.intervals().is_empty(),
         "the release unregistered the timer"
     );
+    let idles = probe(|state| state.idles);
+    run_loop.fire();
+    assert_eq!(probe(|state| state.idles), idles, "and nothing ticks it");
+}
+
+thread_local! {
+    /// The instance's last reference, which a closure drops.
+    static LAST: Cell<Option<ComPtr<IComponent>>> = const { Cell::new(None) };
+}
+
+/// A closure's dialog runs the host's messages, so the host can release the
+/// instance while the closure runs. The closures behind it, which the tick
+/// took before the release, each drop in a guard of their own too.
+#[test]
+fn a_release_inside_a_closure_catches_each_panic_as_those_behind_it_drop() {
+    let (component, run_loop) = on_a_run_loop();
+    let handle = probe(|state| state.handle.take()).expect("the plugin's handle");
+    LAST.set(component.to_com_ptr::<IComponent>());
+    drop(component);
+    assert_eq!(handle.post(|_| drop(LAST.take())), Ok(()));
+    for _ in 0..2 {
+        let captured = PanicsOnDrop;
+        let posted = handle.post(move |_| {
+            let _ = &captured;
+        });
+        assert_eq!(posted, Ok(()));
+    }
+    let faults = thread_faults();
+    run_loop.fire();
+    assert_eq!(thread_faults(), faults + 2, "each drop's panic, caught");
+    assert_eq!(handle.post(|_| ()), Err(Ended), "the instance has ended");
+    assert_eq!(probe(|state| state.drops), 0, "the plugin leaked");
     let idles = probe(|state| state.idles);
     run_loop.fire();
     assert_eq!(probe(|state| state.idles), idles, "and nothing ticks it");

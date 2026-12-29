@@ -13,7 +13,7 @@ use std::process::{Command, ExitStatus, Stdio};
 use anyhow::{Context as _, Result, bail};
 use clap::ArgAction;
 
-use crate::bundle::{self, Component, ComponentBundle, Folder, Output, Profile};
+use crate::bundle::{self, Component, ComponentBundle, Folder, Output, Profile, Purpose};
 use crate::tool;
 use crate::workspace::Workspace;
 
@@ -136,6 +136,7 @@ pub(crate) fn run(options: Options) -> Result<()> {
         options.page,
         Profile::Release,
         &BUNDLES,
+        Purpose::Validation,
     )?;
     let bundle = bundles.vst3.context("the build laid out no VST3 bundle")?;
     let pluginval = pluginval_to_run(options.pluginval, std::env::var_os("PLUGINVAL"));

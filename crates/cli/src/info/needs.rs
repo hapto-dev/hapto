@@ -87,16 +87,53 @@ pub(super) fn msvc_toolchain() -> Need {
 }
 
 /// Returns the need for Visual Studio's C++ build tools, which Rust links
-/// with on Windows.
-pub(super) fn msvc() -> Need {
+/// with on Windows. On an Arm PC, `on_arm`, it links with the tools for Arm,
+/// which the workload leaves out.
+pub(super) fn msvc(on_arm: bool) -> Need {
+    let arm = if on_arm {
+        " and the latest C++ ARM64/ARM64EC build tools"
+    } else {
+        ""
+    };
     Need {
         name: "msvc",
-        fix: "Install Visual Studio's Build Tools, with the Desktop development with C++ \
-              workload, from https://visualstudio.microsoft.com/visual-cpp-build-tools/. Rust \
-              links with its C++ tools."
-            .to_owned(),
+        fix: format!(
+            "Install Visual Studio's Build Tools, with the Desktop development with C++ \
+             workload{arm}, from https://visualstudio.microsoft.com/visual-cpp-build-tools/. Rust \
+             links with its C++ tools."
+        ),
         oldest: &[],
         only: None,
+        debian: None,
+    }
+}
+
+/// What to do without Visual Studio's C++ build tools for Arm, which hold
+/// those for Arm64 and for Arm64EC.
+pub(super) const ARM_TOOLS: &str = "In Visual Studio's installer, add the latest C++ \
+                                    ARM64/ARM64EC build tools, which Rust links a module for \
+                                    Windows on Arm with.";
+
+/// Returns the need for what builds a module for Windows on Arm. `missing`
+/// lists the Rust targets that aren't installed, and `tools` says whether
+/// Visual Studio's build tools are. A build needs it on an Arm PC, `on_arm`,
+/// and elsewhere only when it names an Arm processor.
+pub(super) fn windows_arm(missing: &[&str], tools: bool, on_arm: bool) -> Need {
+    let mut fixes = Vec::new();
+    if !missing.is_empty() {
+        fixes.push(format!("Run rustup target add {}.", missing.join(" ")));
+    }
+    if !tools {
+        fixes.push(ARM_TOOLS.to_owned());
+    }
+    Need {
+        name: "windows-arm",
+        fix: fixes.join(" "),
+        oldest: &[],
+        only: (!on_arm).then_some(
+            "Only cargo hapto build with --arch arm64ec or --arch arm64 needs it, for Windows on \
+             Arm.",
+        ),
         debian: None,
     }
 }

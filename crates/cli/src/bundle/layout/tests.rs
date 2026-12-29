@@ -13,6 +13,7 @@ fn the_bundle_holds_the_module_under_its_architecture() {
     for (layout, arch, module) in [
         (&PE, Arch::X86_64, "x86_64-win/Gain.vst3"),
         (&PE, Arch::Aarch64, "arm64-win/Gain.vst3"),
+        (&PE, Arch::Arm64Ec, "arm64ec-win/Gain.vst3"),
         (&ELF, Arch::X86_64, "x86_64-linux/Gain.so"),
         (&ELF, Arch::Aarch64, "aarch64-linux/Gain.so"),
         (&MACH_O, Arch::X86_64, "MacOS/Gain"),

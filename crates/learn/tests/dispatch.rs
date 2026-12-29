@@ -1059,7 +1059,8 @@ fn every_fourteen_bit_nrpn_value_reads_centre_anchored_fine_or_coarse() {
 }
 
 #[test]
-fn a_learned_write_reaches_the_host_only_when_learn_tells_it_and_one_made_at_run_time_never_does() {
+fn a_learned_write_is_an_edit_to_the_host_only_when_learn_tells_it_and_one_made_at_run_time_never_is()
+ {
     use hapto_params::{Declarer, FloatDecl, HostEvent};
     for tell_host in [false, true] {
         let mut config = Config::default();

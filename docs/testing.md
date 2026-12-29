@@ -37,7 +37,7 @@ cd page && npm ci && npm run typecheck && npm test                   # pull requ
 cd examples/gain/page && npm ci && npm run typecheck && npm test && npm run build   # pull request: the gain's page
 cd examples/scope/page && npm ci && npm run typecheck && npm test && npm run build   # pull request: the scope's page
 NIGHTLY=nightly-2026-11-04 cargo xtask frames   # pull request (the stack frames lane): no frame that a guard test instantiates holds a copy of a large value that it shouldn't. On Windows or macOS, run `rustup target add x86_64-unknown-linux-gnu --toolchain nightly-2026-11-04` first (section 6)
-cargo test -p hapto-webview --features helper --test hidden_window -- --ignored   # by hand on Windows, in the macOS leg of `rust`, and in the linux and coverage lanes under xvfb-run: the page in a real WebView2, in WKWebView on the main thread, or in WebKitGTK through the page's helper, in windows never shown, except that on Linux two tests map theirs to read the page's pixels and send it keys through XTest
+cargo test -p hapto-webview --features helper --test hidden_window -- --ignored   # by hand on x64 Windows, in the `windows on arm` lane, in the macOS leg of `rust`, and in the linux and coverage lanes under xvfb-run: the page in a real WebView2, in WKWebView on the main thread, or in WebKitGTK through the page's helper, in windows never shown, except that on Linux two tests map theirs to read the page's pixels and send it keys through XTest
 cargo test -p hapto-example-gain --test page -- --ignored              # by hand, Windows, with the gain's page built: the same, for its page
 cargo test -p hapto-bridge --release --test frame_text -- --ignored --nocapture   # by hand: the size of a large bound value's frame and the time that a tick takes to send it, beside the same value written through a `serde_json::Value` and written once with `serde_json::to_string`
 cargo test -p hapto-host --all-features --lib system_menu -- --ignored   # full run, in the Windows leg of `rust`, and by hand on Windows after a change to the system's menu: the menu pops up over a hidden window, and keys that each test posts choose an item in a submenu, the item after the submenu, or nothing. Leave the desktop alone while they run. If a menu stays up, click outside it to close it, and run the tests again
@@ -48,7 +48,7 @@ cargo test -p hapto-midi-devices --test by_hand -- --ignored --nocapture --test-
 cargo test -p hapto-midi-devices --lib each_device_keeps_its_entity_and_a_source_pairs_with_its_entitys_destination -- --ignored --nocapture   # by hand on macOS, with a device, or an IAC bus that a person turns on (Audio MIDI Setup, MIDI Studio, IAC Driver, Device is online): every listed device keeps the entity that CoreMIDI reports for its endpoint, and a source whose entity has destinations pairs with the destination at its index, the entity's last for a source past it, or nothing if that one isn't listed. A line names each device and its pair, with their ids and entities. With a USB device whose ports are named by direction, its input pairs with its own output. With two USB devices of one name, `every_input_shows_the_output_that_pairs_with_it` above names the output id that each input pairs with, and after one device is unplugged the other's input pairs with the same output id as before, so an id that changes is a failure
 HAPTO_MIDI_SERVICES_HOST=<user@pc> scripts/run-midi-services-tests.sh   # by hand, Windows, with SSH access as an administrator to a PC on Windows 11 25H2 or later: builds the Windows MIDI Services backend's tests here and runs them on the PC, each for at most five minutes. With Microsoft's DLL beside the tests, they check that a list opens through Windows MIDI Services, the service runs, and the list holds the service's General MIDI Synth. A MIDI 2.0 loopback pair that a test makes is listed whole in each direction and leaves the list when it is removed. A virtual MIDI 2.0 device that a test makes is listed in the directions of its active function blocks, and its list follows a block that it turns on and a new name. A note sent into a loopback pair reaches an input on the other side on its group, and a long SysEx arrives whole. A message stamped in the past lands at its stamp's frame. An input closes and opens again while messages flow, two inputs of one device share its connection until the last closes, and an input whose device leaves closes at the tick. What an output sends into a loopback pair reaches the other side as MIDI 2.0 on its group, a SysEx longer than one send holds arrives whole, and closing the output ends its notes and pedals on their group. With two loopback pairs, each packet names the slot of the input that it came in on, and a send to one output's slot reaches that pair alone. The app's own endpoint is listed to another session on the service and to neither of the app's own lists, and goes when it drops. That session discovers its name, product instance id, identity and blocks, gets one notification for a Stream Configuration Request, and none for a missing block, and its notes reach the app's input with no stream message among them, while what the app sends reaches the session and doesn't come back. A second endpoint with a product instance id that one has is refused before the service sees it. An endpoint whose id the service cuts to 32 characters is left out of the app's lists through either API, each copy's id to _9 after an id of 30 characters is made, ids that the service keeps alike are taken, a gone endpoint's id hides no other app's later endpoint, an id whose device never opened stays taken, and a discovery of every block, before any endpoint discovery, gets every block. Through the standalone app's test binary, a MIDI-CI Discovery and a Profile Inquiry sent to the endpoint get a plugin's replies there. A second endpoint with an id that another app's device has is refused too. Last, three tests restart the MIDI service: the endpoint, whose id the service cuts, is gone and is made again, the app makes its endpoint again and opens its input with it, and an input opens and reads again. Without the DLL, they check that a list can't open through it
 cargo hapto build -p hapto-example-synth --install   # by hand, Windows in Cubase and REAPER, macOS in Logic: the synth's three factory presets in the host's preset menu, each choice heard and named; on a fresh instance Pluck chosen first and heard, since Init is the synth's defaults; a project saved after a change and opened again with the change kept and the preset named, and one saved with a user's preset current opened again with that preset still sounding, also after five seconds of playback, a stop and a second start, because a program that the host sends back that late replaces it; in an opened project, after two seconds of playback, the first preset chosen in the menu heard; a Program Change on the track choosing a preset, and in Cubase, which routes Program Change to the program list, the preset that it names heard, since nothing loading means that Cubase sends it only in the process queue, which Hapto ignores; and the host's own preset file saved and loaded back
-cargo hapto build -p hapto-example-midi-probe --install   # by hand, Windows: the MIDI probe in a real host, its notes, expressions and controllers heard and every message echoed back out, and its articulations read again when its parameter switches them
+cargo hapto build -p hapto-example-midi-probe --install   # by hand, Windows: the MIDI probe in a real host, its notes, expressions and controllers heard and every message echoed back out, and its articulations read again when its parameter switches them, which Cubase 16.0.10 does only for a new track or a reopened project
 cmake -S .github/juce-adapter -B <folder> -DHAPTO_CHECK_PLUGIN=midi-probe -DHAPTO_CHECK_JUCE_COMMIT=<the commit bench/ pins>   # by hand, Windows: the same probe through the JUCE adapter, built with `cmake --build <folder> --config Release`
 cargo run -p hapto-example-midi-probe --features standalone   # by hand, Windows: the probe as an app on the computer's MIDI devices, its echo sent to the system's synth. On Windows 11 25H2 or later with Windows MIDI Services and Microsoft's DLL beside the probe, its own MIDI 2.0 endpoint, which Windows MIDI Services' tools list with its function block, identity and product instance id
 cargo hapto dev -p hapto-example-gain   # by hand, Windows, Linux and macOS: the gain standalone with its page from Vite, restarted with its saved block after a change to Rust
@@ -83,17 +83,17 @@ and `app-…`, are safe to delete.
 `.github/workflows/ci.yml` runs in two sizes.
 
 **A pull request** takes a thin gate: what a developer's own Windows machine
-cannot show, and the checks that cost seconds. In December 2026 it took a
-median of 11 minutes, most of it the `linux` lane. Its lanes are `linux`, the
-macOS leg of `rust` (six steps: Clippy with all features, Clippy of the MIDI
-devices for Windows, Clippy of the Audio Units exporter alone, an audio output
-for the app's test, Test, and the page in a real web engine), `core builds
-alone`, `stack frames`, `loom models`, `benchmarks`, `page`, `hapto.h` and
-`protocol shape history`. It runs once the pull request is ready for review.
-A draft runs nothing, and `main` is not tested again after a merge: the squash
-of a branch rebased onto `main` is the tree its pull request tested. So before
-a pull request, the commands above marked for it are run on the developer's
-machine, where they cover Windows.
+cannot show, and the checks that cost seconds. In December 2026 it took a median
+of 11 minutes, most of it the `linux` lane. Its lanes are `linux`, the macOS leg
+of `rust` (six steps: Clippy with all features, Clippy of the MIDI devices for
+Windows, Clippy of the Audio Units exporter alone, an audio output for the app's
+test, Test, and the page in a real web engine), `core builds alone`, `stack
+frames`, `loom models`, `benchmarks`, `page`, `hapto.h`, `windows on arm
+(clippy)` and `protocol shape history`. It runs once the pull request is ready
+for review. A draft runs nothing, and `main` is not tested again after a merge:
+the squash of a branch rebased onto `main` is the tree its pull request tested.
+So before a pull request, the commands above marked for it are run on the
+developer's machine, where they cover Windows.
 
 **The full run** is the same workflow started by hand, from any branch. It
 takes every lane in the table, the Windows leg of `rust`, every step of both
@@ -139,11 +139,13 @@ takes a minute or two and one hung for 23 minutes.
 | `linux` | The code is formatted. Every crate builds with its default features, which build the examples as VST3 modules, and passes clippy, its tests, gates and matrix on Linux. The VST3 view's tests run in Xvfb's X server. The example EQ's module exports the entry points that a host looks for. The example gain's and the example scope's page bindings match their code, as `cargo hapto check` finds through each one's standalone app. The MIDI device layer's ALSA backend passes its tests against the sequencer, with devices of the tests' own. The runner's Azure kernel has no sound, so `scripts/run-sequencer-tests.sh` runs them in a VM booted with Ubuntu's generic kernel, on the runner's KVM. The page opens in WebKitGTK through its helper, in Xvfb's X server, as the page's tests say (the `hidden_window` line above). The gain's, the MIDI probe's and the scope's standalone apps build and pass clippy with hapto-standalone's `dev-host` and `pipewire` features on. The app runs in Xvfb's X server, plays a block to ALSA's null device, and quits keeping its saved block once its stdin closes, and so does its dev host, whose bar and settings window each open in a helper of their own (`crates/standalone/tests/app.rs`). Against a PipeWire of its own, with a null sink as its audio output and WirePlumber to link the app's node to it, the app's PipeWire client starts, plays and stops its node three times, once directly and once under valgrind, and the app and its dev host play a block through PipeWire (`scripts/run-audio-server-tests.sh`). |
 | `hapto.h` | The header compiles as C11 and C++11 for x86_64 and aarch64, so its size and offset assertions hold for both. |
 | `cross check` (aarch64 Linux, aarch64 Android) | The core, the bridge and the C interface type-check for those targets. On Android, where the app doesn't run, `hapto-standalone` builds with no warning, its stub `main` and tests included. Nothing is linked or run. |
+| `windows on arm (clippy)` | No warning in the VST3 exporter, the page's web view, the MIDI device layer and the example EQ, with the crates under them, for Windows on Arm, as Arm64 and as Arm64EC. It runs on Linux and links nothing, so it shows that the code compiles and not that it runs. The app is left out, because winit doesn't build as Arm64EC. |
+| `windows on arm` | Every test passes in debug on an Arm PC, as Arm64, and as Arm64EC for every crate that doesn't link the app. The golden-file parity test is left out of both, because its file was written with the x86-64 C runtime. The page opens in WebView2 at the size it was given, as Arm64 in debug, and as Arm64EC in debug and in release. |
 | `cargo deny` | Every dependency of the workspace has a licence `deny.toml` lists, no advisory applies to any crate in the tree, unsound code included (four are named there: two in the benchmark harness, one in the GTK bindings' macros, and one in GLib's bindings, whose unsound iterator nothing in the tree makes), no source is outside crates.io. It does not read `fuzz/`, which is outside the workspace and whose libFuzzer is under NCSA. |
 | `coverage` | Line coverage of the code Linux builds is at least 92 % (see [Coverage](#coverage)), the ALSA backend's sequencer tests counted from the VM they run in, and the page's tests from Xvfb, as in `linux`. |
-| `plugin validators` (Windows, Linux, macOS): pluginval | pluginval 1.0.4, pinned by hash, passes the example EQ's VST3 bundle and the MIDI probe's at strictness level 5 without a GUI, run in the validator's own process, through `cargo hapto validate`, which lays each bundle out as an author's is. The probe takes and sends MIDI, so its controller proxies, note expressions and event buses are checked too. It does not show what a real host does with them. |
+| `plugin validators` (Windows, Windows on Arm, Linux, macOS): pluginval | pluginval 1.0.4, pinned by hash, passes the example EQ's VST3 bundle and the MIDI probe's at strictness level 5 without a GUI, run in the validator's own process, through `cargo hapto validate`, which lays each bundle out as `cargo hapto build` does. The probe takes and sends MIDI, so its controller proxies, note expressions and event buses are checked too. pluginval has no Arm build for Windows, so on the Arm PC it checks the x86-64 module under emulation. It does not show what a real host does with them. |
 | `plugin validators` (macOS): auval | `auval -strict`, which macOS ships, passes the example EQ's Audio Units component as an `aufx` and the MIDI probe's as an `aumu`, each loaded in `auval`'s own process and then out of process (`-oop`), as macOS loads some components for a host. It runs through `cargo hapto validate`, which installs each component for the runner's user and has macOS read its components again first. |
-| `plugin validators` (Windows, Linux, macOS): The Steinberg validator | The Steinberg validator, built from the VST3 SDK at a pinned commit, passes the same bundles. Each run goes on whether or not one before it passed. |
+| `plugin validators` (Windows, Windows on Arm, Linux, macOS): The Steinberg validator | The Steinberg validator, built from the VST3 SDK at a pinned commit, passes the two plugins' bundles from `cargo hapto build`. On Windows each is built with `--arch` for all three processors, and the lane fails unless it holds a folder for each. On the Arm PC a plain build makes an Arm64 and an Arm64EC module, and the validator is built as each, so it loads both. Each run goes on whether or not one before it passed. |
 | `cargo hapto init` (Windows, Linux, macOS) | Each crate that `cargo hapto init` writes, an effect and an instrument, each with its page and without it, builds with this checkout's crates, passes Clippy with the stack lints that it turns on and passes its own tests, a page's map matches its declarations, and the page type-checks and builds, so a change to the crates cannot break the template unseen. The quick start's change, made to a new effect from the page's own `diff` blocks, builds and passes too, its page included, so the page's change cannot stop working unseen. An effect with a plain value at its size limit inside seven structs passes Clippy, and loads a project that holds it on a stack of 1 MiB. No file of an effect's release bundle holds a path in the crate, the checkout or the home folder, for a build without debug information. An ordinary test of the command applies the blocks alone, with no build, so a template that moves away from them fails in every run. |
 | `benchmarks` | On a pull request, no benchmark's instruction count grew more than 2 % against the base (see [Benchmarks](#benchmarks)). |
 | `core builds alone`: No window, WebView or host dependency | No core crate or `hapto-bridge` links a window, WebView, UI toolkit or plugin-format crate, and no crate depends on one of its own layer or above (see [Repository checks](#repository-checks)). |
@@ -433,7 +435,7 @@ the same on every system, and `hapto-host`'s allocation gate renders through it
 on macOS.
 
 The example EQ's parity output must also equal its golden file. That test runs
-on Windows only.
+on x86-64 Windows only.
 
 ### Real-time sanitizer
 
@@ -647,12 +649,18 @@ Two tools cover what real threads cannot make happen on demand:
     own (`crates/learn/src/capture/tests.rs`,
     `crates/learn/tests/exclusive.rs`);
   - the parameters' host event queue: a drain racing a gesture hears one
-    balanced bracket (`crates/params/src/host_events.rs`);
+    balanced bracket, and the parameter counts as edited until the drain has
+    told the host of the end (`crates/params/src/host_events.rs`);
   - the same queue's relay: a drain racing the audio thread's edits of three
     parameters hears each one's newest value, and no parameter twice, and
     leaves the ring empty; two writers lose no parameter in a ring of two; and a
     drain made while the audio thread edits leaves the ring in step with the
     flags (`crates/params/src/host_events.rs`);
+  - the values that the host is shown: the audio thread's syncs race a thread
+    that shows them, and the host ends with the newest value; two threads that
+    show values at once show and remember each one once; and a value that the
+    host writes back as soon as it has it is recognised, once
+    (`crates/params/src/shown.rs`);
   - the parameters' count-then-value read: a read never has a count newer than
     its value (`crates/params/src/set/tests.rs`);
   - the parameters' store under two writers: a user's write on the UI thread
@@ -661,10 +669,10 @@ Two tools cover what real threads cannot make happen on demand:
     the race returns one writer's value with that writer's origin
     (`crates/params/src/set/tests.rs`);
   - the parameters' writes with a step between store and publish: a user's
-    write and a sync race a reader that compares counts, takes the re-read
-    request and drains the host queue. The reader never shows a count or a
-    request newer than the value, and the store always holds at least the value
-    the host heard (`crates/params/src/set/tests.rs`);
+    write and a `ProgramParams` sync race a reader that compares counts, takes
+    the re-read request and drains the host queue. The reader never shows a
+    count or a request newer than the value, and the store always holds at least
+    the value the host heard (`crates/params/src/set/tests.rs`);
   - the exporters' audio slot: a block racing an activation sees one whole
     processor. A panicking block racing one marks only its own processor
     (`crates/host/src/boundary/loom_models.rs`,
@@ -1019,7 +1027,7 @@ fails on.
   Linux, and the app on each system, with and without PipeWire on Linux), `cargo
   tree` lists the crates that the build carries, without build scripts and
   procedural macros. It lists them on the targets that CI builds for, and for
-  the JUCE adapter's build on Windows on ARM, iOS and Android too. The plugin's
+  the JUCE adapter's build on iOS and Android too. The plugin's
   part of THIRD-PARTY-NOTICES covers every build. The app's part covers each
   app, and the parts for Linux, for PipeWire and for macOS cover the apps that
   their titles name. An entry for crates names them and their versions in its

@@ -457,14 +457,14 @@ fn whether_the_component_keeps_buffers_of_its_own_is_set_for_each_bus_while_unin
 }
 
 #[test]
-fn a_component_that_takes_midi_takes_midi_1_and_only_an_instrument_counts_its_instruments() {
+fn a_component_that_takes_midi_offers_midi_2_and_only_an_instrument_counts_its_instruments() {
     let effect = TestHost::<Effect>::new();
     let midi_effect = TestHost::<MidiEffect>::new();
     let synth = TestHost::<Synth>::new();
     let protocol = kAudioUnitProperty_AudioUnitMIDIProtocol;
-    let midi_1 = Ok(1); // kMIDIProtocol_1_0
-    assert_eq!(midi_effect.get::<i32>(protocol, GLOBAL, 0), midi_1);
-    assert_eq!(synth.get::<i32>(protocol, GLOBAL, 0), midi_1);
+    let midi_2 = Ok(2); // kMIDIProtocol_2_0
+    assert_eq!(midi_effect.get::<i32>(protocol, GLOBAL, 0), midi_2);
+    assert_eq!(synth.get::<i32>(protocol, GLOBAL, 0), midi_2);
     assert_eq!(synth.info(protocol, GLOBAL, 0), Ok((4, false)));
     let none = Err(Refused(kAudioUnitErr_InvalidProperty));
     assert_eq!(effect.info(protocol, GLOBAL, 0), none);

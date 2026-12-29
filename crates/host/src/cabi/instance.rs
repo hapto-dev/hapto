@@ -70,6 +70,19 @@ impl HostLink for Callbacks {
         }
     }
 
+    /// The caller leaves the callback null if it can't show a value from
+    /// `idle`.
+    fn shows_at_tick(&self) -> bool {
+        self.0.show_value.is_some()
+    }
+
+    fn show_value(&self, _set: &ParamSet, id: ParamId, normalized: f64) {
+        if let Some(show) = self.0.show_value {
+            // SAFETY: as in `tell`.
+            unsafe { show(self.0.context, id.index() as u32, normalized) };
+        }
+    }
+
     fn restart(&self, restart: Restart) {
         let mut flags = 0;
         if restart.values {

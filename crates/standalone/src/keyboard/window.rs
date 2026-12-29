@@ -7,12 +7,13 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result, anyhow};
 use hapto_host::Size;
 use hapto_webview::{Asset, Panel};
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
 use super::{Lights, Link, Note, Posted, Sender};
+use crate::app::{Side, beside};
 use crate::session::Session;
 
 /// The window's size when it opens, in logical pixels: three octaves.
@@ -55,7 +56,7 @@ impl Keyboard {
         takes_midi && !(dev && session.path(CLOSED).exists())
     }
 
-    /// Opens the keyboard of the plugin `name` below the window `beside`,
+    /// Opens the keyboard of the plugin `name` below the window `main`,
     /// without taking the focus from it, to play through `link`. Under
     /// `cargo hapto dev`, where `dev` is set, a close is kept in `session`.
     ///
@@ -66,7 +67,7 @@ impl Keyboard {
     pub(crate) fn open(
         event_loop: &ActiveEventLoop,
         name: &str,
-        beside: Option<&Window>,
+        main: Option<&Window>,
         session: &Session,
         dev: bool,
         link: Arc<Link>,
@@ -75,11 +76,8 @@ impl Keyboard {
             .with_title(format!("{name} - keyboard"))
             .with_inner_size(LogicalSize::new(SIZE.width, SIZE.height))
             .with_active(false);
-        if let Some(main) = beside
-            && let Ok(at) = main.outer_position()
-        {
-            let below = i32::try_from(main.outer_size().height).unwrap_or(0);
-            attributes = attributes.with_position(PhysicalPosition::new(at.x, at.y + below));
+        if let Some(at) = main.and_then(|main| beside(main, Side::Below)) {
+            attributes = attributes.with_position(at);
         }
         let window = event_loop
             .create_window(attributes)

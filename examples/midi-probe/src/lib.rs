@@ -19,7 +19,8 @@
 //!   as a keyboard's poly aftertouch does.
 //! - Its one parameter picks which of two sets of orchestral articulations
 //!   it plays on every channel, so a check by hand can watch a host read
-//!   them again when they change.
+//!   them again when they change. Cubase 16.0.10 does so only for a new
+//!   track or a reopened project.
 //! - It offers MIDI-CI's Orchestral Articulation Profile on channel 1, on
 //!   until an initiator turns it off, under the identity that its manifest's
 //!   `midi-ci` key names. So a VST3 host reads the articulations on channel

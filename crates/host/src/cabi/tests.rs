@@ -29,6 +29,7 @@ use crate::{
 };
 use hapto_testkit::sync::{Latch, PATIENCE, wait_until};
 
+mod shown;
 mod told;
 
 const PARAMS: &[ParamDecl] = &[
@@ -456,7 +457,11 @@ fn audio_is_processed_separately_in_place_and_in_pieces() {
         probe(|state| state.flushed),
         Some(cfg!(all(
             not(miri),
-            any(target_arch = "x86_64", target_arch = "aarch64")
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "arm64ec"
+            )
         ))),
         "denormals flush inside"
     );
@@ -507,18 +512,10 @@ fn a_block_is_read_once_so_writing_its_count_changes_nothing_read() {
     let mut left = [5.0f32; 8];
     let outputs = [left.as_mut_ptr()];
     let mut block = HaptoProcess {
-        inputs: std::ptr::null(),
         outputs: outputs.as_ptr(),
-        input_count: 0,
         output_count: 1,
         frames: 8,
-        midi_in_count: 0,
-        midi_in: std::ptr::null(),
-        midi_out: std::ptr::null_mut(),
-        midi_out_count: std::ptr::null_mut(),
-        midi_out_capacity: 0,
-        flags: 0,
-        midi_in_dropped: 0,
+        ..HaptoProcess::NONE
     };
     block.midi_out_count = &raw mut block.frames;
     // SAFETY: the host's live instance, and a block whose one channel holds
@@ -536,18 +533,13 @@ fn null_midi_lists_with_counts_above_0_are_read_and_written_as_empty() {
     // Not 0, so a count left unwritten shows.
     let mut sent = u32::MAX;
     let block = HaptoProcess {
-        inputs: std::ptr::null(),
         outputs: outputs.as_ptr(),
-        input_count: 0,
         output_count: 1,
         frames: 8,
         midi_in_count: 4,
-        midi_in: std::ptr::null(),
-        midi_out: std::ptr::null_mut(),
         midi_out_count: &raw mut sent,
         midi_out_capacity: 4,
-        flags: 0,
-        midi_in_dropped: 0,
+        ..HaptoProcess::NONE
     };
     // SAFETY: the host's live instance, and a block whose one channel holds
     // its 8 frames and whose count is writable, until the call returns.
@@ -890,7 +882,7 @@ fn null_pointers_are_answered_not_followed() {
 fn the_header_declares_every_struct_and_asserts_its_layout() {
     let text = header();
     assert!(text.starts_with("// hapto.h"));
-    assert!(text.contains("#define HAPTO_ABI_VERSION 4u"));
+    assert!(text.contains("#define HAPTO_ABI_VERSION 5u"));
     assert!(text.contains("#define HAPTO_TAIL_INFINITE 4294967295u"));
     assert!(text.contains("const HaptoPlugin* hapto_plugin(void);"));
     // An array spells its length after the name, as C declares one.
@@ -929,8 +921,8 @@ fn the_header_declares_every_struct_and_asserts_its_layout() {
     );
     assert_eq!(
         std::mem::size_of::<super::HaptoPlugin>(),
-        8 * 20,
-        "a version, padded, then 19 calls"
+        8 * 21,
+        "a version, padded, then 20 calls"
     );
 }
 
@@ -1376,7 +1368,7 @@ impl Reentrant {
             perform_edit: Some(reentrant_perform),
             end_edit: Some(reentrant_end),
             restart: Some(reentrant_restart),
-            flags: 0,
+            ..HaptoHost::NONE
         }
     }
 }
@@ -2611,6 +2603,26 @@ fn an_instance_bound_to_no_thread_runs_what_its_handle_sends_at_its_tick() {
     assert_eq!(posted, Ok(()));
     host.idle();
     assert_eq!(received.try_recv(), Ok(1), "the tick ran it");
+    let broken = handle.post(|_| panic!("the posted closure breaks"));
+    assert_eq!(broken, Ok(()));
+    assert_eq!(ticked(&host), POSTED_PANIC);
+}
+
+/// What an instance reports of a closure that panicked at its tick.
+const POSTED_PANIC: (u64, bool) = (1, true);
+
+/// Ticks `host` twice, because a tick reports what the one before it counted,
+/// and returns how many faults it counted and whether it wrote one line, about
+/// a closure that the plugin sent.
+fn ticked<P: Plugin>(host: &TestHost<P>) -> (u64, bool) {
+    host.expect_faults(1);
+    written();
+    let faults = thread_faults();
+    host.idle();
+    host.idle();
+    let lines = written();
+    let told = matches!(&lines[..], [line] if line.contains("a closure that the plugin sent"));
+    (thread_faults() - faults, told)
 }
 
 #[test]
@@ -2629,4 +2641,7 @@ fn an_instance_bound_to_its_thread_runs_what_its_handle_sends_at_its_tick() {
     assert_eq!(posted, Ok(()));
     host.idle();
     assert_eq!(received.try_recv(), Ok(1), "the tick ran it");
+    let broken = handle.post(|_| panic!("the posted closure breaks"));
+    assert_eq!(broken, Ok(()));
+    assert_eq!(ticked(&host), POSTED_PANIC);
 }

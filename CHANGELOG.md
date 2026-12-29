@@ -11,6 +11,46 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- The host shows what MIDI writes to a parameter and records none of it: a
+  learned controller's write, a tied registered controller's and an
+  `AudioParams::sync`. Before, the host heard nothing of a learned controller,
+  and it re-read every value after the other two, which Cubase 16 records as
+  automation. A VST3 host now gets the value in the block's output parameter
+  changes, and an Audio Units host as a value event with no gesture at the next
+  tick. REAPER records those changes, so a VST3 plugin shows it nothing, and
+  its track panel reads the value itself. If no block runs for half a second, as
+  while the host doesn't process, a VST3 host is asked to re-read every value
+  instead, and that is new for a learned controller. A VST3 host may write a
+  shown value back a few blocks later, when the parameter has moved on, so the
+  exporter ignores a write through the controller that only repeats a value
+  shown in the last half second. Cubase sends a tied controller to its parameter
+  itself and leaves its own display as it was, so a host that has read the list
+  of tied controllers is shown each value that it writes to such a parameter in
+  a block. `hapto_params::Origin` gains `Mapped` for that write. Presets, loaded
+  states, undo and `ProgramParams::sync` reach the host as before, and so does
+  learn while `hapto_learn::Config::tell_host` is on.
+- **Breaking.** The C interface's caller shows those values, so
+  `HAPTO_ABI_VERSION` is 5. `HaptoHost` gains `show_value`, which the plugin
+  calls from `idle` for each value that the host should show and not record. A
+  caller that can pass such a value on only from the audio thread leaves it null
+  and gives `HaptoProcess` room in `shown`, a list of `HaptoShown`. A caller
+  should take the values in one of the two ways. Otherwise the plugin asks it to
+  re-read every value, at most about twice a second and now for a learned
+  controller too, and a host may record that. `show_value` comes before
+  `end_edit`, so a C caller that fills `HaptoHost` by position must change.
+  `HaptoPlugin` gains `take_echo`, which says whether a write that the host is
+  about to make only sends a shown value back. `HaptoHost::NONE` and
+  `HaptoProcess::NONE` fill the new fields for a Rust caller, and the test host
+  records the calls as `HostCall::Show`. The JUCE adapter uses the list for
+  VST3, where JUCE sends a parameter's change as an output parameter change only
+  from the audio thread, and the callback for its other formats. In AAX it tells
+  Pro Tools of none of these values, because JUCE would send each one as a
+  user's edit.
+- `cargo hapto validate` lays out the bundles that it checks in
+  `target/hapto/validate/`, so it no longer replaces the ones in
+  `target/bundle/`. On an Arm PC it checks the plugin's x64 module, because
+  pluginval for Windows is an x64 program, and needs `rustup target add
+  x86_64-pc-windows-msvc`.
 - **Breaking.** The minimum supported Rust version goes from 1.99 to 1.101,
   because Cargo's `trim-paths` needs it. Run `rustup update` first. An older
   Cargo refuses the setting without saying which version has it.
@@ -576,10 +616,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   named. A per-note controller that it doesn't list is still dropped.
 - The VST3 exporter carries a note-on's and a note-off's MIDI 2.0 attribute,
   such as an orchestral articulation, in and out as VST 3.8's integer note
-  expression, in the form reported for Cubase 16, which no check in Cubase has
-  confirmed yet. A tuned note-on with the host's attribute takes the
-  attribute, and its tuning comes as the note's per-note pitch. The VST3 test
-  host's `BusEvent` gains `IntExpression`.
+  expression. Cubase 16 sends a note-on's in this form, and no check has shown
+  yet how it sends a note-off's. A tuned note-on with the host's attribute takes
+  the attribute, and its tuning comes as the note's per-note pitch. The VST3
+  test host's `BusEvent` gains `IntExpression`.
 - A note's registered controller shows its MIDI 2.0 name in its line, so
   controller 12 reads as playing position, not as MIDI 1.0's effect
   control 1.
@@ -618,6 +658,21 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- `hapto_host::vst3::TestHost::output_changes`, and the same on its audio side,
+  take the output parameter changes of the last block, which are the values that
+  the plugin asks the host to show and not to record.
+- `cargo hapto build --arch x64,arm64ec,arm64` makes one VST3 bundle that also
+  holds modules for Windows on Arm, one for each processor that the option
+  names. On an Arm PC a host built as Arm64EC loads the `arm64ec` one, and a
+  host built as Arm64 the `arm64` one. Without the option an x64 PC builds the
+  module that it did before, and an Arm PC now builds an Arm64 and an Arm64EC
+  module, where it built only Arm64. Building for Arm needs two Rust targets and
+  Visual Studio's C++ build tools for ARM64/ARM64EC, which `cargo hapto info`
+  now checks. An x64 PC can build the Arm modules but can't run them. The option
+  doesn't change the standalone app.
+- Hapto flushes denormals to zero in a plugin built as Arm64EC too, around every
+  call of the processor, as it does on every other processor that it builds
+  plugins for.
 - A plain value can keep its data in an `Arc`, as a `Value<Arc<T>>`, bound to a
   page and saved with the project. `Value::get` of one copies a pointer and not
   the data. Hapto turns on serde's `rc` feature for it, so the serde in every
@@ -693,8 +748,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   host, as MIDI 2.0's registered controller or MIDI 1.0's RPN, and leaves
   the block, so the processor reads it only through the parameter. The
   engine writes the parameter in the block as the plugin's own sync, so the
-  host records no automation, and asks the host to re-read the values at
-  most about six times a second while such controllers move. One that
+  host shows the value and records no automation. One that
   follows a Program Change keeps its value when the preset loads. A bool, a
   choice or an evenly stepped range of at most 4,096 steps takes the bins of
   MIDI 2.0's bit scaling, and a controller that a profile claims moves its
@@ -865,17 +919,17 @@ Nothing is released yet. Not built: the CLAP exporter.
   command was built from, as `0.1.0 (1a2b3c4 2026-12-13)`, when it was built in
   a Hapto checkout. Every build has the same version until Hapto's crates are
   published, so an old install read the same as a new one.
-- MIDI 2.0 and MIDI out in Audio Units. The component reports MIDI 2.0 to a
-  host that sets MIDI 2.0 as its own protocol, so the processor receives that
-  host's MIDI 2.0 event lists as they were sent, with their per-note
-  controllers and note attributes. It reports MIDI 1.0, which the engine
-  upgrades as before, to any other host. A plugin that sends MIDI offers a
-  MIDI output, and its MIDI out reaches the host through
+- MIDI 2.0 and MIDI out in Audio Units. While it is initialized, the component
+  reports MIDI 2.0 to a host that set MIDI 2.0 as its own protocol, so the
+  processor receives that host's MIDI 2.0 event lists as they were sent, with
+  their per-note controllers and note attributes. It reports MIDI 1.0, which the
+  engine upgrades as before, to any other host. A plugin that sends MIDI offers
+  a MIDI output, and its MIDI out reaches the host through
   `kAudioUnitProperty_MIDIOutputEventListCallback`, in the host's protocol, or
   `kAudioUnitProperty_MIDIOutputCallback`, as MIDI 1.0 bytes. For a plugin that
-  names a MIDI-CI identity and takes MIDI, the engine replies to MIDI-CI
-  through them while the host has set one, from a plugin that sends no MIDI of
-  its own too, with at most 96 packets of replies in a render. On macOS 26.3,
+  names a MIDI-CI identity and takes MIDI, the engine replies to MIDI-CI through
+  them while the host has set one, from a plugin that sends no MIDI of its own
+  too, with at most 96 packets of replies in a render. On macOS 26.3,
   AudioToolbox passes at most about 128 messages of a render from a component
   that it loads out of process and drops the rest, so a plugin that sends more
   in one render loses them there. `hapto_host::au::TestHost` has
@@ -886,10 +940,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   `processBlock`, and the host hears it at the next tick as one gesture for each
   burst, which ends about a second after the last value
   (`hapto_params::RELAY_IDLE_TICKS`). It takes a typed parameter or an id, in
-  real units. `AudioParams::sync` writes one that the host re-reads and records
-  nothing of, for a change that follows from MIDI that the host records itself.
+  real units. `AudioParams::sync` writes one that the host shows and doesn't
+  record, for a change that follows from MIDI that the host records itself.
 - `hapto_learn::Config::tell_host`, off by default, has the host hear what a
-  learned controller writes to a parameter in the same way, and
+  learned controller writes to a parameter as such an edit, and
   `Learn::set_tell_host` changes it later. The host hears none of a burst while
   the user holds the parameter, and nothing of a write that a later one
   replaced. In VST3 these are `beginEdit`, `performEdit` and `endEdit`, and in
@@ -1698,6 +1752,22 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- On Linux, a page keeps a width or a height of less than 200 pixels. GTK made
+  the shorter side 200 pixels a few milliseconds after the page opened or
+  changed its size, though not every time. That could happen to a small editor
+  and to the dev host's bar, which is 36 pixels high.
+- An Audio Units plugin gets the 16-bit velocities of a MIDI 2.0 host such as
+  Logic Pro, where AudioToolbox could round them to 7 bits, above all in a host
+  that loads the plugin out of process.
+  AudioToolbox reads the component's protocol before the host can set its own,
+  and converts the host's MIDI to it first, and the component reported MIDI 1.0
+  at that point. The component now reports MIDI 2.0 until it is initialized,
+  unless the host has set MIDI 1.0. The MIDI of a MIDI 1.0 host still arrives as
+  MIDI 1.0, but AudioToolbox may convert it to MIDI 2.0 and back on the way, so
+  a parameter number's data entry can arrive twice, first with its high byte
+  alone. Before `initialize`,
+  `hapto_host::au::TestHost::midi_protocol` now returns `Midi2` unless the test
+  set `Midi1`.
 - A MIDI Program Change of the current program no longer loads its factory
   preset again while that preset is in effect. A DAW sends a track's Program
   Change at each start of playback, which undid what the player had changed in
@@ -1705,11 +1775,23 @@ Nothing is released yet. Not built: the CLAP exporter.
 - A project that a host loads right after a block with a Program Change keeps
   its state, and so does a factory preset that the user picks in the host then.
   The next tick loaded the Program Change's preset over it.
-- A VST3 instrument that declares no orchestral articulations no longer crashes
-  Cubase 16.0.10 as it is added to an instrument track. Cubase asks such a
-  plugin for its table of articulations and crashes when the table is empty,
-  which VST3 allows. A channel with no articulations now returns `kResultFalse`
-  and no table, so `TestHost::articulation_table` returns `None` for it.
+- A VST3 instrument that declares no orchestral articulations, or only one in
+  one variation, no longer crashes Cubase 16.0.10 as it is added to an
+  instrument track or loaded with a project. Cubase asks the plugin for its
+  table of articulations and crashes when the table holds fewer than two
+  variations, which VST3 allows. Such a channel now returns `kResultFalse` and
+  no table, so `TestHost::articulation_table` returns `None` for it.
+- A host that releases an instance while a closure sent through a `PluginHandle`
+  runs, as when it removes a plugin whose dialog is open, no longer aborts when
+  two of the closures behind it panic as they drop. Each now drops in a guard of
+  its own, and its panic is a fault of the instance. So is a panic in the drop
+  of a `with`'s result that nothing awaits, which ended the tick before.
+- `page`: a drag of a slider or knob made with `useControl` no longer selects
+  the page's text on macOS and Linux. The page's CSS needs no `user-select` for
+  it on any system.
+- On macOS, the keyboard that `cargo hapto dev` opens no longer covers the
+  bottom of the plugin's window, and the dev host's settings window opens level
+  with it.
 - An Audio Units plugin's editor opens in Logic Pro and every other host of
   Audio Units. The view opened the editor as the factory made it, before the
   host had put the view in a window, and the page's WebView refuses a view in no
@@ -1718,6 +1800,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   that is in a window, when the view first moves into one, and a view that a
   host never puts in a window opens no editor. The view is freed when the host
   lets it go, though the page's WebView holds the view that it opens in.
+- A VST3 plugin receives the declared per-note controllers that Cubase 16
+  records or passes on from a MIDI 2.0 device. Cubase sends them as VST 3.8's
+  integer note expressions, which the exporter read only for a note's attribute,
+  so it dropped them.
 - A VST3 plugin plays at the right sample rate in a host that sets it up again
   while it is active and then activates it with no deactivation between.
   Pedalboard does so for a file of another rate with `reset=False`, and a host

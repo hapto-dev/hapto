@@ -11,8 +11,8 @@
 //! articulations, as [`Plugin::profiles`](crate::Plugin::profiles) says.
 //!
 //! The audio thread reads no profiles, so it takes and sends every declared
-//! controller on every channel, because a host sends only those that it
-//! finds listed.
+//! controller on every channel, also where a profile leaves it unlisted. A
+//! host may send one that it doesn't find listed.
 
 // A panic in audio-path code ends the host, so these lints reject indexing,
 // unwrap, expect, panic and unchecked arithmetic. A provably safe site gives
@@ -149,10 +149,29 @@ impl Expression {
         listed(declared).find(|expression| expression.address == address)
     }
 
+    /// Returns the expression for the per-note controller that VST3's type
+    /// `id` for MIDI 2.0 names, among VST3's six and the controllers in
+    /// `declared`, on any channel.
+    pub(super) fn by_midi2_type(id: u32, declared: &[NoteController]) -> Option<Expression> {
+        let number = |first: u32| u8::try_from(id.checked_sub(first)?).ok();
+        let address = number(NoteExpressionTypeIDs_::kMidi2RegisteredPerNoteControllerStart)
+            .map(NoteAddress::Registered)
+            .or_else(|| {
+                number(NoteExpressionTypeIDs_::kMidi2AssignablePerNoteControllerStart)
+                    .map(NoteAddress::Assignable)
+            })?;
+        Expression::by_address(address, declared)
+    }
+
     /// Returns the message that sets its controller to VST3's `value` on
     /// `note`.
     pub(super) fn message(&self, value: f64, note: &Named) -> ChannelMessage {
-        let value = self.bits(value, note);
+        self.controller_message(self.bits(value, note), note)
+    }
+
+    /// Returns the message that sets its controller to the 32 bits of `value`
+    /// on `note`.
+    pub(super) fn controller_message(&self, value: u32, note: &Named) -> ChannelMessage {
         match self.address {
             NoteAddress::Registered(index) => ChannelMessage::RegisteredPerNoteController {
                 note: note.place.key,
