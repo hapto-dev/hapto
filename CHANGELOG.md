@@ -1698,6 +1698,10 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- On Linux, a page keeps a width or a height of less than 200 pixels. GTK made
+  the shorter side 200 pixels a few milliseconds after the page opened or
+  changed its size, though not every time. That could happen to a small editor
+  and to the dev host's bar, which is 36 pixels high.
 - An Audio Units plugin gets the 16-bit velocities of a MIDI 2.0 host such as
   Logic Pro, where AudioToolbox could round them to 7 bits, above all in a host
   that loads the plugin out of process.
