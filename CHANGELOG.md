@@ -618,6 +618,15 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Added
 
+- A plugin with MIDI learn can turn MIDI-CI's Default Control Change Mapping
+  Profile off while its user has mapped one of the profile's controllers, as the
+  profile requires. `hapto_learn::Learn::reassigned_controllers` returns the
+  control changes on a channel that the user's mappings give another function,
+  each with its target, and `hapto_ci::profiles::cc_map::is_defined` returns
+  whether the profile defines a controller. The second example of
+  `Plugin::profiles` lists the profile as off while one of its controllers is
+  reassigned, so the engine sends the Profile Disabled Report at the next tick.
+  The plugin decides, and nothing changes for one that calls neither.
 - A plain value can keep its data in an `Arc`, as a `Value<Arc<T>>`, bound to a
   page and saved with the project. `Value::get` of one copies a pointer and not
   the data. Hapto turns on serde's `rc` feature for it, so the serde in every

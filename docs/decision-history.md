@@ -3913,6 +3913,19 @@ queue. So the block now numbers each request that it passes and hands it to
 the main thread, and the tick sends the offer at that place as it stands. The
 choices made in the implementation are to confirm.
 
+On 2026-12-23 `Learn::reassigned_controllers` and `cc_map::is_defined` were
+built, so that a plugin can turn the Default Control Change Mapping Profile off
+when its user reassigns one of the profile's controllers. Until then a plugin
+had to work out from learn's mappings which control changes had another
+function, and one that didn't kept the profile on against its rules without any
+sign. The engine already sent the report once a plugin listed the profile as
+off. A learned controller counts as reassigned even while the plugin still
+reads it, and the example refuses a Set Profile On while one is. No owner has
+confirmed either choice. In the first version the function was
+`moved_controllers` and returned the controllers alone. The audit changed both,
+because a controller "moves" in learn when a user turns it, and because a
+plugin needs the target to unmap or exempt it.
+
 ### D148. The dev host as a MIDI-CI initiator
 
 [The decision](decisions.md#d148-the-dev-host-as-a-midi-ci-initiator)

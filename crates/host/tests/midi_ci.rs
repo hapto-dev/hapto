@@ -36,11 +36,20 @@
 //!   host sets `HAPTO_MIDI_CI`, after the replies to that block's MIDI-CI.
 //!   The block before that tick may not sleep. Blocks without the flag,
 //!   later ticks and an activation send none.
+//! - A plugin that lists the Default Control Change Mapping Profile as off
+//!   while the user has reassigned one of its controllers sends one Disabled
+//!   Report once learn maps the controller, refuses a Set Profile On with the
+//!   same report, and sends an Enabled Report once the mapping goes. Nothing
+//!   but the tick after the change is needed. One that shares a controller
+//!   while the profile is on grants the request if it hands learn the new
+//!   list in `set_profile`.
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
+use hapto_ci::profiles::cc_map;
 use hapto_ci::{
     Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileChange, ProfileId,
 };
@@ -48,9 +57,12 @@ use hapto_host::cabi::{
     HaptoPacket, HostCall, MidiBlock, STATUS_CONTINUE, STATUS_SLEEP, TestHost, juce_settings,
 };
 use hapto_host::layout::Width;
+use hapto_host::midi::{Channel, Group};
 use hapto_host::{
-    AuCodes, Block, Category, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
+    AuCodes, Block, Category, Driver, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
 };
+use hapto_learn::{Config, Control, Learn, Mapping, Remap, SharedControllers, Source, Takes};
+use hapto_params::{Declarer, Float, FloatDecl, ParamId, Params};
 use hapto_ump::{Event, SysEx7, SysExJoin};
 
 const PIANO: ProfileId = ProfileId::standard(0x20, 0x00, 0x01, 0x01);
@@ -1234,4 +1246,214 @@ fn a_sysex_that_passes_the_processor_s_own_room_goes_out_whole_or_not_at_all() {
     assert_eq!(whole.len(), 1, "the reply goes out");
     let reply = SysEx7::count(whole.first().map_or(0, Vec::len));
     assert_eq!(sysex(&out), reply, "and no part of the processor's SysEx");
+}
+
+const SUSTAIN: Remap = Remap::new("sustain", 64);
+
+thread_local! {
+    /// The driver and the level of the [`Mapped`] plugin that this thread
+    /// made, through which a test changes the mappings between two ticks, as a
+    /// page does.
+    static MAPPED: RefCell<Option<(Driver, ParamId)>> = const { RefCell::new(None) };
+    /// Whether that plugin shares the sustain pedal's controller while the
+    /// profile is on.
+    static SHARES: Cell<bool> = const { Cell::new(false) };
+}
+
+struct Level(Float);
+
+impl Params for Level {
+    fn declare(p: &mut Declarer) -> Self {
+        Level(p.add(FloatDecl::new("level", "Level", 0.0..=1.0, 0.5)))
+    }
+}
+
+/// A synth that offers the Default Control Change Mapping Profile on channel
+/// 1, off while the user has reassigned one of its controllers there. Learn
+/// isn't exclusive, so its processor reads a learned controller too, and sends
+/// it on.
+struct Mapped {
+    parts: Parts,
+    cc_map: bool,
+}
+
+impl Plugin for Mapped {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.mapped",
+        midi_output: true,
+        ..INFO
+    };
+    const MIDI_CI: Option<Identity> = IDENTITY;
+    const REMAPS: &'static [Remap] = &[SUSTAIN];
+    type Params = Level;
+    type Processor = Echo;
+
+    fn new(level: Level, mut parts: Parts) -> Self {
+        parts.midi_learn(Config::default());
+        MAPPED.set(Some((Driver::of(&parts), level.0.id())));
+        Mapped {
+            parts,
+            cc_map: true,
+        }
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Echo {
+        Echo
+    }
+
+    fn profiles(&self, offers: &mut Vec<Offer>) {
+        let learn = self.parts.learn();
+        let mut reassigned = learn.reassigned_controllers(Group::FIRST, Channel::FIRST);
+        let kept = !reassigned.any(|(_, controller)| cc_map::is_defined(controller));
+        offers.push(Offer::channel(cc_map::ID, 0, 0, self.cc_map && kept));
+    }
+
+    fn set_profile(&mut self, change: &ProfileChange) {
+        self.cc_map = change.on;
+        let mut shared = SharedControllers::new();
+        self.shared_controllers(&mut shared);
+        self.parts.learn().set_shared(&shared);
+    }
+
+    fn shared_controllers(&self, shared: &mut SharedControllers) {
+        if SHARES.get() && self.cc_map {
+            shared.share(Group::FIRST, Channel::FIRST, [64]);
+        }
+    }
+}
+
+/// Runs `f` on the learn of this thread's [`Mapped`] plugin, with its level.
+fn with_learn<R>(f: impl FnOnce(&mut Learn, ParamId) -> R) -> R {
+    MAPPED.with_borrow(|mapped| {
+        let (driver, level) = mapped.as_ref().expect("a plugin made on this thread");
+        let ran = driver.with_learn(|learn| f(learn, *level));
+        ran.expect("learn is on, and nothing holds it")
+    })
+}
+
+/// Maps the level to controller `number` on `channel`, from 0.
+fn map_level(number: u8, channel: u8) {
+    let source = Source {
+        channel: Some(channel),
+        ..Source::any(Control::Cc(number))
+    };
+    with_learn(|learn, level| learn.map(level, Mapping::new(source))).expect("legal");
+}
+
+/// Ticks, and returns the MIDI-CI that the next block sends.
+fn tick<P: Plugin>(host: &TestHost<P>) -> Vec<Vec<u8>> {
+    host.idle();
+    joined(&play(host, &[]))
+}
+
+/// Returns a running host of a [`Mapped`] plugin that has sent its Discovery,
+/// its MUID, and the bytes of the reports that its profile is off and on.
+fn mapped() -> (TestHost<Mapped>, Muid, [Vec<u8>; 2]) {
+    let host = TestHost::<Mapped>::new();
+    assert_eq!(host.activate(48_000.0, FRAMES, Width::STEREO_OUT), Ok(()));
+    let synth = start(&host);
+    assert_eq!(tick(&host), NOTHING);
+    let (profile, channels) = (cc_map::ID, 1);
+    let reports = [
+        Body::ProfileDisabled { profile, channels },
+        Body::ProfileEnabled { profile, channels },
+    ];
+    let reports = reports.map(|body| {
+        let report = Message::new(0, Address::Channel(0), synth, Muid::BROADCAST, body);
+        let mut bytes = Vec::new();
+        report.write(&mut bytes).expect("a report");
+        bytes
+    });
+    (host, synth, reports)
+}
+
+/// No MIDI-CI.
+const NOTHING: [Vec<u8>; 0] = [];
+
+#[test]
+fn a_learned_controller_turns_the_default_map_off_until_the_user_forgets_it() {
+    let (host, synth, [off, on]) = mapped();
+    // The user teaches the level the volume (7).
+    with_learn(|learn, level| learn.arm(level, Takes::CONTROLLER)).expect("a parameter");
+    let volume = HaptoPacket {
+        frame: 0,
+        words: [0x40B0_0700, u32::MAX, 0, 0],
+    };
+    let out = play(&host, &[volume]);
+    assert_eq!(words(&out), [volume.words], "the plugin reads it too");
+    // The tick that maps the controller reports the profile off, once.
+    assert_eq!(tick(&host), [off.as_slice()]);
+    assert_eq!(tick(&host), NOTHING);
+
+    // The plugin refuses a Set Profile On with the same report, and the
+    // mapping stays.
+    let set_on = Body::SetProfileOn {
+        profile: cc_map::ID,
+        channels: 1,
+    };
+    let replies = request(&host, synth, Address::Channel(0), set_on);
+    assert_eq!(replies, [off.as_slice()]);
+    assert!(with_learn(|learn, level| learn.mapping(level).is_some()));
+    assert_eq!(tick(&host), NOTHING);
+
+    // The user forgets the controller, and the profile comes back on.
+    let project = host.save().expect("a project");
+    with_learn(Learn::unmap);
+    assert_eq!(tick(&host), [on.as_slice()]);
+    assert_eq!(tick(&host), NOTHING);
+
+    // A project that holds the mapping turns it off again.
+    host.load(&project).expect("the project");
+    assert_eq!(tick(&host), [off.as_slice()]);
+    assert_eq!(host.faults(), 0);
+}
+
+#[test]
+fn only_a_controller_of_the_default_map_on_its_channel_turns_it_off() {
+    let (host, _, [off, on]) = mapped();
+    // Controller 20 is undefined, and the profile isn't on channel 2.
+    map_level(20, 0);
+    assert_eq!(tick(&host), NOTHING);
+    map_level(7, 1);
+    assert_eq!(tick(&host), NOTHING);
+    map_level(7, 0);
+    assert_eq!(tick(&host), [off.as_slice()]);
+    // A change from one of its controllers to another reports nothing.
+    map_level(11, 0);
+    assert_eq!(tick(&host), NOTHING);
+    map_level(20, 0);
+    assert_eq!(tick(&host), [on.as_slice()]);
+
+    // The sustain pedal on controller 20 leaves 64 without its function.
+    let pedal = Mapping::new(Source::any(Control::Cc(20)));
+    with_learn(|learn, _| learn.map(SUSTAIN, pedal)).expect("legal");
+    assert_eq!(tick(&host), [off.as_slice()]);
+    with_learn(|learn, _| learn.reset(SUSTAIN));
+    assert_eq!(tick(&host), [on.as_slice()]);
+    assert_eq!(host.faults(), 0);
+}
+
+#[test]
+fn a_plugin_that_shares_a_controller_while_the_profile_is_on_grants_the_request() {
+    SHARES.set(true);
+    let (host, synth, [off, on]) = mapped();
+    // Controller 20 is undefined, and the shared 64 still plays the pedal.
+    let pedal = Mapping::new(Source::any(Control::Cc(20)));
+    with_learn(|learn, _| learn.map(SUSTAIN, pedal)).expect("legal");
+    assert_eq!(tick(&host), NOTHING);
+
+    let profile = cc_map::ID;
+    let set_off = Body::SetProfileOff { profile };
+    let replies = request(&host, synth, Address::Channel(0), set_off);
+    assert_eq!(replies, [off.as_slice()]);
+    // The new list reaches learn before the engine reads the offer again, so
+    // the reply is an Enabled Report.
+    let set_on = Body::SetProfileOn {
+        profile,
+        channels: 1,
+    };
+    let replies = request(&host, synth, Address::Channel(0), set_on);
+    assert_eq!(replies, [on.as_slice()]);
+    assert_eq!(tick(&host), NOTHING);
+    assert_eq!(host.faults(), 0);
 }

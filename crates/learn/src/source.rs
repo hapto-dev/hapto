@@ -203,11 +203,13 @@ impl Source {
 
     /// Returns whether it listens to `message`.
     pub(crate) fn hears(&self, message: &Message) -> bool {
-        self.control == message.control
-            && self.group.is_none_or(|group| group == message.group)
-            && self
-                .channel
-                .is_none_or(|channel| channel == message.channel)
+        self.control == message.control && self.is_on(message.group, message.channel)
+    }
+
+    /// Returns whether it listens to `channel` of `group`, each from 0 to 15.
+    pub(crate) fn is_on(&self, group: u8, channel: u8) -> bool {
+        self.group.is_none_or(|ours| ours == group)
+            && self.channel.is_none_or(|ours| ours == channel)
     }
 
     /// Returns whether a message could reach both it and `other`.

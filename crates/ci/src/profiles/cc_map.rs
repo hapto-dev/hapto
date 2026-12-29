@@ -5,6 +5,11 @@
 //! The profile is on one channel. A device offers it at [`level::MINIMUM`]
 //! when it meets the profile's minimum requirements, or at
 //! [`level::PARTIAL`]. It defines no details and no Profile Specific Data.
+//!
+//! The profile requires a device to send a Profile Disabled Report once its
+//! controllers no longer do what the profile's Appendix A says, such as when
+//! the user maps the volume (7) to another function. [`is_defined`] returns
+//! whether the appendix defines a controller.
 
 use crate::{ProfileId, level};
 
@@ -70,6 +75,39 @@ pub const RESET: [Reset; 128] = [
     OWN, OWN, OWN, OWN, OWN, OWN, OWN, OWN, // 0x78 to 0x7F
     KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP,
 ];
+
+/// Returns whether the profile's Appendix A defines `controller`.
+///
+/// A device may use a controller that the appendix marks as undefined for
+/// anything while the profile is on. The appendix names the general purpose
+/// controllers (16 to 19, their low bytes from 48 to 51, and 80 to 83) and
+/// sound controller 10 (79), but gives them no fixed function. They count as
+/// defined here, so a device that follows this turns the profile off rather
+/// than keep it on against its rules. A number past 127 is no control change,
+/// so it isn't defined.
+///
+/// # Examples
+///
+/// A synth keeps the profile on while its user has mapped only controllers
+/// that the profile leaves undefined:
+///
+/// ```
+/// use hapto_ci::profiles::cc_map;
+///
+/// let stays_on = |mapped: &[u8]| !mapped.iter().copied().any(cc_map::is_defined);
+/// assert!(stays_on(&[20, 102]));
+/// assert!(!stays_on(&[20, 7])); // the volume
+/// ```
+pub const fn is_defined(controller: u8) -> bool {
+    !matches!(
+        controller,
+        3 | 9 | 14 | 15 | 20..=31
+            // The low bytes of the controllers above.
+            | 35 | 41 | 46 | 47 | 52..=63
+            | 85..=87 | 89 | 90 | 102..=119
+            | 128..
+    )
+}
 
 /// No value.
 const KEEP: Reset = Reset::DoNotSet;
