@@ -27,13 +27,17 @@
 //! while a thread writes to a stdout that nobody reads. An unknown argument
 //! gives the exit code of a failure.
 
-use std::process::{Child, ExitCode, ExitStatus};
+use std::process::ExitCode;
+#[cfg(hapto_app)]
+use std::process::{Child, ExitStatus};
+#[cfg(hapto_app)]
 use std::time::{Duration, Instant};
 
 /// Set in the environment of this binary when it runs as the app.
 const AS_APP: &str = "HAPTO_TEST_AS_APP";
 
 /// How long the app has to play its first block, and then to quit.
+#[cfg(hapto_app)]
 const PATIENCE: Duration = Duration::from_secs(30);
 
 fn main() -> ExitCode {
