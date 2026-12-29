@@ -610,10 +610,20 @@ impl<P: Plugin> Component<P> {
         // it would get wrong audio, not an unsound access: `Channels` gives
         // no two channels a float in common.
         let outcome = unsafe { engine.process(frames, inputs, outputs, writes, midi, sent) };
+        // `MuseScore` Studio then plays an effect's channel without the
+        // effect. It keeps a refused block's events for the next one, so an
+        // instrument refuses none: it would start with every note since.
+        let refused = matches!(outcome, Outcome::Silent)
+            && P::INFO.category == Category::Effect
+            && engine.awaits_activation();
+        // A host may drop what comes with a refused block, so the values wait
+        // for the next one.
+        //
         // SAFETY: the SDK makes `outputParameterChanges` null or the host's
         // `IParameterChanges`, alive with every queue it hands out until
         // `process` returns. `ComRef` borrows it for no longer than that.
-        if let Some(changes) = unsafe { ComRef::from_raw(data.outputParameterChanges) } {
+        if !refused && let Some(changes) = unsafe { ComRef::from_raw(data.outputParameterChanges) }
+        {
             engine.show_in_block(|id, normalized| {
                 // SAFETY: as above.
                 unsafe { add_change(changes, engine.set().host_id(id), normalized) }
@@ -621,21 +631,12 @@ impl<P: Plugin> Component<P> {
         }
         match outcome {
             Outcome::Empty => {}
-            Outcome::Silent => {
-                // SAFETY: as above, as `silence` requires.
-                unsafe { silence(data) };
-                if P::INFO.category == Category::Effect && engine.awaits_activation() {
-                    // `MuseScore` Studio then plays an effect's channel
-                    // without the effect. It keeps a refused block's events
-                    // for the next one, so an instrument refuses none: it
-                    // would start with every note since.
-                    return kResultFalse;
-                }
-            }
+            // SAFETY: as above, as `silence` requires.
+            Outcome::Silent => unsafe { silence(data) },
             // SAFETY: the host's output buses are valid for the call.
             Outcome::Played(_) => unsafe { set_silence_flags(data, false) },
         }
-        kResultOk
+        if refused { kResultFalse } else { kResultOk }
     }
 
     fn param(&self, host_id: ParamID) -> Option<(ParamId, &ParamDecl)> {

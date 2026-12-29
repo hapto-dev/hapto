@@ -13601,6 +13601,9 @@ and Audio Units one value event for each parameter at the tick.
   value. In such a host a learned controller asks for the re-read too, at most
   about twice a second, where it told the host nothing before this decision.
   Cubase may record that re-read, as it recorded each one before.
+- **A refused block shows nothing.** Until the tick that activates it, a VST3
+  effect answers a block with `kResultFalse` (D59), and a host may drop what
+  comes with one. The values wait for the next block.
 - **A value that the host writes back.** Cubase writes each value that it's
   shown back through `setParamNormalized`, in order and outside the process
   call. Of 3,763 such writes, half came within 7 ms and the last after 29 ms,

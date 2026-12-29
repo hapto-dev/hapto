@@ -108,10 +108,14 @@ fn a_value_that_the_user_replaced_is_not_shown<S: Shell>() {
 /// one back a few blocks later through `setParamNormalized`, as Cubase does.
 #[cfg(feature = "vst3")]
 mod vst3 {
+    use std::thread;
+
+    use ::vst3::Steinberg::Vst::IComponentTrait;
+    use ::vst3::Steinberg::{kResultFalse, kResultOk};
     use hapto_params::host_id;
 
     use super::*;
-    use crate::vst3::TestHost;
+    use crate::vst3::{Refused, TestHost};
 
     /// Plays a block with `changes` and returns what the plugin showed in it.
     fn block(host: &mut TestHost<Relayed>, changes: &[(u32, f64)]) -> Vec<(u32, f64)> {
@@ -274,6 +278,33 @@ mod vst3 {
         host.take_output_changes(Some(1));
         assert_eq!(block(&mut host, &[]), [(host_id("gain"), 0.25)]);
         assert_heard(&ticks(&mut host, LATE_TICKS + 1), &[]);
+    }
+
+    #[test]
+    fn a_block_that_is_refused_before_an_activation_shows_nothing() {
+        let mut host = playing(true);
+        host.take_output_changes(Some(0));
+        controller(32);
+        assert_eq!(block(&mut host, &[]), [], "no room, so it waits");
+        host.take_output_changes(Some(1));
+        assert_eq!(TestHost::stop(&host), Ok(()));
+        assert_eq!(host.deactivate(), Ok(()));
+        let component = host.interfaces().0.clone();
+        thread::scope(|scope| {
+            // SAFETY: `component` holds a reference, and the call passes no
+            // pointer.
+            let call = scope.spawn(|| unsafe { component.setActive(1) });
+            assert_eq!(call.join().expect("returned"), kResultOk);
+        });
+        let (mut left, mut right) = ([0.0; 8], [0.0; 8]);
+        let channels = &mut [&mut left[..], &mut right[..]];
+        assert_eq!(
+            host.process_in_place(channels, 8, &[]),
+            Err(Refused(kResultFalse))
+        );
+        assert_eq!(host.output_changes(), [], "the host drops a refused block");
+        host.tick();
+        assert_eq!(block(&mut host, &[]), [(host_id("gain"), 0.25)]);
     }
 
     #[test]
