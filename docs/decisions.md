@@ -13597,9 +13597,16 @@ the x86-64 WebView2 loader into an Arm64EC module, and that loader works there.
 Nobody has run an Arm64EC build without the second setting of the size, so what
 the page would look like then isn't known.
 
-Chosen by one owner on 2026-12-25: the processors are an option of the command
-and not a key of the manifest, and an Arm PC builds Arm64 and Arm64EC. To
-confirm, each chosen in the implementation:
+Decided by both owners on 2026-12-28:
+
+- The processors are an option of the command and not a key of the manifest.
+- An Arm PC builds Arm64 and Arm64EC.
+- `validate` lays its bundles out apart from the author's on every system.
+- An Arm64EC build writes FPCR directly, against Microsoft's advice.
+- An Arm64EC build sets the page's size a second time, until Hapto's minimum
+  Rust has the compiler's fix.
+
+To confirm, each chosen in the implementation:
 
 - The names `x64`, `arm64ec` and `arm64`, which are Visual Studio's, and not
   Rust's `x86_64` and `aarch64`.
@@ -13607,11 +13614,7 @@ confirm, each chosen in the implementation:
 - A run with `--arch`, and a plain build on an Arm PC, ignore the target that
   Cargo is set to for the module, as a macOS build does.
 - `--arch` is an error off Windows, and for a run narrowed to the app alone.
-- `validate` checks the x86-64 module on an Arm PC, and lays its bundles out
-  apart from the author's on every system.
-- An Arm64EC build writes FPCR directly, against Microsoft's advice.
-- An Arm64EC build sets the page's size a second time. Hapto could wait for a
-  fix in the compiler instead.
+- `validate` checks the x86-64 module on an Arm PC.
 
 Open:
 
