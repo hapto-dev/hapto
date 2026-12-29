@@ -26,7 +26,7 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use ::vst3::Steinberg::Linux::IRunLoop;
@@ -34,12 +34,14 @@ use ::vst3::Steinberg::Vst::{
     BusDirection, BusDirections_, BusInfo, BusInfo_::BusFlags_, BusType, BusTypes_,
     IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandler2,
     IComponentHandler2Trait, IComponentHandler3, IComponentHandlerTrait, IComponentTrait,
-    IEditController, IMidiLearn2, IMidiMapping, IMidiMapping2, INoteExpressionController,
-    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, IProcessContextRequirements,
+    IEditController, IHostApplication, IHostApplicationTrait, IMidiLearn2, IMidiMapping,
+    IMidiMapping2, INoteExpressionController, IParamValueQueueTrait, IParameterChanges,
+    IParameterChangesTrait, IProcessContextRequirements,
     IProcessContextRequirements_::Flags_::kNeedTransportState, IProcessContextRequirementsTrait,
     IUnitInfo, IoMode, MediaType, MediaTypes_, NoteOnOrchestralArticulation, ParamID,
     ProcessContext_::StatesAndFlags_, ProcessData, ProcessModes_, ProcessSetup as VstSetup,
-    RestartFlags_, RoutingInfo, SpeakerArrangement, SymbolicSampleSizes_, kInfiniteTail, kNoTail,
+    RestartFlags_, RoutingInfo, SpeakerArrangement, String128, SymbolicSampleSizes_, kInfiniteTail,
+    kNoTail,
 };
 use ::vst3::Steinberg::{
     FIDString, FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, int32, kInternalError,
@@ -67,7 +69,7 @@ mod program;
 use super::view;
 
 use super::stream::{read_all, write_all};
-use super::text::copy_utf16;
+use super::text::{copy_utf16, read_utf16};
 use crate::boundary::{AudioSlot, guard};
 use crate::engine::timer::Source;
 use crate::engine::{
@@ -90,6 +92,22 @@ pub(crate) struct Handler {
     /// The host's own handler.
     host: ComPtr<IComponentHandler>,
     pool: Arc<pool::Pool>,
+}
+
+/// Returns the name that the host gives in `context`, or nothing for a host
+/// that gives none.
+fn host_name(context: Option<ComRef<'_, FUnknown>>) -> String {
+    let Some(host) = context.and_then(|context| context.cast::<IHostApplication>()) else {
+        return String::new();
+    };
+    let mut name: String128 = [0; 128];
+    // SAFETY: the host's live object, and room for the `String128` that it
+    // writes.
+    if unsafe { host.getName(&raw mut name) } != kResultOk {
+        return String::new();
+    }
+    // SAFETY: `name` is readable to its end.
+    unsafe { read_utf16(name.as_ptr(), name.len()) }.unwrap_or_default()
 }
 
 impl Handler {
@@ -253,6 +271,10 @@ pub(crate) struct Component<P: Plugin> {
     /// bus, the inputs' and then the outputs'. Each starts active, as its
     /// flags say.
     active: [AtomicU16; 2],
+    /// Whether the host is REAPER, set at `initialize`. REAPER 7.41 records
+    /// each output parameter change as automation while the plugin's editor is
+    /// open, and its track controls read the values themselves.
+    in_reaper: AtomicBool,
 }
 
 /// The event buses that a block reads or writes in one direction, one bit
@@ -326,6 +348,7 @@ impl<P: Plugin> Component<P> {
                 0
             })),
             active: [AtomicU16::new(u16::MAX), AtomicU16::new(u16::MAX)],
+            in_reaper: AtomicBool::new(false),
         });
         if let Some(this) = component.as_com_ref::<IEditController>() {
             let _ = component.this.set(this.as_ptr() as usize);
@@ -618,7 +641,9 @@ impl<P: Plugin> Component<P> {
             && engine.awaits_activation();
         // A host may drop what comes with a refused block, so the values wait
         // for the next one.
-        //
+        if !refused && self.in_reaper.load(Ordering::Relaxed) {
+            engine.set().skip_values();
+        }
         // SAFETY: the SDK makes `outputParameterChanges` null or the host's
         // `IParameterChanges`, alive with every queue it hands out until
         // `process` returns. `ComRef` borrows it for no longer than that.
@@ -774,6 +799,8 @@ impl<P: Plugin> IPluginBaseTrait for Component<P> {
                 // live context during the call. A run loop cast from it gets
                 // the reference that the timer keeps.
                 let context = unsafe { ComRef::from_raw(context) };
+                self.in_reaper
+                    .store(host_name(context) == "REAPER", Ordering::Relaxed);
                 self.start_clock(engine, context);
             }
             kResultOk

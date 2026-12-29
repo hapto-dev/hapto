@@ -64,6 +64,8 @@ use crate::Plugin;
 use crate::engine::timer::pump;
 use crate::layout::Width;
 
+#[cfg(test)]
+mod application;
 mod midi;
 mod run_loop;
 mod view;
@@ -434,7 +436,21 @@ impl<P: Plugin> TestHost<P> {
         } else {
             make()
         };
-        Self::initialize(component, run_loop, run_loop_in)
+        Self::initialize(component, run_loop, run_loop_in, None)
+    }
+
+    /// Creates and initializes an instance in a host that gives `name` as its
+    /// own.
+    #[cfg(test)]
+    pub(crate) fn in_host(name: &'static str) -> Self {
+        let component = Component::<P>::wrap(Clock::ByHand);
+        let application = application::TestApplication::named(name);
+        Self::initialize(
+            component,
+            TestRunLoop::new(),
+            RunLoopIn::Nowhere,
+            Some(application),
+        )
     }
 
     /// Runs this thread's message loop or run loop, as a host's would,
@@ -478,6 +494,7 @@ impl<P: Plugin> TestHost<P> {
         component: ComWrapper<Component<P>>,
         run_loop: ComWrapper<TestRunLoop>,
         run_loop_in: RunLoopIn,
+        application: Option<ComPtr<FUnknown>>,
     ) -> Self {
         let plugin = component.to_com_ptr::<IComponent>().expect("a component");
         let processor = component
@@ -490,12 +507,13 @@ impl<P: Plugin> TestHost<P> {
         let with_run_loop = (run_loop_in == RunLoopIn::Initialize)
             .then(|| run_loop.to_com_ptr::<FUnknown>())
             .flatten();
-        let context = with_run_loop
+        let context = with_run_loop.or(application);
+        let context = context
             .as_ref()
             .map_or(std::ptr::null_mut(), ComPtr::as_ptr);
         // SAFETY: the component was just made and these interfaces hold it.
-        // The context is null or a live run loop, which the instance keeps a
-        // reference to if it takes it. The handler is a live
+        // The context is null, the host's live application or a live run loop,
+        // which the instance keeps a reference to if it takes it. The handler is a live
         // `IComponentHandler`, and the component keeps its own reference.
         unsafe {
             assert_eq!(plugin.initialize(context), kResultOk);

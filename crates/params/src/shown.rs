@@ -181,6 +181,22 @@ impl ParamSet {
         shown.taken.store(true, Ordering::Relaxed);
     }
 
+    /// Takes each parameter that waits to be shown to the host and shows none,
+    /// for a host that reads the values itself. None counts as shown, so a
+    /// later write of the same value lands.
+    ///
+    /// It is wait-free and allocates nothing.
+    ///
+    /// Thread: any, the audio thread included.
+    #[doc(hidden)]
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn skip_values(&self) {
+        if let Some(waiting) = Waiting::take(self) {
+            waiting.for_each(drop);
+            self.shown().taken.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Returns whether a host's write of `normalized` only repeats one of the
     /// last values that the host was shown for the parameter, in the last half
     /// second. It forgets that one, so that the same write a second time is

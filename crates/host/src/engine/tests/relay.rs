@@ -46,7 +46,7 @@ pub(super) struct Kit {
 thread_local! {
     static KIT: RefCell<Option<Kit>> = const { RefCell::new(None) };
     /// Whether the next plugin turns learn's relay on.
-    static TELL_HOST: Cell<bool> = const { Cell::new(false) };
+    pub(super) static TELL_HOST: Cell<bool> = const { Cell::new(false) };
     /// What the processor's next block writes to the gain.
     pub(super) static EDIT: Cell<Option<Own>> = const { Cell::new(None) };
 }

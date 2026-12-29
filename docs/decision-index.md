@@ -2765,7 +2765,7 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d167-a-value-that-the-host-shows-and-doesnt-record)
 
-- `crates/params/src/shown.rs`: module, `LATE_TICKS`, `ECHO_TICKS`, `ECHOES`, `Shown`, `Waiting`, `ParamSet::show_values`, `ParamSet::take_echo`, `Echoes`, `packed`, `shown_at`, `ShownTicks`
+- `crates/params/src/shown.rs`: module, `LATE_TICKS`, `ECHO_TICKS`, `ECHOES`, `Shown`, `Waiting`, `ParamSet::show_values`, `ParamSet::skip_values`, `ParamSet::take_echo`, `Echoes`, `packed`, `shown_at`, `ShownTicks`
 - `crates/params/src/ring.rs`: module, `Ring`
 - `crates/params/src/set.rs`: `AudioParams::sync`, `AudioParams::learned_write`, `AudioParams::mapped_write`, `AudioParams::write_own`
 - `crates/params/src/set/param_cell.rs`: `ParamCell::learned_write`, `ParamCell::wait`, `ParamCell::stop_waiting`
@@ -2776,7 +2776,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/mod.rs`: `Engine::controllers_mapped`
 - `crates/host/src/engine/automation.rs`: `Points::show_tied`, `write`
 - `crates/host/src/engine/tied.rs`: `Tied::apply`, `Tied::after_program`, `Tied::map`, `Tied::mapped`, `Tied::moves`
-- `crates/host/src/vst3/component.rs`: `add_change`
+- `crates/host/src/vst3/component.rs`: `add_change`, `host_name`
 - `crates/host/src/vst3/component/mapping.rs`: `Component::getMidi2ControllerAssignments`
 - `crates/host/src/au/host.rs`: `Host`
 - `crates/host/src/standalone.rs`: `Link`
@@ -2785,6 +2785,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/cabi/instance.rs`: `Callbacks`
 - `crates/host/src/cabi/test_host.rs`: `HostCall::Show`, `show_value`
 - `crates/host/src/vst3/test_host.rs`: `TestHost::output_changes`, `AudioSide::output_changes`, `Changes`, `Queue`
+- `crates/host/src/vst3/test_host/application.rs`: module
 - `crates/learn/src/mappings.rs`: `Config::tell_host`
 - `crates/standalone/src/dev_host/hosted.rs`: module
 - `adapters/juce/HaptoPluginProcessor.h`: module
@@ -2793,7 +2794,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/params/src/shown.rs`: `loom_a_sync_racing_a_show_is_shown_with_its_newest_value`, `loom_two_threads_that_show_at_once_lose_and_repeat_nothing`, `loom_a_value_written_back_at_once_is_known_as_an_echo`
 - test `crates/params/src/host_events.rs`: `loom_a_drain_racing_a_gesture_hears_one_balanced_bracket`
 - test `crates/params/tests/relay.rs`: `a_sync_from_the_audio_thread_is_no_gesture_and_asks_for_no_re_read`
-- test `crates/host/src/engine/tests/shown.rs`: module, `a_host_that_writes_shown_values_back_late_never_steps_the_parameter_back`, `values_written_back_after_a_stop_are_ignored_and_a_user_s_are_not`, `a_value_written_back_while_the_song_plays_counts_as_come_back`, `a_block_that_is_refused_before_an_activation_shows_nothing`, `automation_of_a_value_that_was_just_shown_lands`, `a_value_that_the_host_never_wrote_back_is_the_user_s_after_half_a_second`, `values_that_no_block_takes_end_in_one_re_read`, `a_value_that_the_host_has_no_room_for_goes_out_with_the_next_block`, `a_flush_without_buses_shows_values_too`
+- test `crates/host/src/engine/tests/shown.rs`: module, `a_host_that_writes_shown_values_back_late_never_steps_the_parameter_back`, `values_written_back_after_a_stop_are_ignored_and_a_user_s_are_not`, `a_value_written_back_while_the_song_plays_counts_as_come_back`, `a_block_that_is_refused_before_an_activation_shows_nothing`, `reaper_is_shown_nothing_and_every_other_host_is`, `automation_of_a_value_that_was_just_shown_lands`, `a_value_that_the_host_never_wrote_back_is_the_user_s_after_half_a_second`, `values_that_no_block_takes_end_in_one_re_read`, `a_value_that_the_host_has_no_room_for_goes_out_with_the_next_block`, `a_flush_without_buses_shows_values_too`
 - test `crates/host/src/engine/tied/tests.rs`: `the_host_is_shown_a_tied_controller_s_newest_value_once_and_records_nothing`
 - test `crates/host/src/engine/automation.rs`: `every_way_to_write_a_tied_parameter_has_the_host_shown_its_value`
 - test `crates/host/src/vst3/tests/registered.rs`: `a_host_that_read_the_list_is_shown_what_it_writes_to_a_tied_parameter`, `a_controller_that_the_host_sends_to_its_parameter_is_shown_and_never_stepped_back`

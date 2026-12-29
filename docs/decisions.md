@@ -198,7 +198,7 @@ comments never cite an id: they state the reason in words, and
 | D163 | [Where does the engine keep a plugin's processor while the plugin is active, so that a large one doesn't overflow the stack? (D58, D59, D73)](#d163-where-the-engine-keeps-a-processor) | In a `Box`, from the plugin's `activate` until its `deactivate`, so an activation moves a pointer and its frames don't grow with the processor's size. The trait is unchanged, so the processor is on the stack once where it goes into its box and once where it goes back to `deactivate`, each in a function of its own marked `#[inline(never)]`. | to confirm |
 | D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Guard tests run each path with a large value on a small stack, and CI checks the stack frames of the functions that those tests instantiate. Where a plain value is kept is [a separate decision](#d165-where-a-plain-value-is-kept). | to confirm |
 | D165 | [Where does Hapto keep a plain value, so that a large one doesn't overflow the stack? (D139, D164)](#d165-where-a-plain-value-is-kept) | Inline, and `Value::new` doesn't compile for a value of more than 8 KiB, with a build error that says to keep its longest array in a `Vec`. Undo's commits keep the values that the writes replace, so no write clones the value. serde's `rc` feature is on. | to confirm |
-| D167 | [How does a host show a value that MIDI moved, without recording automation of it? (D1, D28, D65, D144, D150, H4)](#d167-a-value-that-the-host-shows-and-doesnt-record) | A learned controller's write, a tied registered controller's and `AudioParams::sync` have the host show the value: VST3 in the block's output parameter changes, Audio Units as a value event at the tick, and the C interface through `show_value` or a list in the block. Cubase 16 and Logic Pro 12.2 show these and record none, where Cubase records a request to re-read every value. A VST3 host that sends a tied controller to its parameter itself, as Cubase does, is shown the value too. Once no block has run for half a second, a VST3 host is asked for that re-read instead. A host's write that only repeats a value shown in the last half second is ignored once. | to confirm |
+| D167 | [How does a host show a value that MIDI moved, without recording automation of it? (D1, D28, D65, D144, D150, H4)](#d167-a-value-that-the-host-shows-and-doesnt-record) | A learned controller's write, a tied registered controller's and `AudioParams::sync` have the host show the value: VST3 in the block's output parameter changes, Audio Units as a value event at the tick, and the C interface through `show_value` or a list in the block. Cubase 16 and Logic Pro 12.2 show these and record none, where Cubase records a request to re-read every value. A VST3 host that sends a tied controller to its parameter itself, as Cubase does, is shown the value too. REAPER, which records them, is shown nothing. Once no block has run for half a second, a VST3 host is asked for that re-read instead. A host's write that only repeats a value shown in the last half second is ignored once. | to confirm |
 | D168 | [How does a VST3 plugin reach Windows on Arm? (D61, D109, D120, D162)](#d168-windows-on-arm) | One bundle holds a module for each processor that `cargo hapto build --arch` names, of `x64`, `arm64ec` and `arm64`, each in the folder that a host of its kind looks in. Without the option the module is for the PC that builds it, and on an Arm PC that means Arm64 and Arm64EC. The app stays for the PC's own processor. CI lints for both Arm targets on each pull request, and tests and validates on an Arm PC in the full run. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
@@ -13641,6 +13641,18 @@ and Audio Units one value event for each parameter at the tick.
   and a release, which is a user's edit to Pro Tools, so the adapter tells Pro
   Tools of none of these values. Pro Tools then shows the value that it last
   had, as it did for a learned controller before.
+- **REAPER.** The VST3 exporter shows REAPER nothing, and knows it by the name
+  that the host gives `initialize`. On 29 December 2026, REAPER 7.41 on Windows
+  11 recorded a learned controller in Touch, Latch and Write from the output
+  parameter changes, but only while the plugin's editor was open, and in Touch
+  its automation then held the parameter against the controller. With nothing
+  shown, it recorded none of it in the same modes. The knob that REAPER puts on
+  its track panel follows the plugin's value either way, because REAPER reads it
+  there itself. Its list of sliders in place of the editor follows no value that
+  the plugin moves, a gesture's included. The values are taken and forgotten
+  (`ParamSet::skip_values`), so none counts as shown and no re-read is asked
+  for. The JUCE adapter's VST3 still passes REAPER its values, and REAPER
+  recorded none of those, for a reason that isn't known.
 - **The other shells.** The standalone app has no host, so its tick takes the
   values and shows them to nobody. In CLAP these would be output events from
   `process` with no gesture, which its hosts would have to be measured for.
@@ -13680,13 +13692,16 @@ To confirm, each chosen in the implementation:
 - a VST3 host that has read the list of controllers shown each value that it
   writes to a tied parameter in a block, its own automation included (added on
   25 December 2026, after Cubase 16 didn't show one)
+- nothing shown in REAPER, which is known by its name (added on 29 December
+  2026, after REAPER 7.41 recorded what it was shown)
 
 Open:
 
-- The other hosts. Live, REAPER, Studio One, FL Studio, Bitwig and Pro Tools
-  aren't measured. One that ignores output parameter changes shows the old value
-  while it processes, where the re-read reached it. One that records them, or a
-  value event with no gesture, records the movement.
+- The other hosts. Live, Studio One, FL Studio, Bitwig and Pro Tools aren't
+  measured, nor is REAPER with a tied controller or a sync. One that ignores
+  output parameter changes shows the old value while it processes, where the
+  re-read reached it. One that records them, or a value event with no gesture,
+  records the movement.
 - The JUCE adapter in a DAW. Its VST3 passes Steinberg's validator, and a small
   test host outside this repository checked that it shows values, tells the host
   of no edit and ignores the values written back late. Cubase and Logic haven't

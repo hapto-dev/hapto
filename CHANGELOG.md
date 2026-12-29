@@ -17,17 +17,18 @@ Nothing is released yet. Not built: the CLAP exporter.
   and it re-read every value after the other two, which Cubase 16 records as
   automation. A VST3 host now gets the value in the block's output parameter
   changes, and an Audio Units host as a value event with no gesture at the next
-  tick. If no block runs for half a second, as while the host doesn't process, a
-  VST3 host is asked to re-read every value instead, and that is new for a
-  learned controller. A VST3 host may write a shown value back a few blocks
-  later, when the parameter has moved on, so the exporter ignores a write
-  through the controller that only repeats a value shown in the last half
-  second. Cubase sends a tied controller to its parameter itself and leaves its
-  own display as it was, so a host that has read the list of tied controllers is
-  shown each value that it writes to such a parameter in a block.
-  `hapto_params::Origin` gains `Mapped` for that write. Presets, loaded states,
-  undo and `ProgramParams::sync` reach the host as before, and so does learn
-  while `hapto_learn::Config::tell_host` is on.
+  tick. REAPER records those changes, so a VST3 plugin shows it nothing, and
+  its track panel reads the value itself. If no block runs for half a second, as
+  while the host doesn't process, a VST3 host is asked to re-read every value
+  instead, and that is new for a learned controller. A VST3 host may write a
+  shown value back a few blocks later, when the parameter has moved on, so the
+  exporter ignores a write through the controller that only repeats a value
+  shown in the last half second. Cubase sends a tied controller to its parameter
+  itself and leaves its own display as it was, so a host that has read the list
+  of tied controllers is shown each value that it writes to such a parameter in
+  a block. `hapto_params::Origin` gains `Mapped` for that write. Presets, loaded
+  states, undo and `ProgramParams::sync` reach the host as before, and so does
+  learn while `hapto_learn::Config::tell_host` is on.
 - **Breaking.** The C interface's caller shows those values, so
   `HAPTO_ABI_VERSION` is 5. `HaptoHost` gains `show_value`, which the plugin
   calls from `idle` for each value that the host should show and not record. A

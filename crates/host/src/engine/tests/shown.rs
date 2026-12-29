@@ -6,7 +6,9 @@
 
 use hapto_params::RELAY_IDLE_TICKS;
 
-use super::relay::{EDIT, Own, Relayed, assert_heard, controller, kit, map, settled, ticks};
+use super::relay::{
+    EDIT, Own, Relayed, TELL_HOST, assert_heard, controller, kit, map, settled, ticks,
+};
 use super::{Edit, Shell};
 
 /// How many ticks values wait for a block before the host is asked to re-read
@@ -305,6 +307,32 @@ mod vst3 {
         assert_eq!(host.output_changes(), [], "the host drops a refused block");
         host.tick();
         assert_eq!(block(&mut host, &[]), [(host_id("gain"), 0.25)]);
+    }
+
+    #[test]
+    fn reaper_is_shown_nothing_and_every_other_host_is() {
+        for (name, shows) in [("REAPER", false), ("Cubase", true), ("", true)] {
+            TELL_HOST.set(false);
+            let mut host = TestHost::<Relayed>::in_host(name);
+            map(&mut host);
+            assert_eq!(Shell::activate(&mut host), Ok(()));
+            assert_eq!(TestHost::start(&host), Ok(()));
+            controller(32);
+            let values = if shows {
+                vec![(host_id("gain"), 0.25)]
+            } else {
+                vec![]
+            };
+            assert_eq!(block(&mut host, &[]), values, "{name:?}");
+            assert_eq!(gain(), 2.5, "{name:?}");
+            // REAPER was shown nothing, so its write of the same value is the
+            // user's.
+            controller(64);
+            block(&mut host, &[]);
+            write_back(&host, 0.25);
+            assert_eq!(gain(), if shows { 5.0 } else { 2.5 }, "{name:?}");
+            assert_heard(&ticks(&mut host, LATE_TICKS + 1), &[]);
+        }
     }
 
     #[test]
