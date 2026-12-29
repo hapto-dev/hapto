@@ -245,13 +245,26 @@ impl UiState {
             return;
         };
         let cell = which.cell(&self.set);
-        cell.store_then_publish(value, writer.origin(), || match which {
+        match which {
             Which::Listed(id) => {
-                self.tell_host_begin(which, &gesture);
-                self.set.host().value(*id, value);
+                // A load's write takes the same lock, so it comes before both
+                // this store and its entry in the host's queue, or after both.
+                // Undo already holds the lock around each replay.
+                let held = (writer != Writer::Replay).then(|| self.clock.hold_loads());
+                cell.store_then_publish(value, writer.origin(), || {
+                    self.tell_host_begin(which, &gesture);
+                    self.set.host().value(*id, value);
+                });
+                drop(held);
             }
-            Which::RunTime(_) => self.set.host().mark_unlisted(),
-        });
+            // The host hears no value of it, so a load has none to drop and
+            // the write needs no lock.
+            Which::RunTime(_) => {
+                cell.store_then_publish(value, writer.origin(), || {
+                    self.set.host().mark_unlisted();
+                });
+            }
+        }
         if writer == Writer::User {
             if gesture.user_before.get().is_none() {
                 gesture.user_before.set(Some(gesture.shown.get()));
@@ -559,8 +572,10 @@ impl UiParams {
     ///
     /// In a debug build, when it changes a value while a restore applies, as
     /// in a session participant's apply, which writes through
-    /// [`ProgramParams::sync`](crate::ProgramParams::sync) instead; and when
-    /// `param` is a typed parameter of another instance.
+    /// [`ProgramParams::sync`](crate::ProgramParams::sync) instead; when it
+    /// changes a listed parameter while the thread holds an
+    /// [`audio_thread`](crate::audio_thread) mark; and when `param` is a typed
+    /// parameter of another instance.
     ///
     /// # Examples
     ///
@@ -598,6 +613,12 @@ impl UiParams {
     /// Writes `value` as an undo replay: one complete host gesture when it
     /// changes the value, and never a record. Undo makes none while a user
     /// gesture is open. Returns whether it changed the value.
+    ///
+    /// Unlike the other edits it doesn't hold off loads itself, because undo
+    /// already does around each replay
+    /// ([`RestoreReader::hold_loads`](crate::RestoreReader::hold_loads)). A
+    /// caller that doesn't may have the host told a value that a load on
+    /// another thread replaced.
     ///
     /// # Examples
     ///
@@ -752,7 +773,9 @@ impl Gesture {
     ///
     /// In a debug build, when it changes a value while a restore applies, as
     /// in a session participant's apply, which writes through
-    /// [`ProgramParams::sync`](crate::ProgramParams::sync) instead.
+    /// [`ProgramParams::sync`](crate::ProgramParams::sync) instead; and when
+    /// it changes a listed parameter while the thread holds an
+    /// [`audio_thread`](crate::audio_thread) mark.
     ///
     /// # Examples
     ///
@@ -837,8 +860,10 @@ impl Edit {
     ///
     /// In a debug build, when it changes a value while a restore applies, as
     /// in a session participant's apply, which writes through
-    /// [`ProgramParams::sync`](crate::ProgramParams::sync) instead; and when
-    /// `param` is a typed parameter of another instance.
+    /// [`ProgramParams::sync`](crate::ProgramParams::sync) instead; when it
+    /// changes a listed parameter while the thread holds an
+    /// [`audio_thread`](crate::audio_thread) mark; and when `param` is a typed
+    /// parameter of another instance.
     #[doc(alias = "setValueNotifyingHost")]
     pub fn write<P: Writable>(&mut self, param: P, value: P::Value) -> bool {
         let Some(which) = self.state.find(param.named(Token(())).0) else {

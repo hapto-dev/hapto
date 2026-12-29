@@ -1,10 +1,14 @@
 //! The `RestoreClock`, which session and undo share through the parameter set
 //! without depending on each other.
 
+#[cfg(loom)]
+use loom::sync::{Mutex, MutexGuard};
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, PoisonError};
+#[cfg(not(loom))]
+use std::sync::{Mutex, MutexGuard};
 
 use crate::audio_thread;
 
@@ -22,7 +26,8 @@ pub struct RestoreClock {
     sequence: AtomicU64,
     /// The gestures open on plain values.
     gestures: AtomicU64,
-    /// Held by a load's writes and by a replay, so the two never interleave.
+    /// Held by a load's writes, by a replay and by each edit of a listed
+    /// parameter, so a replay or such an edit never interleaves with a load.
     loads: Mutex<()>,
 }
 
@@ -192,15 +197,17 @@ impl RestoreReader {
         Arc::ptr_eq(&self.clock, &other.clock)
     }
 
-    /// Holds off every [`Load`](crate::Load)'s writes until it drops.
+    /// Holds off every [`Load`](crate::Load)'s writes, and every edit of a
+    /// listed parameter through [`UiParams`](crate::UiParams), until it drops.
     ///
     /// Each load write marks a restore stored under this hold, so a replay
     /// step that checks the stored count under it and writes only while the
     /// count is unmoved never overwrites a value loaded since its walk began.
     ///
-    /// Hold it only around parameter writes. They take no other lock, so this
-    /// stays a leaf lock; holding it around anything else can deadlock with a
-    /// load.
+    /// Hold it only around a replay's parameter writes
+    /// ([`UiParams::replay`](crate::UiParams::replay)). They take no other
+    /// lock, so this stays a leaf lock. Holding it around anything else can
+    /// deadlock with a load, and an edit made under it waits for itself.
     ///
     /// # Panics
     ///

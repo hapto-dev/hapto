@@ -62,6 +62,24 @@ Confirmed in `triple_buffer` 9.0.0's source when learn's table landed
 
 Stage 2 left pitch bend unlearnable.
 
+### D11. A drag's close and a restore that landed during it
+
+[The decision](decisions.md#d11-a-drags-close-and-a-restore-that-landed-during-it)
+
+Until 2026-12-24 a load left an edit's value waiting for the host, so the next
+tick told the host the old value while the plugin held the loaded one (issue
+#104). A test found the same after a preset, a MIDI Program Change, an undo and
+a load on another thread. Dropping the value in the load is the implementer's
+choice. The first form of the change kept the begin of a drag that was open at
+the load, so a drag released before the tick gave the host an empty gesture. The
+load now drops both, and the drain begins a gesture that is still open.
+
+An audit the same day found that this hid from the drain that a gesture had
+opened inside a relayed burst (D144), so the burst's bracket stayed open past
+the gesture's end. A value alone now counts as a gesture's too. It also found
+that a relayed value was told after a load from inside the burst's begin, which
+the drain now sees.
+
 ### D12. Host step metadata for a stepped range
 
 [The decision](decisions.md#d12-host-step-metadata-for-a-stepped-range)
@@ -401,6 +419,10 @@ probe: a load began over 5, a user's write of 8 recorded, the load wrote 2,
 and an undo answered true and left 5). Since 2026-11-07 each load write moves
 the count under the hold a replay step checks it under. The implementer's
 choice; confirmed by the owner on 2026-11-07.
+
+Each edit of a listed parameter has taken the lock since 2026-12-24, so that a
+load on another thread drops an edit that came before it and never one that came
+after (D11). It is the implementer's choice.
 
 ### D40. One undo history per UiParams
 
