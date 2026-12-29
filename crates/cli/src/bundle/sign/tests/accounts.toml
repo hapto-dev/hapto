@@ -1,0 +1,11 @@
+# A manifest's signing table that uses an account in the Mac's keychain and
+# Microsoft's service. The guide quotes it, and a test reads it.
+
+[package.metadata.hapto.sign.macos]
+identity = "env:MACOS_IDENTITY"
+notary-profile = "example-notary"
+
+[package.metadata.hapto.sign.windows.artifact-signing]
+endpoint = "https://eus.codesigning.azure.net"
+account = "example"
+certificate-profile = "release"

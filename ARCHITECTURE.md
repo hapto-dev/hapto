@@ -340,7 +340,8 @@ with [docs/first-plugin.md](docs/first-plugin.md).
   (`bundle/component.rs`), and when the manifest says that the standalone app
   ships, builds that binary and lays the app out with the same resources
   (`bundle/app.rs`), all of them or the ones that `--format` names
-  (`bundle/plan.rs`); `validate` runs pluginval on the VST3 bundle, and
+  (`bundle/plan.rs`), and with `--sign` signs each for other people's computers
+  (`bundle/sign.rs`); `validate` runs pluginval on the VST3 bundle, and
   on macOS `auval` on the component. `dev` and `build` write the page's
   bindings through the plugin's standalone app, and `check` checks them for CI
   and writes nothing (`page_bindings.rs`, `check.rs`). `main.rs` declares the

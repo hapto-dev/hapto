@@ -9,8 +9,8 @@ use anyhow::anyhow;
 
 use super::format::Arch;
 use super::{
-    Folder, Format, InstallError, Layout, Options, Output, Profile, Resources, RootCopy, Site,
-    copy_error, file_name, joined, mirror, module_of, needs_root, quoted,
+    Folder, Format, InstallError, Layout, Options, Output, Profile, Resources, RootCopy, Signer,
+    Site, copy_error, file_name, joined, mirror, module_of, needs_root, quoted,
 };
 use crate::tests::temp;
 use crate::tool::Artifact;
@@ -30,6 +30,7 @@ fn the_crate_and_flags_are_read() {
             page: false,
             profile: Profile::Release,
             install: Some(Folder::User),
+            sign: false,
             only: Vec::new(),
         }
     );
@@ -38,6 +39,12 @@ fn the_crate_and_flags_are_read() {
     assert_eq!(options.install, Some(Folder::System));
     let options = parse(&["--debug"]).expect("valid");
     assert_eq!((options.package, options.profile), (None, Profile::Debug));
+}
+
+#[test]
+fn a_release_can_be_signed_and_a_debug_build_cannot() {
+    assert!(parse(&["--sign", "--install"]).expect("valid").sign);
+    assert!(parse(&["--sign", "--debug"]).is_err(), "a debug build");
 }
 
 #[test]
@@ -262,6 +269,7 @@ fn site_with_module(name: &str) -> (Site, PathBuf) {
         staging: dir.join("staging"),
         file: "Gain".to_owned(),
         resources: Resources::default(),
+        signer: Signer::Local,
     };
     (site, module)
 }
@@ -483,11 +491,17 @@ fn run_refuses_what_it_can_before_the_build_and_a_missing_component_before_the_i
     // Each call starts its statement, so one in a comment or behind
     // `let _ =` isn't found.
     let at = |call: &str| run.find(call).unwrap_or_else(|| panic!("{call} is in run"));
-    let build = at("\n    let bundles = build(&workspace");
+    let build = at("\n    let bundles = build(");
     assert!(at("\n    plan::refuse_undeclared(") < build);
     assert!(at("\n    plan::refuse_install_of_the_app_alone(") < build);
+    // `--sign` finds what it needs before the build, whatever other flags
+    // the run has.
+    let signer = "\n    let signer = if options.sign {\n        Signer::of(";
+    assert!(at(signer) < build);
     let no_component = at("\n    plan::refuse_no_component(");
     assert!(build < no_component && no_component < at("\n        bundles.install(folder)?;"));
+    // The last step of `build` moves a notarized release into place.
+    assert!(run.contains("\n    site.notarize(&bundles, app)?;\n    Ok(bundles)\n}"));
 }
 
 #[test]

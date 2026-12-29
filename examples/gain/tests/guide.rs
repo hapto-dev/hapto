@@ -3,7 +3,8 @@
 //! `src/bin/standalone.rs`, `tests/gain.rs` or `Cargo.toml`, indentation and
 //! blank lines aside, so a change to quoted code fails here until the guide
 //! follows it. Its section on presets quotes the example synth's
-//! `src/lib.rs` and `tests/presets.rs` the same way.
+//! `src/lib.rs` and `tests/presets.rs` the same way, and its section on
+//! signing the tables that a test of `cargo hapto` reads.
 
 use std::path::Path;
 
@@ -51,7 +52,11 @@ impl Language {
                 "../synth/src/lib.rs",
                 "../synth/tests/presets.rs",
             ],
-            Language::Toml => &["Cargo.toml"],
+            Language::Toml => &[
+                "Cargo.toml",
+                "../../crates/cli/src/bundle/sign/tests/accounts.toml",
+                "../../crates/cli/src/bundle/sign/tests/key-and-command.toml",
+            ],
         }
     }
 }

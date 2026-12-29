@@ -14,6 +14,8 @@
 //! format. On Linux the page's helper goes beside the module. On macOS the
 //! module is universal, each bundle is signed ad hoc (`mach_o.rs`), and a
 //! module that exports an Audio Unit records its component (`component.rs`).
+//! With `--sign` the run signs what it lays out for other people's computers
+//! (`sign.rs`).
 
 mod app;
 mod component;
@@ -23,6 +25,7 @@ mod mach_o;
 mod plan;
 mod plist;
 mod resources;
+mod sign;
 #[cfg(test)]
 mod tests;
 
@@ -46,6 +49,7 @@ pub(crate) use self::mach_o::{MINIMUM_MACOS, missing_targets};
 pub(crate) use self::plan::Output;
 use self::plan::{AppStep, Plan};
 pub(crate) use self::resources::Resources;
+pub(crate) use self::sign::Signer;
 use crate::helper;
 use crate::page::{self, PAGE_DEV_URL};
 use crate::tool::{self, Artifact, cargo};
@@ -82,6 +86,12 @@ pub(crate) struct Line {
     /// commands that install the bundles.
     #[arg(long)]
     install_system: bool,
+    /// Sign the bundles, and the app, for other people's computers, as
+    /// `[package.metadata.hapto.sign]` in the manifest says: on macOS with a
+    /// Developer ID and Apple's notarization, and on Windows with
+    /// Authenticode.
+    #[arg(long, conflicts_with = "debug")]
+    sign: bool,
     /// Lay out only this, of what the crate declares. Give it again, or
     /// several with commas, for more than one.
     #[arg(long, value_enum, value_name = "FORMAT", value_delimiter = ',')]
@@ -103,6 +113,7 @@ impl From<Line> for Options {
                 (false, true) => Some(Folder::System),
                 (false, false) => None,
             },
+            sign: line.sign,
             only: line.format,
         }
     }
@@ -119,6 +130,8 @@ pub(crate) struct Options {
     pub(crate) profile: Profile,
     /// The plugin folders to copy the bundles into, if any.
     pub(crate) install: Option<Folder>,
+    /// Whether to sign for other people's computers.
+    pub(crate) sign: bool,
     /// The outputs that `--format` narrows the run to; none lays out all
     /// that the crate declares.
     pub(crate) only: Vec<Output>,
@@ -519,9 +532,22 @@ pub(crate) fn file_name(name: &str) -> Result<String> {
 pub(crate) fn run(options: &Options) -> Result<()> {
     let (workspace, plugin) = Workspace::find(options.package.as_deref())?;
     let only = &options.only;
-    plan::refuse_undeclared(only, &plugin, Format::of_system(std::env::consts::OS))?;
+    let format = Format::of_system(std::env::consts::OS);
+    plan::refuse_undeclared(only, &plugin, format)?;
     plan::refuse_install_of_the_app_alone(only, options.install)?;
-    let bundles = build(&workspace, &plugin, options.page, options.profile, only)?;
+    let signer = if options.sign {
+        Signer::of(&workspace, &plugin, format)?
+    } else {
+        Signer::Local
+    };
+    let bundles = build(
+        &workspace,
+        &plugin,
+        options.page,
+        options.profile,
+        only,
+        signer,
+    )?;
     plan::refuse_no_component(only, &bundles, &plugin)?;
     if let Some(folder) = options.install {
         bundles.install(folder)?;
@@ -543,7 +569,7 @@ pub(crate) fn run(options: &Options) -> Result<()> {
 /// manifest says that the standalone app ships, builds that too and lays it
 /// out there. A run narrowed to `only` builds and lays out those outputs
 /// alone, of the ones that the plugin has, and `only` empty narrows nothing.
-/// Returns the plugin's bundles.
+/// `signer` signs each of them. Returns the plugin's bundles.
 ///
 /// An output that the plugin no longer has, the app or on macOS the
 /// component, is removed from `target/bundle/` unless the run is narrowed
@@ -558,6 +584,7 @@ pub(crate) fn build(
     page: bool,
     profile: Profile,
     only: &[Output],
+    signer: Signer,
 ) -> Result<Bundles> {
     let format = Format::of_system(std::env::consts::OS);
     let plan = Plan::of(only, plugin.ships_standalone);
@@ -585,7 +612,7 @@ pub(crate) fn build(
             plugin.name
         );
     }
-    let site = Site::new(workspace, file, resources);
+    let site = Site::new(workspace, file, resources, signer);
     if plan.app == AppStep::Remove {
         site.remove_app(format)?;
     }
@@ -594,13 +621,14 @@ pub(crate) fn build(
         None if plan.vst3 => build_native(workspace, plugin, profile, format, &site)?,
         None => Bundles::default(),
     };
-    match (app, &universal) {
-        (None, _) => {}
+    let app = match (app, &universal) {
+        (None, _) => None,
         (Some(bin), Some(universal)) => {
-            universal.build_app(workspace, plugin, profile, &site, bin)?;
+            Some(universal.build_app(workspace, plugin, profile, &site, bin)?)
         }
-        (Some(bin), None) => app::build(workspace, plugin, profile, format, &site, bin)?,
-    }
+        (Some(bin), None) => Some(app::build(workspace, plugin, profile, format, &site, bin)?),
+    };
+    site.notarize(&bundles, app)?;
     Ok(bundles)
 }
 
@@ -637,7 +665,7 @@ fn build_native(
 }
 
 /// Where [`build`] lays a plugin's bundles and its app out, the name it gives
-/// them, and the resources it puts in each.
+/// them, the resources it puts in each, and what signs them.
 #[derive(Debug)]
 struct Site {
     /// `target/bundle`, which holds the bundles.
@@ -649,17 +677,19 @@ struct Site {
     file: String,
     /// The files that each bundle holds in its `Contents/Resources`.
     resources: Resources,
+    signer: Signer,
 }
 
 impl Site {
     /// Returns the site under `workspace`'s target folder for bundles named
-    /// `file` that hold `resources`.
-    fn new(workspace: &Workspace, file: String, resources: Resources) -> Site {
+    /// `file` that hold `resources` and that `signer` signs.
+    fn new(workspace: &Workspace, file: String, resources: Resources, signer: Signer) -> Site {
         Site {
             root: workspace.target.join("bundle"),
             staging: workspace.target.join("hapto").join("staging"),
             file,
             resources,
+            signer,
         }
     }
 
@@ -667,9 +697,11 @@ impl Site {
     /// `arch`, as its module, and with the site's resources, and has `finish`
     /// add the rest, given the bundle's folder and the folder that holds the
     /// module. The resources go in before `finish` runs, because on macOS it
-    /// signs the bundle, and the signature covers them. The bundle is
-    /// put together under `staging` and replaces the one in `root` only once
-    /// `finish` succeeds, so a failed step leaves no half-built bundle there.
+    /// signs the bundle, and the signature covers them. The site's signer
+    /// signs what `finish` leaves. The bundle is put together under `staging`
+    /// and replaces the one in `root` only once it is signed, so a failed
+    /// step leaves no half-built bundle there. One that Apple notarizes stays
+    /// under `staging` until [`notarize`](Site::notarize).
     ///
     /// # Errors
     ///
@@ -690,9 +722,51 @@ impl Site {
         fs::copy(module, &staged_module).with_context(|| module.display().to_string())?;
         self.resources.copy_into_bundle(&staged)?;
         finish(&staged, folder)?;
+        self.signer.sign(&staged)?;
         let path = layout.bundle(&self.root, &self.file);
-        self.move_in(&staged, &path)?;
+        if self.signer.notary().is_none() {
+            self.move_in(&staged, &path)?;
+        }
         Ok(Bundle { path, layout })
+    }
+
+    /// Has Apple notarize `bundles` and `app`, which one run laid out, when
+    /// the site's signer signs with a Developer ID, and then moves them from
+    /// `staging` into `root`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the step that failed, or what Apple found wrong. What was in
+    /// `root` stays there, unless only the ticket is missing.
+    fn notarize(&self, bundles: &Bundles, app: Option<PathBuf>) -> Result<()> {
+        let Some(notary) = self.signer.notary() else {
+            return Ok(());
+        };
+        let component = bundles
+            .component
+            .as_ref()
+            .map(|component| &component.bundle);
+        let laid_out: Vec<PathBuf> = [bundles.vst3.as_ref(), component]
+            .into_iter()
+            .flatten()
+            .map(|bundle| bundle.path.clone())
+            .chain(app)
+            .collect();
+        if laid_out.is_empty() {
+            return Ok(());
+        }
+        // Each has the name under `staging` that it has in `root`.
+        let staged: Vec<PathBuf> = laid_out
+            .iter()
+            .filter_map(|path| Some(self.staging.join(path.file_name()?)))
+            .collect();
+        notary
+            .notarize(&staged, &self.staging.with_file_name("notarize"))
+            .context("Apple hasn't notarized the new bundles, so target/bundle has none of them")?;
+        for (staged, path) in staged.iter().zip(&laid_out) {
+            self.move_in(staged, path)?;
+        }
+        notary.staple(&laid_out)
     }
 
     /// Moves `staged`, a bundle or an app put together under `staging`, to

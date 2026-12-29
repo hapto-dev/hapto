@@ -8,7 +8,7 @@ use std::path::Path;
 
 use super::{Kind, MINIMUM_MACOS, Universal};
 use crate::bundle::component::Component;
-use crate::bundle::{Plan, Resources, Site};
+use crate::bundle::{Plan, Resources, Signer, Site};
 use crate::tests::temp;
 use crate::workspace::Plugin;
 
@@ -33,6 +33,7 @@ fn site(dir: &Path, file: &str) -> Site {
         staging: dir.join("staging"),
         file: file.to_owned(),
         resources: Resources::default(),
+        signer: Signer::Local,
     }
 }
 

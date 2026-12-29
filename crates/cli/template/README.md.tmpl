@@ -22,6 +22,9 @@ Its page, a Vite and React app in `page/`, shows in the host's window.
   Audio Unit, and installs them for the hosts on this machine, and with
   `--debug` the debug bundle. `cargo hapto validate` runs pluginval on the
   VST3 bundle, and on macOS `auval` on the Audio Unit.
+- `cargo hapto build --sign` signs a release for other people's computers, as
+  `[package.metadata.hapto.sign]` in `Cargo.toml` says: with a Developer ID and
+  Apple's notarization on macOS, and with Authenticode on Windows.
 - `cargo hapto juce` writes `hapto-juce.cmake`, its settings for Hapto's JUCE
   adapter, through a test that it adds the first time, and prints the CMake that
   builds it through JUCE: as AUv3 or AAX, or as a JUCE VST3 or AU.
