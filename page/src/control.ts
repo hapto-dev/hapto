@@ -129,7 +129,8 @@ interface Steps {
  *
  * The element gets the ARIA role, state and name (the parameter's name), and
  * joins the tab order. A slider gets `touch-action: none`, so that a touch
- * drag doesn't scroll the page. The browser's own drag, of a picture or of
+ * drag doesn't scroll the page, and its drag selects none of the page's text,
+ * with no CSS for that on the page. The browser's own drag, of a picture or of
  * selected text, would take the pointer away from the control, so the element
  * stops it and its text can't be selected. The element keeps the keyboard from
  * the host only while it has the focus from the keyboard and no pointer has
@@ -174,6 +175,16 @@ export function useControl(param: AnyParam, options: ControlOptions = {}): Contr
       element.style.setProperty("-webkit-user-select", "none");
       if (!slider) return detach;
       element.style.touchAction = "none";
+      // The CSS `user-select: none` isn't enough, because in WebKit a drag that
+      // begins on such an element still selects the text that it passes. The
+      // event goes to the element under the pointer, so the document hears it.
+      // An element that left the page during its drag has lost the pointer.
+      const select = (event: Event) => {
+        const current = drag.current;
+        if (current && element.hasPointerCapture(current.pointer)) event.preventDefault();
+      };
+      const page = element.ownerDocument;
+      page.addEventListener("selectstart", select);
       const wheel = (event: WheelEvent) => {
         if (event.deltaY === 0 || drag.current) return;
         event.preventDefault();
@@ -187,6 +198,7 @@ export function useControl(param: AnyParam, options: ControlOptions = {}): Contr
       };
       element.addEventListener("wheel", wheel, { passive: false });
       return () => {
+        page.removeEventListener("selectstart", select);
         element.removeEventListener("wheel", wheel);
         detach();
       };
