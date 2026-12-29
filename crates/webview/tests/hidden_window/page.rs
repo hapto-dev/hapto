@@ -496,8 +496,6 @@ fn a_page_has_the_size_that_it_was_opened_and_placed_with() {
     let window = HiddenWindow::new().expect("a window");
     // A folder of its own, because a folder has one page.
     let folder = std::env::temp_dir().join("hapto-panel-size-test");
-    // On Linux, GTK can give a page that is narrower or shorter than 200 pixels
-    // that many, so these sizes are larger.
     let size = |width, height| Size { width, height };
     let panel =
         Panel::open(&window, SIZE_PAGE, size(320, 240), 1.0, &folder).expect("the panel opens");
@@ -848,18 +846,6 @@ fn a_key_over_the_page_reaches_the_host_unless_the_page_holds_the_keyboard() {
     );
     view.close();
 }
-
-/// A page that posts its size as it loads and at each change.
-#[cfg(target_os = "linux")]
-const SIZE_PAGE: &[Asset] = &[Asset {
-    path: "index.html",
-    bytes: br#"<!doctype html>
-<html><body><script>
-  const post = () => window.ipc.postMessage(`${innerWidth} by ${innerHeight}`);
-  addEventListener("resize", post);
-  post();
-</script></body></html>"#,
-}];
 
 /// GTK takes 200 pixels for each side of a window that asks for no size. The
 /// fault came a few milliseconds after a change of size and not at each one,
