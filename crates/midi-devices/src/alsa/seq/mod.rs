@@ -317,6 +317,16 @@ impl Client {
         u8::try_from(port).map_err(|_| OpenError::NoRoom)
     }
 
+    /// Deletes the client's `port`, which ends its subscriptions.
+    ///
+    /// A test uses it to unplug a device whose address stays free.
+    #[cfg(test)]
+    pub(super) fn delete_port(&self, port: u8) -> Result<(), OpenError> {
+        // SAFETY: the open handle, and the call only deletes a port of its
+        // own.
+        check(unsafe { sys::snd_seq_delete_simple_port(self.handle, c_int::from(port)) }).map(drop)
+    }
+
     /// Subscribes the client's `port` to what `from` sends.
     pub(super) fn connect_from(&self, port: u8, from: Address) -> Result<(), OpenError> {
         // SAFETY: the open handle, and the call only subscribes.

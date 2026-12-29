@@ -12,7 +12,7 @@ use std::time::Duration;
 use hapto_testkit::sync::wait_until;
 use hapto_ump::Event;
 
-use super::seq::{Caps, Client, Incoming, Parser, Streams, Version};
+use super::seq::{ANNOUNCE, Caps, Client, Incoming, Parser, Streams, Version};
 use crate::backend_tests::{joined, listed, packets, read_slots_until, read_until, sysex};
 use crate::{Device, Devices, Direction, Instant, inputs, outputs};
 
@@ -334,6 +334,47 @@ fn a_key_whose_end_was_lost_ends_with_the_loss() {
     let read = read_until(&mut reader, |read| !read.is_empty());
     assert_eq!(read[0].words[0], 0x4080_3C00, "the note-off");
     assert_eq!(reader.dropped(), 1);
+}
+
+#[test]
+fn a_device_that_came_back_behind_an_overrun_counts_as_left() {
+    let mut keys = Fake::keys("replugged keys");
+    let device = keys
+        .client
+        .ports()
+        .into_iter()
+        .find(|entry| entry.name == "replugged keys")
+        .expect("the test's keys")
+        .address;
+
+    let input = Client::open(Streams::Input, Version::Legacy).expect("a client");
+    let own = input.port("in", Caps::WRITE | Caps::NO_EXPORT);
+    let own = own.expect("a port of the test's own");
+    let mut input = input.for_device(own, device);
+    input.connect_from(own, ANNOUNCE).expect("the news");
+    input.connect_from(own, device).expect("the keys");
+    let mut parser = Parser::new().expect("a parser");
+    let mut read = || {
+        let (mut overran, mut left) = (false, false);
+        input.read(&mut parser, |incoming| match incoming {
+            Incoming::Overrun => overran = true,
+            Incoming::Announced(change) => left |= change.ends(device),
+            _ => {}
+        });
+        (overran, left)
+    };
+    // One event that is longer than the input's room.
+    let mut overrun = || keys.client.send_sysex(keys.port, &[1; 60_000]).is_err();
+    assert!(overrun());
+    assert_eq!(read(), (true, false), "the keys are still connected");
+    assert!(overrun());
+    keys.client.delete_port(keys.port).expect("the keys leave");
+    let back = keys
+        .client
+        .port("replugged keys", Caps::READ | Caps::SUBS_READ)
+        .expect("a port of the test's own");
+    assert_eq!(back, keys.port, "it comes back at the same address");
+    assert_eq!(read(), (true, true));
 }
 
 #[test]

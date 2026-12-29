@@ -1775,7 +1775,6 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/alsa/mod.rs`: module, `list`, `find`, `is_at`, `listed`, `is_listed`, `name`, `key`, `without_process`, `card_key`, `without_bus`, `usb_key`
 - `crates/midi-devices/src/alsa/seq/mod.rs`: module, `Client`, `Client::open`, `Client::with_input_room`, `Client::for_device`, `Client::is_connected`, `Caps`, `ROOM`
 - `crates/midi-devices/src/alsa/seq/event.rs`: `Client::read`, `Client::send_sysex`, `SendError`, `Parser`, `classify`, `OVERRUN`
-- test `crates/midi-devices/src/alsa/seq/event.rs`: `a_device_that_came_back_behind_an_overrun_counts_as_left`
 - `crates/midi-devices/src/alsa/seq/list.rs`: `Client::ports`
 - `crates/midi-devices/src/alsa/seq/ump.rs`: module, `Ump`, `ump`
 - `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `open_client`, `read`, `Reading`, `Reading::lose`, `Reading::into_producer`
