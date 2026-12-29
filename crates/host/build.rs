@@ -12,6 +12,8 @@
 //! - `hapto_native_format` where a plugin format that Hapto implements in Rust
 //!   builds (VST3 or Audio Units). The C interface is left out, because JUCE
 //!   implements the format that its host loads.
+//! - `hapto_main_thread` where an exporter can run a host's call on the
+//!   process's main thread (Audio Units, or the C interface on macOS).
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
@@ -25,6 +27,7 @@ fn main() {
         ("hapto_editor", vst3 || standalone || au),
         ("hapto_hosted", vst3 || cabi || au),
         ("hapto_native_format", vst3 || au),
+        ("hapto_main_thread", au || (macos && cabi)),
     ];
     for (cfg, set) in cfgs {
         println!("cargo::rustc-check-cfg=cfg({cfg})");

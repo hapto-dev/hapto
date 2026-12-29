@@ -664,7 +664,9 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
   builds it at `Open` the same way. When that thread is the process's main
   thread, an Audio Units `Initialize` or `Uninitialize` from another thread
   runs there, as macOS's out-of-process hosting needs. The C interface keeps a
-  plugin that is not `Send` on the thread that called `create`, and lends one
+  plugin that is not `Send` on the thread that called `create`, where its caller
+  can have an `activate` or `deactivate` from another thread run for the same
+  reason, as the JUCE adapter does as Audio Units. It lends one
   that is `Send` to each main-thread call in turn, on any thread (a
   [loan](docs/glossary.md#loan)). The state is `MainThread` (`boundary.rs`),
   bound to one thread or lent call by call. Lent state holds nothing that is

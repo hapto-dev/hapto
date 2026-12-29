@@ -295,6 +295,15 @@ pub(crate) trait HostLink: Clone + 'static {
         true
     }
 
+    /// Whether a call that needs the main thread waits for it when the host
+    /// makes the call on another thread. Read once, as the engine is built.
+    /// Only the C interface's caller can ask for this. The Audio Units
+    /// exporter decides it for each call itself.
+    #[cfg(all(feature = "cabi", target_os = "macos"))]
+    fn waits_for_main(&self) -> bool {
+        false
+    }
+
     /// Tells the host of one edit.
     fn tell(&self, set: &ParamSet, event: HostEvent);
 
@@ -673,6 +682,9 @@ pub(crate) struct Engine<P: Plugin, H> {
     /// sets a plugin up apart from activating it.
     #[cfg(feature = "vst3")]
     activation: activation::Activation,
+    /// What [`HostLink::waits_for_main`] returned.
+    #[cfg(all(feature = "cabi", target_os = "macos"))]
+    waits_for_main: bool,
     /// Whether a wait for a tick ran out, and none has come since
     /// ([`await_tick`](Self::await_tick)).
     #[cfg(hapto_native_format)]
@@ -803,6 +815,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         let mut played = played_room::<P, H>();
         read_articulations(plugin, &mut played);
         let reports = host.as_ref().is_none_or(HostLink::reports_midi);
+        #[cfg(all(feature = "cabi", target_os = "macos"))]
+        let waits_for_main = host.as_ref().is_some_and(HostLink::waits_for_main);
         let ci =
             CiQueues::of::<P>(H::ANSWERS_MIDI_CI, reports, H::MIDI_CI_REPLY_BUDGET).map(Arc::new);
         let ci_main = ci
@@ -861,6 +875,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             released: AtomicBool::new(false),
             #[cfg(feature = "vst3")]
             activation: activation::Activation::new(),
+            #[cfg(all(feature = "cabi", target_os = "macos"))]
+            waits_for_main,
             #[cfg(hapto_native_format)]
             tickless: AtomicBool::new(false),
             #[cfg(hapto_native_format)]
@@ -1000,6 +1016,15 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
             .lend_or_wait()
             .map_err(|why| self.refused(why))
             .ok()
+    }
+
+    /// Whether a call made now, which needs the main thread, should run on
+    /// that thread while the calling one waits. It is false on the main
+    /// thread and for an engine made unbound, which takes the call on any
+    /// thread.
+    #[cfg(all(feature = "cabi", target_os = "macos"))]
+    pub(crate) fn should_wait_for_main(&self) -> bool {
+        self.waits_for_main && self.main.is_elsewhere()
     }
 
     /// Runs `f` with the plugin, for a test that plays it. `None`, counted

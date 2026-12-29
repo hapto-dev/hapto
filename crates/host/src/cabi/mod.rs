@@ -40,11 +40,11 @@ use std::marker::PhantomData;
 use hapto_params::{Kind, ParamDecl, ParamId, audio_thread};
 
 pub use abi::{
-    ABI_VERSION, CChar, HOST_NO_MIDI_REPORT, HaptoHost, HaptoInstance, HaptoLayout, HaptoPacket,
-    HaptoParamInfo, HaptoPlugin, HaptoProcess, HaptoShown, HaptoStr, KIND_BOOL, KIND_CHOICE,
-    KIND_CONTINUOUS, MAX_EVENTS, MAX_FRAMES, MIDI_CI, MIDI_CI_EVENTS, MIDI_OUT_1, PARAM_BYPASS,
-    RESTART_LATENCY, RESTART_STATE, RESTART_VALUES, STATUS_CONTINUE, STATUS_CONTINUE_IF_NOT_QUIET,
-    STATUS_SLEEP, STATUS_TAIL, TAIL_INFINITE, TAIL_NONE, WriteFn,
+    ABI_VERSION, CChar, HOST_NO_MIDI_REPORT, HOST_WAITS_FOR_MAIN, HaptoHost, HaptoInstance,
+    HaptoLayout, HaptoPacket, HaptoParamInfo, HaptoPlugin, HaptoProcess, HaptoShown, HaptoStr,
+    KIND_BOOL, KIND_CHOICE, KIND_CONTINUOUS, MAX_EVENTS, MAX_FRAMES, MIDI_CI, MIDI_CI_EVENTS,
+    MIDI_OUT_1, PARAM_BYPASS, RESTART_LATENCY, RESTART_STATE, RESTART_VALUES, STATUS_CONTINUE,
+    STATUS_CONTINUE_IF_NOT_QUIET, STATUS_SLEEP, STATUS_TAIL, TAIL_INFINITE, TAIL_NONE, WriteFn,
 };
 pub use header::header;
 pub use juce::{juce_param_id, juce_settings};
@@ -493,6 +493,27 @@ unsafe extern "C" fn parse<P: Plugin>(
     })
 }
 
+/// Runs `call`, the body of a call that needs the main thread, on that thread
+/// if the caller asked for this and is on another one. If the main thread
+/// doesn't start it in time, it runs on this thread, where the instance
+/// refuses it and counts the fault.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(
+        unused_variables,
+        reason = "only macOS hands a call to the main thread"
+    )
+)]
+fn on_main<P: Plugin, R>(instance: &Instance<P>, call: impl Fn() -> R) -> R {
+    #[cfg(target_os = "macos")]
+    if instance.should_wait_for_main()
+        && let Some(answer) = crate::main_thread::run(&call)
+    {
+        return answer;
+    }
+    call()
+}
+
 /// # Safety
 ///
 /// As [`HaptoPlugin::activate`] and `hapto.h`'s pointer rules say.
@@ -507,14 +528,16 @@ unsafe extern "C" fn activate<P: Plugin>(
     let Some(instance) = (unsafe { instance::<P>(pointer) }) else {
         return false;
     };
-    instance.guard(false, || {
-        let Some(main) = instance.main() else {
-            return false;
-        };
-        let max_frames = usize::try_from(max_frames).unwrap_or(0);
-        let layout = Width::new(layout.inputs as usize, layout.outputs as usize);
-        Setup::new(sample_rate, max_frames)
-            .is_some_and(|setup| instance.activate(&main, setup, layout))
+    let max_frames = usize::try_from(max_frames).unwrap_or(0);
+    let layout = Width::new(layout.inputs as usize, layout.outputs as usize);
+    on_main(instance, || {
+        instance.guard(false, || {
+            let Some(main) = instance.main() else {
+                return false;
+            };
+            Setup::new(sample_rate, max_frames)
+                .is_some_and(|setup| instance.activate(&main, setup, layout))
+        })
     })
 }
 
@@ -527,10 +550,12 @@ unsafe extern "C" fn deactivate<P: Plugin>(pointer: *mut HaptoInstance) {
     let Some(instance) = (unsafe { instance::<P>(pointer) }) else {
         return;
     };
-    instance.guard((), || {
-        if let Some(main) = instance.main() {
-            let _ = instance.deactivate(&main);
-        }
+    on_main(instance, || {
+        instance.guard((), || {
+            if let Some(main) = instance.main() {
+                let _ = instance.deactivate(&main);
+            }
+        });
     });
 }
 

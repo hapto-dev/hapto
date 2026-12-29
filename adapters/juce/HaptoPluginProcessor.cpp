@@ -270,6 +270,11 @@ PluginProcessor::PluginProcessor()
     // that asked, so a MIDI Message Report's notes and controllers could
     // play into a track. It reports nothing there until one is, which the
     // instance must know before its first reply.
+    //
+    // An Audio Units host may call prepareToPlay and releaseResources off the
+    // message thread, as macOS does when it hosts the plugin in a process of
+    // its own. A plugin that cannot move then activates and deactivates on
+    // the main thread while that call waits.
     // Each field by name, so a field the header moves cannot take another's
     // value.
     HaptoHost host {};
@@ -285,7 +290,7 @@ PluginProcessor::PluginProcessor()
     if (! showsInBlocks)
         host.show_value = &onShowValue;
     if (wrapperType == wrapperType_AudioUnit || wrapperType == wrapperType_AudioUnitv3)
-        host.flags |= HAPTO_HOST_NO_MIDI_REPORT;
+        host.flags |= HAPTO_HOST_NO_MIDI_REPORT | HAPTO_HOST_WAITS_FOR_MAIN;
     instance_ = plugin_.create (&host);
     if (instance_ == nullptr)
         return;

@@ -15,10 +15,11 @@ use serde_json::{Map, Value as Json};
 
 use super::instance::{Callbacks, Instance};
 use super::{
-    ABI_VERSION, HaptoHost, HaptoInstance, HaptoLayout, HaptoParamInfo, HaptoPlugin, HaptoProcess,
-    HaptoStr, HostCall, KIND_BOOL, KIND_CHOICE, KIND_CONTINUOUS, PARAM_BYPASS, RESTART_LATENCY,
-    RESTART_VALUES, Refused, STATUS_CONTINUE, STATUS_CONTINUE_IF_NOT_QUIET, STATUS_SLEEP,
-    STATUS_TAIL, TAIL_INFINITE, TAIL_NONE, TestHost, header, juce_settings, plugin,
+    ABI_VERSION, HOST_WAITS_FOR_MAIN, HaptoHost, HaptoInstance, HaptoLayout, HaptoParamInfo,
+    HaptoPlugin, HaptoProcess, HaptoStr, HostCall, KIND_BOOL, KIND_CHOICE, KIND_CONTINUOUS,
+    PARAM_BYPASS, RESTART_LATENCY, RESTART_VALUES, Refused, STATUS_CONTINUE,
+    STATUS_CONTINUE_IF_NOT_QUIET, STATUS_SLEEP, STATUS_TAIL, TAIL_INFINITE, TAIL_NONE, TestHost,
+    header, juce_settings, plugin,
 };
 use crate::boundary::tests::Watched;
 use crate::faults::{thread_faults, written};
@@ -623,7 +624,20 @@ fn a_panic_in_activate_or_idle_is_answered() {
 
 #[test]
 fn a_main_thread_call_from_another_thread_is_refused() {
-    let host = TestHost::<Probe>::new();
+    refuses_main_thread_calls_from_another_thread(0);
+}
+
+/// The test's thread isn't the process's main thread, which alone runs a call
+/// that another thread hands it.
+#[test]
+fn a_call_that_would_wait_for_a_main_thread_that_is_not_the_process_s_is_refused() {
+    refuses_main_thread_calls_from_another_thread(HOST_WAITS_FOR_MAIN);
+}
+
+/// Checks that an instance created on this thread, with `flags` in its
+/// `HaptoHost`, refuses the main-thread calls that another thread makes.
+fn refuses_main_thread_calls_from_another_thread(flags: u32) {
+    let host = TestHost::<Probe>::with_host_flags(flags);
     // On the other thread; the host's check sees every thread's.
     host.expect_faults(3);
     let (table, shared) = (host.table(), Shared(host.instance()));
@@ -882,7 +896,7 @@ fn null_pointers_are_answered_not_followed() {
 fn the_header_declares_every_struct_and_asserts_its_layout() {
     let text = header();
     assert!(text.starts_with("// hapto.h"));
-    assert!(text.contains("#define HAPTO_ABI_VERSION 5u"));
+    assert!(text.contains("#define HAPTO_ABI_VERSION 6u"));
     assert!(text.contains("#define HAPTO_TAIL_INFINITE 4294967295u"));
     assert!(text.contains("const HaptoPlugin* hapto_plugin(void);"));
     // An array spells its length after the name, as C declares one.
@@ -928,16 +942,27 @@ fn the_header_declares_every_struct_and_asserts_its_layout() {
 
 #[test]
 #[cfg_attr(miri, ignore = "it reads the header's text, which runs no unsafe code")]
-fn the_header_s_wait_is_the_loan_wait_s_own() {
-    // The header states the wait in words a C user can read, so no duration
-    // it names may drift from the constant the engine waits for, however it
+fn the_header_s_waits_are_the_loan_wait_s_and_the_main_thread_s_own() {
+    // The header states each wait in words a C user can read, so no duration
+    // it names may drift from the constant that Hapto waits for, however it
     // is written.
-    let wait = crate::engine::LOAN_WAIT.as_secs_f64() * 1000.0;
+    let loan = crate::engine::LOAN_WAIT.as_secs_f64() * 1000.0;
+    // The constant is built on macOS alone, but the header names the wait on
+    // every system.
+    let main_thread = 2000.0;
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        crate::main_thread::PATIENCE.as_secs_f64() * 1000.0,
+        main_thread
+    );
     let named = durations_in_ms(&header());
-    assert!(!named.is_empty(), "the header names the wait");
+    let names = |wait: f64| named.iter().any(|ms| (ms - wait).abs() < 1e-9);
+    assert!(names(loan) && names(main_thread), "it names {named:?} ms");
     assert!(
-        named.iter().all(|ms| (ms - wait).abs() < 1e-9),
-        "the header names {named:?} ms; the wait is {wait} ms"
+        named.iter().all(|ms| [loan, main_thread]
+            .iter()
+            .any(|wait| (ms - wait).abs() < 1e-9)),
+        "the header names {named:?} ms; the waits are {loan} and {main_thread} ms"
     );
 }
 

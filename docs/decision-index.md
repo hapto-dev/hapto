@@ -771,6 +771,14 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/boundary/tests.rs`: `unbound_state_is_lent_to_any_thread_for_good`, `unbound_state_lent_out_is_refused_elsewhere_and_lent_again_on_its_thread`, `unbound_state_drops_on_whichever_thread_drops_it`, `a_waiting_loan_takes_unbound_state_once_its_holder_lets_go`, `a_waiting_loan_is_refused_once_its_patience_runs_out`, `bound_state_on_another_thread_is_refused_without_a_wait`
 - test `crates/host/src/cabi/tests.rs`: `a_block_is_read_once_so_writing_its_count_changes_nothing_read`, `null_midi_lists_with_counts_above_0_are_read_and_written_as_empty`, `the_exported_table_lends_a_send_plugin_to_any_thread_and_keeps_any_other_where_it_was_made`, `a_moving_plugin_takes_main_thread_calls_from_any_thread_however_many_ticks_ran`, `a_tick_while_an_activation_runs_elsewhere_skips_without_a_fault`, `an_activation_while_a_tick_runs_elsewhere_waits_and_takes_it`, `a_main_thread_call_held_off_past_the_wait_is_refused_and_counted`, `a_destroy_while_another_thread_ticks_leaks_the_instance_without_waiting`, `a_moving_plugin_called_from_inside_its_own_tick_shares_that_tick_s_loan`, `an_instance_bound_to_no_thread_starts_no_timer`, `a_destroy_on_another_thread_leaks_the_plugin_drops_the_processor_and_counts`, `a_destroy_inside_a_tick_ends_the_ticks_calls_to_the_host`, `text_is_cut_at_a_character`
 - test `crates/host/src/engine/tests.rs`: `a_plugin_created_on_one_thread_runs_on_the_thread_that_calls_it_first`
+- `crates/host/src/cabi/abi.rs`: `HOST_WAITS_FOR_MAIN`, `ABI_VERSION`
+- `crates/host/src/cabi/mod.rs`: `on_main`
+- `crates/host/src/cabi/instance.rs`: `Callbacks::waits_for_main`
+- `crates/host/src/engine/mod.rs`: `HostLink::waits_for_main`, `Engine::should_wait_for_main`
+- `crates/host/src/boundary.rs`: `MainThread::is_elsewhere`
+- `crates/host/src/main_thread.rs`: module, `is_current`
+- test `crates/host/tests/cabi_main_thread.rs`: module, `an_activate_and_a_deactivate_from_another_thread_run_on_the_main_thread`, `an_activate_from_another_thread_is_refused_when_the_main_thread_never_takes_it`, `an_activate_from_another_thread_is_refused_at_once_without_the_flag`, `a_plugin_that_can_move_is_activated_on_the_calling_thread`
+- test `crates/host/src/cabi/tests.rs`: `a_call_that_would_wait_for_a_main_thread_that_is_not_the_process_s_is_refused`
 
 ### D63. Keeping the C header true
 
@@ -779,7 +787,7 @@ move its line here; when a decision gains code, add one.
 - `.github/workflows/ci.yml`: `header:`
 - `crates/host/src/cabi/abi.rs`: `CType`, `CChar`
 - `crates/host/src/cabi/header.rs`: `header`
-- test `crates/host/src/cabi/tests.rs`: `the_header_declares_every_struct_and_asserts_its_layout`, `the_header_spells_each_type_as_c_does`, `the_header_s_wait_is_the_loan_wait_s_own`
+- test `crates/host/src/cabi/tests.rs`: `the_header_declares_every_struct_and_asserts_its_layout`, `the_header_spells_each_type_as_c_does`, `the_header_s_waits_are_the_loan_wait_s_and_the_main_thread_s_own`
 - test `xtask/tests/drift.rs`: module
 
 ### D64. How the JUCE adapter builds a plugin
@@ -800,7 +808,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d65-what-a-host-sees-through-juce)
 
 - `.github/workflows/juce-adapter.yml`: module
-- `adapters/juce/HaptoPluginProcessor.cpp`: `PluginProcessor::processBlock`, `PluginProcessor::processBlockBypassed`, `PluginProcessor::onShowValue`, `PluginProcessor::reportLatency`, `PluginProcessor::timerCallback`, `getValueForText`
+- `adapters/juce/HaptoPluginProcessor.cpp`: `PluginProcessor`, `PluginProcessor::processBlock`, `PluginProcessor::processBlockBypassed`, `PluginProcessor::onShowValue`, `PluginProcessor::reportLatency`, `PluginProcessor::timerCallback`, `getValueForText`
 - `adapters/juce/HaptoPluginProcessor.h`: module, `getProgramName`
 - `crates/host/src/cabi/juce.rs`: `juce_param_id`
 - `crates/host/src/plugin.rs`: `Plugin`
@@ -1888,7 +1896,7 @@ move its line here; when a decision gains code, add one.
 - `crates/host/build.rs`: module
 - `crates/host/src/au_export.rs`: module, `export_au`
 - `crates/host/src/au/mod.rs`: module, `type_code`, `takes_midi`, `check`
-- `crates/host/src/au/main_thread.rs`: module, `run`, `PATIENCE`
+- `crates/host/src/main_thread.rs`: module, `run`, `PATIENCE`
 - `crates/host/src/au/instance.rs`: module, `Instance`, `Instance::call`, `Instance::call_main`, `Instance::enter`, `Instance::set_bypass`, `factory`, `open`, `close`
 - `crates/host/src/au/selectors.rs`: module, `lookup`, `initialize`, `uninitialize`, `schedule_parameters`, `ParameterEvent`
 - `crates/host/src/au/midi.rs`: module, `midi_event`, `sysex`, `midi_event_list`, `read_event_list`
