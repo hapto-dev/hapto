@@ -517,6 +517,37 @@ impl ControllerBuilder<'_> {
         self
     }
 
+    /// Removes the value that it rests at, so the lists give no value to
+    /// reset it to.
+    ///
+    /// A controller that [`Controllers::push`] adds has none until
+    /// [`default_value`](Self::default_value) gives it one. A plugin calls
+    /// this for a controller that is already listed with a default, when the
+    /// controller has no one value to reset to.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_ci::{ControllerMessage, Controllers};
+    ///
+    /// let damper = ControllerMessage::Registered { bank: 0x41, index: 0x0A };
+    /// let mut controllers = Controllers::new();
+    /// controllers.push("Highest damper", damper).default_value(0);
+    ///
+    /// let place = controllers.place_of(damper);
+    /// if let Some(mut entry) = place.and_then(|place| controllers.edit(place)) {
+    ///     entry.without_default();
+    /// }
+    /// assert_eq!(controllers.get(0).ok_or("listed")?.default_value(), None);
+    /// # Ok::<(), &str>(())
+    /// ```
+    pub fn without_default(&mut self) -> &mut Self {
+        if let Some(entry) = &mut self.entry {
+            entry.default = None;
+        }
+        self
+    }
+
     /// Says that it takes `steps` values, spread over its range as MIDI
     /// 2.0's bit scaling spreads them.
     ///

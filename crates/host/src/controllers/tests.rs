@@ -107,6 +107,60 @@ fn a_stepped_controller_rests_at_the_step_whose_share_holds_its_default() {
 }
 
 #[test]
+fn a_controller_without_a_default_adds_none_until_with_default_gives_it_one() {
+    // One list for every controller, so that each is written into the room
+    // of the one before it.
+    let mut list = Controllers::new();
+    let mut rests_at = |controller: ListedController| {
+        list.clear();
+        controller.add_to(&mut list);
+        list.get(0).expect("added").default_value()
+    };
+    let damper = ListedController::registered(0x41, 0x0A, "Highest damper");
+    assert_eq!(rests_at(damper), Some(0));
+    assert_eq!(rests_at(damper.without_default()), None);
+    assert_eq!(
+        rests_at(damper.with_default(0.5).without_default()),
+        None,
+        "it removes a default that the plugin gave"
+    );
+    assert_eq!(
+        rests_at(damper.without_default().with_default(0.5)),
+        Some(0x8000_0000)
+    );
+    assert_eq!(
+        rests_at(ListedController::pitch_bend("Bend").without_default()),
+        None
+    );
+    assert_eq!(
+        rests_at(ListedController::control_change_14(7, 39, "Volume").without_default()),
+        None
+    );
+    // Steps and labels give it none back, in either order.
+    let room = ListedController::control_change(80, "Room").with_default(1.0);
+    let labels = &["Small", "Hall"];
+    assert_eq!(rests_at(room.with_labels(labels).without_default()), None);
+    assert_eq!(rests_at(room.without_default().with_steps(4)), None);
+    assert_eq!(
+        rests_at(room.without_default().with_labels(labels).with_default(1.0)),
+        step_value(1, 2)
+    );
+    assert_eq!(damper.default(), Some(0.0));
+    assert_eq!(damper.without_default().default(), None);
+}
+
+#[test]
+fn removing_a_default_changes_nothing_else_that_a_controller_says() {
+    let lid = ListedController::control_change(80, "Lid")
+        .with_labels(&["Closed", "Half", "Open"])
+        .with_default(0.5)
+        .with_priority(2)
+        .with_group("Body/Case");
+    assert_ne!(lid.without_default(), lid);
+    assert_eq!(lid.without_default().with_default(0.5), lid);
+}
+
+#[test]
 fn a_path_escapes_as_a_json_pointer_and_is_left_out_past_256_bytes() {
     assert_eq!(Pointer::new("", "Sustain").as_str(), "/Sustain");
     assert_eq!(

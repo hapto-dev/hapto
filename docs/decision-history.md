@@ -4424,6 +4424,23 @@ default, so the suite now compares each property with the resource's default
 from a table of the defined resources, and says which of the two it found. The
 other owner has not confirmed these choices.
 
+Until 2026-12-24 every entry that a plugin declared had a `default`, which was 0
+for most of `CONTROLLERS` unless `with_default` gave another. An instrument
+built on Hapto lists the Piano Profile's highest note with a damper, for which
+the profile names no default, and it knew the note only once a piano was loaded,
+so until then the lists gave 0, a reset that would take the damper off every key
+above note 0. M2-117 and its published schemas don't require `default`. They say
+what a missing `transmit` or `recognize` means, but nothing about a missing
+`default`. `hapto-ci`'s
+lists, its comparison of them and the conformance suite already took an entry
+without a default, so the change added only a way to declare a controller
+without one and a way to remove one at run time. An audit before the change
+merged found the same fault in MIDI 2.0's per-note pitch, whose default was
+listed as 0 though it rests at its note's own pitch, so it now has none. Each
+choice on the To confirm list was made in the implementation or in the audit.
+One owner agreed to all of them on 2026-12-24, and the other owner has not
+confirmed them.
+
 ### D158. The app as a MIDI 2.0 endpoint
 
 [The decision](decisions.md#d158-the-app-as-a-midi-20-endpoint)

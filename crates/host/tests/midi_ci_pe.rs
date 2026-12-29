@@ -30,6 +30,9 @@
 //!   `ChCtrlList`. A plugin that adds a controller at run time is served it,
 //!   and a subscriber hears of it. A plugin without controllers serves no
 //!   controller list.
+//! - A controller without a default has none in either list, whether the
+//!   plugin declares it so or removes its default at run time, which a
+//!   subscriber hears of. The conformance suite passes such a plugin.
 
 #![cfg(all(feature = "cabi", feature = "test-host"))]
 
@@ -37,6 +40,7 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use hapto_ci::conformance::{self, Outcome, Port};
 use hapto_ci::property::{Command, Header, status};
 use hapto_ci::{
     Address, Body, Categories, Discovery, Identity, Initiator, Message, Muid, Offer, ProfileChange,
@@ -527,6 +531,32 @@ impl<P: Plugin> Session<P> {
         match events.as_slice() {
             [PropertyEvent::Reply(reply)] => reply.clone(),
             other => panic!("not one reply: {other:?}"),
+        }
+    }
+}
+
+/// The conformance suite's port to the plugin.
+impl<P: Plugin> Port for Session<P> {
+    /// Plays a block with `sysex`, runs the plugin's tick, and plays blocks
+    /// until one sends nothing.
+    fn exchange(&mut self, group: u8, sysex: &[u8], replies: &mut Vec<(u8, Vec<u8>)>) {
+        let mut packets = Vec::new();
+        SysEx7::packets(group, sysex, |words| {
+            packets.push(HaptoPacket { frame: 0, words });
+        });
+        self.play(&packets);
+        let mut join = SysExJoin::with_room(4096);
+        loop {
+            self.host.idle();
+            let (_, out) = self.play(&[]);
+            if out.is_empty() {
+                return;
+            }
+            for packet in out {
+                if let Some(message) = join.push(&Event::new(0, packet.words)).whole {
+                    replies.push((message.group, message.data().to_vec()));
+                }
+            }
         }
     }
 }
@@ -1094,6 +1124,163 @@ fn a_controller_that_a_profile_claims_is_listed_only_where_the_profile_is_on() {
     assert!(titles(&channel_1).contains(&"Damper resonance".to_owned()));
     assert_eq!(session.host.faults(), 0);
     PIANO_AT.set(None);
+}
+
+thread_local! {
+    /// Set to have an [`Undamped`] piano serve its lid and its playing
+    /// position without a default.
+    static LOOSE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A piano whose highest damper and room have no default, whose volume has
+/// one again, and which removes the defaults of the lid that it ties to a
+/// parameter and of its playing position while [`LOOSE`] is set. It reads
+/// each note's pitch too, which has no default.
+struct Undamped;
+
+impl Plugin for Undamped {
+    const INFO: PluginInfo = PluginInfo {
+        id: "dev.hapto.pe-undamped",
+        note_controllers: &[
+            NoteController::registered(12),
+            NoteController::registered(3),
+        ],
+        registered_controllers: &[RegisteredController::new(0x41, 2, "lid")],
+        ..INFO
+    };
+    const MIDI_CI: Option<Identity> = IDENTITY;
+    const CONTROLLERS: &'static [ListedController] = &[
+        ListedController::registered(0x41, 0x0A, "Highest damper").without_default(),
+        ListedController::control_change(80, "Room")
+            .with_labels(&["Small", "Hall"])
+            .without_default(),
+        ListedController::control_change(7, "Volume")
+            .without_default()
+            .with_default(0.5),
+    ];
+    type Params = KnobParams;
+    type Processor = Silent;
+
+    fn new(_: KnobParams, _: Parts) -> Self {
+        Undamped
+    }
+
+    fn activate(&mut self, _: &ProcessSetup) -> Silent {
+        Silent
+    }
+
+    fn controllers(&self, controllers: &mut Controllers) {
+        if !LOOSE.get() {
+            return;
+        }
+        for message in [
+            ControllerMessage::Registered {
+                bank: 0x41,
+                index: 2,
+            },
+            ControllerMessage::PerNoteRegistered(12),
+        ] {
+            let place = controllers.place_of(message).expect("declared");
+            controllers.edit(place).expect("listed").without_default();
+        }
+    }
+}
+
+/// Returns the title of each entry of `list`, a controller list, with its
+/// `default`, or `None` for an entry without one.
+fn defaults(list: &Value) -> Vec<(&str, Option<&Value>)> {
+    list.as_array()
+        .expect("a list")
+        .iter()
+        .map(|entry| {
+            let title = entry["title"].as_str().expect("a title");
+            (title, entry.get("default"))
+        })
+        .collect()
+}
+
+#[test]
+fn a_controller_without_a_default_has_none_in_either_list() {
+    let mut session = Session::<Undamped>::new();
+    let half = json!(2_147_483_648_u32);
+    let expected = [
+        ("Highest damper", None),
+        ("Room", None),
+        ("Volume", Some(&half)),
+        ("Lid", Some(&half)),
+        ("Playing Position", Some(&half)),
+        // It rests at its note's own pitch.
+        ("Pitch 7.25", None),
+    ];
+    let channel_1 = json(&session.get_with(&controllers_header()));
+    assert_eq!(defaults(&channel_1), expected);
+    // The rest of what the entries say is as it would be with a default.
+    assert_eq!(
+        (&channel_1[0], &channel_1[1]),
+        (
+            &json!({"title": "Highest damper", "ctrlType": "rpn", "ctrlIndex": [65, 10],
+                    "transmit": "none", "paramPath": "/Highest damper"}),
+            &json!({"title": "Room", "ctrlType": "cc", "ctrlIndex": [80], "stepCount": 2,
+                    "transmit": "none", "typeHint": "valueSelect", "ctrlMapId": "cc80",
+                    "paramPath": "/Room"}),
+        )
+    );
+    // AllCtrlList has each controller on 16 channels.
+    let all = json(&session.get("AllCtrlList"));
+    let on_each_channel: Vec<_> = expected
+        .into_iter()
+        .flat_map(|entry| std::iter::repeat_n(entry, 16))
+        .collect();
+    assert_eq!(defaults(&all), on_each_channel);
+    assert_eq!(session.host.faults(), 0);
+}
+
+#[test]
+fn a_subscriber_hears_of_a_default_that_a_plugin_removes_and_gives_back_at_run_time() {
+    let mut session = Session::<Undamped>::new();
+    let mut start = controllers_header();
+    start.command = Some(Command::Start);
+    let id = session.subscribe(&start);
+    let declared = json(&session.get_with(&controllers_header()));
+    assert_eq!(session.updates(), [""; 0], "nothing changed");
+    LOOSE.set(true);
+    session.send(|_, _| {});
+    assert_eq!(session.updates(), [id.as_str()]);
+    // The lid and the playing position lose their defaults and nothing else.
+    let mut expected = declared.clone();
+    for place in [3, 4] {
+        let entry = expected[place].as_object_mut().expect("an entry");
+        assert!(entry.remove("default").is_some(), "{entry:?}");
+    }
+    assert_eq!(json(&session.get_with(&controllers_header())), expected);
+    session.send(|_, _| {});
+    assert_eq!(session.updates(), [""; 0], "still without");
+    LOOSE.set(false);
+    session.send(|_, _| {});
+    assert_eq!(session.updates(), [id.as_str()]);
+    let list = json(&session.get_with(&controllers_header()));
+    assert_eq!(list, declared);
+    assert_eq!(session.host.faults(), 0);
+}
+
+#[test]
+fn the_conformance_suite_passes_a_plugin_whose_controllers_have_no_default() {
+    LOOSE.set(true);
+    let mut session = Session::<Undamped>::new();
+    let results = conformance::run(&mut session, 0, 0xC0FFEE);
+    assert!(results.passed(), "{results}");
+    let lists: Vec<_> = results
+        .checks
+        .iter()
+        .filter(|check| check.rule.contains("CtrlList") || check.rule.contains("ctrlMapId"))
+        .collect();
+    assert_eq!(lists.len(), 3, "the link, the entries and the maps");
+    assert!(
+        lists.iter().all(|check| check.outcome == Outcome::Passed),
+        "{results}"
+    );
+    assert_eq!(session.host.faults(), 0);
+    LOOSE.set(false);
 }
 
 /// A plugin with 300 controllers of long titles, whose `AllCtrlList` is past

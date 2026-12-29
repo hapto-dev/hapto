@@ -24,6 +24,8 @@
 //! - The builder leaves out what the lists can't serve: steps and a range
 //!   together, no steps, an empty title or label, and a `paramPath` past 256
 //!   bytes.
+//! - `without_default` removes a controller's default and changes nothing
+//!   else that the entry says.
 //! - A controller that applies on some channels alone is listed in
 //!   `AllCtrlList` on those, and in `ChCtrlList` only if one is the first
 //!   group's channel 1.
@@ -572,6 +574,36 @@ fn buffers(controller: &ControllerEntry) -> [*const u8; 3] {
         controller.param_path().as_ptr(),
         label.1.as_ptr(),
     ]
+}
+
+#[test]
+fn without_default_leaves_the_rest_of_an_entry_as_it_was() {
+    // Steps and a range can't go together, so each has an entry of its own.
+    let everything = |controllers: &mut Controllers, number| {
+        controllers
+            .push("Damper", cc(number))
+            .priority(2)
+            .param_path("/Pedals/Damper")
+            .hint(TypeHint::ValueSelect)
+            .transmit(Usage::Both)
+            .recognize(Usage::Relative)
+            .only_on(1, 0b101)
+            .label(7, "Seven");
+    };
+    let mut expected = Controllers::new();
+    everything(&mut expected, 1);
+    expected.edit(0).expect("listed").steps(4);
+    everything(&mut expected, 2);
+    expected.edit(1).expect("listed").min_max(5, 10);
+    let mut controllers = expected.clone();
+    for place in 0..2 {
+        controllers.edit(place).expect("listed").default_value(9);
+    }
+    assert_ne!(controllers, expected);
+    for place in 0..2 {
+        controllers.edit(place).expect("listed").without_default();
+    }
+    assert_eq!(controllers, expected);
 }
 
 #[test]

@@ -54,8 +54,8 @@ pub struct ListedController {
     message: ControllerMessage,
     title: &'static str,
     /// The value it rests at, from 0 to 1, in millionths, so that equality
-    /// is total.
-    default: u32,
+    /// is total, or `None` for a controller without a default.
+    default: Option<u32>,
     steps: Option<u32>,
     labels: &'static [&'static str],
     hint: Option<TypeHint>,
@@ -91,7 +91,7 @@ impl ListedController {
         ListedController {
             message,
             title,
-            default: (default * MILLION) as u32,
+            default: Some((default * MILLION) as u32),
             steps: None,
             labels: &[],
             hint: None,
@@ -214,7 +214,47 @@ impl ListedController {
             panic!("a listed controller rests at a value from 0 to 1");
         }
         ListedController {
-            default: (default * MILLION) as u32,
+            default: Some((default * MILLION) as u32),
+            ..self
+        }
+    }
+
+    /// Returns the same controller without a default, so the controller
+    /// lists give no value to reset it to.
+    ///
+    /// Each constructor gives a default, which a DAW may send to reset the
+    /// controller, but some controllers have no one value to reset to. The
+    /// Piano Profile's highest note with a damper, for example, is the
+    /// piano's own until a message sets another, and a reset to 0 would take
+    /// the damper off every key above note 0.
+    /// [`with_default`](Self::with_default) after this call gives the
+    /// controller a default again, and [`ControllerBuilder::default_value`]
+    /// gives it one at run time.
+    ///
+    /// A registered controller that is tied to a parameter has its
+    /// parameter's default, and a per-note controller has its own, apart
+    /// from the pitch (3), which has none. A plugin removes either in
+    /// [`Plugin::controllers`], where [`Controllers::place_of`] finds the
+    /// controller, [`Controllers::edit`] changes it, and
+    /// [`ControllerBuilder::without_default`] removes its default.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hapto_host::ListedController;
+    /// use hapto_host::ci::Controllers;
+    ///
+    /// const HIGHEST_DAMPER: ListedController =
+    ///     ListedController::registered(0x41, 0x0A, "Highest damper").without_default();
+    /// let mut list = Controllers::new();
+    /// HIGHEST_DAMPER.add_to(&mut list);
+    /// assert_eq!(list.get(0).ok_or("added")?.default_value(), None);
+    /// # Ok::<(), &str>(())
+    /// ```
+    #[must_use]
+    pub const fn without_default(self) -> ListedController {
+        ListedController {
+            default: None,
             ..self
         }
     }
@@ -338,10 +378,10 @@ impl ListedController {
         self.title
     }
 
-    /// Returns the value it rests at, from 0 to 1.
+    /// Returns the value it rests at, from 0 to 1, if it has a default.
     #[must_use]
-    pub fn default(&self) -> f32 {
-        self.default as f32 / MILLION
+    pub fn default(&self) -> Option<f32> {
+        self.default.map(|default| default as f32 / MILLION)
     }
 
     /// Returns its labels, which are none unless
@@ -375,9 +415,10 @@ impl ListedController {
     pub fn add_to<'a>(&self, list: &'a mut Controllers) -> ControllerBuilder<'a> {
         let path = Pointer::new(self.group.unwrap_or_default(), self.title);
         let mut entry = list.push(self.title, self.message);
-        entry
-            .default_value(rest(self.default(), self.steps))
-            .param_path(path.as_str());
+        entry.param_path(path.as_str());
+        if let Some(default) = self.default() {
+            entry.default_value(rest(default, self.steps));
+        }
         if let Some(hint) = self.hint {
             entry.hint(hint);
         }
@@ -611,9 +652,11 @@ fn add_note_controller(list: &mut Controllers, note: &NoteController) {
         NoteAddress::Registered(number) => ControllerMessage::PerNoteRegistered(number),
         NoteAddress::Assignable(index) => ControllerMessage::PerNoteAssignable(index),
     };
-    list.push(note.title(), message)
-        .default_value(bits(f64::from(note.default())))
-        .hint(TypeHint::Continuous);
+    let mut entry = list.push(note.title(), message);
+    entry.hint(TypeHint::Continuous);
+    if let Some(default) = note.default() {
+        entry.default_value(bits(f64::from(default)));
+    }
 }
 
 /// Adds each of `labels` to `entry` at the value that selects it.

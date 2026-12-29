@@ -11,6 +11,8 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- **Breaking.** `ListedController::default` returns an `Option<f32>`, which is
+  `None` for a controller without a default, in place of an `f32`.
 - **Breaking.** The minimum supported Rust version goes from 1.99 to 1.101,
   because Cargo's `trim-paths` needs it. Run `rustup update` first. An older
   Cargo refuses the setting without saying which version has it.
@@ -722,6 +724,14 @@ Nothing is released yet. Not built: the CLAP exporter.
   MIDI-CI identity, one message named twice, and a registered controller
   both named and tied. The MIDI probe example
   lists the two control changes that its voices read.
+- `ListedController::without_default` lists a controller without a default,
+  for one that has no one value to reset to, such as the Piano Profile's
+  highest note with a damper. MIDI-CI's controller lists then leave out its
+  `default`. `ControllerBuilder::without_default` does the same at run time
+  for a controller that is already listed, such as one that is tied to a
+  parameter. A plugin that declares MIDI 2.0's per-note pitch, number 3, now
+  lists it without a default, which was 0, because it rests at its note's own
+  pitch.
 - Bank select and Program Change select a listed program in every plugin
   through `Plugin::select_program`, which by default loads the factory
   preset at that place. A plugin that lists its own programs overrides it.

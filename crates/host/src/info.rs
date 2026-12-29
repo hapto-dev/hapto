@@ -371,8 +371,9 @@ pub struct PluginInfo {
 pub struct NoteController {
     address: NoteAddress,
     title: &'static str,
-    /// The value it rests at, from 0 to 1.
-    default: f32,
+    /// The value it rests at, from 0 to 1, or `None` for the pitch, which
+    /// rests at its note's own.
+    default: Option<f32>,
 }
 
 // Its constructors refuse a default that isn't from 0 to 1, so the default is
@@ -391,7 +392,8 @@ pub(crate) enum NoteAddress {
 impl NoteController {
     /// Returns registered per-note controller `number`, under its name in
     /// MIDI 2.0, which [`per_note_name`] gives, resting where
-    /// [`per_note_default`] says, or at 0 for the pitch (3).
+    /// [`per_note_default`] says. The pitch (3) rests at its note's own
+    /// pitch, so MIDI-CI's controller lists give no default for it.
     ///
     /// [`per_note_name`]: crate::midi::controller::per_note_name
     /// [`per_note_default`]: crate::midi::controller::per_note_default
@@ -407,14 +409,10 @@ impl NoteController {
                  so declare an assignable controller instead"
             );
         };
-        let default = match hapto_midi::controller::per_note_default(number) {
-            Some(default) => default,
-            None => 0.0,
-        };
         NoteController {
             address: NoteAddress::Registered(number),
             title,
-            default,
+            default: hapto_midi::controller::per_note_default(number),
         }
     }
 
@@ -432,7 +430,7 @@ impl NoteController {
         NoteController {
             address: NoteAddress::Assignable(index),
             title,
-            default: 0.0,
+            default: Some(0.0),
         }
     }
 
@@ -449,7 +447,10 @@ impl NoteController {
         if !(default >= 0.0 && default <= 1.0) {
             panic!("a per-note controller rests at a value from 0 to 1");
         }
-        NoteController { default, ..self }
+        NoteController {
+            default: Some(default),
+            ..self
+        }
     }
 
     /// Returns the title that a host shows for it.
@@ -462,8 +463,9 @@ impl NoteController {
         self.address
     }
 
-    /// Returns the value it rests at, from 0 to 1.
-    pub(crate) const fn default(&self) -> f32 {
+    /// Returns the value it rests at, from 0 to 1, or `None` for the pitch,
+    /// which rests at its note's own.
+    pub(crate) const fn default(&self) -> Option<f32> {
         self.default
     }
 }
@@ -630,14 +632,16 @@ mod tests {
     #[test]
     fn a_registered_note_controller_takes_its_name_and_rest_from_its_number() {
         let balance = NoteController::registered(8);
-        assert_eq!((balance.title(), balance.default()), ("Balance", 0.5));
-        assert_eq!(NoteController::registered(11).default(), 1.0);
+        assert_eq!((balance.title(), balance.default()), ("Balance", Some(0.5)));
+        assert_eq!(NoteController::registered(11).default(), Some(1.0));
         // The pitch rests at its note's own, which no one value holds.
-        assert_eq!(NoteController::registered(3).default(), 0.0);
+        let pitch = NoteController::registered(3);
+        assert_eq!(pitch.default(), None);
+        assert_eq!(pitch.with_default(0.5).default(), Some(0.5));
         let pressure = NoteController::assignable(0, "Bow Pressure");
         assert_eq!(pressure.address(), NoteAddress::Assignable(0));
-        assert_eq!(pressure.default(), 0.0);
-        assert_eq!(pressure.with_default(0.5).default(), 0.5);
+        assert_eq!(pressure.default(), Some(0.0));
+        assert_eq!(pressure.with_default(0.5).default(), Some(0.5));
     }
 
     // An exporter evaluates `check_info` while compiling, and a plugin's
