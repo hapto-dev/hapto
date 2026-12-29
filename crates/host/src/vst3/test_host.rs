@@ -513,8 +513,9 @@ impl<P: Plugin> TestHost<P> {
             .map_or(std::ptr::null_mut(), ComPtr::as_ptr);
         // SAFETY: the component was just made and these interfaces hold it.
         // The context is null, the host's live application or a live run loop,
-        // which the instance keeps a reference to if it takes it. The handler is a live
-        // `IComponentHandler`, and the component keeps its own reference.
+        // which the instance keeps a reference to if it takes it. The handler
+        // is a live `IComponentHandler`, and the component keeps its own
+        // reference.
         unsafe {
             assert_eq!(plugin.initialize(context), kResultOk);
             let recorder = handler
