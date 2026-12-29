@@ -103,7 +103,13 @@ pub(super) use told::Told;
 /// The packets that each queue of MIDI-CI SysEx holds, 6 bytes each, so
 /// room for a message of [`MAX_SYSEX`] bytes and more. A block's MIDI out
 /// keeps this much room for the replies when its shell sets no budget.
-pub(super) const ROOM: usize = 1024;
+pub(crate) const ROOM: usize = 1024;
+
+/// The most bytes of SysEx, with each message's F0 and F7, that [`ROOM`]
+/// packets carry. A packet carries up to 6 bytes, and a message takes at
+/// least one packet, so its F0 and F7 add at most 2 bytes to a packet.
+#[cfg(all(feature = "vst3", any(test, feature = "test-host")))]
+pub(crate) const REPLY_BYTES: usize = ROOM * 8;
 
 /// The changes that wait for the next block. Fewer under Miri, which takes
 /// minutes to compare 256 offers with each other.
@@ -219,7 +225,8 @@ pub(super) fn tag(ports: &mut Vec<u8>, port: u8, count: usize) {
 /// names a MIDI-CI identity and takes MIDI.
 pub(crate) struct CiQueues {
     /// Whether the plugin's shell may reply in-band, which the C interface's,
-    /// the standalone exporter's and the Audio Units exporter's do.
+    /// the standalone exporter's and the Audio Units exporter's do, and
+    /// VST3's only for a test host that asks for it.
     answers: bool,
     /// The kinds that the plugin reports: those that it declares, or none
     /// where the shell turned reports off.
@@ -349,10 +356,15 @@ impl CiQueues {
     /// Sets whether this block's host passes MIDI-CI's SysEx and sends the
     /// replies on. Thread: audio.
     #[cfg_attr(
-        not(any(feature = "cabi", feature = "standalone", hapto_au)),
+        not(any(
+            feature = "cabi",
+            feature = "standalone",
+            hapto_au,
+            all(feature = "vst3", any(test, feature = "test-host"))
+        )),
         expect(
             dead_code,
-            reason = "only the C interface, the standalone app and Audio Units set it"
+            reason = "only the C interface, the standalone app, Audio Units and VST3's test host set it"
         )
     )]
     pub(super) fn set_in_band(&self, on: bool) {
@@ -368,8 +380,14 @@ impl CiQueues {
     /// Sets what this block's host takes out, which a report's room
     /// counts. Thread: audio.
     #[cfg_attr(
-        not(feature = "cabi"),
-        expect(dead_code, reason = "only the C interface's caller says it")
+        not(any(
+            feature = "cabi",
+            all(feature = "vst3", any(test, feature = "test-host"))
+        )),
+        expect(
+            dead_code,
+            reason = "only the C interface's caller and VST3's test host say it"
+        )
     )]
     pub(super) fn set_protocol(&self, protocol: OutProtocol) {
         self.reports.set_protocol(protocol);

@@ -3767,6 +3767,16 @@ confirm. The audit of the same day (D24) mixed what the responder announces
 into the seed of its later MUIDs, and made it act on an Invalidate MUID for
 its MUID from that MUID.
 
+On 2026-12-23 the initiator began to reply to a device's Discovery, which
+closed the Open that the audit of 2026-12-17 had added. Unlike the responder,
+the initiator keeps neither the largest SysEx that the Discovery announces nor
+a history of the MUIDs that it sent a Discovery from. The implementer chose
+both, and they are to confirm. JUCE 8.0.12's device, run without a MIDI port,
+listed the initiator from its reply. When the two Discoveries crossed, it
+invalidated the initiator's MUID, as it does a plugin's (D24), which is a new
+Open. Another new Open is the collision that the initiator doesn't resolve,
+because it ignores every Discovery from its own MUID as an echo.
+
 Property Exchange was built on 2026-12-14 (D157). The `pe` feature needs an
 allocator but not `std`, `miniz_oxide` 0.9 is under licences that `deny.toml`
 allows, and the time reaches the responder and the initiator through
@@ -3981,6 +3991,18 @@ On 2026-12-18 the plugin began to send a Discovery when it starts (D24),
 which reaches the tab after the plugin's first block. The tab logs it and
 leaves it alone, as it does the Discovery after an Invalidate MUID. Leaving
 this one alone was chosen in the implementation and is to confirm.
+
+On 2026-12-23 the tab began to reply to both, because its initiator replies to
+every device's Discovery (D146). It still lists nothing from them.
+
+On 2026-12-24 the dev host began to play the DAW in VST3, and the tab gained
+the switch for in-band answering there, both of which had waited for the
+exporter to list what a plugin's profiles bring (D154). Until then the tab
+said in VST3 that the host handles MIDI-CI, and sent nothing. The record had
+planned that the DAW would answer the computer's MIDI devices. That still
+waits for the dev host to send each reply to the output paired with its
+input, so the DAW replies to the tab alone. The choices made in the
+implementation are to confirm.
 
 ### D150. The registered controllers a plugin ties to its parameters
 

@@ -91,10 +91,11 @@ pub(crate) struct Out {
 
 impl Out {
     /// Allocates room for a plugin that sends `groups` groups of MIDI, or
-    /// none for 0.
-    pub(crate) fn new(groups: u8) -> Self {
+    /// none for 0, with room for MIDI-CI's replies beside the plugin's own
+    /// SysEx if `in_band`.
+    pub(crate) fn new(groups: u8, in_band: bool) -> Self {
         let block = if groups > 0 {
-            hapto_midi::BLOCK_SYSEX_BYTES
+            hapto_midi::BLOCK_SYSEX_BYTES.saturating_add(reply_bytes(in_band))
         } else {
             0
         };
@@ -120,6 +121,18 @@ impl Out {
     pub(crate) fn lost(&self) -> u64 {
         self.lost
     }
+}
+
+/// Returns the bytes that a block's MIDI-CI replies take beside the plugin's
+/// own SysEx when the plugin replies `in_band`, which only the test host lets
+/// it do.
+const fn reply_bytes(in_band: bool) -> usize {
+    #[cfg(any(test, feature = "test-host"))]
+    if in_band {
+        return crate::engine::REPLY_BYTES;
+    }
+    let _ = in_band;
+    0
 }
 
 impl std::fmt::Debug for Out {

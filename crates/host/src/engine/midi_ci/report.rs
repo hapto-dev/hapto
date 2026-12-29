@@ -161,8 +161,14 @@ impl Reports {
 
     /// Sets what this block's host takes out. Thread: audio.
     #[cfg_attr(
-        not(feature = "cabi"),
-        expect(dead_code, reason = "only the C interface's caller says it")
+        not(any(
+            feature = "cabi",
+            all(feature = "vst3", any(test, feature = "test-host"))
+        )),
+        expect(
+            dead_code,
+            reason = "only the C interface's caller and VST3's test host say it"
+        )
     )]
     pub(super) fn set_protocol(&self, protocol: OutProtocol) {
         self.protocol.store(protocol as u8, Ordering::Relaxed);

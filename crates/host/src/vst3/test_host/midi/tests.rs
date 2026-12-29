@@ -26,6 +26,7 @@ fn translation() -> HostMidi {
         &[],
         |channel, controller| Some(proxy(channel, controller)),
         &[],
+        EVENTS,
     )
 }
 
@@ -384,6 +385,7 @@ fn tied_translation() -> HostMidi {
         &[],
         |channel, controller| Some(proxy(channel, controller)),
         TIED,
+        EVENTS,
     )
 }
 
@@ -491,6 +493,7 @@ fn what_vst3_has_no_event_for_is_counted_and_a_clock_or_a_utility_message_is_not
         &[],
         |channel, controller| (controller != 3).then(|| proxy(channel, controller)),
         &[],
+        EVENTS,
     );
     let second_group = Midi1Voice {
         group: 1,

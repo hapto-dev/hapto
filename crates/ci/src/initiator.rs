@@ -68,7 +68,8 @@ pub struct Discovered {
 /// MUID names its own, and forgets a device whose MUID one names. When two
 /// replies with one MUID come on one group after one Discovery, or announce
 /// two identities, it sends an Invalidate MUID for that MUID, as MIDI-CI
-/// section 5.9.2 says, so that both devices take new ones.
+/// section 5.9.2 says, so that both devices take new ones. It replies to the
+/// Discovery that a device sends, such as when the device starts.
 ///
 /// # Examples
 ///
@@ -202,11 +203,17 @@ impl Initiator {
     /// acts on an Invalidate MUID, which it returns whatever its source. A
     /// collision between two devices' MUIDs passes an Invalidate MUID to
     /// `out`. It ignores what the initiator itself sent, which a port that
-    /// echoes brings back, and a message from the broadcast MUID. A device's
-    /// own Discovery, such as the one that a device sends after an
-    /// Invalidate MUID for its MUID, is returned and lists nothing. A caller
-    /// can send a Discovery of its own to list the device under its new
-    /// MUID.
+    /// echoes brings back, and a message from the broadcast MUID.
+    ///
+    /// It passes a Reply to Discovery to `out` for each Discovery that a
+    /// device sends, because MIDI-CI section 5.6 requires one from every
+    /// device. A device sends a Discovery when it starts, for example, or
+    /// after an Invalidate MUID for its MUID. The reply goes out on the
+    /// Discovery's group. It carries what the initiator announces, the
+    /// Discovery's output path and no function block. The Discovery is
+    /// returned too, but it doesn't add the device to
+    /// [`Initiator::discovered`]. A caller can send a Discovery of its own to
+    /// list the device.
     ///
     /// With the `pe` feature, it also follows a device's Property Exchange
     /// messages to the initiator: it joins the replies to its requests, and
@@ -268,6 +275,18 @@ impl Initiator {
                 function_block,
             };
             self.found(found, out);
+        }
+        if let Body::Discovery(theirs) = message.body {
+            let reply = Body::DiscoveryReply {
+                device: Discovery {
+                    output_path: theirs.output_path,
+                    ..self.device
+                },
+                function_block: None,
+            };
+            // `new` checked the initiator's own fields, and the output path
+            // came from the wire, so the reply can be written.
+            let _ = self.send(group, Address::FunctionBlock, message.source, reply, out);
         }
         #[cfg(feature = "pe")]
         if !message.destination.is_broadcast() {

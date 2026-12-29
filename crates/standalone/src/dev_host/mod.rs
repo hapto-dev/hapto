@@ -14,10 +14,11 @@
 //! lists them, with a control for each; the Activity log of what the plugin
 //! told the host and what the dev host did ([`activity`]); the saved block
 //! and how its first load went ([`saved`]); the faults; and MIDI-CI, an
-//! initiator that sends MIDI-CI to the plugin as a device would ([`ci`]). A
-//! switch of format keeps the saved block and the format in the session and
-//! starts the app again: under `cargo hapto dev` by its exit code, which asks
-//! the command to, and otherwise by starting itself.
+//! initiator that sends MIDI-CI to the plugin as a device would, or in VST3
+//! to the DAW that the dev host plays ([`ci`]). A switch of format keeps the
+//! saved block and the format in the session and starts the app again: under
+//! `cargo hapto dev` by its exit code, which asks the command to, and
+//! otherwise by starting itself.
 //!
 //! Open: the plugin is linked in, so neither the module's loading nor its
 //! factory is the one a host meets; and the instance is stopped and
@@ -144,6 +145,7 @@ pub(crate) fn run<P: Plugin>(
     );
     activity.note(first_load.note(), now);
     let mut app = DevHost {
+        ci: MidiCi::new::<P>(&*hosted),
         audio,
         keys,
         keyboard: None,
@@ -171,7 +173,6 @@ pub(crate) fn run<P: Plugin>(
         first_load,
         last_save: LastSave::default(),
         activity,
-        ci: MidiCi::new::<P>(format),
         shown: Told::default(),
         switch: None,
         failed: None,
@@ -418,6 +419,14 @@ impl DevHost {
                 self.activity.note(note.to_owned(), Instant::now());
             }
             Message::Ci(request) => self.ci.request(request),
+            Message::InBand(on) => {
+                // The plugin takes it at a start, because it can change its
+                // event buses.
+                if self.ci.reply_in_band(on, hosted) && self.audio.is_processing() {
+                    self.audio.reactivate(hosted);
+                    self.keep_audio();
+                }
+            }
         }
     }
 

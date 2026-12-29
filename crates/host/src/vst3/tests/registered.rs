@@ -17,7 +17,7 @@ use hapto_ump::{ChannelMessage, ChannelVoice, Event, Midi1Message, Midi1Voice};
 
 use super::super::TestHost;
 use super::super::component::{Clock, Component};
-use super::super::test_host::Registered;
+use super::super::test_host::MappedController;
 use super::{Sender, Table, playing};
 use crate::faults::{thread_faults, written};
 use crate::layout::Stereo;
@@ -166,7 +166,8 @@ fn each_registered_controller_is_listed_on_every_channel_of_every_group_with_its
     for bus in 0..2 {
         for channel in 0..16 {
             for tied in TIED {
-                expected.push(Registered {
+                expected.push(MappedController {
+                    registered: true,
                     bus,
                     channel,
                     bank: tied.bank(),

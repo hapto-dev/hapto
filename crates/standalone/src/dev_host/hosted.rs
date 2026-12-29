@@ -17,9 +17,13 @@ use anyhow::{Context as _, Result};
 use hapto_host::cabi::{HaptoPacket, MidiBlock};
 use hapto_host::layout::Width;
 use hapto_host::standalone::StandaloneBlock;
-use hapto_host::vst3::{HostCall, RESTART_LATENCY, RESTART_VALUES, TestView};
+use hapto_host::vst3::{
+    HostCall, RESTART_ARTICULATIONS, RESTART_CONTROLLERS, RESTART_LATENCY,
+    RESTART_NOTE_EXPRESSIONS, RESTART_VALUES, TestView,
+};
 use hapto_host::{Event, EventList, MAX_EVENTS, Plugin, cabi, vst3};
 
+use super::ci::Lists;
 use super::format::{Call, Format};
 use super::midi::MidiLog;
 use super::pending::Pending;
@@ -51,6 +55,12 @@ pub(crate) struct Param {
     pub(crate) kind: String,
 }
 
+/// Returns whether plugin `P` can reply to MIDI-CI itself, which takes an
+/// identity and MIDI in.
+const fn takes_part_in_midi_ci<P: Plugin>() -> bool {
+    P::MIDI_CI.is_some() && P::INFO.midi_input
+}
+
 /// The kind of a parameter in words: the bypass, a value that is off or on,
 /// one of `values` choices, or a continuous one, with its unit.
 fn kind_text(bypass: bool, switch: bool, values: Option<u32>, units: &str) -> String {
@@ -74,17 +84,35 @@ fn kind_text(bypass: bool, switch: bool, values: Option<u32>, units: &str) -> St
 pub(crate) trait Hosted {
     /// Returns its format.
     fn format(&self) -> Format;
-    /// Returns whether the plugin replies to MIDI-CI in-band, which it does
-    /// only through the C interface, with an identity and MIDI in.
+    /// Returns whether the plugin replies to MIDI-CI in-band, which takes an
+    /// identity and MIDI in. It does through the C interface, and in VST3
+    /// only while [`set_in_band`](Self::set_in_band) has it on.
     fn replies_in_band(&self) -> bool;
+    /// Sets whether the plugin replies to MIDI-CI in-band in VST3, from the
+    /// next [`start`](Self::start) on. It starts off. It changes nothing in
+    /// the C interface, where the plugin always replies, or for a plugin that
+    /// can't reply.
+    fn set_in_band(&self, on: bool);
+    /// Returns what a VST3 host reads of the plugin that bears on MIDI-CI, at
+    /// the first call and at the first one after [`calls`](Self::calls)
+    /// returned a restart that asks a host to read one of those lists again.
+    /// It returns `None` at any other call and in the C interface.
+    fn lists(&self) -> Option<Lists>;
     /// Returns its parameters, as the host lists them.
     fn params(&self) -> &[Param];
     /// Returns the parameter at `index` as 0 to 1, and its text.
     fn value(&self, index: usize) -> (f64, String);
     /// Sets the parameter at `index`, as a host's own control does.
     fn set(&self, index: usize, normalized: f64);
-    /// Runs a main-thread tick, where the format leaves it to the host.
+    /// Runs a main-thread tick, where the format leaves it to the host, or
+    /// where the plugin replies to MIDI-CI in-band, so that the MIDI-CI tab
+    /// knows of a tick that read its message.
     fn tick(&self);
+    /// Runs the tick that the exporter's own timer runs on the window's
+    /// message loop, which no test has. It does nothing in the C interface,
+    /// where [`tick`](Self::tick) runs it.
+    #[cfg(test)]
+    fn timer(&self);
     /// Returns what the plugin told the host since the last call.
     fn calls(&self) -> Vec<Call>;
     /// Returns how many faults the instance has had.
@@ -141,11 +169,19 @@ struct Vst3<P: Plugin> {
     pending: Arc<Pending>,
     /// Whether it processes, so a block carries a control's change.
     processing: Cell<bool>,
+    /// Whether the plugin replies to MIDI-CI in-band, from the next start.
+    in_band: Cell<bool>,
+    /// Whether a list that bears on MIDI-CI changed since the last read.
+    unread: Cell<bool>,
 }
 
 impl<P: Plugin> Vst3<P> {
     fn new() -> Self {
-        let host: &'static _ = Box::leak(Box::new(vst3::TestHost::<P>::with_timer()));
+        let host: &'static _ = Box::leak(Box::new(vst3::TestHost::<P>::with(vst3::Options {
+            timer: true,
+            midi_ci_in_band: takes_part_in_midi_ci::<P>(),
+            ..vst3::Options::default()
+        })));
         // A host shows no hidden parameter, such as the proxies that a
         // plugin's MIDI controllers reach it through.
         let params: Vec<Param> = (0..host.parameter_count())
@@ -171,6 +207,8 @@ impl<P: Plugin> Vst3<P> {
             params,
             pending,
             processing: Cell::new(false),
+            in_band: Cell::new(false),
+            unread: Cell::new(true),
         }
     }
 
@@ -188,7 +226,15 @@ impl<P: Plugin> Hosted for Vst3<P> {
     }
 
     fn replies_in_band(&self) -> bool {
-        false
+        self.in_band.get()
+    }
+
+    fn set_in_band(&self, on: bool) {
+        self.in_band.set(on && takes_part_in_midi_ci::<P>());
+    }
+
+    fn lists(&self) -> Option<Lists> {
+        self.unread.replace(false).then(|| Lists::read(self.host))
     }
 
     fn params(&self) -> &[Param] {
@@ -220,15 +266,36 @@ impl<P: Plugin> Hosted for Vst3<P> {
 
     fn tick(&self) {
         self.host.fire_run_loop_timers();
+        if self.in_band.get() {
+            self.host.tick();
+        }
+    }
+
+    #[cfg(test)]
+    fn timer(&self) {
+        self.host.tick();
     }
 
     fn calls(&self) -> Vec<Call> {
+        let key_switches = RESTART_ARTICULATIONS & !RESTART_NOTE_EXPRESSIONS;
         let known = [
-            (u64::from(RESTART_VALUES.cast_unsigned()), "values"),
-            (u64::from(RESTART_LATENCY.cast_unsigned()), "latency"),
-        ];
-        self.host
-            .calls()
+            (RESTART_VALUES, "values"),
+            (RESTART_LATENCY, "latency"),
+            (RESTART_CONTROLLERS, "controllers"),
+            (RESTART_NOTE_EXPRESSIONS, "note-expressions"),
+            (key_switches, "key-switches"),
+        ]
+        .map(|(flag, name)| (u64::from(flag.cast_unsigned()), name));
+        // A change of the articulations is one of the note expressions too.
+        let lists = RESTART_ARTICULATIONS | RESTART_CONTROLLERS;
+        let calls = self.host.calls();
+        if calls
+            .iter()
+            .any(|call| matches!(call, HostCall::Restart(flags) if flags & lists != 0))
+        {
+            self.unread.set(true);
+        }
+        calls
             .into_iter()
             .map(|call| match call {
                 HostCall::Begin(id) => Call::edit("beginEdit", self.title(id), None),
@@ -280,6 +347,12 @@ impl<P: Plugin> Hosted for Vst3<P> {
         layout: Width,
         log: &MidiLog,
     ) -> Result<Box<dyn Render>> {
+        let in_band = self.in_band.get();
+        if takes_part_in_midi_ci::<P>() {
+            // Before the activation, because the plugin's event buses follow
+            // it.
+            self.host.set_midi_ci_in_band(in_band);
+        }
         self.host
             .arrange(layout)
             .context("VST3 setBusArrangements")?;
@@ -293,7 +366,12 @@ impl<P: Plugin> Hosted for Vst3<P> {
             side: self.host.audio_side(),
             pending: Arc::clone(&self.pending),
             changes: [(0, 0.0); MAX_CHANGES],
-            out: EventList::with_capacity(MAX_EVENTS),
+            // The plugin's own MIDI and MIDI-CI's replies.
+            out: EventList::with_capacity(if in_band {
+                MAX_EVENTS + cabi::MIDI_CI_EVENTS as usize
+            } else {
+                MAX_EVENTS
+            }),
             log: log.clone(),
         }))
     }
@@ -376,7 +454,13 @@ impl<P: Plugin> Hosted for Cabi<P> {
     }
 
     fn replies_in_band(&self) -> bool {
-        P::MIDI_CI.is_some() && P::INFO.midi_input
+        takes_part_in_midi_ci::<P>()
+    }
+
+    fn set_in_band(&self, _: bool) {}
+
+    fn lists(&self) -> Option<Lists> {
+        None
     }
 
     fn params(&self) -> &[Param] {
@@ -400,6 +484,9 @@ impl<P: Plugin> Hosted for Cabi<P> {
     fn tick(&self) {
         self.host.idle();
     }
+
+    #[cfg(test)]
+    fn timer(&self) {}
 
     fn calls(&self) -> Vec<Call> {
         let known = [
