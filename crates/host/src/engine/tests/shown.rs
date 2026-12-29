@@ -158,8 +158,7 @@ mod vst3 {
 
     #[test]
     fn a_host_that_writes_shown_values_back_late_never_steps_the_parameter_back() {
-        // A host that never says that it's processing, so nothing but the
-        // guard keeps its writes off.
+        // The song is stopped, so nothing but the guard keeps its writes off.
         let mut host = playing(false);
         let first = swept(&mut host, 32);
         let second = swept(&mut host, 64);
@@ -180,8 +179,8 @@ mod vst3 {
         let mut host = playing(true);
         let first = swept(&mut host, 32);
         let second = swept(&mut host, 64);
-        // While it's processing, every write waits for the block's changes,
-        // and a value that comes back counts as come back.
+        // The song is stopped, so only the guard keeps the value off, and it
+        // counts as come back.
         write_back(&host, first);
         assert_eq!(gain(), 5.0);
         controller(96);
@@ -193,6 +192,22 @@ mod vst3 {
         // A value that the host was never shown lands at once.
         write_back(&host, 0.1);
         assert_eq!(gain(), 1.0);
+    }
+
+    #[test]
+    fn a_value_written_back_while_the_song_plays_counts_as_come_back() {
+        let mut host = playing(true);
+        host.play_song(true);
+        let first = swept(&mut host, 32);
+        swept(&mut host, 64);
+        write_back(&host, first);
+        assert_eq!(gain(), 5.0, "the song plays");
+        host.play_song(false);
+        assert_eq!(block(&mut host, &[]), []);
+        // It came back while the song played, so the same value is now the
+        // user's.
+        write_back(&host, first);
+        assert_eq!(gain(), 2.5);
     }
 
     #[test]

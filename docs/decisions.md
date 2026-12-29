@@ -13606,16 +13606,17 @@ and Audio Units one value event for each parameter at the tick.
   call. Of 3,763 such writes, half came within 7 ms and the last after 29 ms,
   and 1,362 came after the plugin had shown a newer value. Hapto's controller
   writes into the plugin's own store, so an old value would step the parameter
-  back. While the host says that it processes, the exporter ignores every
-  controller write anyway (D59). That leaves the values still on their way when
-  the host stops, and the JUCE adapter, whose shell can't tell whether the host
-  processes. So the engine keeps the last 64 values that each parameter was
-  shown with for 30 ticks, half a second, and ignores a controller write that
-  repeats one exactly, once for each time it was shown. That takes 512 bytes for
-  each parameter. Every other controller write lands as before, and automation
-  through `process` always does. An edit in the host to exactly a value that the
-  host was shown in the last half second and hasn't written back is lost once.
-  Logic wrote nothing back.
+  back. While the host's song plays, the exporter ignores every controller write
+  anyway (D59). With the song stopped it takes them, so there only this rule
+  keeps an old value off, as it does in the JUCE adapter, whose shell can't tell
+  whether the song plays. The engine keeps the last 64 values that each
+  parameter was shown with for 30 ticks, half a second, and ignores a controller
+  write that repeats one exactly, once for each time it was shown, also when it
+  comes while the song plays. That takes 512 bytes for each parameter. Every
+  other controller write lands as before, and automation through `process`
+  always does. An edit in the host to exactly a value that the host was shown in
+  the last half second and hasn't written back is lost once. Logic wrote nothing
+  back.
 - **The C interface.** `HaptoHost::show_value`, which the plugin calls from
   `idle`, or a list in the block, `HaptoProcess::shown`, for a caller that can
   pass the value on only from the thread that processes. A caller that takes
