@@ -1,18 +1,18 @@
 //! The file format of a built module and the processor that it is built for,
-//! read from the module's header.
+//! read from the module's headers.
 //!
 //! A universal Mach-O file, which holds a module for each of several
 //! processors, isn't read. Only the macOS bundle makes one, with `lipo`, from
 //! builds for the targets that it chooses, so it knows their processors
 //! already.
 
+mod arm64ec;
 pub(super) mod section;
 #[cfg(test)]
 mod tests;
 
 use std::fmt;
 use std::fs;
-use std::io::Read as _;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, ensure};
@@ -35,6 +35,9 @@ pub(super) enum Arch {
     X86_64,
     /// 64-bit Arm.
     Aarch64,
+    /// Arm64EC: 64-bit Arm code on Windows that loads in a process with
+    /// x86-64 code in it.
+    Arm64Ec,
 }
 
 // The headers' signatures, fields and machine numbers, with the names that
@@ -69,35 +72,32 @@ impl Format {
     }
 
     /// Returns the format of the module at `path` and the processor that it
-    /// is built for, from the first 64 KiB of the file, which hold its
-    /// headers.
+    /// is built for.
     ///
     /// # Errors
     ///
     /// Returns why the file could not be read, or an error as
     /// [`read`](Self::read) does.
     pub(super) fn read_file(path: &Path) -> Result<(Format, Arch)> {
-        let mut head = Vec::new();
-        fs::File::open(path)
-            .and_then(|file| file.take(64 * 1024).read_to_end(&mut head))
-            .with_context(|| path.display().to_string())?;
-        Format::read(&head)
+        let file = fs::read(path).with_context(|| path.display().to_string())?;
+        Format::read(&file)
     }
 
-    /// Returns the format of the module whose file starts with `head`, and
-    /// the processor that it is built for.
+    /// Returns the format of the module that `file` holds, and the processor
+    /// that it is built for.
     ///
     /// # Errors
     ///
-    /// Returns an error if `head` is not a whole PE, ELF or Mach-O header, or
-    /// is the header of a module for a processor other than x86-64 and arm64.
-    fn read(head: &[u8]) -> Result<(Format, Arch)> {
+    /// Returns an error if `file` does not start with a whole PE, ELF or
+    /// Mach-O header, or is a module for a processor other than x86-64 and
+    /// arm64.
+    fn read(file: &[u8]) -> Result<(Format, Arch)> {
         let format =
-            Format::of_magic(head).context("the built module is not a PE, ELF or Mach-O file")?;
+            Format::of_magic(file).context("the built module is not a PE, ELF or Mach-O file")?;
         let machine = match format {
-            Format::Pe => pe(head),
-            Format::Elf => elf(head),
-            Format::MachO => mach_o(head),
+            Format::Pe => pe(file),
+            Format::Elf => elf(file),
+            Format::MachO => mach_o(file),
         }?;
         let arch = format.arch(machine).with_context(|| {
             format!(
@@ -105,7 +105,9 @@ impl Format {
                  bundles only x86-64 and arm64 modules"
             )
         })?;
-        Ok((format, arch))
+        let arm64ec = (format, arch) == (Format::Pe, Arch::X86_64)
+            && arm64ec::is_arm64ec(file, signature(file)?)?;
+        Ok((format, if arm64ec { Arch::Arm64Ec } else { arch }))
     }
 
     /// Returns the format whose magic number `head` starts with.
@@ -147,15 +149,21 @@ impl fmt::Display for Format {
     }
 }
 
-/// Returns a PE header's machine number, which follows the PE signature that
-/// the DOS header's `e_lfanew`, at offset 0x3c, points to.
+/// Returns a PE header's machine number, which follows its [`signature`].
 fn pe(head: &[u8]) -> Result<u32> {
+    let machine = signature(head)?.saturating_add(IMAGE_NT_SIGNATURE.len());
+    Ok(u16::from_le_bytes(bytes(head, machine)?).into())
+}
+
+/// Returns where the PE signature is, which the DOS header's `e_lfanew`, at
+/// offset 0x3c, points to.
+fn signature(head: &[u8]) -> Result<usize> {
     let at = usize::try_from(u32::from_le_bytes(bytes(head, 0x3c)?))?;
     ensure!(
         bytes(head, at)? == IMAGE_NT_SIGNATURE,
         "the built module has a DOS header but no PE header"
     );
-    Ok(u16::from_le_bytes(bytes(head, at.saturating_add(4))?).into())
+    Ok(at)
 }
 
 /// Returns the `e_machine`, at offset 18, of an ELF header whose class byte at
