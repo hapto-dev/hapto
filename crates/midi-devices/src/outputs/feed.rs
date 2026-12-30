@@ -232,10 +232,22 @@ impl Feed {
     /// that the device didn't take within [`CLOSE_TRIES`]. The next output on
     /// the device sends those.
     pub(crate) fn close(&mut self, ring: &Consumer, sink: &mut impl Sink) {
+        self.close_by(ring, sink, Instant::now, std::thread::sleep);
+    }
+
+    /// Closes as [`close`](Self::close) says, by the clock that `now` reads
+    /// and `sleep` waits on, so that a test can give it a clock of its own.
+    fn close_by(
+        &mut self,
+        ring: &Consumer,
+        sink: &mut impl Sink,
+        now: impl Fn() -> Instant,
+        sleep: impl Fn(Duration),
+    ) {
         self.release(sink);
-        let start = Instant::now();
-        while self.owed && !sink.has_left() && Instant::now().since(start) < CLOSE_TRIES {
-            std::thread::sleep(AGAIN);
+        let start = now();
+        while self.owed && !sink.has_left() && now().since(start) < CLOSE_TRIES {
+            sleep(AGAIN);
             self.end_unwanted(sink);
         }
         if !self.owed {
