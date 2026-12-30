@@ -3,13 +3,15 @@
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A thread whose join waits at most a given time.
 pub(crate) struct Thread<T> {
     handle: JoinHandle<T>,
     /// Told once the thread's body has ended, however it ended.
     ended: Receiver<()>,
+    /// When the thread was first asked to end.
+    asked: Option<Instant>,
 }
 
 /// What [`Thread::join_within`] found.
@@ -37,13 +39,27 @@ impl<T: Send + 'static> Thread<T> {
                 body()
             })
             .ok()?;
-        Some(Thread { handle, ended })
+        Some(Thread {
+            handle,
+            ended,
+            asked: None,
+        })
     }
 }
 
 impl<T> Thread<T> {
-    /// Waits up to `limit` for the thread to end, and joins it if it did.
+    /// Notes that the thread is asked to end now, so that threads that are
+    /// asked together have their time together.
+    pub(crate) fn ask(&mut self) {
+        self.asked.get_or_insert_with(Instant::now);
+    }
+
+    /// Waits until `limit` after the thread was [asked](Self::ask) to end, or
+    /// from now if it wasn't, and joins it if it ended.
     pub(crate) fn join_within(self, limit: Duration) -> Join<T> {
+        let limit = self
+            .asked
+            .map_or(limit, |asked| limit.saturating_sub(asked.elapsed()));
         match self.ended.recv_timeout(limit) {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => Join::Ended(self.handle.join().ok()),
             Err(RecvTimeoutError::Timeout) => Join::StillRunning,
@@ -63,8 +79,6 @@ impl Drop for Ending {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
-
     use super::*;
 
     #[test]
@@ -89,6 +103,23 @@ mod tests {
         assert_eq!(joined, Join::StillRunning);
         assert!(waited >= Duration::from_millis(100), "{waited:?}");
         assert!(waited < Duration::from_secs(5), "{waited:?}");
+    }
+
+    #[test]
+    fn a_join_counts_from_when_the_thread_was_asked_to_end() {
+        let (_keep, never) = mpsc::channel::<()>();
+        let mut thread = Thread::spawn("never ends", move || {
+            let _ = never.recv();
+        })
+        .expect("a thread");
+        let limit = Duration::from_millis(500);
+        thread.ask();
+        let asked = Instant::now();
+        thread::sleep(Duration::from_millis(400));
+        let started = Instant::now();
+        assert_eq!(thread.join_within(limit), Join::StillRunning);
+        assert!(asked.elapsed() >= limit - Duration::from_millis(1));
+        assert!(started.elapsed() < limit, "{:?}", started.elapsed());
     }
 
     #[test]

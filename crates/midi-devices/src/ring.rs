@@ -59,7 +59,8 @@ struct Ring {
     head: AtomicUsize,
     /// Entries taken so far, wrapping. Only the consumer stores it.
     tail: AtomicUsize,
-    /// Entries dropped for lack of room, counted only by the producer.
+    /// Entries lost before they reached the ring, for lack of room or in the
+    /// system, counted only by the producer.
     no_room: AtomicU64,
     /// Messages that the consumer dropped itself, which only it counts.
     consumer_dropped: AtomicU64,
@@ -211,10 +212,7 @@ impl Producer {
             return;
         };
         if head.wrapping_sub(tail) > ring.mask {
-            // Release, so a consumer that reads the new count and then finds
-            // the ring empty has read every entry pushed before the drop.
-            ring.no_room.fetch_add(1, Ordering::Release);
-            self.mark.drops = self.mark.drops.wrapping_add(1);
+            self.lose();
             return;
         }
         slot.at.store(at.nanos(), Ordering::Relaxed);
@@ -225,6 +223,17 @@ impl Producer {
         slot.mark.store(mark.pack(), Ordering::Relaxed);
         // Release, so a consumer that sees the new head also sees the slot.
         ring.head.store(head.wrapping_add(1), Ordering::Release);
+    }
+
+    /// Counts an entry as dropped, such as one that the system lost before
+    /// it could be pushed, so the consumer reads a loss here.
+    ///
+    /// Thread: the producer's. Allocates nothing.
+    pub(crate) fn lose(&mut self) {
+        // Release, so a consumer that reads the new count and then finds the
+        // ring empty has read every entry pushed before the drop.
+        self.ring.no_room.fetch_add(1, Ordering::Release);
+        self.mark.drops = self.mark.drops.wrapping_add(1);
     }
 
     /// Marks that a new device pushes from now on, so the consumer reads its

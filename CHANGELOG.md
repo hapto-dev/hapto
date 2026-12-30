@@ -1946,3 +1946,171 @@ Nothing is released yet. Not built: the CLAP exporter.
   the data folder of a plugin whose id only starts like a temporary folder's
   name, such as `hapto-webview-demo`, which it did even while that plugin's
   page was open.
+- A key that is struck again keeps its new note in the standalone app. A
+  note-off and the next note-on of its key, sent in one moment, could change
+  places through Windows MIDI Services and on macOS, because each message's time
+  was worked out from two clocks read one after the other. The note was then cut
+  off as it began, one time in 130 where it was measured. `InputsReader::read`
+  now gives no message an earlier frame than the one before it on its input,
+  which also holds for a device that stamps its messages out of order.
+- Two copies of a standalone app that save at the same moment no longer mix
+  their saved states into a file that the plugin refuses at the next start. Each
+  write goes to a file of its own first.
+- The standalone app keeps what the player changed when Windows shuts down,
+  restarts or signs out, or when the app is ended in any other way that doesn't
+  close its window. It saved the plugin's state only as its window closed, and
+  now also once a second when the state has changed.
+- An output that is switched off in the dev host's MIDI tab while a chord
+  sounds no longer keeps the chord, for a plugin that replies to MIDI-CI. The
+  output stays open for the replies, so nothing ended its notes. It now closes
+  and opens again, and a close ends them.
+- A MIDI device that is plugged in shows up within half a second in
+  `hapto-midi-devices`' list while others keep coming and going. Each notice of
+  the system put the next read of the list off by half a second, so a program
+  that kept making and dropping ports kept the list from ever being read.
+- On Windows, an input that WinMM reads closes at once when its device was
+  unplugged. Each such close held the app's window up for 0.3 seconds, one after
+  the other, so a hub with 16 inputs froze it for about 5 seconds.
+- On Windows 10, unplugging a MIDI device while a long SysEx goes out to it no
+  longer freezes the app for good. The driver never finishes that send, and
+  every later read of WinMM's list of devices waited behind it on the main
+  thread. Such a read now runs on a thread of its own with a time limit, so the
+  window goes on, but devices that come or go after that aren't seen until the
+  app starts again. On Windows 11 the same unplug froze the window for up to 4
+  seconds.
+- A damper or sostenuto pedal that is down less than half way goes up when its
+  MIDI device closes or leaves, in `hapto-midi-devices` and in the standalone
+  app. Only a pedal from half way down did, so a plugin that follows a
+  continuous damper kept its last position.
+- A plugin no longer gets a SysEx from a MIDI device whole with packets missing,
+  or the front of one joined to the back of another. A loss in a dump did that
+  when a message came on another group before the dump's end, when the input
+  closed and opened again meanwhile, when a second loss took the next dump's
+  start, or when a block had no room for the dump's end.
+- A note no longer hangs on a synth whose driver refused its note-off, as a busy
+  port does. `hapto-midi-devices` sent such a note-off again only when the
+  output closed, and not at all if the port was still busy then, or if it was a
+  close or a loss that ended the note. It now sends it again until the port
+  takes it, and a close goes on trying for a fifth of a second.
+- `Inputs::open` and `Outputs::open` open a device again that left and came back
+  before the next `tick` has closed it. They answered `Ok` and opened nothing,
+  and that tick then closed the device.
+- Closing a MIDI output on Linux no longer hangs the app after the output lost
+  events. A stop that came while the lost events' notes were being ended was
+  missed, and so was a note, which then waited for the next block with MIDI.
+- An event that another Linux app sends with a pointer to its own memory
+  (`snd_seq_ev_set_varusr`) no longer crashes an app with an open MIDI input,
+  nor hands it that memory as MIDI.
+- A MIDI 2.0 device on Linux is heard. It opened with `Ok` and stayed silent,
+  because what it plays comes from the port of its group, not from the
+  endpoint's.
+- A note that a JUCE 8 app sends to a Hapto app on Linux ends where it ends with
+  a note-on at velocity 0, and a bend range arrives. The kernel upgraded the
+  app's MIDI 1.0 to MIDI 2.0 by rules of its own before Hapto read it.
+- On Linux, a synth in another app or on USB hears a dense stream, such as MPE
+  from ten fingers, on time and whole. Each port was held to a MIDI cable's
+  speed, so the stream came seconds late and lost messages. A burst of more than
+  200 messages no longer loses note-offs or SysEx at a synth in another app that
+  reads its MIDI ten times a second or more, and a SysEx of up to 4,000 bytes
+  goes out as one event, which FluidSynth needs.
+- On Linux, when one of two keyboards with the same serial number is unplugged,
+  or one of two copies of a synth quits, the other one stays open. It took the
+  first one's id, so an app that follows `Devices::tick` closed it.
+- On Linux, a note whose end was lost while the computer was busy ends, and
+  `InputsReader::dropped` counts the loss. A SysEx cut short by it no longer
+  reaches the plugin as if it were whole.
+- On Linux, the notes and pedals of a keyboard that is unplugged end at once,
+  and no longer wait for `Inputs::tick`.
+- On Linux, a device that was unplugged and came back while the computer was
+  busy is closed at the next tick, so the app can open it again. It stayed open
+  and silent.
+- On Linux, opening a synth that restarts at that very moment returns
+  `OpenError::Gone`. It answered `Ok` and stayed silent, or opened another app's
+  port that had taken its place.
+- On Linux, closing a MIDI output or quitting beside a synth that takes no MIDI
+  any more holds the app for at most 1.7 seconds. It held it for ten.
+- Quitting an app whose MIDI outputs all hang takes as long as one of them, and
+  no longer a second or two for each.
+- The example of `OpenDevices` no longer opens every output. On Linux that
+  included "Midi Through", which sent a plugin its own MIDI back, so one key
+  played a hundred notes a second.
+- Through WinMM, a keyboard whose cable or hub loses contact for a moment plays
+  again, and its held notes end. It stayed open and silent until the app started
+  again.
+- The examples of `Inputs` and `Outputs` open a device again once it is back.
+  One that left and came back between two looks at the list never opened again.
+- A synth behind a MIDI interface that is unplugged while a note plays ends the
+  note once the interface is back. It played on until it was switched off, even
+  after the app had quit.
+- Through WinMM, opening a device just as another one comes or goes no longer
+  opens a different device in its place.
+- Through WinMM, opening a device that leaves at that very moment returns
+  `OpenError::Gone`. It returned `OpenError::System(6)`.
+- Through WinMM, an output that sends only SysEx, as an editor for a synth does,
+  closes once its device has left. It stayed open and dropped every message.
+- Through WinMM, devices of both directions are found when Windows refuses the
+  notices of one. Those of the refused direction came and went unseen.
+- On Windows, an app beside a MIDI service that hangs waits three seconds for it
+  once. It froze that long at every new list of devices.
+- On Linux and macOS, the standalone app ends its notes at a synth and saves
+  when Ctrl+C, a closed terminal or SIGTERM ends it, as when its window closes.
+- On macOS, when one of two programs whose MIDI ports share a name quits, the
+  other one's port stays open. It took the first one's id, so an app that
+  follows `Devices::tick` closed it.
+- On macOS, a MIDI 2.0 keyboard is listed once. It was listed for each of its
+  groups too, so an app that opened every input played each note twice. An
+  output to a MIDI 2.0 device now sends each message on its own group.
+- On macOS, the app's own MIDI 2.0 port ends the notes that it sent as it goes.
+  A DAW held them for good.
+- On macOS, devices and the app's own MIDI 2.0 port work again after the
+  system's MIDI server restarts. Both stayed open and silent until the app
+  started again.
+- On macOS, the list of devices follows what is plugged in and out when another
+  library in the app uses CoreMIDI too.
+- On macOS, an app beside a MIDI server that hangs waits three seconds for it
+  once. It never showed its window.
+- On macOS, a note that another app sends ahead of time plays at its time, up to
+  a second ahead. It played at once, and lost its length.
+- On macOS, opening a device of another copy of the app that has just quit
+  returns `OpenError::Gone`. It opened the app's own port, so the app heard
+  itself.
+- On macOS 15, an app can make its `VirtualEndpoint` again after it dropped it.
+  `new` returned `EndpointError::Taken` until the app quit.
+- The example on `hapto-midi-devices`'s front page calls `Inputs::tick`. Without
+  it, the note of a keyboard that is unplugged sounds on.
+- On WinMM, a port of a MIDI 2.0 device keeps its id when the device turns off
+  another of its ports. The app closed the one that stayed.
+- On Windows, the standalone app ends when a MIDI device leaves as it quits. Its
+  window went and its process stayed for good. `App::run` and `main` now end the
+  process themselves there, so nothing after them in a binary's `main` runs.
+- On Linux, FluidSynth keeps its device id when it starts again, and a USB
+  device when the system numbers its buses anew. A saved choice was lost.
+- On Windows, quitting one copy of the standalone app leaves the other copies'
+  MIDI 2.0 endpoints. The service removes each one whose id begins with the id
+  that goes, so every copy's id now ends in `_1` to `_9`, the first one's too.
+- Two plugins whose ids begin with the same 30 characters no longer offer their
+  MIDI 2.0 endpoints under one id.
+- The fixes above change ids. A choice of device or a DAW's project that an
+  earlier build saved doesn't find a software port on Linux, a USB device there
+  that has no serial number, a WinMM device with no interface path or the app's
+  own endpoint, until it is chosen again.
+- Through Windows MIDI Services, two copies of an app can start or quit at the
+  same moment. One of them could ask the service for the other's MIDI 2.0
+  endpoint again, which ended the service, and every app on the computer lost
+  its MIDI devices.
+- On Windows, `VirtualEndpoint::new` returns an error when the service doesn't
+  show the endpoint to other apps. The app offered one that nobody could open.
+- Through Windows MIDI Services, an output that closes ends its notes on a synth
+  that is behind. The service dropped the note-offs, and the notes stayed on.
+- Through Windows MIDI Services, a long SysEx to a synth on a DIN cable goes
+  out whole while another app plays the synth. The service refused the rest.
+- Through Windows MIDI Services, closing one port of an interface that stays
+  open no longer waits for another device that takes a second to close.
+- Through Windows MIDI Services, two ports of one interface can send at the same
+  moment. One of them could stand still for up to four seconds, with a note-off
+  waiting behind it.
+- On Windows, an app keeps to Windows MIDI Services when its first look at the
+  service fails. It read through WinMM until it ended.
+- On Windows, an app that opens a MIDI input or output stays in its priority
+  class. Windows' MIDI code raised the whole app to the high class, so a busy
+  window could keep other programs off its core.

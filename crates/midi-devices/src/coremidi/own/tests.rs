@@ -5,7 +5,8 @@
 //! - a second input on an endpoint is refused while one is attached;
 //! - a dropped endpoint is never found by its devices' ids, and a send on it
 //!   finds it gone without calling CoreMIDI;
-//! - the list leaves out what an own endpoint's source or destination is;
+//! - the list leaves out what an own endpoint's source or destination is,
+//!   and the id of another app's port of the same name never finds it;
 //! - what another app sends reaches the attached input, but no UMP Stream
 //!   message does;
 //! - a registration of the blocks that fails without an error counts as done
@@ -20,12 +21,15 @@ use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hapto_testkit::sync::wait_until;
+
 use super::{
-    Held, HeldBlock, OFF_MAIN_THREAD, Shared, find, holds, is_not_permitted, own, retried,
-    retry_waits,
+    Held, HeldBlock, OFF_MAIN_THREAD, Shared, find, holds, is_not_permitted, others_id, own,
+    retried, retry_waits,
 };
 use crate::coremidi::endpoint::{Endpoint as Side, Protocol};
 use crate::coremidi::events::Outgoing;
+use crate::coremidi::tests::Keys;
 use crate::endpoint::stream::Replies;
 use crate::error::OpenError;
 use crate::id::{DeviceId, Direction};
@@ -54,6 +58,7 @@ fn shared(key: &str, source: u32, destination: u32, dropped: bool) -> Arc<Shared
         destination: AtomicU32::new(destination),
         dropped: AtomicBool::new(dropped),
         reading: Mutex::new(None),
+        outputs: Mutex::default(),
         replies: Replies::new(&info("Test", key)),
         answer: Mutex::new(Outgoing::new(Protocol::Midi2)),
     })
@@ -110,6 +115,24 @@ fn the_list_leaves_out_an_own_endpoints_source_and_its_destination() {
     assert!(holds(Side(0x7FFF_FFE0)), "its source");
     assert!(holds(Side(0x7FFF_FFE1)), "its destination");
     assert!(!holds(Side(0x7FFF_FFE2)), "another app's");
+    own().retain(|other| !Arc::ptr_eq(other, &kept));
+}
+
+#[test]
+fn an_own_endpoints_side_is_found_only_by_the_id_made_for_it() {
+    let keys = Keys::new("own twin", Protocol::Midi2);
+    let kept = shared("hapto-own-twin", keys.source, 0, false);
+    assert!(kept.is_listed(), "its source is there");
+    let find = |id: &DeviceId| crate::coremidi::find(Direction::Input, id);
+    // The id of a port with this name that another app has just closed.
+    let gone = DeviceId::new(Direction::Input, "virtual:own twin", 0);
+    assert_eq!(find(&gone), Some(Side(keys.source)), "another app's");
+    own().push(Arc::clone(&kept));
+    assert_eq!(find(&gone), None, "the app's own");
+    let others = others_id(Side(keys.source), Direction::Input);
+    assert_eq!(find(&others), Some(Side(keys.source)));
+    drop(keys);
+    wait_until("the source to leave", || !kept.is_listed());
     own().retain(|other| !Arc::ptr_eq(other, &kept));
 }
 

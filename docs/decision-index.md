@@ -1503,7 +1503,8 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/engine/mod.rs`: `Engine::editor`, `Engine::tick_editors`
 - `crates/host/src/engine/editor.rs`: `EditorSlot::takes_scale`, `EditorSlot::set_scale`
 - test `crates/host/src/engine/editor/tests.rs`: `a_scale_that_is_no_positive_number_is_refused_by_the_slot_itself`
-- `crates/standalone/src/lib.rs`: module, `main`
+- `crates/standalone/src/lib.rs`: module, `main`, `App::run`, `end`
+- test `crates/standalone/tests/app.rs`: `on_windows`, `wait_for_good_at_exit`, `writes_the_page_bindings_and_exits`
 - `crates/standalone/src/keyboard.rs`: module, `Note`, `Posted`, `Link`, `Sender`, `KeysIn`, `KeysIn::join`, `Lights`
 - `crates/standalone/src/keyboard/window.rs`: module, `Keyboard`, `CLOSED`
 - test `crates/standalone/src/keyboard/tests.rs`: module
@@ -1512,7 +1513,7 @@ move its line here; when a decision gains code, add one.
 - `crates/standalone/build.rs`: module, `SYSTEMS`
 - `crates/standalone/Cargo.toml`: `[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]`
 - test `crates/standalone/src/tests.rs`: `the_dependency_table_names_the_systems_that_the_build_script_lists`
-- `crates/standalone/src/app.rs`: `run`, `start_audio`, `load_saved`, `App`, `App::check_audio`, `App::look`, `App::open_audio`, `App::stop_audio`, `App::silence`, `Audio`, `minimized`, `EditorShown`, `title`, `TICK`, `KEEP`, `quit_when_stdin_closes`, `tick_from_a_thread`, `Wake`, `App::periodic`, `TitleShows`, `silence_note`, `App::retitle`, `App::finish`, `App::exiting`
+- `crates/standalone/src/app.rs`: `run`, `start_audio`, `load_saved`, `App`, `App::check_audio`, `App::look`, `App::open_audio`, `App::stop_audio`, `App::silence`, `Audio`, `minimized`, `EditorShown`, `title`, `TICK`, `KEEP`, `quit_when_stdin_closes`, `tick_from_a_thread`, `quit_at_signals`, `Wake`, `App::periodic`, `TitleShows`, `silence_note`, `App::retitle`, `App::finish`, `App::exiting`
 - `crates/standalone/src/block.rs`: `Player`, `Player::play`, `Player::of_app`, `Render`
 - `crates/standalone/src/app.rs`: `BLOCK`
 - `crates/standalone/src/device.rs`: `AudioSystem`, `AudioSystem::open_default_output`, `Output::start`, `Playing`, `Playing::error`, `DeviceError`, `Heard`, `KINDS`, `Answer`, `answer`, `Output::id`, `AudioSystem::default_output_id`, `LOOK`, `Look`, `look`, `say_once`, `text`
@@ -1643,20 +1644,22 @@ move its line here; when a decision gains code, add one.
 - test `crates/midi-devices/src/id/tests.rs`: module, `an_input_pairs_with_its_own_port_first_then_a_name_then_winmms_numbers`, `only_winmms_pattern_of_a_number_and_a_name_counts_as_numbered`, `a_source_and_a_destination_named_by_direction_pair_by_their_entity`, `two_devices_of_one_name_pair_each_with_its_own_ports`, `an_entity_of_two_sources_and_two_destinations_pairs_them_by_index`, `an_uneven_entitys_extra_ports_pair_with_its_last_port_the_other_way`, `a_port_whose_entity_has_no_port_the_other_way_pairs_by_its_name`, `a_port_whose_partner_is_missing_below_the_others_pairs_with_no_other_device`, `a_port_whose_partner_is_missing_above_the_others_pairs_with_nothing`, `an_input_that_the_list_doesnt_hold_pairs_only_by_its_port_or_winmms_number`, `a_virtual_endpoint_keeps_the_rules_by_port_and_name`
 - `crates/midi-devices/src/devices.rs`: `Devices`, `Devices::tick`, `Looks`
 - `crates/midi-devices/src/inputs.rs`: `Inputs`, `Inputs::open`, `Inputs::slot`, `Inputs::device`, `InputsReader::read`, `InputsReader::read_with_slots`, `ran`, `ready`, `inside_sysex`, `frame`, `MAX_INPUTS`, `BURST`, `Lane::take`, `Lane::read`, `Lane::lose`
-- `crates/midi-devices/src/held.rs`: module, `Held`, `Held::read`, `Held::release`, `Group`, `Group::pedals`, `Pedal`, `Pedal::of`, `Pedal::controller`, `Ending`, `Ending::midi1`, `Ending::midi2`, `Ended`
+- `crates/midi-devices/src/held.rs`: module, `Held`, `Held::read`, `Held::read_refused`, `Held::release`, `Group`, `Group::pedals`, `Pedal`, `Pedal::of`, `Pedal::controller`, `Ending`, `Ending::midi1`, `Ending::midi2`, `Ended`
 - test `crates/midi-devices/src/held.rs`: module
 - `crates/midi-devices/src/ports.rs`: `Ports`, `Ports::index_of`, `Ports::device_at`, `InputSlot`, `OutputSlot`
 - test `crates/midi-devices/src/ports.rs`: `each_device_is_found_in_the_slot_that_it_opened_in`
 - test `crates/midi-devices/tests/losses.rs`: module
 - `crates/ump/src/upgrade.rs`: `Upgrade::reset`
 - `crates/midi-devices/src/ring.rs`: module, `Mark`, `Producer::push`, `Producer::close`, `Producer::renew`, `Consumer::peek_at`, `Consumer::take_loss_at_end`, `Consumer::has_loss_at_end`, `Consumer::reading`, `Reading`
-- `crates/midi-devices/src/winmm/mod.rs`: module, `interface`, `index_of`, `retry`
+- `crates/midi-devices/src/winmm/mod.rs`: module, `listed`, `placed`, `interface`, `index_of`, `retry`
+- test `crates/midi-devices/src/winmm/tests.rs`: module, `a_port_keeps_its_id_while_its_device_turns_another_off_and_on`, `ports_of_one_name_are_told_apart_by_their_order`
+- `crates/midi-devices/src/winmm/reads.rs`: module, `Reads`, `Reads::within`, `SLOW_READ`
 - `crates/midi-devices/src/winmm/watch.rs`: `Watch`, `changed`
-- `crates/midi-devices/src/winmm/input.rs`: module, `Shared::message`, `Shared::cut`, `Shared::into_producer`, `Shared::take_producer`, `Input::shut`, `hand_back`, `callback`
+- `crates/midi-devices/src/winmm/input.rs`: module, `Shared::message`, `Shared::cut`, `Shared::into_producer`, `Shared::take_producer`, `Shared::has_left`, `Input::shut`, `ASK_EVERY`, `hand_back`, `callback`
 - `crates/ump/src/bytes.rs`: `ByteStream::cut`
 - test `crates/ump/tests/bytes.rs`: `a_cut_ends_a_sysex_that_began_and_drops_one_that_did_not`
 - `crates/midi-devices/src/outputs.rs`: `Outputs`, `Outputs::open`, `Outputs::slot`, `Outputs::device`, `OutputsWriter`, `OutputsWriter::write`, `OutputsWriter::write_to`, `OutputsWriter::hand`, `OutputsWriter::untranslated`, `MAX_OUTPUTS`
-- `crates/midi-devices/src/outputs/feed.rs`: module, `Takes`, `Sink`, `ByteSink`, `Next`, `Feed`, `Feed::new`, `Feed::step`, `Feed::close`, `Feed::send`, `Feed::pass`, `Feed::release`
+- `crates/midi-devices/src/outputs/feed.rs`: module, `Takes`, `Sink`, `ByteSink`, `Next`, `STILL_ON`, `Feed`, `Feed::new`, `Feed::step`, `Feed::close`, `Feed::send`, `Feed::pass`, `Feed::release`, `takes_packet`
 - `crates/midi-devices/src/outputs/sysex.rs`: `SYSEX_BYTES`, `OutgoingSysex`, `OutgoingSysex::join`, `OutgoingSysex::cut`
 - test `crates/midi-devices/src/outputs/feed/tests.rs`: module
 - test `crates/midi-devices/src/outputs/sysex.rs`: module
@@ -1777,21 +1780,23 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d118-the-computers-midi-devices-on-linux)
 
 - `crates/midi-devices/src/lib.rs`: module
-- `crates/midi-devices/src/alsa/mod.rs`: module, `list`, `find`, `listed`, `is_listed`, `name`, `key`, `card_key`, `usb_key`
-- `crates/midi-devices/src/alsa/seq/mod.rs`: module, `Client`, `Client::open`, `Client::with_input_room`, `Client::for_device`, `Caps`, `ROOM`
+- `crates/midi-devices/src/id.rs`: `Places`
+- `crates/midi-devices/src/alsa/mod.rs`: module, `list`, `find`, `is_at`, `listed`, `is_listed`, `name`, `key`, `without_process`, `card_key`, `without_bus`, `usb_key`
+- `crates/midi-devices/src/alsa/seq/mod.rs`: module, `Client`, `Client::open`, `Client::with_input_room`, `Client::for_device`, `Client::is_connected`, `Caps`, `ROOM`
 - `crates/midi-devices/src/alsa/seq/event.rs`: `Client::read`, `Client::send_sysex`, `SendError`, `Parser`, `classify`, `OVERRUN`
-- `crates/midi-devices/src/alsa/seq/list.rs`: `Client::ports`, `Client::has_port`
+- `crates/midi-devices/src/alsa/seq/list.rs`: `Client::ports`
 - `crates/midi-devices/src/alsa/seq/ump.rs`: module, `Ump`, `ump`
-- `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `open_client`, `read`, `Reading`, `Reading::into_producer`, `UnderWay`
-- `crates/midi-devices/src/alsa/output.rs`: module, `Output`, `Output::close`, `Sender`, `Sender::sysex`, `Sender::send`, `Line::send`, `Pace`, `send`, `CLOSE_WAIT`
+- `crates/midi-devices/src/alsa/input.rs`: module, `Input`, `open_client`, `read`, `Reading`, `Reading::lose`, `Reading::into_producer`
+- `crates/midi-devices/src/alsa/output.rs`: module, `Output`, `Output::close`, `Sender`, `Sender::sysex`, `Sender::send`, `Line::wait_for`, `Line::send`, `Room`, `Pace`, `send`, `CLOSE_WAIT`
+- `crates/midi-devices/src/alsa/backlog.rs`: module, `Backlog`
 - `crates/midi-devices/src/alsa/watch.rs`: `Watch`, `watch`
 - `crates/midi-devices/src/alsa/worker.rs`: `Waiter`, `Waiter::wait`, `spawn`
 - `crates/midi-devices/src/worker.rs`: module, `Worker`, `Stop`
 - `crates/midi-devices/src/alsa/signal.rs`: `Signal`
 - test `crates/midi-devices/src/alsa/tests.rs`: module
-- test `crates/midi-devices/src/alsa/input.rs`: `a_cut_ends_a_midi_2_sysex_and_passes_over_the_rest_of_it`, `a_close_leaves_a_sysex_under_way_with_no_end`
+- test `crates/midi-devices/src/alsa/input.rs`: `a_loss_ends_nothing_itself_and_forgets_a_midi_1_sysex_under_way`, `a_close_leaves_a_sysex_under_way_with_no_end`
 - test `crates/midi-devices/src/backend_tests.rs`: module
-- test `crates/midi-devices/src/alsa/output.rs`: `the_pace_keeps_a_busy_port_half_a_page_ahead_of_a_cable`, `a_device_that_says_it_is_full_is_given_time_to_drain`
+- test `crates/midi-devices/src/alsa/output.rs`: `a_card_is_kept_half_a_page_ahead_of_a_cable`, `a_virtual_card_takes_a_dense_stream_on_time_and_keeps_room_free`, `only_a_virtual_card_gets_a_virtual_cards_room`, `an_app_is_kept_100_events_ahead`, `the_longest_piece_fits_what_the_kernel_holds`, `a_device_that_says_it_is_full_is_given_time_to_drain`
 
 ### D119. The app, the dev host and the VST3 editor on Linux
 
@@ -1872,9 +1877,10 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/build.rs`: module
 - `crates/midi-devices/src/lib.rs`: module
 - `crates/midi-devices/src/coremidi/mod.rs`: module, `list`, `find`, `devices_of`
-- `crates/midi-devices/src/coremidi/client.rs`: module, `get`, `start`, `create`, `check`, `InputPort::connect`, `OutputPort`
-- `crates/midi-devices/src/coremidi/watch.rs`: module, `notified`, `changes_list`, `Watch`
-- `crates/midi-devices/src/coremidi/endpoint.rs`: `Endpoint::listed`, `Shown`, `Endpoint::shown_id`, `Endpoint::is_listed`, `Endpoint::all`, `Endpoint::read`, `READS`, `Endpoint::key`, `Endpoint::entity`, `in_entity`, `count_in_entity`, `Endpoint::protocol`, `Presence::find`, `Presence::has_left`
+- `crates/midi-devices/src/coremidi/client.rs`: module, `Client`, `get`, `ask`, `create`, `check`, `check_with`, `InputPort::connect`, `OutputPort`
+- `crates/midi-devices/src/coremidi/watch.rs`: module, `looked`, `notified`, `changes_list`, `Watch`
+- `crates/midi-devices/src/coremidi/endpoint.rs`: `Endpoint::listed`, `Shown`, `Endpoint::shown_id`, `Endpoint::is_listed`, `Endpoint::is_in_another`, `is_one_group`, `Endpoint::all`, `Endpoint::read`, `READS`, `Endpoint::key`, `Endpoint::entity`, `in_entity`, `count_in_entity`, `Endpoint::protocol`, `Presence::find`, `Presence::has_left`
+- test `crates/midi-devices/src/coremidi/endpoint.rs`: `only_an_endpoint_for_one_group_may_be_left_out`
 - `crates/midi-devices/src/coremidi/events.rs`: module, `for_each_packet`, `Outgoing`, `LIST_WORDS`
 - `crates/midi-devices/src/group.rs`: `on_group_1`
 - `crates/midi-devices/src/coremidi/input.rs`: module, `Input`, `Reading::read`, `Reading::into_producer`
@@ -1882,11 +1888,11 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/coremidi/signal.rs`: `Signal`, `Signal::wait`
 - `crates/midi-devices/src/coremidi/time.rs`: module, `instant`
 - `crates/midi-devices/src/worker.rs`: module, `Worker`, `Stop`
-- test `crates/midi-devices/src/coremidi/tests.rs`: module, `a_list_read_while_endpoints_come_and_go_lists_none_that_has_gone`, `reads_while_earlier_endpoints_go`, `a_list_read_while_earlier_endpoints_go_holds_every_endpoint_that_stays`, `each_read_of_coremidis_list_holds_every_endpoint_that_stays_while_earlier_ones_go`, `a_live_endpoint_whose_name_is_gone_is_listed_with_an_empty_name`
+- test `crates/midi-devices/src/coremidi/tests.rs`: module, `a_list_read_while_endpoints_come_and_go_lists_none_that_has_gone`, `reads_while_earlier_endpoints_go`, `a_list_read_while_earlier_endpoints_go_holds_every_endpoint_that_stays`, `each_read_of_coremidis_list_holds_every_endpoint_that_stays_while_earlier_ones_go`, `a_live_endpoint_whose_name_is_gone_is_listed_with_an_empty_name`, `a_client_or_a_port_that_coremidi_does_not_know_left_and_a_new_client_is_made`
 - test `crates/midi-devices/src/backend_tests.rs`: module
 - test `crates/midi-devices/src/coremidi/events.rs`: `messages_at_one_stamp_share_a_packet_and_a_later_stamp_starts_one`, `a_packet_holds_at_most_64_words_and_a_list_at_most_64_kib`
 - test `crates/midi-devices/src/group.rs`: `a_message_of_a_type_with_a_group_moves_to_group_1`
-- test `crates/midi-devices/src/coremidi/time.rs`: `ticks_and_nanoseconds_convert_at_the_hosts_rate`, `a_packet_with_no_stamp_or_a_later_one_came_now`
+- test `crates/midi-devices/src/coremidi/time.rs`: `ticks_and_nanoseconds_convert_at_the_hosts_rate`, `a_packet_with_no_stamp_came_now_and_a_later_one_keeps_its_time`
 
 ### D122. The Audio Units exporter
 
@@ -1972,16 +1978,19 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/lib.rs`: module
 - `crates/midi-devices/src/api.rs`: module, `MidiApi`, `ApiError`
 - `crates/midi-devices/src/devices.rs`: `Devices::new`, `Devices::with_api`, `Devices::api`, `Devices::reading`
-- `crates/midi-devices/src/windows_backend.rs`: module, `Reader`, `Reader::new`, `Reader::with_api`, `Input`, `Input::open`, `Input::has_left`, `Input::close`, `Output`, `Output::open`, `Output::has_left`, `Output::close`
+- `crates/midi-devices/src/windows_backend.rs`: module, `Reader`, `Reader::new`, `Reader::with_api`, `Input`, `Input::open`, `Input::has_left`, `Input::close`, `Output`, `Output::open`, `Output::has_left`, `Output::begin_close`, `Output::close`
+- `crates/midi-devices/src/windows_backend/signal.rs`: `in_its_priority_class`
+- test `crates/midi-devices/src/windows_backend/signal/tests.rs`: `an_open_that_raises_the_apps_priority_class_leaves_it_as_it_was`
 - `crates/midi-devices/src/winmm/mod.rs`: `Reader`
 - `crates/midi-devices/src/alsa/mod.rs`: `Reader`
 - `crates/midi-devices/src/coremidi/mod.rs`: `Reader`
 - `crates/midi-devices/src/none.rs`: `Reader`
 - `crates/midi-devices/src/midi_services/mod.rs`: module, `gave`, `guarded`, `Reader`, `Reader::new`, `Reader::for_any_api`, `Reader::list`, `Reader::is_watched`, `LISTING`
-- `crates/midi-devices/src/midi_services/endpoints.rs`: module, `KEY_PREFIX`, `is_key_of`, `Found`, `Found::devices`, `Found::place`, `Found::listed`, `Found::entries`, `Found::cable_entry`, `Place`, `Route`, `Route::pass`, `Route::onto`, `Table`, `Table::add`, `Table::update`, `Table::remove`, `Endpoint`, `Endpoint::takes`, `Endpoint::place`, `Kind`, `Cable`, `Cable::only`, `Port`, `Flow`, `Flow::of`
+- `crates/midi-devices/src/midi_services/endpoints.rs`: module, `KEY_PREFIX`, `is_key_of`, `Found`, `Found::devices`, `Found::place`, `Found::holds`, `Found::listed`, `Found::entries`, `Found::cable_entry`, `Place`, `Route`, `Route::pass`, `Route::onto`, `Table`, `Table::add`, `Table::update`, `Table::remove`, `Endpoint`, `Endpoint::takes`, `Endpoint::place`, `Kind`, `Cable`, `Cable::only`, `Port`, `Flow`, `Flow::of`
 - `crates/midi-devices/src/midi_services/watch.rs`: module, `FOUND`, `LISTS`, `ENUMERATED`, `CHANGES`, `devices`, `place`, `holds`, `takes`, `changes`, `is_multi_client`, `enumerated`, `takes_of`, `declared`, `mark`, `Watchers`, `start`, `change`, `update`, `stopped`, `format`, `read`, `cables`, `flow`, `port`, `function_flow`
-- `crates/midi-devices/src/midi_services/connections.rs`: module, `CONNECTIONS`, `Connections`, `Connection`, `Reading`, `attach`, `detach`, `Share`, `Share::new`, `Share::connection`, `connect`, `open`, `refusal`, `deliver`
-- `crates/midi-devices/src/midi_services/output.rs`: module, `Output`, `Output::open`, `Output::has_left`, `Output::close`, `Output::shut`, `Shared`, `send`, `Sender`, `Sender::is_stopped`, `Sender::takes`, `Sender::send`, `per_send`, `SYSEX_WORDS`, `CLOSE_WAIT`
+- `crates/midi-devices/src/midi_services/connections.rs`: module, `CONNECTIONS`, `Connections`, `Connections::take_unused`, `Connection`, `Reading`, `attach`, `detach`, `Share`, `Share::new`, `Share::outlet`, `Outlet`, `Outlet::send`, `Line`, `connect`, `open`, `refusal`, `deliver`
+- test `crates/midi-devices/src/midi_services/connections.rs`: `sends_on_one_connection_go_one_at_a_time_in_the_order_that_they_came`
+- `crates/midi-devices/src/midi_services/output.rs`: module, `Output`, `Output::open`, `Output::has_left`, `Output::close`, `Output::shut`, `Shared`, `send`, `Sender`, `Sender::is_stopped`, `Sender::takes`, `Sender::send`, `per_send`, `SEND_WORDS`, `SYSEX_WORDS`, `CLOSE_WAIT`
 - test `crates/midi-devices/src/midi_services/output.rs`: `a_send_of_a_sysex_holds_whole_packets_and_at_least_one`
 - `crates/midi-devices/src/midi_services/input.rs`: module, `Input`, `Input::open`, `Input::has_left`, `Input::close`
 - `crates/midi-devices/src/midi_services/time.rs`: module, `instant`, `frequency`, `nanos`
@@ -1991,7 +2000,7 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/app_name.rs`: module, `set_app_name`, `SetAppNameError`, `app_name`
 - `crates/midi-devices/src/error.rs`: `OpenError::Refused`
 - `crates/midi-devices/src/midi_services/detect.rs`: module, `Detected`, `Detected::ensure_service_available`, `Detected::session`, `Detected::clock_now`, `Detected::clock_frequency`, `Detected::send_now`, `Detected::is_hybrid`, `Detected::endpoint_watcher`, `Detected::port_watcher`, `Detected::create_loopback`, `Detected::remove_loopback`, `Detected::create_virtual_device`, `detect`, `check`, `FIRST_BUILD`, `supported`, `usable`, `build`, `service_enabled`, `start_type`, `Handle`
-- `crates/midi-devices/src/midi_services/worker.rs`: module, `SERVICE`, `ServiceState`, `ServiceState::is_final`, `start`, `listed`, `lock`, `run`, `report`, `OnPanic`
+- `crates/midi-devices/src/midi_services/worker.rs`: module, `SERVICE`, `Service`, `ServiceState`, `ServiceState::is_final`, `start`, `listed`, `run`, `looks`, `report`, `OnPanic`
 - `crates/midi-devices/src/midi_services/bindings.rs`: `MidiApi`, `MidiApiMode`, `MidiEndpointDeviceWatcher`, `MidiEndpointDeviceInformation`, `MidiLegacyPortDeviceWatcher`, `MidiLegacyPortDeviceInformation`, `MidiSession`, `MidiEndpointConnection`, `MidiClock`, `MidiDeclaredStreamConfiguration`, `MidiProtocol`
 - `crates/midi-devices/build.rs`: module
 - `crates/midi-devices/Cargo.toml`: `windows-core`, `windows-collections`, `windows-time`, `Wdk_System_SystemServices`, `Win32_System_Services`, `Win32_System_SystemInformation`
@@ -2003,7 +2012,7 @@ move its line here; when a decision gains code, add one.
 - `crates/standalone/src/app.rs`: `run`
 - `crates/standalone/src/midi.rs`: `Midi::new`
 - `scripts/run-midi-services-tests.sh`: `version`, `sha256`, `run`
-- test `crates/midi-devices/src/midi_services/tests.rs`: module, `with_the_api_a_list_reads_through_windows_midi_services`, `without_the_api_a_list_reads_through_winmm`, `a_device_that_goes_and_comes_back_keeps_its_id`, `Loopback`, `a_midi_2_loopback_pair_is_listed_whole_once_in_each_direction`, `Virtual`, `a_virtual_midi_2_device_is_listed_by_its_active_blocks_and_follows_its_changes`, `Sender`, `Pair`, `a_note_sent_into_a_loopback_reaches_an_input_on_the_other_side_on_its_group`, `a_long_sysex_sent_into_a_loopback_reaches_an_input_whole`, `a_message_lands_at_the_frame_of_its_stamp`, `an_input_closes_and_opens_again_while_messages_flow_into_it`, `inputs_of_one_device_share_its_connection_until_the_last_closes`, `an_input_whose_device_leaves_is_closed_at_the_tick`, `an_input_opens_and_reads_again_after_the_service_restarts`, `write_now`, `what_an_output_sends_into_a_loopback_reaches_the_other_side_as_midi_2_on_its_group`, `a_sysex_longer_than_one_send_holds_reaches_the_other_side_whole`, `closing_an_output_ends_its_notes_and_pedals_on_their_group`, `an_input_and_an_output_of_one_endpoint_share_its_connection_until_both_close`, `an_endpoint_that_comes_back_opens_on_a_new_connection_while_an_old_one_is_held`
+- test `crates/midi-devices/src/midi_services/tests.rs`: module, `with_the_api_a_list_reads_through_windows_midi_services`, `without_the_api_a_list_reads_through_winmm`, `a_device_that_goes_and_comes_back_keeps_its_id`, `Loopback`, `a_midi_2_loopback_pair_is_listed_whole_once_in_each_direction`, `Virtual`, `a_virtual_midi_2_device_is_listed_by_its_active_blocks_and_follows_its_changes`, `Sender`, `Pair`, `a_note_sent_into_a_loopback_reaches_an_input_on_the_other_side_on_its_group`, `a_long_sysex_sent_into_a_loopback_reaches_an_input_whole`, `a_message_lands_at_the_frame_of_its_stamp`, `an_input_closes_and_opens_again_while_messages_flow_into_it`, `inputs_of_one_device_share_its_connection_until_the_last_closes`, `an_input_whose_device_leaves_is_closed_at_the_tick`, `an_input_opens_and_reads_again_after_the_service_restarts`, `write_now`, `what_an_output_sends_into_a_loopback_reaches_the_other_side_as_midi_2_on_its_group`, `a_sysex_longer_than_one_send_holds_reaches_the_other_side_whole`, `closing_an_output_ends_its_notes_and_pedals_on_their_group`, `an_input_and_an_output_of_one_endpoint_share_its_connection_until_both_close`, `an_endpoint_that_comes_back_opens_on_a_new_connection_while_an_old_one_is_held`, `an_open_device_leaves_the_app_in_its_priority_class_through_either_api`
 - test `crates/midi-devices/src/backend_tests.rs`: module, `frame`
 - test `crates/midi-devices/src/midi_services/endpoints/tests.rs`: module, `a_midi_1_endpoint_is_a_device_for_each_cable_named_after_its_port`, `a_midi_1_endpoint_that_describes_no_cable_is_one_device_each_way`, `a_midi_2_endpoint_is_one_device_in_each_direction_that_it_carries`, `blocks_that_flow_both_ways_together_carry_both_and_no_blocks_carry_both`, `a_table_keeps_each_place_and_says_whether_it_changed`, `a_cable_takes_its_groups_messages_on_group_1_and_a_midi_2_device_takes_every_message`, `a_packet_goes_out_to_a_cable_on_its_group_and_to_a_midi_2_device_as_it_is`, `a_midi_1_endpoint_takes_bytes_and_a_ump_endpoint_takes_its_protocol`, `a_device_is_found_at_its_endpoint_on_its_route`, `only_this_backends_keys_are_its_own`, `ump`
 - test `crates/midi-devices/src/midi_services/time.rs`: `ticks_in`, `ticks_become_nanoseconds_at_the_clocks_frequency`
@@ -2507,24 +2516,24 @@ move its line here; when a decision gains code, add one.
 - `crates/midi-devices/src/lib.rs`: module
 - `crates/midi-devices/src/windows_backend.rs`: module, `Reader::list`, `endpoint_ids`, `listed_id`
 - `crates/midi-devices/src/midi_services/mod.rs`: `gave`, `place`, `holds`, `ready`
-- `crates/midi-devices/src/midi_services/own.rs`: module, `OWN`, `Own`, `Own::is_there`, `Own::is_listed`, `Own::names`, `lists`, `place`, `holds`, `Endpoint`, `Endpoint::new`, `Endpoint::is_gone`, `Endpoint::others_devices`, `own_insert`, `configuration`, `Answers`, `Answers::open`, `Answers::answer`, `LISTED`, `KEPT`, `CLIENT_SIDE`, `kept_id`, `listed_product_instance_id`, `Own::holds_id`, `Own::orphan`, `owns`, `pattern`, `orphan`
+- `crates/midi-devices/src/midi_services/own.rs`: module, `OWN`, `Own`, `Own::is_there`, `Own::is_listed`, `Own::names`, `lists`, `place`, `holds`, `Endpoint`, `Endpoint::new`, `Endpoint::is_gone`, `Endpoint::others_devices`, `own_insert`, `configuration`, `Answers`, `Answers::open`, `Answers::answer`, `LISTED`, `KEPT`, `CLIENT_SIDE`, `kept_id`, `listed_product_instance_id`, `is_held`, `TURN`, `Turn`, `Turn::take`, `owns`, `pattern`
 - `crates/midi-devices/src/midi_services/connections.rs`: module, `host`, `Own`, `connect`, `open`, `deliver`, `Connection::drop`
 - `crates/midi-devices/src/midi_services/endpoints.rs`: `Route::Own`, `Route::pass`, `Table::ids`
-- `crates/midi-devices/src/midi_services/watch.rs`: `has_endpoint`, `arrival_where`
-- `crates/midi-devices/src/midi_services/detect.rs`: `Detected::create_virtual_device`, `Detected::makes_virtual_devices`, `Detected::client_side_of`
+- `crates/midi-devices/src/midi_services/watch.rs`: `arrival_where`
+- `crates/midi-devices/src/midi_services/detect.rs`: `Detected::create_virtual_device`, `Detected::makes_virtual_devices`
 - `crates/midi-devices/src/midi_services/input.rs`: `Input::open`, `Input::has_left`
 - `crates/midi-devices/src/midi_services/output.rs`: `Output::open`, `Output::has_left`, `Sender::takes`, `send`
 - `crates/midi-devices/src/midi_services/bindings.rs`: `MidiVirtualDevice`, `MidiVirtualDeviceCreationConfig`, `MidiVirtualDeviceManager`, `MidiDeclaredDeviceIdentity`
-- `crates/midi-devices/src/coremidi/mod.rs`: module, `devices_of`, `listed_with`, `others_devices`, `find`, `endpoint_ids`, `listed_id`
-- `crates/midi-devices/src/coremidi/own.rs`: module, `OWN`, `Shared`, `Shared::receive`, `Shared::answer`, `Shared::send`, `Shared::attach`, `Shared::detach`, `find`, `holds`, `Endpoint`, `Endpoint::new`, `FIRST_WAIT`, `LONGEST_WAIT`, `MOST_WAITING`, `retry_waits`, `retried`, `is_not_permitted`, `tries`, `Endpoint::holds_blocks`, `Endpoint::take_down`, `Endpoint::drop_saying`, `made`, `refused`, `why`, `function_block`, `OFF_MAIN_THREAD`, `Held`, `Held::of`, `Held::is`, `HeldBlock`, `ListedEndpoint`, `listed_endpoints`, `Sides`, `register`, `set_enabled`, `outcome`, `is_for_now`, `made`
+- `crates/midi-devices/src/coremidi/mod.rs`: module, `devices_of`, `find`, `endpoint_ids`, `listed_id`
+- `crates/midi-devices/src/coremidi/own.rs`: module, `OWN`, `Shared`, `Shared::receive`, `Shared::answer`, `Shared::send`, `Shared::attach`, `Shared::detach`, `Shared::is_listed`, `find`, `others_id`, `others_side`, `holds`, `Endpoint`, `Endpoint::new`, `Endpoint::is_gone`, `FIRST_WAIT`, `LONGEST_WAIT`, `MOST_WAITING`, `retry_waits`, `retried`, `is_not_permitted`, `tries`, `Endpoint::holds_blocks`, `Endpoint::take_down`, `Endpoint::drop_saying`, `made`, `refused`, `why`, `function_block`, `OFF_MAIN_THREAD`, `Held`, `Held::of`, `Held::is`, `HeldBlock`, `ListedEndpoint`, `listed_endpoints`, `Sides`, `register`, `set_enabled`, `outcome`, `is_for_now`, `made`
 - `crates/midi-devices/src/coremidi/input.rs`: module, `Input`, `From`, `Input::open`, `Input::has_left`, `Input::close`
-- `crates/midi-devices/src/coremidi/output.rs`: module, `Output::open`, `Output::has_left`, `Watched`, `Target`, `Line::new`, `Line::takes`, `Line::flush`, `Line::add`
+- `crates/midi-devices/src/coremidi/output.rs`: module, `Output::open`, `Output::has_left`, `Watched`, `Target`, `Line::new`, `Line::flush`, `Line::add`
 - `crates/midi-devices/src/alsa/mod.rs`: `OwnEndpoint`, `endpoint_ids`, `listed_id`
 - `crates/midi-devices/src/none.rs`: `OwnEndpoint`, `endpoint_ids`, `listed_id`
 - `crates/midi-devices/Cargo.toml`: `hapto-ci`, `MIDIUMPMutableEndpoint`, `objc2-foundation`, `libtest-mimic`, `own_endpoint`
 - `xtask/src/generate.rs`: `MIDI_SERVICES_TYPES`
-- `crates/standalone/src/endpoint.rs`: module, `Endpoint`, `Endpoint::new`, `Endpoint::with_name`, `Endpoint::with_product_instance_id`, `Endpoint::with_identity`, `Endpoint::with_block`, `Endpoint::info`, `Endpoint::fixes_its_id`, `product_instance_id`, `RESEARCH`, `MIDI_CI_VERSION`, `MADE_ID_CHARACTERS`, `BLOCK_NAME_BYTES`, `declare_midi_ci`, `what_to_change`, `cut`
-- `crates/standalone/src/endpoint/offer.rs`: module, `Offer`, `Offer::new`, `Offer::devices`, `Offer::is_own`, `Offer::tick`, `Offer::make`, `Offer::say`, `each_copy`, `may_pass`, `COPIES`, `LONGEST_WAIT`, `Made`, `Maker`, `Offer::with_maker`, `Offer::copies`, `FIRST_WAIT`, `AFTER_GONE`, `REFUSALS`
+- `crates/standalone/src/endpoint.rs`: module, `Endpoint`, `Endpoint::new`, `Endpoint::with_name`, `Endpoint::with_product_instance_id`, `Endpoint::with_identity`, `Endpoint::with_block`, `Endpoint::info`, `Endpoint::fixes_its_id`, `product_instance_id`, `fnv1a`, `RESEARCH`, `MIDI_CI_VERSION`, `MADE_ID_CHARACTERS`, `BLOCK_NAME_BYTES`, `declare_midi_ci`, `what_to_change`, `cut`
+- `crates/standalone/src/endpoint/offer.rs`: module, `Offer`, `Offer::new`, `Offer::devices`, `Offer::is_own`, `Offer::tick`, `Offer::make`, `Offer::say`, `copies`, `each_copy`, `may_pass`, `COPIES`, `LONGEST_WAIT`, `Made`, `Maker`, `Offer::with_maker`, `Offer::copies`, `FIRST_WAIT`, `AFTER_GONE`, `REFUSALS`
 - `crates/standalone/src/lib.rs`: module, `App::with_endpoint`, `run`
 - `crates/standalone/src/app.rs`: `MidiSetup`, `run`
 - `crates/standalone/src/midi.rs`: module, `Midi::for_plugin`, `Midi::with_endpoint`, `Midi::refresh`, `Midi::is_own`, `Midi::tick`, `Midi::follow_inputs`, `Midi::follow_outputs`, `Midi::paired_outputs`, `Midi::plan`, `own`, `REFRESH`, `followed`, `passes`
@@ -2536,15 +2545,15 @@ move its line here; when a decision gains code, add one.
 - `.github/workflows/nightly.yml`: `HAPTO_UMP_ENDPOINTS`
 - test `crates/midi-devices/src/midi_services/endpoints/tests.rs`: `a_cable_takes_its_groups_messages_on_group_1_and_a_midi_2_device_takes_every_message`, `a_packet_goes_out_to_a_cable_on_its_group_and_to_a_midi_2_device_as_it_is`
 - test `crates/midi-devices/src/endpoint/tests.rs`: module, `an_endpoint_discovery_gets_the_packets_that_microsofts_api_sends`, `each_bit_of_an_endpoint_discovery_asks_for_its_own_notification`, `a_function_block_discovery_gets_one_block_or_every_block_and_none_for_a_missing_one`, `a_block_that_replies_to_midi_ci_says_its_version`, `a_stream_configuration_request_gets_midi_2_without_timestamps_whatever_it_asks`, `notifications_parts_of_messages_and_other_midi_get_no_reply`, `a_name_spans_packets_from_a_start_through_continues_to_an_end`, `the_description_is_checked_against_the_specifications_limits`, `an_endpoints_devices_carry_its_key_and_pair_with_each_other`, `a_block_declares_its_own_hint_within_its_direction`
-- test `crates/midi-devices/src/midi_services/own/tests.rs`: module, `Peer`, `the_service_lists_the_endpoint_to_other_apps_and_the_apps_own_lists_leave_it_out`, `another_app_discovers_the_endpoint_as_it_declares_itself`, `a_stream_configuration_request_gets_one_notification_and_a_missing_block_none`, `notes_reach_the_apps_input_and_what_the_app_sends_reaches_the_other_app`, `a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused_first`, `after_the_service_restarts_the_endpoint_is_gone_and_is_made_again`, `an_id_is_kept_as_the_service_keeps_it_and_read_back_from_a_devices_id`, `other_apps_device`, `holding`, `an_endpoint_whose_id_the_service_cuts_is_left_out_of_the_apps_lists`, `each_copys_id_stays_its_own_past_the_services_cut_and_a_kept_one_is_taken`, `a_gone_endpoints_id_hides_no_other_apps_later_endpoint`, `an_id_whose_device_never_opened_stays_taken_so_the_next_copys_is_tried`, `a_discovery_of_every_block_first_gets_every_block`
+- test `crates/midi-devices/src/midi_services/own/tests.rs`: module, `Peer`, `the_service_lists_the_endpoint_to_other_apps_and_the_apps_own_lists_leave_it_out`, `another_app_discovers_the_endpoint_as_it_declares_itself`, `a_stream_configuration_request_gets_one_notification_and_a_missing_block_none`, `notes_reach_the_apps_input_and_what_the_app_sends_reaches_the_other_app`, `a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused_first`, `after_the_service_restarts_the_endpoint_is_gone_and_is_made_again`, `an_id_is_kept_as_the_service_keeps_it_and_read_back_from_a_devices_id`, `other_apps_device`, `holding`, `an_endpoint_whose_id_the_service_cuts_is_left_out_of_the_apps_lists`, `each_copys_id_stays_its_own_past_the_services_cut_and_a_kept_one_is_taken`, `a_gone_endpoints_id_hides_no_other_apps_later_endpoint`, `an_id_whose_device_never_opened_stays_taken_so_the_next_copys_is_tried`, `a_discovery_of_every_block_first_gets_every_block`, `a_turn_that_an_app_ended_in_leaves_the_service_time_to_finish_its_device`
 - test `crates/midi-devices/tests/own_endpoint.rs`: module, `main`, `trials`, `diagnose`, `said`, `made`, `expected`, `endpoint_notifications`, `block_notifications`, `text`, `the_endpoint_is_refused_off_the_main_thread_with_a_reason_that_says_so`, `the_list_leaves_the_endpoint_out_and_another_apps_holds_it_until_it_drops`, `the_endpoint_holds_exactly_its_blocks_and_not_another_list`, `coremidis_manager_lists_the_endpoint_as_it_declares_itself_until_it_drops`, `kept`, `macos_major`, `accept_direction_zero`, `another_app_discovers_the_endpoint_as_it_declares_itself_once`, `a_stream_configuration_request_gets_one_notification`, `notes_reach_the_apps_input_and_what_the_app_sends_reaches_the_other_app`, `notes_go_both_ways_with_another_apps_ports_that_the_crate_opens`, `a_second_endpoint_with_a_product_instance_id_that_one_has_is_refused`, `a_second_input_on_the_endpoint_is_refused_and_the_first_still_reads`, `once_the_endpoint_drops_an_output_on_it_closes_and_its_devices_dont_open`, `releasing_an_endpoint_that_is_on_removes_it_from_the_managers_list`, `each_variant_of_the_function_blocks_prints_how_it_went`, `waited`, `Sides`, `Sides::of`, `Sides::are_listed`, `Sides::left`, `integer`, `find_listed`, `manager_says_on`, `tried_in_a_pool`, `Peer`, `named`, `pump_until`, `run_loop`, `Listed`, `DeviceInfo`, `Block`, `listed`, `string`, `read`, `released_alone`, `device`, `mutable_endpoint`, `Shape`, `shape`, `Registration`, `Variant`, `variants`, `shapes`, `registrations`, `fields`, `try_variants`, `tried`, `function_block`, `reason`, `held`, `manager_lists`, `a_port_named_as_the_endpoint_opens_as_itself_and_not_as_the_endpoint`, `what_the_app_sends_on_its_endpoint_carries_the_hosts_time`, `an_id_that_another_apps_endpoint_has_is_taken`, `another_apps_endpoint_is_found_by_its_product_instance_id`, `an_endpoint_with_no_block_is_listed_with_static_blocks`, `another_process_endpoints_id_is_taken_and_its_devices_found_at_once`, `OTHER_PROCESS`, `other_process`, `an_endpoints_sides_before_it_is_on_and_after_a_release_without_it`, `midi_1_sent_to_the_endpoint_reaches_the_app_as_coremidi_translates_it`, `kept`, `Twin`, `Listener`, `OtherEndpoint`, `tags`, `all_of`, `all_named`, `sides_before_on_and_after_release`, `host_now`
-- test `crates/midi-devices/src/coremidi/own/tests.rs`: module, `an_endpoint_is_refused_off_the_main_thread_with_a_reason_that_says_so`, `a_second_input_is_refused_while_one_is_attached`, `a_dropped_endpoint_is_never_found_and_a_send_on_it_finds_it_gone`, `the_list_leaves_out_an_own_endpoints_source_and_its_destination`, `what_another_app_sends_reaches_the_input_but_no_stream_message_does`, `held_as_registered`, `a_registration_without_an_error_counts_only_when_the_endpoint_holds_exactly_its_blocks`, `the_waits_between_tries_double_from_10_ms_up_to_200_ms_for_2_s_at_most`, `retried_through`, `a_call_is_tried_again_only_while_coremidi_refuses_it_for_now`, `only_kmidinotpermitted_is_tried_again`, `retried_after`, `the_waits_of_one_endpoints_two_calls_add_up_to_2_s_at_most`
+- test `crates/midi-devices/src/coremidi/own/tests.rs`: module, `an_endpoint_is_refused_off_the_main_thread_with_a_reason_that_says_so`, `a_second_input_is_refused_while_one_is_attached`, `a_dropped_endpoint_is_never_found_and_a_send_on_it_finds_it_gone`, `the_list_leaves_out_an_own_endpoints_source_and_its_destination`, `an_own_endpoints_side_is_found_only_by_the_id_made_for_it`, `what_another_app_sends_reaches_the_input_but_no_stream_message_does`, `held_as_registered`, `a_registration_without_an_error_counts_only_when_the_endpoint_holds_exactly_its_blocks`, `the_waits_between_tries_double_from_10_ms_up_to_200_ms_for_2_s_at_most`, `retried_through`, `a_call_is_tried_again_only_while_coremidi_refuses_it_for_now`, `only_kmidinotpermitted_is_tried_again`, `retried_after`, `the_waits_of_one_endpoints_two_calls_add_up_to_2_s_at_most`
 - test `crates/standalone/src/endpoint/tests.rs`: module, `what_the_author_leaves_out_comes_from_the_plugin`, `the_block_takes_and_sends_what_the_plugin_does`, `a_plugin_with_no_midi_ci_identity_declares_the_research_manufacturer`, `the_authors_choices_replace_the_plugins`, `the_product_instance_id_keeps_what_every_system_takes_and_leaves_room_for_a_copy`, `each_copys_id_is_tried_while_one_is_taken_and_the_authors_alone`, `a_failure_that_may_pass_is_tried_again_and_one_that_cant_is_not`, `the_offer_says_whether_this_system_made_the_endpoint`, `Rig`, `after_the_service_restarts_the_app_makes_its_endpoint_again_and_opens_it_at_once`, `midi_ci_sent_to_the_endpoint_gets_the_plugins_replies_on_the_endpoint`, `a_long_name_cuts_the_filled_in_blocks_name_to_91_bytes`, `only_the_block_that_holds_group_1_declares_midi_ci`, `a_block_off_group_1_that_declares_midi_ci_is_the_authors_mistake`, `a_plugin_that_replies_needs_a_block_that_holds_group_1`, `an_identity_other_than_the_plugins_midi_ci_identity_is_the_authors_mistake`, `a_name_that_the_endpoint_cant_declare_is_the_authors_mistake`, `an_endpoint_with_the_research_manufacturer_says_so_in_a_line`
 - test `crates/midi-devices/tests/by_hand.rs`: `stream_line`, `another_apps_endpoint_declares_itself_and_lists_its_profiles`, `UmpOut`, `UmpOut::to`, `UmpOut::send`, `named`
 - test `crates/standalone/src/midi.rs`: `the_endpoints_input_and_output_open_whatever_the_filters_say`, `the_endpoints_input_pairs_with_its_output_whatever_the_filter_of_midi_cis_outputs_says`, `a_filter_passes_the_endpoints_input_and_output_and_what_it_passes_itself`, `a_list_that_changed_is_read_again_at_the_next_tick`, `the_endpoints_of_the_apps_other_copies_are_left_out`
 
 - test `crates/midi-devices/src/outputs/feed/tests.rs`: `the_apps_own_endpoint_gets_midi_1_upgraded_and_no_utility_or_stream_message`
-- test `crates/standalone/src/endpoint/offer/tests.rs`: module, `Fake`, `Calls`, `maker`, `tries_at`, `a_failure_that_may_pass_is_tried_again_after_waits_that_double_up_to_a_minute`, `each_line_is_said_once_until_it_changes`, `a_refusal_stops_the_tries_after_three_in_a_row`, `an_endpoint_that_the_system_removed_is_made_again_a_second_later_keeping_its_old_ids`, `the_copies_ids_are_the_first_copys_and_with_2_to_9_unless_the_author_fixed_it`
+- test `crates/standalone/src/endpoint/offer/tests.rs`: module, `Fake`, `Calls`, `maker`, `tries_at`, `a_failure_that_may_pass_is_tried_again_after_waits_that_double_up_to_a_minute`, `each_line_is_said_once_until_it_changes`, `a_refusal_stops_the_tries_after_three_in_a_row`, `an_endpoint_that_the_system_removed_is_made_again_a_second_later_keeping_its_old_ids`, `the_copies_ids_end_in_1_to_9_and_none_begins_another_unless_the_author_fixed_it`
 
 ### D156. The MIDI Message Report
 

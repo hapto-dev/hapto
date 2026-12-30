@@ -108,20 +108,19 @@ pub fn inputs(room: usize) -> (Inputs, InputsReader) {
 ///
 /// let mut devices = Devices::new();
 /// let (mut inputs, _reader) = inputs(1024);
-/// for device in devices.inputs() {
-///     let _ = inputs.open(device);
-/// }
 ///
-/// // At each tick, follow the devices that come and go.
-/// let changes = devices.tick();
-/// for device in &changes.removed {
+/// // At each tick, close the devices that went.
+/// for device in &devices.tick().removed {
 ///     inputs.close(device.id());
 /// }
 /// for device in inputs.tick() {
 ///     println!("{} left", device.name());
 /// }
-/// for device in inputs.devices() {
-///     println!("{} is open", device.name());
+/// // First of all and then once a second, open those that aren't open. One
+/// // that left may be back before the list misses it, and another app may
+/// // let go of one that it held.
+/// for device in devices.inputs() {
+///     let _ = inputs.open(device);
 /// }
 /// ```
 pub struct Inputs {
@@ -209,7 +208,10 @@ impl Inputs {
 
     /// Closes and returns the devices that left while open.
     ///
-    /// Call it once per tick.
+    /// Call it once per tick. A device that is soon back may never leave the
+    /// list, so [`Devices::tick`](crate::Devices::tick) doesn't tell of it.
+    /// Open it again while the list has it, as the example of [`Inputs`]
+    /// does.
     pub fn tick(&mut self) -> Vec<Device> {
         self.ports.tick()
     }
@@ -261,8 +263,8 @@ impl OpenDevices for Inputs {
 /// longer than its input's room can hold whole, as [`inputs`] says, goes out
 /// as it comes, and so does one that begins right after a loss, after the
 /// loss's note-offs. A loss, in the ring or past a block's room, breaks a
-/// SysEx, and the reader drops the rest of it, so it never reaches a block
-/// whole with a hole in it.
+/// SysEx, and so does a close. The reader drops the rest of it, so it never
+/// reaches a block whole with a hole in it.
 ///
 /// Open: a SysEx that goes out as it comes is cut by a message from another
 /// input, because every input shares group 1.
@@ -300,9 +302,10 @@ pub struct InputsReader {
 
 /// One input, as the reader reads it.
 ///
-/// The reader takes an input's messages in the order they came, each at its
-/// stamp's frame, so they reach the plugin in that order only while the
-/// driver's stamps never go back. Nothing here guards a stamp that does.
+/// The reader takes an input's messages in the order they came. The host sorts
+/// a block by frame, so each one's time is at least that of the one before it,
+/// even where the stamps go back. A note-off and the next note-on of its key,
+/// sent in one moment, would otherwise change places.
 struct Lane {
     ring: Consumer,
     /// The input's translation to MIDI 2.0.
@@ -314,18 +317,26 @@ struct Lane {
     /// found again only after that message is read, so a SysEx held for its
     /// end isn't scanned for every message from another input.
     head: Option<(Instant, usize)>,
-    /// Whether the last SysEx packet read began or went on with a SysEx that
-    /// has not ended.
-    in_sysex: bool,
-    /// Whether the rest of a SysEx that a loss broke is dropped, so the
-    /// plugin never joins its two sides around the hole.
-    skipping: bool,
+    /// The latest time that a message of the input has had.
+    latest: Instant,
+    /// A bit for each group on which the plugin has the start of a SysEx and
+    /// all that came after it, but not yet its end. The rest of any other
+    /// SysEx is dropped, so the plugin never joins two sides of a hole.
+    in_sysex: u16,
     /// Whether the table holds what a release had no room to end in its
     /// block, which the next block ends at its first frame.
     owed: bool,
 }
 
 impl Lane {
+    /// Finds the ring's next message for a block that starts at `now`.
+    fn look(&mut self, now: Instant) {
+        self.head = ready(&self.ring, now).map(|(at, count)| {
+            self.latest = self.latest.max(at);
+            (self.latest, count)
+        });
+    }
+
     /// Takes the ring's next `count` entries into `out` at `frame`.
     fn take(&mut self, count: usize, frame: u32, out: &mut EventList) {
         for _ in 0..count {
@@ -350,24 +361,19 @@ impl Lane {
     }
 
     /// Reads one packet into `out` at `frame`, unless it is the rest of a
-    /// SysEx that a loss broke.
+    /// SysEx that the plugin doesn't have all of so far.
     ///
     /// A packet that `out` has no room for is lost, as one that the ring
     /// dropped is, and the table never reads it, so a note-off that the
     /// plugin never got leaves its note held there for a release to end.
     fn read(&mut self, words: [u32; 4], frame: u32, out: &mut EventList) {
+        let group = 1_u16.wrapping_shl(u32::from(Event::new(0, words).group()));
         match sysex_form(words) {
-            Some(form @ (SysExForm::Continue | SysExForm::End)) if self.skipping => {
-                self.skipping = form == SysExForm::Continue;
-                return;
-            }
-            Some(form) => {
-                self.skipping = false;
-                self.in_sysex = matches!(form, SysExForm::Start | SysExForm::Continue);
-            }
+            Some(SysExForm::Continue | SysExForm::End) if self.in_sysex & group == 0 => return,
+            Some(SysExForm::Start | SysExForm::Continue) => self.in_sysex |= group,
             None if inside_sysex(words) => {}
-            // Any other message ends a SysEx on its group.
-            None => (self.in_sysex, self.skipping) = (false, false),
+            // Its end, or any other message, ends a SysEx on its group.
+            _ => self.in_sysex &= !group,
         }
         let dropped = out.dropped();
         self.upgrade.event(&Event::new(frame, words), out);
@@ -385,27 +391,29 @@ impl Lane {
     /// of these messages is one event after the upgrade, so the room counts
     /// them exactly.
     fn release(&mut self, frame: u32, out: &mut EventList) {
-        let room = out.capacity().saturating_sub(out.as_slice().len());
         let Lane { held, upgrade, .. } = self;
-        held.release(room, |ending| {
-            upgrade.event(&Event::new(frame, ending.midi1()), out);
+        held.release(&Held::EMPTY, |ending| {
+            let has_room = out.as_slice().len() < out.capacity();
+            if has_room {
+                upgrade.event(&Event::new(frame, ending.midi1()), out);
+            }
+            has_room
         });
         self.owed = !self.held.is_empty();
     }
 
     /// Ends what the device holds after the ring lost packets, which may have
-    /// been the device's note-offs, and drops the rest of a SysEx that the
-    /// loss broke.
+    /// been the device's note-offs, and drops the rest of every SysEx, which
+    /// the loss may have broken.
     fn lose(&mut self, frame: u32, out: &mut EventList) {
         self.release(frame, out);
-        self.skipping |= self.in_sysex;
-        self.in_sysex = false;
+        self.in_sysex = 0;
     }
 
     /// Starts the input's translation over, for the next device.
     fn start_over(&mut self) {
         self.upgrade.reset();
-        (self.in_sysex, self.skipping) = (false, false);
+        self.in_sysex = 0;
     }
 }
 
@@ -427,8 +435,8 @@ impl InputsReader {
                 upgrade: Upgrade::new(),
                 held: Held::new(),
                 head: None,
-                in_sysex: false,
-                skipping: false,
+                latest: Instant::default(),
+                in_sysex: 0,
                 owed: false,
                 ring,
             })
@@ -504,7 +512,7 @@ impl InputsReader {
                 lane.release(0, out);
                 ran(index, before, out, &mut from);
             }
-            lane.head = ready(&lane.ring, now);
+            lane.look(now);
         }
         // The earliest message across the inputs, or on a tie, the first
         // input's.
@@ -518,7 +526,7 @@ impl InputsReader {
             let before = out.as_slice().len();
             lane.take(count, frame(at, last, now, frames), out);
             ran(index, before, out, &mut from);
-            lane.head = ready(&lane.ring, now);
+            lane.look(now);
         }
         // A loss that no packet came after ends what its input held, as the
         // block's last message.

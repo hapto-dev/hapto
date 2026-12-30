@@ -25,7 +25,7 @@ use super::endpoints::{Place, Route};
 use super::watch;
 use crate::Instant;
 use crate::error::OpenError;
-use crate::id::{Device, DeviceId};
+use crate::id::{Device, DeviceId, Direction};
 use crate::outputs::{Feed, Next, SYSEX_BYTES, Sink, Takes};
 use crate::ring::{Consumer, Reading};
 use crate::thread::{Join, Thread};
@@ -101,9 +101,10 @@ impl Output {
         );
         let until_close = consumer.reading();
         let thread_signal = Arc::clone(&signal);
+        let id = device.id().clone();
         let thread = Thread::spawn("hapto midi out", move || {
             let _reading = reading;
-            send(sender, &thread_signal, consumer)
+            send(id, sender, &thread_signal, consumer)
         });
         // A thread that didn't start dropped its sender, and so its share.
         let Some(thread) = thread else {
@@ -123,7 +124,17 @@ impl Output {
     /// found the connection closed, or the list or the app's own endpoint no
     /// longer holds the device where it opened.
     pub(crate) fn has_left(&self) -> bool {
-        self.shared.left.load(Ordering::Acquire) || !super::holds(&self.device, &self.place)
+        self.shared.left.load(Ordering::Acquire) || !super::holds(Direction::Output, &self.place)
+    }
+
+    /// Tells the thread to end, which [`close`](Self::close) then waits for.
+    pub(crate) fn begin_close(&mut self) {
+        if let Some(thread) = &mut self.thread {
+            thread.ask();
+        }
+        self.shared.stop.store(true, Ordering::Release);
+        drop(self.reading.take());
+        self.signal.set();
     }
 
     /// Closes the device, dropping what it hadn't sent, and returns its
@@ -137,15 +148,13 @@ impl Output {
 
     /// Ends the thread, waiting for it at most [`CLOSE_WAIT`].
     ///
-    /// A send waits up to a second for room in the service's queue, so a
+    /// A send can wait for seconds while the service reads nothing, so a
     /// thread can still be in one then. It is left behind, the writer hands
     /// it nothing more, and it gives up its share of the connection when it
     /// ends.
     fn shut(&mut self) -> Option<Consumer> {
+        self.begin_close();
         let thread = self.thread.take()?;
-        self.shared.stop.store(true, Ordering::Release);
-        drop(self.reading.take());
-        self.signal.set();
         match thread.join_within(CLOSE_WAIT) {
             Join::Ended(consumer) => consumer,
             Join::StillRunning => None,
@@ -162,7 +171,7 @@ impl Drop for Output {
 /// Runs the output's thread, which sends each event when it is due, in the
 /// MIDI that the endpoint takes. Once the output closes, it ends what the
 /// device holds down and returns the ring's consumer.
-fn send(mut sender: Sender, signal: &Signal, mut ring: Consumer) -> Consumer {
+fn send(device: DeviceId, mut sender: Sender, signal: &Signal, mut ring: Consumer) -> Consumer {
     raise_priority();
     let timer = Timer::new();
     // The count is read before the protocol, so a change between the two
@@ -170,11 +179,12 @@ fn send(mut sender: Sender, signal: &Signal, mut ring: Consumer) -> Consumer {
     let mut changes = watch::changes();
     // The app's own endpoint declares the MIDI 2.0 Protocol alone.
     let own = sender.place.route == Route::Own;
-    let mut feed = Feed::new(if own {
+    let takes = if own {
         Takes::Midi2Only
     } else {
         sender.takes().unwrap_or(Takes::Midi2)
-    });
+    };
+    let mut feed = Feed::new(device, takes);
     while !sender.is_stopped() {
         match feed.step(&mut ring, Instant::now(), &mut sender) {
             Next::Now => continue,
@@ -211,7 +221,7 @@ struct Sender {
 
 impl Sender {
     fn new(share: Share, place: Place, now: u64, shared: Arc<Shared>) -> Sender {
-        let limit = share.connection().GetSupportedMaxMidiWordsPerTransmission();
+        let limit = share.outlet().limit();
         Sender {
             share,
             place,
@@ -236,22 +246,13 @@ impl Sender {
     /// Sends `words`, whole messages, and returns whether the service took
     /// them.
     ///
-    /// A send that finds the service's queue full is made once more, as a
-    /// WinMM send is to a device that says it is busy. A result that says
-    /// the connection is closed marks the output left.
+    /// A send waits up to a second for room in a full queue, and then until the
+    /// service has read the message. The API gives up on that once the service
+    /// has read nothing for one second, or four in newer versions. A message
+    /// that is read later counts as not taken, though it still goes out. A
+    /// result that says the connection is closed marks the output left.
     fn send(&self, words: &[u32]) -> bool {
-        let Ok(count) = u32::try_from(words.len()) else {
-            return false;
-        };
-        let send = || {
-            self.share
-                .connection()
-                .SendMultipleMessagesWordArray(self.now, 0, count, words)
-        };
-        let mut sent = send();
-        if sent.contains(MidiSendMessageResults::BufferFull) {
-            sent = send();
-        }
+        let sent = self.share.outlet().send(self.now, words);
         if sent.contains(MidiSendMessageResults::EndpointConnectionClosedOrInvalid) {
             self.shared.left.store(true, Ordering::Release);
         }
@@ -283,13 +284,25 @@ impl Sink for Sender {
             .chunks(self.per_send)
             .all(|chunk| !self.is_stopped() && self.send(chunk))
     }
+
+    fn has_left(&self) -> bool {
+        self.shared.left.load(Ordering::Acquire)
+    }
 }
 
+/// The most words in one send of a SysEx, which a synth on a DIN cable takes
+/// in a sixth of a second.
+///
+/// A send fails once the service has read nothing for a second, or for four in
+/// newer versions. A send as long as a connection allows takes such a synth
+/// two thirds of a second, and longer while another app plays it.
+const SEND_WORDS: usize = 170;
+
 /// Returns how many words one send of a SysEx holds under the connection's
-/// `limit` on one send. That is a whole number of 7-bit packets, of two
-/// words each, and at least one packet.
+/// `limit` on one send and [`SEND_WORDS`]. That is a whole number of 7-bit
+/// packets, of two words each, and at least one packet.
 fn per_send(limit: u32) -> usize {
-    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let limit = usize::try_from(limit).map_or(SEND_WORDS, |limit| limit.min(SEND_WORDS));
     (limit / 2).max(1) * 2
 }
 
@@ -299,8 +312,8 @@ mod tests {
 
     #[test]
     fn a_send_of_a_sysex_holds_whole_packets_and_at_least_one() {
-        assert_eq!(per_send(684), 684);
-        assert_eq!(per_send(685), 684);
+        assert_eq!(per_send(684), SEND_WORDS);
+        assert_eq!(per_send(101), 100);
         assert_eq!(per_send(1), 2);
         assert_eq!(per_send(0), 2);
     }

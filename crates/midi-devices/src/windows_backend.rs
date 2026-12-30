@@ -12,7 +12,7 @@ mod signal;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-pub(crate) use signal::{EventHandle, Signal, Timer, raise_priority};
+pub(crate) use signal::{EventHandle, Signal, Timer, in_its_priority_class, raise_priority};
 
 pub(crate) use crate::midi_services::own::Endpoint as OwnEndpoint;
 
@@ -89,7 +89,7 @@ impl Input {
         if midi_services::gave(device) {
             midi_services::Input::open(device, producer).map(Input::MidiServices)
         } else {
-            winmm::Input::open(device, producer).map(Input::Winmm)
+            in_its_priority_class(|| winmm::Input::open(device, producer)).map(Input::Winmm)
         }
     }
 
@@ -133,6 +133,13 @@ impl Output {
         match self {
             Output::Winmm(output) => output.has_left(),
             Output::MidiServices(output) => output.has_left(),
+        }
+    }
+
+    pub(crate) fn begin_close(&mut self) {
+        match self {
+            Output::Winmm(output) => output.begin_close(),
+            Output::MidiServices(output) => output.begin_close(),
         }
     }
 

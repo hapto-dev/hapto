@@ -27,7 +27,7 @@ use windows::core::PSTR;
 use super::{CLOSE_TRIES, UNPREPARE_TRIES, Waits, check};
 use crate::Instant;
 use crate::error::OpenError;
-use crate::id::{Device, Direction};
+use crate::id::{Device, DeviceId, Direction};
 use crate::outputs::{ByteSink, Feed, Next, Takes};
 use crate::ring::{Consumer, Reading};
 use crate::thread::{Join, Thread};
@@ -131,6 +131,10 @@ impl ByteSink for Sender<'_> {
         }
         true
     }
+
+    fn has_left(&self) -> bool {
+        self.shared.left.load(Ordering::Acquire)
+    }
 }
 
 /// What came of sending one piece of a SysEx.
@@ -161,6 +165,7 @@ impl Sender<'_> {
         // bytes. Neither moves until it is unprepared below, or leaked.
         let prepared = unsafe { midiOutPrepareHeader(handle.0, header, size) };
         if prepared != MMSYSERR_NOERROR {
+            note_gone(shared, prepared);
             return Piece::Refused;
         }
         // SAFETY: as above, now prepared.
@@ -292,13 +297,21 @@ impl Output {
             return Err((why, Some(consumer)));
         }
         let handle = Handle(handle);
+        // An index moves when a device comes or goes, so another device may
+        // have had this one by the time it opened.
+        if super::index_of(Direction::Output, device.id()) != Some(index) {
+            // SAFETY: the handle is open, and nothing else has it.
+            unsafe { midiOutClose(handle.0) };
+            return Err((OpenError::Gone, Some(consumer)));
+        }
         let (thread_shared, thread_signal) = (Arc::clone(&shared), Arc::clone(&signal));
         let until_close = consumer.reading();
+        let id = device.id().clone();
         let started = Thread::spawn("hapto midi out", move || {
             // The ring is read until the thread ends, however it ends, so
             // the writer never pushes into a ring that nobody reads.
             let _reading = reading;
-            send(handle, &thread_shared, &thread_signal, consumer)
+            send(id, handle, &thread_shared, &thread_signal, consumer)
         });
         let mut output = Output {
             handle,
@@ -326,6 +339,21 @@ impl Output {
             .is_some_and(|shared| shared.left.load(Ordering::Acquire))
     }
 
+    /// Tells the thread to end, which [`close`](Self::close) then waits for.
+    pub(crate) fn begin_close(&mut self) {
+        if let Some(thread) = &mut self.thread {
+            thread.ask();
+        }
+        if let Some(shared) = &self.shared {
+            shared.stop.store(true, Ordering::Release);
+            // The writer hands the ring no more, whatever the thread does.
+            drop(self.reading.take());
+            // Wakes the thread, waiting for an event or on a SysEx.
+            self.signal.set();
+            shared.done.set();
+        }
+    }
+
     /// Closes the device, dropping what it hadn't sent, and returns its
     /// ring's consumer.
     pub(crate) fn close(mut self) -> Option<Consumer> {
@@ -343,13 +371,8 @@ impl Output {
     /// - If the device doesn't close, the event that it sets is leaked,
     ///   because the driver might still set it.
     fn shut(&mut self) -> Option<Consumer> {
+        self.begin_close();
         let shared = self.shared.take()?;
-        shared.stop.store(true, Ordering::Release);
-        // The writer hands the ring no more, whatever the thread does.
-        drop(self.reading.take());
-        // Wakes the thread, waiting for an event or on a SysEx.
-        self.signal.set();
-        shared.done.set();
         // The thread ends the device's notes before it returns.
         let consumer = match self
             .thread
@@ -385,7 +408,13 @@ impl Drop for Output {
 ///
 /// The thread waits for `signal` while nothing is waiting to be sent, and on
 /// its own timer for an event due later, which the signal also ends.
-fn send(handle: Handle, shared: &Shared, signal: &Signal, mut ring: Consumer) -> Consumer {
+fn send(
+    device: DeviceId,
+    handle: Handle,
+    shared: &Shared,
+    signal: &Signal,
+    mut ring: Consumer,
+) -> Consumer {
     raise_priority();
     let timer = Timer::new();
     let mut sender = Sender {
@@ -393,7 +422,7 @@ fn send(handle: Handle, shared: &Shared, signal: &Signal, mut ring: Consumer) ->
         shared,
         header: Box::new(Header(MIDIHDR::default())),
     };
-    let mut feed = Feed::new(Takes::Midi1);
+    let mut feed = Feed::new(device, Takes::Midi1);
     while !shared.stop.load(Ordering::Acquire) {
         match feed.step(&mut ring, Instant::now(), &mut sender) {
             Next::Now => {}

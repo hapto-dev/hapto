@@ -68,6 +68,17 @@ hapto-params.workspace = true
 cpal = { version = "0.18.2", features = ["realtime"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 
+# The call with which the app ends its own process.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+] }
+
+# The signals that end the app, such as a terminal's Ctrl+C.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 # The library that winit's X11 backend reads the keyboard through, which it
 # loads when the window opens. The app checks for it first, because winit
 # panics when it is missing.

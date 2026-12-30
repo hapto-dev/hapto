@@ -61,6 +61,10 @@ pub const MAX_OUTPUTS: usize = 16;
 /// next block's arrive, so the room holds two blocks of the most MIDI a
 /// block can send.
 ///
+/// What a slow device hasn't taken yet waits in the room too. An event holds
+/// six bytes of a SysEx, so a dump of 24 KB to a synth on a DIN cable needs
+/// room for 4,096 events. An event that finds no room is dropped and counted.
+///
 /// # Examples
 ///
 /// ```no_run
@@ -103,49 +107,64 @@ pub fn outputs(room: usize) -> (Outputs, OutputsWriter) {
 /// [`OutputsWriter::write_to`] the device in one [`OutputSlot`]. A device
 /// takes every message that it is handed, whatever its group. A MIDI 1.0
 /// device has no groups, and a MIDI 2.0 device through Windows MIDI Services
-/// takes each message on its own group.
+/// or CoreMIDI takes each message on its own group.
+///
+/// Open the outputs that the player chose, not every one that the list has. A
+/// virtual port that is both an input and an output, such as the "Midi
+/// Through" that nearly every Linux has, sends the plugin's MIDI back to it.
+/// A plugin that passes on what it gets then plays one note for good.
 ///
 /// - A device found gone when the output sends to it closes at the next
 ///   [`tick`](Self::tick).
 /// - One that leaves while nothing is sent closes once the system's list
 ///   drops it.
-/// - Every output closes when this drops.
+/// - Every output closes when this drops. An app that ends through
+///   `std::process::exit`, or on macOS through AppKit's Quit, drops nothing by
+///   itself, so it drops this first, or the notes that are on stay on.
 /// - However a device closes, its thread first ends every note and pedal
 ///   that the device holds down of what it sent, as [`OutputsWriter`]
-///   says.
+///   says. What it can't end, as when the device left, ends once an output
+///   opens on that device again.
 ///
-/// A close waits about a second for the device's thread to end. Past that,
-/// the thread is stuck in the driver, so the close leaves it behind with the
-/// device and the output's room, and returns.
+/// A close waits up to two seconds for the device's thread to end. Past
+/// that, the thread is stuck in the driver, so the close leaves it behind
+/// with the device and the output's room, and returns. When several outputs
+/// close as this drops, they all wait at the same time.
 ///
 /// Open: with Windows 10's WDM driver, unplugging a device during a long
-/// SysEx leaves the send stuck in the driver for good. A close goes on past
-/// it, but every later read of the device list waits behind it.
-/// [`Devices::tick`](crate::Devices::tick) reads the list half a second
-/// after the system tells of the unplug, so the thread that ticks hangs
-/// there, and an app's exit goes on only if it begins before that read.
-/// Short messages are safe, and any app that sends a long message through
-/// WinMM meets the same hang.
+/// SysEx leaves the send stuck in the driver for good, and every later read
+/// of WinMM's device list waits behind it. A close goes on past it, and
+/// [`Devices::tick`](crate::Devices::tick) waits a second for the read once
+/// and then keeps the last list. So until the app starts again, devices that
+/// come or go aren't seen, and none opens through WinMM. Short messages are
+/// safe, and any app that sends a long message through WinMM meets the same
+/// hang.
 ///
 /// Thread: main.
 ///
 /// # Examples
 ///
-/// ```
+/// ```no_run
 /// use hapto_midi_devices::{Devices, outputs};
 ///
 /// let mut devices = Devices::new();
 /// let (mut outputs, _writer) = outputs(2 * 2048);
 ///
-/// // At each tick, follow the devices that come and go.
-/// let changes = devices.tick();
-/// for device in &changes.removed {
+/// // At each tick, close the devices that went.
+/// for device in &devices.tick().removed {
 ///     outputs.close(device.id());
 /// }
 /// for device in outputs.tick() {
 ///     println!("{} left", device.name());
 /// }
-/// assert_eq!(outputs.devices().count(), 0, "none opened");
+/// // First of all and then once a second, open those of the player's choice
+/// // that aren't open. One that left may be back before the list misses it,
+/// // and another app may let go of one that it held.
+/// for device in devices.outputs() {
+///     if device.name().starts_with("loopMIDI") {
+///         let _ = outputs.open(device);
+///     }
+/// }
 /// ```
 pub struct Outputs {
     ports: Ports<backend::Output>,
@@ -159,6 +178,10 @@ impl Port for backend::Output {
 
     fn has_left(&self) -> bool {
         backend::Output::has_left(self)
+    }
+
+    fn begin_close(&mut self) {
+        backend::Output::begin_close(self);
     }
 
     fn close(self) -> Option<Consumer> {
@@ -225,7 +248,10 @@ impl Outputs {
 
     /// Closes and returns the devices that left while open.
     ///
-    /// Call it once per tick.
+    /// Call it once per tick. A device that is soon back may never leave the
+    /// list, so [`Devices::tick`](crate::Devices::tick) doesn't tell of it.
+    /// Open it again while the list has it, as the example of [`Outputs`]
+    /// does.
     pub fn tick(&mut self) -> Vec<Device> {
         self.ports.tick()
     }
@@ -280,7 +306,7 @@ impl OpenDevices for Outputs {
 ///
 /// The thread sends each when its time comes, or at once if that has passed,
 /// so none goes early or is dropped for being late. On Linux, a burst or a
-/// long SysEx goes no faster than a MIDI cable carries one. A device's first
+/// long SysEx goes no faster than the device takes one. A device's first
 /// message always begins a message that the plugin sent, however late in a
 /// block the device opened.
 ///
@@ -293,6 +319,9 @@ impl OpenDevices for Outputs {
 ///   output closes, or its room dropped events, which may have been
 ///   note-offs, it sends a note-off for each note still on and lifts the
 ///   sostenuto and the damper, and drops a SysEx that a loss broke.
+/// - A note-off or a pedal's release that the device refused goes out again
+///   until the device takes it, or for a fifth of a second as the output
+///   closes.
 ///
 /// Once a block has handed an output its MIDI, the writer wakes the output's
 /// thread with a signal that never blocks, so the block's first message
@@ -357,6 +386,10 @@ impl OutputsWriter {
     /// device starts to read between two calls gets the second call's MIDI
     /// and not the first's.
     ///
+    /// An output holds its notes until it gets their note-offs or closes. So
+    /// an app that no longer hands an output its MIDI closes it with
+    /// [`Outputs::close`], or its notes go on.
+    ///
     /// A slot with no open device takes nothing, and nothing is counted as
     /// dropped.
     ///
@@ -412,7 +445,8 @@ impl OutputsWriter {
 
     /// Returns how many events and messages the open outputs have dropped:
     /// events past an output's room, messages that a device refused, and
-    /// SysEx that a device couldn't take whole.
+    /// SysEx that a device couldn't take whole. A refused note-off counts
+    /// even if the device takes it at a later try.
     ///
     /// A drop for lack of room means that the device sends too slowly for
     /// what the plugin sends.

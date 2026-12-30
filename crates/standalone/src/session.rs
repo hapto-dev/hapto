@@ -10,6 +10,7 @@ mod tests;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context as _, Result};
 
@@ -205,17 +206,26 @@ impl Session {
 /// it first, on the disk, then moved over it, so a run or a machine that
 /// stops mid-write leaves the old file as it was.
 ///
+/// The file beside it has a name of its own for each write, so two copies of
+/// the app that save at once each write a whole file.
+///
 /// # Errors
 ///
 /// Returns why it could not be written.
 fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
     let path = dir.join(name);
-    let fresh = dir.join(format!("{name}.new"));
+    let fresh = dir.join(format!("{name}.{:x}-{next:x}.new", std::process::id()));
     let written = (|| {
         let mut file = fs::File::create(&fresh)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&fresh, &path)
     })();
+    if written.is_err() {
+        // No later write takes its name, so nothing else would remove it.
+        let _ = fs::remove_file(&fresh);
+    }
     written.with_context(|| path.display().to_string())
 }

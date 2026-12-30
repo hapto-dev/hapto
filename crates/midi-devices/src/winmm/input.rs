@@ -11,7 +11,6 @@ use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use hapto_ump::{ByteStream, Bytes};
@@ -21,8 +20,8 @@ use windows::Win32::Media::Audio::{
 };
 use windows::Win32::Media::{
     MM_MIM_CLOSE, MM_MIM_DATA, MM_MIM_ERROR, MM_MIM_LONGDATA, MM_MIM_LONGERROR, MM_MIM_MOREDATA,
+    MMSYSERR_NODRIVER, MMSYSERR_NOERROR,
 };
-use windows::Win32::System::Threading::INFINITE;
 use windows::core::PSTR;
 
 use super::{CLOSE_TRIES, UNPREPARE_TRIES, Waits, check};
@@ -30,6 +29,7 @@ use crate::Instant;
 use crate::error::OpenError;
 use crate::id::{Device, Direction};
 use crate::ring::Producer;
+use crate::thread::{Join, Thread};
 use crate::windows_backend::EventHandle;
 
 /// How many SysEx buffers an input keeps with the driver, and how long each
@@ -136,7 +136,10 @@ struct Shared {
     closing: AtomicBool,
     /// Set when the device closed without the input closing it, because it
     /// left.
-    left: AtomicBool,
+    closed: AtomicBool,
+    /// Set when WinMM refuses the open input, because its device left and
+    /// WinMM did not close it.
+    refused: AtomicBool,
     /// When the device started, in the clock's nanoseconds.
     ///
     /// WinMM stamps messages in milliseconds since then.
@@ -158,7 +161,8 @@ impl Shared {
     fn new(producer: Producer, wake: EventHandle) -> Shared {
         Shared {
             closing: AtomicBool::new(false),
-            left: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
+            refused: AtomicBool::new(false),
             started: AtomicU64::new(Instant::now().nanos()),
             reading: Mutex::new(Some(Reading {
                 // Every input on group 1, merged as a host merges them.
@@ -213,7 +217,7 @@ impl Shared {
                 self.hand_back(header.dwUser);
             }
             MM_MIM_ERROR => self.cut(at),
-            MM_MIM_CLOSE => self.left.store(true, Ordering::Release),
+            MM_MIM_CLOSE => self.closed.store(true, Ordering::Release),
             _ => {}
         }
     }
@@ -249,6 +253,11 @@ impl Shared {
             return;
         };
         stream.cut(|words| producer.push(at, words));
+    }
+
+    /// Returns whether the device left while open.
+    fn has_left(&self) -> bool {
+        self.closed.load(Ordering::Acquire) || self.refused.load(Ordering::Acquire)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<Reading>> {
@@ -315,7 +324,7 @@ pub(crate) struct Input {
     /// `None` once closed.
     shared: Option<Arc<Shared>>,
     buffers: Option<Buffers>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<Thread<()>>,
 }
 
 impl fmt::Debug for Input {
@@ -364,6 +373,11 @@ impl Input {
             buffers: Some(Buffers::new()),
             thread: None,
         };
+        // An index moves when a device comes or goes, so another device may
+        // have had this one by the time it opened.
+        if super::index_of(Direction::Input, device.id()) != Some(index) {
+            return Err((OpenError::Gone, input.shut()));
+        }
         match input.start() {
             Ok(()) => Ok(input),
             Err(why) => Err((why, input.shut())),
@@ -386,11 +400,10 @@ impl Input {
             check(unsafe { midiInAddBuffer(self.handle.0, buffers.header(index), size) })?;
         }
         let (handle, thread_shared) = (self.handle, Arc::clone(shared));
-        let thread = thread::Builder::new()
-            .name("hapto midi in".to_owned())
-            .spawn(move || hand_back(handle, buffers, &thread_shared))
-            .map_err(|_| OpenError::NoMemory)?;
-        self.thread = Some(thread);
+        let thread = Thread::spawn("hapto midi in", move || {
+            hand_back(handle, buffers, &thread_shared);
+        });
+        self.thread = Some(thread.ok_or(OpenError::NoMemory)?);
         shared
             .started
             .store(Instant::now().nanos(), Ordering::Release);
@@ -400,9 +413,7 @@ impl Input {
 
     /// Returns whether the device left while open.
     pub(crate) fn has_left(&self) -> bool {
-        self.shared
-            .as_ref()
-            .is_some_and(|shared| shared.left.load(Ordering::Acquire))
+        self.shared.as_ref().is_some_and(|shared| shared.has_left())
     }
 
     /// Closes the device and returns its ring's producer, even if the system
@@ -414,31 +425,34 @@ impl Input {
     /// Stops the thread, then stops, resets and closes the device, taking its
     /// buffers back.
     ///
-    /// If the device doesn't close, the buffers and the shared state are
-    /// leaked, because the driver might still use them. The ring's producer
-    /// comes back all the same, so the reader still ends what the device
-    /// held, and the input can take the next device.
+    /// If the driver holds the thread, any other call to it may hang too, so
+    /// the device stays open.
     fn shut(&mut self) -> Option<Producer> {
         let shared = self.shared.take()?;
         shared.closing.store(true, Ordering::SeqCst);
-        let left = shared.left.load(Ordering::Acquire);
+        let closed_itself = shared.closed.load(Ordering::Acquire);
         shared.wake.set();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        if let Some(thread) = self.thread.take()
+            && thread.join_within(CLOSE_WAIT) == Join::StillRunning
+        {
+            return self.leave(shared);
         }
         let handle = self.handle.0;
         // SAFETY: the handle is open. The reset hands every buffer back, and
         // the closing callback leaves them alone.
-        unsafe {
+        let reset = unsafe {
             midiInStop(handle);
-            midiInReset(handle);
-        }
+            midiInReset(handle)
+        };
+        // Once the device has left, the driver says that it is still busy for
+        // good, so no wait helps.
+        let tries = |tries| if reset == MMSYSERR_NODRIVER { 0 } else { tries };
         if let Some(buffers) = self.buffers {
             let size = size_of::<MIDIHDR>() as u32;
             // One budget of waits for all the buffers, so a driver that keeps
             // returning `MIDIERR_STILLPLAYING` delays the close no longer
             // than one buffer's retries.
-            let mut waits = Waits(UNPREPARE_TRIES);
+            let mut waits = Waits(tries(UNPREPARE_TRIES));
             for index in 0..BUFFERS {
                 // SAFETY: the handle is open, and the reset handed this
                 // buffer's header back.
@@ -453,16 +467,13 @@ impl Input {
         // below returns.
         // SAFETY: the handle is open and closed once, or the system closed
         // it and WinMM rejects it as invalid.
-        let closed = Waits(CLOSE_TRIES).retry(|| unsafe { midiInClose(handle) }) || left;
+        let closed =
+            Waits(tries(CLOSE_TRIES)).retry(|| unsafe { midiInClose(handle) }) || closed_itself;
         if !closed {
-            // The driver might still write into the buffers or call back with
-            // the shared state, so both are left to it. A USB keyboard that
-            // was unplugged while open was seen to get here, because WinMM
-            // refused every call on it and never told the input that it left.
-            self.buffers = None;
-            let producer = shared.take_producer();
-            std::mem::forget(shared);
-            return producer;
+            // A USB keyboard that was unplugged while open was seen to get
+            // here, because WinMM refused every call on it and never told the
+            // input that it left.
+            return self.leave(shared);
         }
         // A callback that began before it saw the close might still be
         // reading, but it ends without calling WinMM.
@@ -478,6 +489,18 @@ impl Input {
         }
         Shared::into_producer(shared)
     }
+
+    /// Leaks the buffers and the shared state of a device that didn't close,
+    /// because the driver might still write into them or call back.
+    ///
+    /// Returns the ring's producer all the same, so the reader still ends what
+    /// the device held, and the input can take the next device.
+    fn leave(&mut self, shared: Arc<Shared>) -> Option<Producer> {
+        self.buffers = None;
+        let producer = shared.take_producer();
+        std::mem::forget(shared);
+        producer
+    }
 }
 
 impl Drop for Input {
@@ -486,13 +509,27 @@ impl Drop for Input {
     }
 }
 
+/// How long a close waits for the input's thread, which only a stuck driver
+/// holds up that long.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
+/// How often the input's thread asks whether the device is still there, in
+/// milliseconds.
+const ASK_EVERY: u32 = 500;
+
 /// Runs the input's thread, which hands each buffer that the callback marked
-/// back to WinMM until the input stops it.
+/// back to WinMM, and asks whether the device is still there, until the input
+/// stops it or the device has left.
+///
+/// WinMM may tell an open input nothing when its device leaves, and a device
+/// that is soon back never leaves the list. Its old handle is refused for
+/// good. The thread asks and not the main thread, because a driver that is
+/// stuck can hold up any call to it.
 fn hand_back(handle: Handle, buffers: Buffers, shared: &Shared) {
     let size = size_of::<MIDIHDR>() as u32;
     loop {
-        shared.wake.wait(INFINITE);
-        if shared.closing.load(Ordering::Acquire) {
+        shared.wake.wait(ASK_EVERY);
+        // WinMM may close the handle itself as the device leaves.
+        if shared.closing.load(Ordering::Acquire) || shared.closed.load(Ordering::Acquire) {
             return;
         }
         for (index, flag) in shared.returned.iter().enumerate() {
@@ -502,6 +539,12 @@ fn hand_back(handle: Handle, buffers: Buffers, shared: &Shared) {
                 // resets the device or frees a buffer.
                 unsafe { midiInAddBuffer(handle.0, buffers.header(index), size) };
             }
+        }
+        // SAFETY: the handle is open, as above. On an input that runs, the
+        // call does nothing.
+        if unsafe { midiInStart(handle.0) } != MMSYSERR_NOERROR {
+            shared.refused.store(true, Ordering::Release);
+            return;
         }
     }
 }

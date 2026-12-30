@@ -3,21 +3,24 @@
 //! 25H2 or later, each from a folder with Microsoft's
 //! `Windows.Devices.Midi2.dll` or from one without it.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::time::Duration;
 
 use hapto_testkit::sync::wait_until;
 use hapto_ump::{Event, EventList};
-use windows_core::{GUID, Interface};
+use windows_core::{EventRevoker, GUID, Interface};
 
 use super::bindings::{
-    IMidiEndpointConnectionSource, MidiDeclaredEndpointInfo, MidiEndpointConnection,
-    MidiFunctionBlock, MidiFunctionBlockDirection, MidiGroup, MidiMessageProcessingPluginAddResult,
-    MidiSession, MidiVirtualDevice, MidiVirtualDeviceCreationConfig,
+    IMidiEndpointConnectionSource, IMidiMessageReceivedEventSource, MidiDeclaredEndpointInfo,
+    MidiEndpointConnection, MidiFunctionBlock, MidiFunctionBlockDirection, MidiGroup,
+    MidiMessageProcessingPluginAddResult, MidiSession, MidiVirtualDevice,
+    MidiVirtualDeviceCreationConfig,
 };
+use super::connections::Share;
 use super::detect::{Detected, detect};
 use super::time::ticks_in;
-use super::watch;
+use super::{own, watch};
 use crate::backend_tests::{frame, joined, packets, read_slots_until, read_until, sysex};
 use crate::{
     ApiError, Device, Devices, Direction, Inputs, InputsReader, Instant, MidiApi, inputs, outputs,
@@ -241,7 +244,12 @@ impl Virtual {
     fn new(detected: Detected, name: &str) -> Virtual {
         let info = MidiDeclaredEndpointInfo::new().expect("the endpoint's info");
         info.SetName(name);
-        info.SetProductInstanceId(&format!("hapto{}", std::process::id()));
+        // The same in every run, as a loopback's id is. The service ends when
+        // it is asked for an id that a device has.
+        let id = "hapto-virtual";
+        wait_until("the last run's device to go", || !own::is_held(id));
+        let _turn = own::Turn::take().expect("the turn to make a device");
+        info.SetProductInstanceId(id);
         info.SetSupportsMidi10Protocol(true);
         info.SetSupportsMidi20Protocol(true);
         info.SetHasStaticFunctionBlocks(false);
@@ -570,6 +578,112 @@ fn an_input_whose_device_leaves_is_closed_at_the_tick() {
 
 #[test]
 #[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn a_winmm_input_whose_device_went_and_came_back_is_closed_at_the_tick() {
+    let detected = detect().expect("this PC can use Windows MIDI Services");
+    let (a, b) = ("Hapto Back A", "Hapto Back B");
+    let loopback = Loopback::new(detected, a, b);
+    let mut devices = Devices::with_api(MidiApi::Winmm).expect("every Windows has WinMM");
+    let device = listed(&mut devices, b, Direction::Input);
+    let (mut inputs, _reader) = inputs(1024);
+    inputs.open(&device).expect("side B opens");
+    // The list has no look in between, so it never misses the device.
+    drop(loopback);
+    let _loopback = Loopback::new(detected, a, b);
+    let mut closed = Vec::new();
+    wait_until("the tick to close the input", || {
+        closed = inputs.tick();
+        !closed.is_empty()
+    });
+    assert_eq!(closed, std::slice::from_ref(&device));
+    wait_until("the device to open again", || inputs.open(&device).is_ok());
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn a_winmm_output_that_sends_only_sysex_finds_its_device_gone() {
+    let detected = detect().expect("this PC can use Windows MIDI Services");
+    let (a, b) = ("Hapto Editor A", "Hapto Editor B");
+    let loopback = Loopback::new(detected, a, b);
+    let mut devices = Devices::with_api(MidiApi::Winmm).expect("every Windows has WinMM");
+    let device = listed(&mut devices, a, Direction::Output);
+    let (mut outputs, mut writer) = outputs(1024);
+    outputs.open(&device).expect("side A opens");
+    drop(loopback);
+    let mut closed = Vec::new();
+    wait_until("the tick to close the output", || {
+        write_now(&mut writer, &packets(0, &sysex(20)));
+        closed = outputs.tick();
+        !closed.is_empty()
+    });
+    assert_eq!(closed, [device]);
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn an_open_device_leaves_the_app_in_its_priority_class_through_either_api() {
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetPriorityClass};
+
+    // SAFETY: the calling process's pseudo handle, which needs no closing.
+    let class = || unsafe { GetPriorityClass(GetCurrentProcess()) };
+    let detected = detect().expect("this PC can use Windows MIDI Services");
+    let (a, b) = ("Hapto Editor A", "Hapto Editor B");
+    let _loopback = Loopback::new(detected, a, b);
+    let before = class();
+    for api in [MidiApi::WindowsMidiServices, MidiApi::Winmm] {
+        let mut devices = Devices::with_api(api).expect("the backend opens");
+        let device = listed(&mut devices, a, Direction::Input);
+        let (mut inputs, _reader) = inputs(1024);
+        inputs.open(&device).expect("side A opens");
+        assert_eq!(class(), before, "{api:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn a_port_of_an_open_interface_closes_at_once_beside_a_device_that_closes_slowly() {
+    let mut slow = Pair::new("Hapto Slow A", "Hapto Slow B");
+    // Two shares of another device's connection, so the service has nothing
+    // to do when one goes.
+    let other = Pair::new("Hapto Beside A", "Hapto Beside B");
+    let place = watch::place(other.output.id()).expect("its place");
+    let detected = other.sender.detected;
+    let share = || Share::new(detected, &place).expect("a share");
+    let (_stays, goes) = (share(), share());
+    let (flowing, closing) = (AtomicBool::new(true), AtomicBool::new(false));
+    let (closed, beside) = std::thread::scope(|scope| {
+        // A flood keeps the queue before the input full, and the service then
+        // takes about a second to close it.
+        scope.spawn(|| {
+            let clocks = [0x1FF8_0000; 340];
+            while flowing.load(Ordering::Relaxed) {
+                let connection = &slow.sender.connection;
+                connection.SendMultipleMessagesWordArray(0, 0, 340, &clocks);
+            }
+        });
+        let close = scope.spawn(|| {
+            std::thread::sleep(Duration::from_secs(1));
+            closing.store(true, Ordering::Release);
+            let start = std::time::Instant::now();
+            assert!(slow.inputs.close(slow.input.id()));
+            start.elapsed()
+        });
+        wait_until("the slow close to begin", || {
+            closing.load(Ordering::Acquire)
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        let start = std::time::Instant::now();
+        drop(goes);
+        let beside = start.elapsed();
+        let closed = close.join().expect("the input closes");
+        flowing.store(false, Ordering::Relaxed);
+        (closed, beside)
+    });
+    println!("the slow close took {closed:?}, and the one beside it {beside:?}");
+    assert!(beside < Duration::from_millis(100), "{beside:?}");
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
 fn each_packet_names_the_slot_of_the_input_that_it_came_from() {
     let mut first = Pair::new("Hapto Slot A", "Hapto Slot B");
     let second = Pair::new("Hapto Slot C", "Hapto Slot D");
@@ -685,6 +799,114 @@ fn closing_an_output_ends_its_notes_and_pedals_on_their_group() {
         words,
         [[0x4380_3C00, 0x8000_0000, 0, 0], [0x43B0_4000, 0, 0, 0]]
     );
+}
+
+/// Another app's synth on an endpoint, which counts the notes that are on and
+/// can be slow.
+struct Synth {
+    /// How many note-ons less note-offs came.
+    on: Arc<AtomicI32>,
+    /// Whether it takes a millisecond over each message, as a synth on a DIN
+    /// cable does.
+    slow: Arc<AtomicBool>,
+    session: MidiSession,
+    connection: GUID,
+}
+
+impl Synth {
+    fn new(detected: Detected, endpoint: &str) -> Synth {
+        let session = detected.session("Hapto's synth").expect("a session");
+        let connection = session
+            .CreateEndpointConnection(endpoint)
+            .expect("a connection");
+        let on = Arc::<AtomicI32>::default();
+        let slow = Arc::<AtomicBool>::default();
+        let (counts, waits) = (Arc::clone(&on), Arc::clone(&slow));
+        connection
+            .cast::<IMidiMessageReceivedEventSource>()
+            .expect("a source")
+            .MessageReceived(move |_, args| {
+                let mut words = [0; 4];
+                if let Some(args) = args.as_ref() {
+                    args.FillWordArray(0, &mut words);
+                }
+                // A sleep of a millisecond would last longer.
+                let start = std::time::Instant::now();
+                while waits.load(Ordering::Acquire) && start.elapsed() < Duration::from_millis(1) {
+                    std::hint::spin_loop();
+                }
+                match words[0] >> 20 & 0xF {
+                    0x9 => counts.fetch_add(1, Ordering::AcqRel),
+                    0x8 => counts.fetch_sub(1, Ordering::AcqRel),
+                    _ => 0,
+                };
+            })
+            .map(EventRevoker::into_token)
+            .expect("a handler");
+        assert!(connection.Open(), "the synth opens");
+        let connection = connection
+            .cast::<IMidiEndpointConnectionSource>()
+            .expect("a connection's source")
+            .ConnectionId();
+        Synth {
+            on,
+            slow,
+            session,
+            connection,
+        }
+    }
+
+    fn on(&self) -> i32 {
+        self.on.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Synth {
+    fn drop(&mut self) {
+        self.session.DisconnectEndpointConnection(self.connection);
+    }
+}
+
+#[test]
+#[ignore = "needs Windows 11 25H2 or later, with Windows MIDI Services' API beside the test"]
+fn an_output_that_closes_ends_its_notes_on_a_synth_that_is_behind() {
+    let detected = detect().expect("this PC can use Windows MIDI Services");
+    let mut devices = Devices::with_api(MidiApi::WindowsMidiServices).expect("the backend opens");
+    let (a, b) = ("Hapto Behind A", "Hapto Behind B");
+    let _loopback = Loopback::new(detected, a, b);
+    let device = listed(&mut devices, a, Direction::Output);
+    let far = listed(&mut devices, b, Direction::Input);
+    let endpoint = |device: &Device| watch::place(device.id()).expect("its place").endpoint;
+    let synth = Synth::new(detected, &endpoint(&far));
+    let (mut outputs, mut writer) = outputs(1024);
+    for round in 0..3 {
+        outputs.open(&device).expect("side A opens");
+        let chord: Vec<Event> = (60..70)
+            .map(|key| Event::new(0, [0x4090_0000 | key << 8, 0xC800_0000, 0, 0]))
+            .collect();
+        write_now(&mut writer, &chord);
+        wait_until("the chord", || synth.on() == 10);
+        synth.slow.store(true, Ordering::Release);
+        // Another app fills the queue before the synth and goes, so what the
+        // output sends waits. A stamp of its own keeps each message apart.
+        {
+            let other = Sender::new(detected, &endpoint(&device));
+            let now = detected.clock_now();
+            for value in 0..4000_u32 {
+                other.send_at(now + u64::from(value), &volume(value)[..2]);
+            }
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        let wheel: Vec<Event> = (0..20).map(|v| Event::new(0, volume(v))).collect();
+        write_now(&mut writer, &wheel);
+        // The service has them by then, and they wait for the synth.
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(outputs.close(device.id()), "side A closes");
+        synth.slow.store(false, Ordering::Release);
+        wait_until(&format!("the chord of round {round} to end"), || {
+            synth.on() == 0
+        });
+    }
 }
 
 #[test]

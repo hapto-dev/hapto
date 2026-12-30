@@ -21,14 +21,14 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use windows_core::{EventRevoker, GUID, Interface};
 
 use super::bindings::{
     IMidiEndpointConnectionSource, IMidiMessageReceivedEventSource, MidiEndpointConnection,
-    MidiMessageProcessingPluginAddResult, MidiMessageReceivedEventArgs, MidiSession,
-    MidiVirtualDevice,
+    MidiEndpointConnectionSettings, MidiMessageProcessingPluginAddResult,
+    MidiMessageReceivedEventArgs, MidiSendMessageResults, MidiSession, MidiVirtualDevice,
 };
 use super::detect::Detected;
 use super::endpoints::{Place, Route};
@@ -38,6 +38,7 @@ use crate::app_name::app_name;
 use crate::endpoint::stream::is_stream;
 use crate::error::OpenError;
 use crate::ring::Producer;
+use crate::windows_backend::in_its_priority_class;
 
 /// The session and the open connections.
 static CONNECTIONS: Mutex<Connections> = Mutex::new(Connections {
@@ -51,14 +52,28 @@ struct Connections {
     open: BTreeMap<u64, Connection>,
 }
 
+impl Connections {
+    /// Takes out the connection to the endpoint that came as `arrival`, if
+    /// nothing is left on it.
+    ///
+    /// It closes as it drops, which takes a second or more while its device
+    /// takes nothing. So the caller drops it once the lock is free, or a port
+    /// that goes while another keeps its connection open would wait for it.
+    #[must_use]
+    fn take_unused(&mut self, arrival: u64) -> Option<Connection> {
+        let connection = self.open.get(&arrival)?;
+        let unused = connection.outputs == 0 && lock(&connection.readings).is_empty();
+        unused.then(|| self.open.remove(&arrival)).flatten()
+    }
+}
+
 /// One endpoint's open connection, which closes when it drops.
 struct Connection {
     /// The session that the connection is in.
     session: MidiSession,
     /// The connection's id, which `DisconnectEndpointConnection` takes.
     id: GUID,
-    /// The API's object for the connection, which outputs send through.
-    handle: MidiEndpointConnection,
+    outlet: Outlet,
     /// The inputs open on the connection, which its handler reads into.
     readings: Arc<Mutex<Vec<Reading>>>,
     /// How many outputs send through the connection.
@@ -72,6 +87,64 @@ impl Drop for Connection {
         // the lock of its replies' connection, and no caller holds either
         // here.
         self.session.DisconnectEndpointConnection(self.id);
+    }
+}
+
+/// The sending end of a connection, which its outputs and the replies on the
+/// app's own endpoint share.
+#[derive(Clone)]
+pub(super) struct Outlet {
+    /// The API's object for the connection.
+    handle: MidiEndpointConnection,
+    line: Arc<Line>,
+}
+
+impl Outlet {
+    fn new(handle: MidiEndpointConnection) -> Outlet {
+        Outlet {
+            handle,
+            line: Arc::default(),
+        }
+    }
+
+    /// Returns the most words that one send may hold.
+    pub(super) fn limit(&self) -> u32 {
+        self.handle.GetSupportedMaxMidiWordsPerTransmission()
+    }
+
+    /// Sends `words`, whole messages, at `stamp`, once the sends that came
+    /// before it on the connection are over.
+    pub(super) fn send(&self, stamp: u64, words: &[u32]) -> MidiSendMessageResults {
+        self.line.in_turn(|| {
+            self.handle
+                .SendMultipleMessagesWordArray(stamp, 0, words.len() as u32, words)
+        })
+    }
+}
+
+/// Lets one thread at a time send, in the order that they came.
+///
+/// The API can miss that the service read a message while another send runs on
+/// the same connection, and the send then waits for seconds. A lock alone
+/// would let the pieces of a long SysEx pass another port's note.
+#[derive(Default)]
+struct Line {
+    /// The number that the next thread takes.
+    next: AtomicU64,
+    /// The number of the thread whose turn it is.
+    turn: Mutex<u64>,
+    moved: Condvar,
+}
+
+impl Line {
+    fn in_turn<T>(&self, send: impl FnOnce() -> T) -> T {
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
+        let turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(self.moved.wait_while(turn, |turn| *turn != number));
+        let sent = send();
+        *self.turn.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.moved.notify_all();
+        sent
     }
 }
 
@@ -127,15 +200,14 @@ pub(super) fn attach(
 pub(super) fn detach(place: &Place, id: u64) -> Option<Producer> {
     let mut connections = connections();
     let connection = connections.open.get(&place.arrival)?;
-    let (producer, unused) = {
+    let producer = {
         let mut readings = lock(&connection.readings);
         let reading = readings.iter().position(|reading| reading.id == id)?;
-        let producer = readings.swap_remove(reading).producer;
-        (producer, readings.is_empty() && connection.outputs == 0)
+        readings.swap_remove(reading).producer
     };
-    if unused {
-        connections.open.remove(&place.arrival);
-    }
+    let unused = connections.take_unused(place.arrival);
+    drop(connections);
+    drop(unused);
     Some(producer)
 }
 
@@ -143,7 +215,7 @@ pub(super) fn detach(place: &Place, id: u64) -> Option<Producer> {
 /// it drops. The connection closes then if nothing else is on it.
 pub(super) struct Share {
     arrival: u64,
-    handle: MidiEndpointConnection,
+    outlet: Outlet,
 }
 
 impl Share {
@@ -165,14 +237,12 @@ impl Share {
         connection.outputs = connection.outputs.saturating_add(1);
         Ok(Share {
             arrival: place.arrival,
-            handle: connection.handle.clone(),
+            outlet: connection.outlet.clone(),
         })
     }
 
-    /// Returns the API's object for the connection, which the output sends
-    /// through.
-    pub(super) fn connection(&self) -> &MidiEndpointConnection {
-        &self.handle
+    pub(super) fn outlet(&self) -> &Outlet {
+        &self.outlet
     }
 }
 
@@ -183,9 +253,9 @@ impl Drop for Share {
             return;
         };
         connection.outputs = connection.outputs.saturating_sub(1);
-        if connection.outputs == 0 && lock(&connection.readings).is_empty() {
-            connections.open.remove(&self.arrival);
-        }
+        let unused = connections.take_unused(self.arrival);
+        drop(connections);
+        drop(unused);
     }
 }
 
@@ -216,7 +286,7 @@ pub(super) fn host(
     connection.outputs = 1;
     Ok(Share {
         arrival: place.arrival,
-        handle: connection.handle.clone(),
+        outlet: connection.outlet.clone(),
     })
 }
 
@@ -284,7 +354,14 @@ fn open(
         Some(session) => session.clone(),
         None => session.insert(detected.session(app_name())?).clone(),
     };
-    let handle = session.CreateEndpointConnection(endpoint)?;
+    // A send returns once the service has read the message. An output closes
+    // its connection right after it ended its notes, and the service drops
+    // what a connection that closes still has in its queue. The connection
+    // doesn't open itself again after its device left, because the app opens
+    // the device again.
+    let (receipt, reconnects) = (true, false);
+    let settings = MidiEndpointConnectionSettings::CreateInstance2(receipt, reconnects).ok()?;
+    let handle = session.CreateEndpointConnection2(endpoint, &settings)?;
     let id = handle
         .cast::<IMidiEndpointConnectionSource>()
         .ok()?
@@ -293,7 +370,7 @@ fn open(
     let connection = Connection {
         session,
         id,
-        handle,
+        outlet: Outlet::new(handle.clone()),
         readings: Arc::clone(readings),
         outputs: 0,
     };
@@ -301,11 +378,11 @@ fn open(
     let answers = match own {
         Own::No => None,
         Own::Endpoint { device, answers } => {
-            let added = connection.handle.AddMessageProcessingPlugin(*device);
+            let added = handle.AddMessageProcessingPlugin(*device);
             if added != MidiMessageProcessingPluginAddResult::Succeeded {
                 return None;
             }
-            answers.open(&connection.handle);
+            answers.open(&connection.outlet);
             Some(Arc::clone(answers))
         }
     };
@@ -323,7 +400,7 @@ fn open(
         })
         .map(EventRevoker::into_token)
         .is_ok();
-    if registered && connection.handle.Open() {
+    if registered && in_its_priority_class(|| handle.Open()) {
         return Some(connection);
     }
     // The replies hold the connection, so they let go of it here, or the
@@ -368,5 +445,42 @@ fn deliver(
         if let Some(words) = reading.route.pass(words) {
             reading.producer.push(at, words);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Barrier;
+
+    use super::*;
+
+    #[test]
+    fn sends_on_one_connection_go_one_at_a_time_in_the_order_that_they_came() {
+        let line = Line::default();
+        let sent = Mutex::new(Vec::new());
+        let first_is_in = Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                line.in_turn(|| {
+                    first_is_in.wait();
+                    // Every other send comes while this one runs.
+                    while line.next.load(Ordering::Relaxed) < 9 {
+                        std::thread::yield_now();
+                    }
+                    sent.lock().expect("the list").push(0);
+                });
+            });
+            first_is_in.wait();
+            for number in 1..9 {
+                let (line, sent) = (&line, &sent);
+                scope.spawn(move || {
+                    line.in_turn(|| sent.lock().expect("the list").push(number));
+                });
+                while line.next.load(Ordering::Relaxed) == number {
+                    std::thread::yield_now();
+                }
+            }
+        });
+        assert_eq!(*sent.lock().expect("the list"), Vec::from_iter(0..9));
     }
 }

@@ -1,11 +1,16 @@
 //! The sequencer's list of ports, read client by client.
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_int};
 use std::ptr;
+use std::sync::{Mutex, PoisonError};
 
 use alsa_sys as sys;
 
 use super::{Address, Caps, Client, Version, ump};
+
+/// The type of a port that is a card's own socket.
+const TYPE_HARDWARE: std::ffi::c_uint = 1 << 16;
 
 /// One port in the sequencer's list.
 #[derive(Debug, Clone)]
@@ -15,7 +20,12 @@ pub(crate) struct PortEntry {
     pub(crate) name: String,
     /// The sound card that the client stands for, if any.
     pub(crate) card: Option<u32>,
+    /// The number of the client's process.
+    pub(crate) process: Option<u32>,
     pub(crate) caps: Caps,
+    /// Whether the port is a card's own, and not a virtual card's, whose
+    /// ports lead to other programs.
+    pub(crate) is_hardware: bool,
     /// The client's MIDI version, or MIDI 1.0 if this alsa-lib has no UMP
     /// calls.
     pub(crate) version: Version,
@@ -34,6 +44,7 @@ impl Client {
                 continue;
             };
             let (client_name, card, version) = (client.name(), client.card(), client.version());
+            let process = client.process();
             port.start(number);
             while port.next(self) {
                 let Some(place) = port.number() else {
@@ -47,30 +58,14 @@ impl Client {
                     client_name: client_name.clone(),
                     name: port.name(),
                     card,
+                    process,
                     caps: port.caps(),
+                    is_hardware: port.is_hardware(),
                     version,
                 });
             }
         }
         entries
-    }
-
-    /// Returns whether the port at `at` is in the sequencer now.
-    pub(super) fn has_port(&self, at: Address) -> bool {
-        // Without memory for the query, the port counts as there.
-        let Some(info) = PortInfo::new() else {
-            return true;
-        };
-        // SAFETY: the open handle and the info that the call fills.
-        let found = unsafe {
-            sys::snd_seq_get_any_port_info(
-                self.handle,
-                c_int::from(at.client),
-                c_int::from(at.port),
-                info.0,
-            )
-        };
-        found >= 0
     }
 }
 
@@ -129,6 +124,27 @@ impl ClientInfo {
         u32::try_from(unsafe { sys::snd_seq_client_info_get_card(self.0) }).ok()
     }
 
+    /// Returns the number of the client's process, if it is a program.
+    ///
+    /// The sequencer gives the number of the thread that opened the client,
+    /// which is the process's own only for its main thread. A thread that has
+    /// ended no longer tells its process, so the first answer is kept.
+    fn process(&self) -> Option<u32> {
+        static PROCESSES: Mutex<BTreeMap<(Option<u8>, u32), u32>> = Mutex::new(BTreeMap::new());
+        // SAFETY: the info, filled.
+        let thread = u32::try_from(unsafe { sys::snd_seq_client_info_get_pid(self.0) }).ok()?;
+        let mut processes = PROCESSES.lock().unwrap_or_else(PoisonError::into_inner);
+        let process = processes.entry((self.number(), thread)).or_insert_with(|| {
+            let status =
+                std::fs::read_to_string(format!("/proc/{thread}/status")).unwrap_or_default();
+            let process = status
+                .lines()
+                .find_map(|line| line.strip_prefix("Tgid:")?.trim().parse().ok());
+            process.unwrap_or(thread)
+        });
+        Some(*process)
+    }
+
     fn version(&self) -> Version {
         ump().map_or(Version::Legacy, |ump| {
             // SAFETY: the filled info, and alsa-lib's own function.
@@ -180,6 +196,12 @@ impl PortInfo {
     fn name(&self) -> String {
         // SAFETY: the info, filled, whose name lives as long as it does.
         unsafe { text(sys::snd_seq_port_info_get_name(self.0)) }
+    }
+
+    fn is_hardware(&self) -> bool {
+        // SAFETY: the info, filled.
+        let kind = unsafe { sys::snd_seq_port_info_get_type(self.0) };
+        kind & TYPE_HARDWARE != 0
     }
 
     fn caps(&self) -> Caps {

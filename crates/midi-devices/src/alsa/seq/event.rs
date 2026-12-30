@@ -125,8 +125,8 @@ impl Client {
                 Next::Empty => return,
                 Next::Overrun => {
                     each(Incoming::Overrun);
-                    if let Some(device) = self.device
-                        && !self.has_port(device)
+                    if let Some((port, device)) = self.device
+                        && !self.is_connected(port, device)
                     {
                         each(Incoming::Announced(Change::PortLeft(device)));
                     }
@@ -191,9 +191,13 @@ impl Client {
     }
 
     /// Returns whether the client reads what came from `source`.
+    ///
+    /// Any port of the device's client counts as the device, because what
+    /// comes on a MIDI 2.0 device's group comes from that group's port, not
+    /// from the endpoint's, which is the one that opened.
     fn hears(&self, source: Address) -> bool {
         self.device
-            .is_none_or(|device| source == device || source == ANNOUNCE)
+            .is_none_or(|(_, device)| source.client == device.client || source == ANNOUNCE)
     }
 
     /// Sends `bytes`, one whole MIDI 1.0 message other than a SysEx, from
@@ -301,6 +305,11 @@ unsafe fn classify(event: *const sys::snd_seq_event_t, parser: &mut Parser) -> I
         let bytes = unsafe { std::slice::from_raw_parts(ext.ptr.cast::<u8>(), ext.len as usize) };
         return Incoming::Bytes(bytes);
     }
+    // What the kernel hands on of any other event with data outside it is an
+    // address in its sender's memory, which alsa-lib's decoder would read.
+    if ev.flags & LENGTH_MASK != 0 {
+        return Incoming::Other;
+    }
     parser
         .decode(event)
         .map_or(Incoming::Other, Incoming::Bytes)
@@ -378,5 +387,34 @@ impl Drop for Parser {
     fn drop(&mut self) {
         // SAFETY: the allocated parser, freed once.
         unsafe { sys::snd_midi_event_free(self.handle) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_event_that_points_into_another_apps_memory_is_never_read() {
+        let mut parser = Parser::new().expect("a parser");
+        let mut note = [0x90_u8, 0x3C, 0x64];
+        // The two flags beside a plain variable length, the first of them
+        // SND_SEQ_EVENT_LENGTH_VARUSR. The kernel hands on such an event with
+        // its sender's address. Here it is the test's own, so a read that is
+        // wrong finds a note rather than nothing.
+        for flags in [2 << 2, 3 << 2] {
+            // SAFETY: all zeros is a valid event.
+            let mut event: sys::snd_seq_event_t = unsafe { std::mem::zeroed() };
+            event.type_ = EVENT_SYSEX;
+            event.flags = flags;
+            event.source.client = 128;
+            event.data.ext = sys::snd_seq_ev_ext {
+                len: 3,
+                ptr: note.as_mut_ptr().cast(),
+            };
+            // SAFETY: the event lives until the next one is made.
+            let incoming = unsafe { classify(&raw const event, &mut parser) };
+            assert!(matches!(incoming, Incoming::Other), "flags {flags}");
+        }
     }
 }

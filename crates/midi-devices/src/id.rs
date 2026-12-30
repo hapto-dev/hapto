@@ -56,7 +56,11 @@ impl Direction {
 ///   service keeps a USB device's id in any socket when the device has a
 ///   serial number.
 ///
-/// Compare it, keep it and log it, but don't rely on its text.
+/// Compare it, keep it and log it, but don't rely on its text. An app that
+/// stores a choice of device stores [`as_str`](Self::as_str), the device's
+/// name and [`Devices::api`](crate::Devices::api). It looks for the id first
+/// and then for the name, because an id can change: each API has ids of its
+/// own, some devices have no serial number, and an app can rename its ports.
 ///
 /// # Examples
 ///
@@ -328,13 +332,10 @@ fn numbered_counterpart(name: &str) -> Option<String> {
 /// Returns a device for each `(name, key, data)` in `entries`, in order, each
 /// with its data. A device's id comes from its key and its place among the
 /// earlier entries with that key.
-#[cfg_attr(
-    all(not(hapto_backend), not(test)),
-    expect(
-        dead_code,
-        reason = "only a backend names a device, and this system has none"
-    )
-)]
+///
+/// The other backends, where two devices may share a key, keep each device's
+/// place with [`Places`] instead.
+#[cfg(any(windows, test))]
 pub(crate) fn named<T>(
     direction: Direction,
     entries: impl IntoIterator<Item = (String, String, T)>,
@@ -349,6 +350,39 @@ pub(crate) fn named<T>(
             (device, data)
         })
         .collect()
+}
+
+/// The place of each listed port among those with its key, kept from one read
+/// of the list to the next, so a port keeps its id when another with its key
+/// leaves. `A` is what the system knows a port by for as long as it is there.
+#[cfg(any(hapto_backend, test))]
+#[derive(Debug)]
+pub(crate) struct Places<A>(Vec<(String, A, usize)>);
+
+#[cfg(any(hapto_backend, test))]
+impl<A: PartialEq> Places<A> {
+    pub(crate) const fn new() -> Places<A> {
+        Places(Vec::new())
+    }
+
+    /// Forgets every port that `is_listed`, called with its key and address,
+    /// says is gone, which frees its place.
+    pub(crate) fn keep(&mut self, is_listed: impl Fn(&str, &A) -> bool) {
+        self.0.retain(|(key, address, _)| is_listed(key, address));
+    }
+
+    /// Returns the place of the port at `address` among those with `key`: the
+    /// one that it had, or the first free one if it is new.
+    pub(crate) fn place(&mut self, key: &str, address: A) -> usize {
+        let of_its_key = || self.0.iter().filter(|(of, ..)| of == key);
+        if let Some((.., place)) = of_its_key().find(|(_, at, _)| *at == address) {
+            return *place;
+        }
+        let is_free = |place: &usize| of_its_key().all(|(.., taken)| taken != place);
+        let place = (0..).find(is_free).unwrap_or(0);
+        self.0.push((key.to_owned(), address, place));
+        place
+    }
 }
 
 #[cfg(test)]

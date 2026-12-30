@@ -16,6 +16,8 @@
 //! - An output that pairs with an open input opens whatever the outputs'
 //!   filter says, and gets none of the plugin's own MIDI unless the filter
 //!   passes it. By default every such output opens.
+//! - An output that loses the plugin's own MIDI is told apart from one that
+//!   keeps it, whether or not it stays open for the replies.
 //! - An output that the filter of MIDI-CI's outputs refuses doesn't open as
 //!   a pair. Its input's MIDI-CI still doesn't reach the processor, and the
 //!   replies to that input go nowhere. Even while the outputs' filter opens
@@ -47,7 +49,7 @@ use hapto_midi_devices::{
 };
 use hapto_ump::{SysEx7, SysExJoin};
 
-use super::{Paired, RepliesSaid, Routes, opens, own, pairs, pairs_to_open, replies_line};
+use super::{Paired, Port, RepliesSaid, Routes, opens, own, pairs, pairs_to_open, replies_line};
 use crate::block::{Plan, Player};
 use crate::settings::Blocks;
 use crate::signal::Signal;
@@ -535,6 +537,22 @@ fn an_output_that_pairs_with_an_open_input_opens_whatever_the_filter_says() {
         !opens(&keys, false, &passes, &[]),
         "a plugin that sends none"
     );
+}
+
+#[test]
+fn an_output_that_loses_the_plugins_own_midi_is_left_out_though_its_replies_stay() {
+    let keys = Device::for_tests("Keys", Direction::Input);
+    let synth = Device::for_tests("Synth", Direction::Output);
+    let replies = [(input(0), &keys, Paired::Open(output(0), &synth))];
+    let routes = Routes::new(true);
+    routes.set([output(0), output(1)], [(input(0), output(0))]);
+    let all = vec![output(0), output(1), output(2)];
+    assert_eq!(routes.store_for_close(all, &replies), []);
+    assert_eq!(routes.paired(Port(0)), Some(output(0)));
+    let others = vec![output(1), output(2)];
+    assert_eq!(routes.store_for_close(others, &replies), [output(0)]);
+    // Another device may open in its slot before it opens again.
+    assert_eq!(routes.paired(Port(0)), None);
 }
 
 #[test]

@@ -6,7 +6,9 @@
 //! device listed for it belong to no entity, so it pairs by its name. A read
 //! of the list while endpoints come and go holds every endpoint that stays
 //! and none that has gone, and a live endpoint whose name is gone is listed
-//! with an empty name.
+//! with an empty name. A port or a client that CoreMIDI doesn't know, as
+//! after its server restarted, counts as a device that left, and the next
+//! open makes another client.
 //!
 //! They need CoreMIDI's server, which every Mac runs, but no hardware. One
 //! test, ignored, needs a device or an IAC bus. It checks each listed
@@ -27,25 +29,26 @@ use objc2_core_midi::{
     MIDIEntityGetDestination, MIDIEntityGetNumberOfDestinations, MIDIEntityGetNumberOfSources,
     MIDIEntityGetSource, MIDIEntityRef, MIDIEventList, MIDIObjectGetIntegerProperty, MIDIObjectRef,
     MIDIObjectRemoveProperty, MIDIReceivedEventList, MIDISourceCreateWithProtocol, MIDITimeStamp,
-    kMIDIPropertyName, kMIDIPropertyUniqueID,
+    kMIDIInvalidClient, kMIDIInvalidPort, kMIDIPropertyName, kMIDIPropertyUniqueID,
 };
 
 use super::endpoint::{Endpoint, Protocol};
 use super::events::{self, Outgoing};
 use super::{client, time};
 use crate::backend_tests::{frame, joined, listed, packets, read_slots_until, read_until, sysex};
+use crate::error::OpenError;
 use crate::id::Entity;
 use crate::{Device, Devices, Direction, Instant, inputs, outputs};
 
 /// A virtual source of the tests' own, which sends what a test plays, and
 /// leaves when it drops.
-struct Keys {
-    source: MIDIEndpointRef,
+pub(super) struct Keys {
+    pub(super) source: MIDIEndpointRef,
     protocol: Protocol,
 }
 
 impl Keys {
-    fn new(name: &str, protocol: Protocol) -> Keys {
+    pub(super) fn new(name: &str, protocol: Protocol) -> Keys {
         let mut source = 0;
         // SAFETY: the name lives through the call, and `source` is a place
         // for the result.
@@ -281,6 +284,43 @@ fn a_source_that_leaves_is_closed_at_the_tick() {
     });
     assert_eq!(left, std::slice::from_ref(&device));
     assert!(!inputs.is_open(device.id()));
+}
+
+#[test]
+fn a_source_keeps_its_id_when_another_with_its_name_leaves() {
+    let first = Keys::new("twin keys", Protocol::Midi1);
+    let second = Keys::new("twin keys", Protocol::Midi1);
+    let mut devices = Devices::new();
+    let twins = |devices: &Devices| -> Vec<Device> {
+        let named = |device: &&Device| device.name() == "twin keys";
+        devices.inputs().filter(named).cloned().collect()
+    };
+    let before = twins(&devices);
+    assert_eq!(before.len(), 2);
+    let (mut inputs, mut reader) = inputs(64);
+    inputs.open(&before[1]).expect("the second keys open");
+    drop(first);
+    wait_until("the first keys to leave the list", || {
+        devices.rescan();
+        twins(&devices).len() == 1
+    });
+    assert_eq!(twins(&devices), before[1..], "the second stays");
+    second.play(&[0x2090_3C64]);
+    read_until(&mut reader, |read| !read.is_empty());
+}
+
+#[test]
+fn a_client_or_a_port_that_coremidi_does_not_know_left_and_a_new_client_is_made() {
+    let made = client::get().expect("the app's client");
+    let gone = Err(OpenError::Gone);
+    assert_eq!(client::check_with(made, kMIDIInvalidPort), gone);
+    assert_eq!(client::get(), Ok(made), "a port's error keeps the client");
+    assert_eq!(client::check_with(made, kMIDIInvalidClient), gone);
+    let again = client::get().expect("another client");
+    assert_ne!(again, made);
+    // A late call with the old client must not end the new one.
+    assert_eq!(client::check_with(made, kMIDIInvalidClient), gone);
+    assert_eq!(client::get(), Ok(again));
 }
 
 #[test]

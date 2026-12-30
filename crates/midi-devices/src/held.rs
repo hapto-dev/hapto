@@ -37,9 +37,10 @@ const RELEASE: u8 = 64;
 /// so they count on one set of channels.
 ///
 /// Only a note-off or a note-on at velocity 0 turns a note off here, and only
-/// a pedal's own controller below its half way lifts it. A message that ends
-/// notes for a whole channel, such as All Notes Off, leaves the table as it
-/// is, because a plugin or a device may ignore it.
+/// a pedal's own controller at 0 lifts it, because a plugin or a device may
+/// follow a damper that is down part of the way. A message that ends notes
+/// for a whole channel, such as All Notes Off, leaves the table as it is,
+/// because a plugin or a device may ignore it.
 ///
 /// It allocates nothing once made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +67,15 @@ impl Group {
     };
 
     /// Returns the channels that hold `pedal` down, one bit each.
-    fn pedals(&mut self, pedal: Pedal) -> &mut u16 {
+    fn pedals(&self, pedal: Pedal) -> u16 {
+        match pedal {
+            Pedal::Damper => self.damper,
+            Pedal::Sostenuto => self.sostenuto,
+        }
+    }
+
+    /// Returns [`pedals`](Self::pedals) to change.
+    fn pedals_mut(&mut self, pedal: Pedal) -> &mut u16 {
         match pedal {
             Pedal::Damper => &mut self.damper,
             Pedal::Sostenuto => &mut self.sostenuto,
@@ -171,6 +180,9 @@ impl Ending {
 }
 
 impl Held {
+    /// The table with nothing held.
+    pub(crate) const EMPTY: Held = Held::new();
+
     /// Returns a table with nothing held.
     pub(crate) const fn new() -> Held {
         Held {
@@ -197,7 +209,7 @@ impl Held {
                 }
                 Midi1Message::NoteOff { note, .. } => self.note(group, channel, note, false),
                 Midi1Message::ControlChange { controller, value } => {
-                    self.pedal(group, channel, controller, value >= 64);
+                    self.pedal(group, channel, controller, value > 0);
                 }
                 _ => {}
             }
@@ -208,10 +220,31 @@ impl Held {
                 ChannelMessage::NoteOn { note, .. } => self.note(group, channel, note, true),
                 ChannelMessage::NoteOff { note, .. } => self.note(group, channel, note, false),
                 ChannelMessage::ControlChange { controller, value } => {
-                    self.pedal(group, channel, controller, value >= 0x8000_0000);
+                    self.pedal(group, channel, controller, value > 0);
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Reads one packet that the device refused but may still get, as from a
+    /// queue that is read late. What it starts is held, and what it ends stays
+    /// held.
+    ///
+    /// Thread: any. Allocates nothing.
+    #[cfg_attr(
+        not(any(hapto_backend, test)),
+        expect(dead_code, reason = "only a backend's output feed is refused")
+    )]
+    pub(crate) fn read_refused(&mut self, words: [u32; 4]) {
+        let mut started = Held::new();
+        started.read(words);
+        for (group, started) in self.groups.iter_mut().zip(&started.groups) {
+            for (keys, started) in group.notes.iter_mut().zip(&started.notes) {
+                *keys |= started;
+            }
+            group.damper |= started.damper;
+            group.sostenuto |= started.sostenuto;
         }
     }
 
@@ -238,7 +271,7 @@ impl Held {
         ) else {
             return;
         };
-        let pedals = group.pedals(pedal);
+        let pedals = group.pedals_mut(pedal);
         if down {
             *pedals |= bit(channel);
         } else {
@@ -246,50 +279,44 @@ impl Held {
         }
     }
 
-    /// Calls `send` with each [`Ending`] of what is held, `most` at most, and
-    /// holds what it ended no more.
+    /// Calls `send` with each [`Ending`] of what is held and not in `keep`,
+    /// until it returns `false` for one that wasn't taken, and holds what it
+    /// ended no more.
     ///
     /// The groups go in order. In each, the note-offs come first, by channel
     /// and key, then each sostenuto and each damper lifted, so a note that
-    /// only a pedal still holds ends as that pedal lifts. What is past `most`
+    /// only a pedal still holds ends as that pedal lifts. What wasn't taken
     /// stays held, so the next release goes on in the same order where this
     /// one stopped.
     ///
     /// Thread: any. Allocates nothing itself, but `send` may.
-    pub(crate) fn release(&mut self, most: usize, mut send: impl FnMut(Ending)) {
-        let mut left = most;
-        for (group, held) in (0..16_u8).zip(&mut self.groups) {
+    pub(crate) fn release(&mut self, keep: &Held, mut send: impl FnMut(Ending) -> bool) {
+        for (group, (held, keep)) in (0..16_u8).zip(self.groups.iter_mut().zip(&keep.groups)) {
             let mut ends = |channel: u8, what: Ended| {
-                let Some(after) = left.checked_sub(1) else {
-                    return false;
-                };
-                left = after;
                 send(Ending {
                     group,
                     channel,
                     what,
-                });
-                true
+                })
             };
-            for (channel, keys) in (0..16_u8).zip(&mut held.notes) {
-                while *keys != 0 {
-                    let note = keys.trailing_zeros() as u8;
-                    if !ends(channel, Ended::Note(note)) {
+            for (channel, (keys, keep)) in (0..16_u8).zip(held.notes.iter_mut().zip(&keep.notes)) {
+                while *keys & !keep != 0 {
+                    let note = (*keys & !keep).trailing_zeros();
+                    if !ends(channel, Ended::Note(note as u8)) {
                         return;
                     }
-                    // Clears the lowest key that is set.
-                    *keys &= keys.wrapping_sub(1);
+                    *keys &= !1_u128.wrapping_shl(note);
                 }
             }
             for pedal in [Pedal::Sostenuto, Pedal::Damper] {
-                let pedals = held.pedals(pedal);
-                while *pedals != 0 {
-                    let channel = pedals.trailing_zeros() as u8;
+                let keep = keep.pedals(pedal);
+                let pedals = held.pedals_mut(pedal);
+                while *pedals & !keep != 0 {
+                    let channel = (*pedals & !keep).trailing_zeros() as u8;
                     if !ends(channel, Ended::Pedal(pedal)) {
                         return;
                     }
-                    // Clears the lowest channel that is set.
-                    *pedals &= pedals.wrapping_sub(1);
+                    *pedals &= !bit(channel);
                 }
             }
         }
@@ -297,7 +324,7 @@ impl Held {
 
     /// Returns whether nothing is held.
     pub(crate) fn is_empty(&self) -> bool {
-        *self == Held::new()
+        *self == Held::EMPTY
     }
 }
 
@@ -338,7 +365,13 @@ mod tests {
     /// Returns each ending that a release of `most` at most sends.
     fn released_at_most(held: &mut Held, most: usize) -> Vec<Ending> {
         let mut sent = Vec::new();
-        held.release(most, |ending| sent.push(ending));
+        held.release(&Held::EMPTY, |ending| {
+            let taken = sent.len() < most;
+            if taken {
+                sent.push(ending);
+            }
+            taken
+        });
         sent
     }
 
@@ -379,13 +412,35 @@ mod tests {
     }
 
     #[test]
-    fn the_pedals_are_held_from_half_way_down_and_lifted_after_the_notes() {
+    fn a_refused_packet_starts_what_it_starts_and_ends_nothing() {
         let mut held = Held::new();
-        held.read(cc(3, SOSTENUTO, 64));
+        held.read(on(0, 60));
+        held.read_refused(midi_1(
+            0,
+            Midi1Message::NoteOff {
+                note: 60,
+                velocity: 0,
+            },
+        ));
+        held.read_refused(on(0, 64));
+        held.read_refused(cc(0, DAMPER, 127));
+        held.read_refused(cc(0, DAMPER, 0));
+        let ends = [
+            Ended::Note(60),
+            Ended::Note(64),
+            Ended::Pedal(Pedal::Damper),
+        ];
+        assert_eq!(released(&mut held), ends.map(|what| ending(0, 0, what)));
+    }
+
+    #[test]
+    fn the_pedals_are_held_until_they_are_all_the_way_up_and_lifted_after_the_notes() {
+        let mut held = Held::new();
+        held.read(cc(3, SOSTENUTO, 1));
         held.read(cc(2, DAMPER, 127));
         held.read(on(2, 48));
         held.read(cc(5, DAMPER, 100));
-        held.read(cc(5, DAMPER, 63));
+        held.read(cc(5, DAMPER, 0));
         assert_eq!(
             released(&mut held),
             [
@@ -447,9 +502,10 @@ mod tests {
         };
         held.read(voice(4, 1, note_on));
         held.read(voice(9, 1, note_on));
-        // Half way down holds the damper, and just short of it doesn't.
-        held.read(voice(4, 1, damper(0x8000_0000)));
-        held.read(voice(4, 2, damper(0x7FFF_FFFF)));
+        // The least that a damper can be down holds it.
+        held.read(voice(4, 1, damper(1)));
+        held.read(voice(4, 2, damper(u32::MAX)));
+        held.read(voice(4, 2, damper(0)));
         assert_eq!(
             released(&mut held),
             [

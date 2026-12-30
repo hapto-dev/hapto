@@ -39,7 +39,6 @@ mod pending;
 mod saved;
 mod windows;
 
-use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -52,6 +51,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
+use crate::SUCCESS;
 use crate::app::{
     EditorShown, KEEP, TICK, Wake, quit_when_stdin_closes, silence_note, tick_from_a_thread,
 };
@@ -86,7 +86,7 @@ pub(crate) fn run<P: Plugin>(
     options: &Options,
     filters: &Filters,
     api: Option<MidiApi>,
-) -> Result<ExitCode> {
+) -> Result<u8> {
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
         .context("the window's event loop")?;
@@ -183,21 +183,21 @@ pub(crate) fn run<P: Plugin>(
         return Err(reason);
     }
     match app.switch {
-        Some(_) if options.dev.is_some() => Ok(ExitCode::from(RELAUNCH)),
+        Some(_) if options.dev.is_some() => Ok(RELAUNCH),
         Some(_) => start_again(),
-        None => Ok(ExitCode::SUCCESS),
+        None => Ok(SUCCESS),
     }
 }
 
 /// Starts this app again with the same command line, for a switch of format
 /// with no `cargo hapto dev` to do it.
-fn start_again() -> Result<ExitCode> {
+fn start_again() -> Result<u8> {
     let exe = std::env::current_exe().context("the app's own path")?;
     std::process::Command::new(&exe)
         .args(std::env::args_os().skip(1))
         .spawn()
         .with_context(|| exe.display().to_string())?;
-    Ok(ExitCode::SUCCESS)
+    Ok(SUCCESS)
 }
 
 /// Returns `time` in milliseconds since 1970, 0 before it.

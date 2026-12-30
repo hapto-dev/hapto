@@ -1,7 +1,9 @@
-//! The app loads the session's saved block, and keeps a block the plugin
-//! refused as it was, rather than save the plugin's defaults over it.
+//! The app loads the session's saved block, keeps it while it runs, and keeps
+//! a block the plugin refused as it was, rather than save the plugin's defaults
+//! over it.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use hapto_host::layout::{AnyLayout, Width};
 use hapto_host::standalone::Standalone;
@@ -10,8 +12,10 @@ use hapto_host::{
 };
 use hapto_params::{Declarer, Params};
 
-use super::load_saved;
+use super::{App, load_saved};
+use crate::device::AudioSystem;
 use crate::session::Session;
+use crate::signal::Signal;
 
 #[derive(Clone)]
 struct NoParams;
@@ -105,6 +109,39 @@ fn a_block_the_plugin_takes_is_kept_as_it_changes() {
     load_saved(&mut session, &plugin);
     session.keep(b"{}".to_vec()).expect("written");
     assert_eq!(std::fs::read(dir.join("saved.json")).expect("read"), b"{}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_app_keeps_its_block_while_it_runs() {
+    let dir = session_with("while-it-runs", b"{}");
+    let mut app = App::<Quiet> {
+        audio: None,
+        system: AudioSystem::new(None, "Quiet", "dev.test.quiet").expect("an audio system"),
+        midi: None,
+        keys: None,
+        #[cfg(hapto_keyboard)]
+        keyboard: None,
+        editor: None,
+        window: None,
+        failed: None,
+        signal: Signal::Silence,
+        failing: None,
+        shows: showing(super::EditorShown::None),
+        next_tick: Instant::now(),
+        // Past the test's end, because a look opens the default output.
+        next_look: Instant::now() + Duration::from_secs(3600),
+        next_keep: Instant::now(),
+        not_kept: None,
+        session: Session::in_dir(dir.clone()).expect("opened"),
+        plugin: Standalone::new(),
+    };
+    // Nothing closes the window, as when the system ends the app.
+    let due = app.next_keep;
+    app.periodic();
+    let saved = std::fs::read(dir.join("saved.json")).expect("read");
+    assert_eq!(saved, app.plugin.save());
+    assert!(app.next_keep >= due + super::KEEP, "not at each tick");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -207,4 +244,24 @@ fn a_block_the_plugin_takes_says_nothing() {
     let plugin = Standalone::<Quiet>::new();
     assert_eq!(load_saved(&mut session, &plugin), None);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A test process that a signal ended would fail this test, and every other.
+#[cfg(unix)]
+#[test]
+#[allow(unsafe_code, reason = "the test raises signals at itself")]
+fn a_signal_asks_the_app_to_quit_and_a_second_ctrl_c_ends_it() {
+    use std::sync::atomic::Ordering;
+    super::quit_at_signals();
+    for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {
+        super::SIGNALLED.store(false, Ordering::Relaxed);
+        // SAFETY: the signal has a handler, or fails the test.
+        assert_eq!(unsafe { libc::raise(signal) }, 0);
+        assert!(super::SIGNALLED.load(Ordering::Relaxed), "signal {signal}");
+        // SAFETY: no handler is given. The answer is the action before.
+        let next = unsafe { libc::signal(signal, libc::SIG_DFL) };
+        // A terminal that closes sends SIGHUP twice, so only that one stays.
+        let ends = next == libc::SIG_DFL;
+        assert_eq!(ends, signal != libc::SIGHUP, "signal {signal}");
+    }
 }

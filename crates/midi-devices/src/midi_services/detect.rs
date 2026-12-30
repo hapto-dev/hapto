@@ -95,14 +95,15 @@ impl Detected {
     pub(crate) fn create_loopback(self, a: &str, b: &str) -> Result<windows_core::GUID, String> {
         // The service keeps a loopback's unique id across its sides, puts it
         // in each side's endpoint id, and refuses a second loopback with an
-        // id that one already has. So the id holds the test's process and a
-        // hash of side A's name: two pairs in one test get two ids, and a
-        // pair made again under the same names comes back with the same
-        // endpoint ids.
+        // id that one already has. So the id is a hash of side A's name: two
+        // pairs in one test get two ids, and a pair made again under the
+        // same names comes back with the same endpoint ids. Every run has the
+        // same ids, because Windows keeps an entry for each for good, and
+        // every app's first list takes longer with each.
         let hash = a.bytes().fold(0x811C_9DC5_u32, |hash, byte| {
             (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
         });
-        let unique = format!("hapto{}x{hash:08x}", std::process::id());
+        let unique = format!("hapto{hash:08x}");
         let side =
             |name: &str| MidiLoopbackEndpointDefinition::CreateInstance3(name, name, &unique);
         let config = MidiLoopbackCreationConfig::CreateInstance(
@@ -133,8 +134,8 @@ impl Detected {
     /// refuses it. The device lasts while a connection to its own side is
     /// open.
     ///
-    /// The service refuses a device whose product instance id another has,
-    /// and every device that the process makes after that refusal fails too.
+    /// The service ends when it is asked for a product instance id that a
+    /// device has, so the caller makes sure that none has it.
     pub(crate) fn create_virtual_device(
         self,
         config: &MidiVirtualDeviceCreationConfig,
@@ -146,12 +147,6 @@ impl Detected {
     /// which makes the app's own endpoints.
     pub(crate) fn makes_virtual_devices(self) -> bool {
         MidiVirtualDeviceManager::IsTransportAvailable()
-    }
-
-    /// Returns the id of `device`'s client side, which other apps list, or
-    /// an empty string while the service hasn't made it.
-    pub(crate) fn client_side_of(self, device: &MidiVirtualDevice) -> String {
-        MidiVirtualDeviceManager::GetAssociatedClientEndpointDeviceId(device.AssociationId())
     }
 
     /// Returns whether Windows MIDI Services is set to its Hybrid mode, in

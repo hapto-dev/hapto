@@ -1453,9 +1453,11 @@ dependencies = [
  "hapto-testkit",
  "hapto-ump",
  "hapto-webview",
+ "libc",
  "objc2-app-kit 0.3.2",
  "pipewire",
  "serde_json",
+ "windows-sys 0.61.2",
  "winit",
  "xkbcommon-dl",
 ]

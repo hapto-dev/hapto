@@ -4767,14 +4767,28 @@ against C++.
   loop's deadline is not served while a title bar is held or a window menu is
   open. The saved block is kept in a session folder, the `Standalone` folder in
   the plugin's data folder (D103), or under `cargo hapto dev` the one `--dev`
-  names, where it is also kept each second it changed and the app quits, keeping
-  it, when its stdin closes. The block is kept as the window's event loop ends,
-  however it ends, which on macOS includes the app menu's Quit, after which
-  AppKit ends the process before `run_app` returns (D120). A block the plugin
-  refuses, or one that cannot be read, is held: the session writes nothing over
-  it, so the plugin's defaults never replace the author's state, and the next
-  run tries it again. Its line says where the block is, and that deleting it
-  starts from the plugin's defaults.
+  names, where the app also quits, keeping the block, when its stdin closes. The
+  block is kept each second that it changed, or less often when it is so large
+  that a save takes over a tenth of a second, because a shutdown or a sign-out
+  of Windows ends the app without closing its window. On Linux and macOS the app
+  quits at Ctrl+C, when its terminal closes and at SIGTERM as it does when its
+  window closes, so the notes that it holds at a synth end. A second Ctrl+C or
+  SIGTERM ends it at once, in case it hangs. A second SIGHUP doesn't, because a
+  terminal that closes gives two, one from its shell and one from the system. It
+  is also kept as the window's event loop ends, however it ends, which on macOS
+  includes the app menu's Quit, after which AppKit ends the process before
+  `run_app` returns (D120). On Windows the app ends its own process once it has
+  saved and closed everything, whatever its exit code, so `App::run` never
+  returns there and nothing after it runs. Without that, a process that has used
+  WinMM hangs for good when it exits just as a MIDI device leaves, because the
+  driver's cleanup waits for a thread that the exit has already ended. It does
+  so on every run, not only after WinMM, so an author sees at once that code
+  after the call doesn't run. A block the plugin refuses, or one that cannot be
+  read, is held: the session writes nothing over it, so the plugin's defaults
+  never replace the author's state, and the next run tries it again. Its line
+  says where the block is, and that deleting it starts from the plugin's
+  defaults. A state that crashes the app, such as one that overflows the stack,
+  is kept within a second too, so the next start loads it again.
 
 The app runs only on the systems that its build script lists, which are Windows,
 Linux (D119) and macOS (D120). Elsewhere `main` says that the app doesn't run on
@@ -5191,9 +5205,16 @@ system are a boundary of their own: `unsafe` is allowed in the backend's module
 alone, under the exporters' rules.
 
 A device is named by a `DeviceId` that survives the system's renumbering. On
-WinMM it is the device's interface path, or its name for one that has none,
-such as the system's software synth, with its place among the devices that
-share that string, and its direction. Its name is kept apart, for showing.
+WinMM it is the device's interface path, or `name:` and its name for one that
+has none, such as the system's software synth, with its place among the devices
+that share that string, and its direction. Its name is kept apart, for showing.
+The ports of a MIDI 2.0 device share its path, and the device can turn one of
+them off. So each port keeps its place for as long as WinMM lists its name. An
+id can still change, because each API has ids of its own, some devices have no
+serial number and an app can rename its ports. So an app that stores a choice
+keeps the id, the name and the API, and looks for the name where the id finds
+nothing.
+
 `Devices` holds the list on the main thread, and its `tick` reads it again
 when it may have changed and tells what came and went. On WinMM a system
 notification marks the list from any thread, and the tick reads it half a
@@ -5249,9 +5270,10 @@ its end breaks a SysEx, and what came goes out as it is. So does a loss after
 the ring's newest packet, once every packet in the ring is older than the
 block, and that loss's offs then land at the block's end. A SysEx that begins
 right after a loss goes out as it comes, so the loss's offs land before it at
-its frame and not when its end comes. After a loss the
-reader drops the rest of a SysEx that the plugin has a part of, so the plugin
-never joins it whole around the hole. The reader finds each input's next
+its frame and not when its end comes. The reader keeps, for each group, whether
+the plugin has all of a SysEx so far, and drops a middle or an end that
+continues none. So the plugin never joins one whole around a hole, nor the
+front of one to the back of another. The reader finds each input's next
 message once a block and again only once it read that input.
 
 A device's close and a loss leave no note on.
@@ -5259,7 +5281,8 @@ The reader keeps a table of the
 notes, the damper and the sostenuto that each input's device holds down, 16
 groups of 16 channels by 128 keys, which allocates nothing. Each group counts
 apart, as a MIDI 2.0 device's are, and a MIDI 1.0 device's packets are all on
-group 1. When the device closes, when
+group 1. A pedal is held at any value above 0, because a plugin may follow a
+damper that is down part of the way. When the device closes, when
 the ring lost packets, which may have been its note-offs, or when the next
 device takes the input before the last one's close found room, the reader
 sends a note-off for each note held and then lifts the sostenuto and the
@@ -5298,17 +5321,22 @@ behind it, until its ring fills as the rule above says. With only MIDI clock
 behind it, that takes many seconds, and a plugin that follows the clock gets no
 tick until then.
 A message the reset sends does nothing. If the close fails, the buffers and the
-callback's state are left to the driver rather than freed under it, but the
-ring comes back, so the reader still ends what the device held and its input is
-free for the next device. A USB keyboard unplugged while open on Windows 11 was
-seen to get this. WinMM never told the input that the device left, and every
-call on the device failed, so the app closed it when the list dropped it, half
-a second after the unplug, and left 16 KB of buffers to the driver. If WinMM
-does tell the input that its device left, the device is closed at the next
-tick, and its buffers and ring are freed whatever the close answers. A driver
-that answers that a buffer is still in use holds the close for at most ten
-waits of 20 ms, across all its buffers, and five more for the close itself,
-which that keyboard took in full.
+callback's state are left to the driver rather than freed under it, but the ring
+comes back, so the reader still ends what the device held and its input is free
+for the next device. A USB keyboard unplugged while open on Windows 11 was seen
+to get this. WinMM never told the input that the device left, and every call on
+the device failed, so its close left 16 KB of buffers to the driver. So the
+input's thread asks twice a second whether WinMM still takes the input, with a
+`midiInStart`, which does nothing to one that runs, costs 26 µs and is refused
+for good once the device has left. Without it, a device that was back within the
+half second before the list is read stayed open and silent, with its notes held.
+The thread asks rather than the tick, because a stuck driver can hold up any
+call. If WinMM does tell the input that its device left, the device is closed at
+the next tick, and its buffers and ring are freed whatever the close answers. A
+driver that answers that a buffer is still in use holds the close for at most
+ten waits of 20 ms, across all its buffers, and five more for the close itself.
+A device that has left isn't waited for. A driver that holds the input's thread
+for a second is stuck, so the close calls it no more and leaves the device open.
 
 `Outputs` opens a device on the main thread and closes it there, up to 16 at
 once, and `OutputsWriter` hands each block's MIDI to every open one on the
@@ -5326,44 +5354,52 @@ group. A MIDI 1.0 device has no groups, and a MIDI 2.0 device through Windows
 MIDI Services takes each message on its own group (D124).
 
 A thread of each output's own takes each event once its time comes, at once if
-that has passed, so none goes early or is dropped for being late. The feed
-that it sends through hands the backend packets, in the MIDI that the device
-takes. For a device that takes MIDI 1.0, which on Linux and macOS is every
-device (D118, D121), it downgrades the event by the Default Translation
-(D114), and a backend that sends bytes reads them from the packets. Through
-Windows MIDI Services a MIDI 2.0 device takes the event as it is (D124).
-Either way, a device's first message always begins one that the plugin sent.
-What MIDI 1.0 has no message for is counted, and so are what finds no room, a
-message a device refuses, and a SysEx it can't take whole. A message that a
-device refuses as busy is sent once more. Once a block has handed an output
-MIDI, the writer sets the output's signal, an event whose setting never blocks,
-and it is the one call the audio thread makes. The thread waits on that signal
-while nothing waits to be sent, and for an event due later on a high-resolution
-timer of its own as well, which ends about a millisecond late, the same for
-every event, so a block's spacing holds. A wait's own timeout follows the
-system's tick, about 15.6 ms. The thread runs at the top of the normal
-priorities, so it wakes on time, and the audio thread's own priority stays
-above it.
+that has passed, so none goes early or is dropped for being late. The feed that
+it sends through hands the backend packets, in the MIDI that the device takes.
+For a device that takes MIDI 1.0, which on Linux and macOS is every device
+(D118, D121), it downgrades the event by the Default Translation (D114), and a
+backend that sends bytes reads them from the packets. Through Windows MIDI
+Services a MIDI 2.0 device takes the event as it is (D124). Either way, a
+device's first message always begins one that the plugin sent. What MIDI 1.0 has
+no message for is counted, and so are what finds no room, a message a device
+refuses, and a SysEx it can't take whole. A message that a device refuses as
+busy is sent once more. A refused note-off or pedal release goes out again
+before the next message, or every 10 ms while none comes, because its note would
+otherwise play until the output closes. A close goes on trying for 200 ms,
+unless the device has left. What the device still holds then is kept by its id
+for as long as the app runs, and the next output that opens on it ends that
+first, because a synth behind an interface that was unplugged keeps its power
+and its notes. The process keeps it rather than the `Outputs`, since the same
+unplug may take the audio device, and an app then makes its outputs anew. Once a
+block has handed an output MIDI, the writer sets the output's signal, an event
+whose setting never blocks, and it is the one call the audio thread makes. The
+thread waits on that signal while nothing waits to be sent, and for an event due
+later on a high-resolution timer of its own as well, which ends about a
+millisecond late, the same for every event, so a block's spacing holds. A wait's
+own timeout follows the system's tick, about 15.6 ms. The thread runs at the top
+of the normal priorities, so it wakes on time, and the audio thread's own
+priority stays above it.
 
 A SysEx is joined from its packets and sent whole, 256 bytes a call, which the
-thread waits on while the driver sends it, so a slow port holds up only its
-own output. One that came on another group while one was under way, or that a
-loss in the queue broke, is dropped and counted rather than sent with a hole.
-A close tells the thread to stop, which it sees between two pieces of a SysEx.
-While it waits on a piece, it resets the device, which hands the piece back,
-and waits half a second for it. A driver that never does keeps the buffer,
-which is left to it, and its device is taken as gone. The thread then ends
-what the device holds down, and the close closes the device. The close waits
-about a second for the thread and then leaves it behind, with the device and
-the output's room, so a close, the stream's stop and the app's exit never wait
-on a stuck send in the close itself. The app's tick can still hang behind one
-first, as the open question below says. The thread marks its ring read while
-it runs, however it ends.
-JUCE's standalone sends a block's MIDI from the audio thread instead, in one
-burst as the block ends, through calls that can block, so a SysEx sleeps the
-audio thread until the driver has sent its last byte. Its scheduler, which the
-standalone does not start, takes a lock and allocates on the audio thread, and
-drops what is 200 ms late.
+thread waits on while the driver sends it, so a slow port holds up only its own
+output. One that came on another group while one was under way, or that a loss
+in the queue broke, is dropped and counted rather than sent with a hole. A close
+tells the thread to stop, which it sees between two pieces of a SysEx. While it
+waits on a piece, it resets the device, which hands the piece back, and waits
+half a second for it. A driver that never does keeps the buffer, which is left
+to it, and its device is taken as gone. The thread then ends what the device
+holds down, and the close closes the device. The close waits about a second for
+the thread and then leaves it behind, with the device and the output's room, so
+a close, the stream's stop and the app's exit never wait on a stuck send in the
+close itself. When several outputs close as they drop, all of them begin before
+any is waited for, so several that hang take the time of one. The app's tick can
+still wait a second behind one first, as the open question below says. The
+thread marks its ring read while it runs, however it ends. JUCE's standalone
+sends a block's MIDI from the audio thread instead, in one burst as the block
+ends, through calls that can block, so a SysEx sleeps the audio thread until the
+driver has sent its last byte. Its scheduler, which the standalone does not
+start, takes a lock and allocates on the audio thread, and drops what is 200 ms
+late.
 
 Open: a device unplugged while a long message goes out to it. Through Windows
 10's WDM driver the send never returns, because `midiOutLongMsg`, and
@@ -5371,16 +5407,19 @@ Open: a device unplugged while a long message goes out to it. Through Windows
 device's handle.
 A close goes on past it, but a reset from another thread waits behind it, and
 so does every later WinMM call that reads the list of devices again, for good.
-The app's tick reads the list half a second after the system tells of the
-unplug, so the main thread hangs there and the window can no longer be closed.
-The app's exit goes on past the stuck send only if it begins before that read.
+So each read of WinMM's devices, for the list or for an open, runs on a thread
+of its own, and the main thread waits a second for it, or three for the first
+list. While a read that ran out of time still runs, no other begins, the list
+stays as it was last read and no device opens through WinMM. The window goes
+on, at the cost of one wait and one thread, but devices that come or go after
+that are not seen until the app starts again. On Windows 11 the driver holds
+the read up in the same way for about four seconds. Once such a read has
+ended, each later one may take ten seconds, because a driver that is slow each
+time would otherwise never bring its list.
 Short messages are safe, because once the device is gone each returns an
 error, and the list goes on.
-JUCE 9
-hangs the same way, its writer in `sendMessageNow` and its message thread once
-its notice of the change reads the list again. A fix would keep WinMM's list
-calls off the main thread, each with a time limit, and it waits for a
-decision.
+JUCE 9 hangs the same way, its writer in `sendMessageNow` and its message
+thread once its notice of the change reads the list again.
 Whether Windows ends the process while the send is stuck is not known.
 
 Each message goes out at its frame's time, and that is the only behaviour. A
@@ -5505,10 +5544,10 @@ latency to it.
 Open: a SysEx longer than an input's room goes out as it comes, so a message
 from another input cuts it, because every input shares group 1.
 
-Open: WinMM opens a device by its place in the list, which it finds by the
-device's id just before. A device that leaves between the two moves the places,
-so another device could open in its stead, and nothing checks the device that
-opened.
+WinMM opens a device by its place in the list, which it finds by the device's id
+just before. A device that comes or goes between the two moves the places, so
+the place is looked up again once the device is open. If it has moved, the open
+closes what it got and answers that the device is gone.
 
 To confirm, each chosen by one owner:
 
@@ -5969,13 +6008,15 @@ of apps across the system. An app with all 16 of its inputs and 16 of its
 outputs open holds 34 of them, with the two that read and watch the list, and an
 open that finds none left is refused for no memory.
 
-An input's client speaks the device's own MIDI version, so the kernel translates
-nothing. A MIDI 1.0 device's events become bytes through alsa-lib's MIDI event
-decoder and are read with `ByteStream` onto group 1, as WinMM's are, and each
-input's `Upgrade` translates them by D114, so a keyboard plays the same here, on
-Windows and in a host. A MIDI 2.0 device's packets go into the ring as they
-came, on their own groups, as D114 keeps every group a source has. Where the
-kernel refuses a MIDI 2.0 client, the input opens as MIDI 1.0 and the kernel
+An input's client speaks the device's own MIDI version, and a UMP client turns
+the kernel's conversion between the two protocols off, so the kernel translates
+nothing. Its own upgrade leaves a note-on at velocity 0 a note-on, which in MIDI
+2.0 starts a note. A MIDI 1.0 device's events become bytes through alsa-lib's
+MIDI event decoder and are read with `ByteStream` onto group 1, as WinMM's are,
+and each input's `Upgrade` translates them by D114, so a keyboard plays the same
+here, on Windows and in a host. A MIDI 2.0 device's packets go into the ring as
+they came, on their own groups, as D114 keeps every group a source has. Where
+the kernel refuses a MIDI 2.0 client, the input opens as MIDI 1.0 and the kernel
 translates. The UMP calls are looked up when first needed rather than linked.
 Rust links a Linux binary to bind every function it calls as the binary loads,
 so a linked UMP call would keep the app from starting on an alsa-lib older than
@@ -5985,9 +6026,17 @@ A device's `DeviceId` is built from a key for its port. A card's port is keyed
 by its card, found in sysfs so the key survives the card's renumbering, and by
 the port's number. A USB card whose device has a serial number is keyed by the
 device's vendor, product and serial, so a keyboard keeps its id in any socket;
-any other card is keyed by where it sits on its bus. A software port is keyed by
-its client's name and its own. A device's shown name is its port's, or its
-client's for a MIDI 2.0 device's endpoint.
+any other card is keyed by its controller and its socket there. The number of
+its USB bus is left out, because it follows the order in which the system found
+its controllers. A software port is keyed by `port:`, its client's name and its
+own, with `pid` in the place of its process's number, which FluidSynth puts in
+both names and each start changes. The sequencer tells only the thread that
+opened the client, so the process is looked up once, while that thread runs. Two
+keyboards whose maker gave each the same serial number share a key, and so do
+two copies of one synth. The backend tells such ports apart by a place, which
+each keeps from one read of the list to the next, so one that stays open keeps
+its id when another leaves. A device's shown name is its port's, or its client's
+for a MIDI 2.0 device's endpoint.
 
 A MIDI 2.0 device shows in the sequencer as one client with a port for the whole
 endpoint and one for each group. Where the app's clients can speak UMP, the list
@@ -5995,11 +6044,12 @@ holds the endpoint's port, so the device opens once with all its groups; where
 they cannot, it holds the groups' ports. Every port another app may subscribe to
 is listed, in each direction it allows, except the System client's. No other app
 may subscribe to the app's own ports, so no list holds one, and each reads only
-what its device sends and what the System client announces, passing over
-anything another app sends to it directly. The client that reads the list is
-kept for the app's life, since a client opened and closed for each look would
-itself mark the list changed every time. If it cannot open, the next look tries
-again, so the list fills once, say, the sequencer's module loads.
+what its device's client sends, from any of its ports, and what the System
+client announces, passing over anything another app sends to it directly. The
+client that reads the list is kept for the app's life, since a client opened and
+closed for each look would itself mark the list changed every time. If it cannot
+open, the next look tries again, so the list fills once, say, the sequencer's
+module loads.
 
 The watch, a client of the app's own, subscribes to the System client's
 announcements. Each that a port came, changed or went, or that a client changed
@@ -6013,13 +6063,21 @@ room for 2,000 waiting events, the kernel's most, where the kernel gives 200
 unless asked. A SysEx takes one event's room for each 28 bytes, so the room lets
 a dump that comes at once wait while the thread wakes. alsa-lib reads through a
 buffer made as long, so a SysEx another app sends as one event, as RtMidi and
-midir do, is never too long to read. An overrun ends any SysEx under way, on
-every group, with the part that came, and the rest of it is passed over, so the
-reader never holds a SysEx with a hole; a WinMM driver's error ends one the same
-way. The input subscribes to the System client's announcements before the
-device, so it cannot miss the news that the device's client or port went. That
-news marks the input left, and the next tick closes it. After an overrun, which
-may have dropped the news, the input asks whether the port is still there.
+midir do, is never too long to read. An overrun counts as a loss in the ring, as
+a full ring does, because the kernel drops all that waited, note-offs too. So
+the reader ends what the device held down and drops the SysEx under way.
+
+An open looks again once it is connected, whether the id still names that port,
+because a device that restarts in between leaves its address to any other, the
+app's own client among them.
+
+The input subscribes to the System client's announcements before the device, so
+it cannot miss the news that the device's client or port went. At that news the
+thread puts a close into the ring, so what the device held down ends at once,
+and marks the input left, and the next tick closes it. After an overrun, which
+may have dropped the news, the input asks whether it is still connected to the
+port. The port alone says nothing, because a device that left and came back may
+have the same address.
 
 An output's client speaks MIDI 1.0, since the output's thread downgrades each
 event, and the kernel upgrades it for a MIDI 2.0 device. The thread sends
@@ -6027,22 +6085,49 @@ through the same feed as WinMM's (D115), so each event goes at its frame's
 time, a message on a SysEx's group ends the SysEx under way there, and the
 thread keeps what the device holds down. The audio thread wakes it with a
 non-blocking eventfd; for an event due later, its wait's timeout wakes it, to
-within the system's timer slack. The kernel hands a card's port each event
-whole, and drops an event that does not fit the room left in the device's
-buffer, a page by default. So a SysEx goes out in pieces of 256 bytes, and the
-output stays no more than half a page ahead of a MIDI cable's 3,125 bytes a
-second; a device that says it is full is given time to drain. A send waits out
-that pace itself, and a close stops a SysEx between two pieces. The output
-hears the System client's announcements before it connects to the device, and
-asks after an overrun, as the input does.
+within the system's timer slack.
+
+The kernel drops an event that does not fit the room left in a card's buffer, a
+page by default. Once 200 events wait for another app, or as many as that app
+asked for, it refuses the next one and drops those that wait. It never tells the
+sender what it dropped, so the output asks the kernel what still waits at the
+port. For an app it asks before every send, with a request that alsa-lib doesn't
+offer for another client, and leaves a quarter of the app's room to other apps,
+so an app that reads seldom gets its MIDI late but whole. A card tells in its
+file in `/proc/asound`. The output stays no more than half a page ahead of a
+card, taken to drain as a MIDI cable does, at 3,125 bytes a second. It reads the
+file where that leaves no room, so a USB synth takes a dense stream as fast as
+it can, and before each piece of a SysEx, because another app's bytes may wait
+there too. Nothing tells what waits behind the kernel's own ports, such as Midi
+Through. The output stays 100 events ahead there, taken to drain 5,000 a second,
+so an app behind one loses nothing while it reads every 20 ms. A SysEx goes out
+as one event of up to 4,000 bytes, because FluidSynth takes each event for a
+whole SysEx, and because another app's message may land between two events and
+break it. To a port that speaks MIDI 2.0 it goes in pieces of 256 bytes, because
+the kernel makes each piece a packet for every 6 bytes, and a packet belongs to
+its SysEx however many events carry it. To a card whose file doesn't tell it
+goes in pieces of 256 bytes too, which fit beside what may wait. A virtual
+card's file never tells, and an app reads there, not a cable. The output stays
+768 bytes ahead of it, taken to drain 38,400 a second, so the app loses nothing
+while it reads every 80 ms. A device that says it is full is given time to
+drain. A send waits out the pace itself, unless the device has left. A close
+stops a SysEx between two pieces, and a piece of over 256 bytes that still waits
+is not sent, because the notes' ends would wait behind it longer than the close
+does. The output hears the System client's announcements before it connects to
+the device, and asks after an overrun, as the input does.
 
 A close ends the notes and pedals that the output left on, from the feed's
 table, and nothing else. The sequencer shares a device among apps, so turning
-every note off would cut off another app's notes too. The client never blocks
-in a send, the thread waits only for the pace, and a send gives up a second
-into the close, so a close ends however the device drains. An input's close
-leaves a SysEx under way with no end, and its close's mark breaks the SysEx in
-the reader (D115), as on WinMM.
+every note off would cut off another app's notes too. The client never blocks in
+a send, the thread waits only for the pace, and a send gives up a second into
+the close. The kernel then holds the thread until what a card still has waiting
+is out, up to ten seconds if the device takes nothing. The thread waits for that
+as it disconnects from the card, because while a client's close waits, no other
+client on the computer opens or closes. The app's close waits at most 1.7
+seconds from when it was asked for, enough for a cable to take what the pace
+lets wait, and leaves the thread behind after that. Outputs that close together
+have that time together. An input's close leaves a SysEx under way with no end,
+and its close's mark breaks the SysEx in the reader (D115), as on WinMM.
 
 The app opens the computer's MIDI devices through this backend on Linux (D119).
 The backend's tests make sequencer clients of their own, MIDI 1.0 and MIDI 2.0
@@ -6054,8 +6139,8 @@ cannot call into alsa-lib, so under it Linux has no backend.
 Open: MIDI 2.0 out. A MIDI 2.0 device takes the writer's MIDI 1.0, which the
 kernel upgrades by its own rules; it could take the block's MIDI 2.0 as it is.
 
-Open: a device faster than a cable, which still takes a long SysEx only at a
-cable's rate.
+Open: the kernel copies a SysEx to a card in steps of 32 bytes, so a message
+that another app sends at that very moment can still land inside it.
 
 Open: the kernel's own queue, which could stamp what comes in and time what goes
 out in place of the threads' clocks.
@@ -7016,13 +7101,24 @@ The list holds every source and destination that CoreMIDI lists, except those
 that are offline or private to the app that made them. A device's `DeviceId` is
 built from a key for its endpoint, which is the unique id that CoreMIDI gives
 the endpoint. A virtual endpoint, which an app makes, belongs to no device and
-may get a new id each time its app runs, so its key is its name. A device's
-shown name is CoreMIDI's display name for the endpoint. The list also reads
-the entity of each device's endpoint, as the entity's unique id, the endpoint's
-index among the entity's endpoints of its direction and the entity's count of
-endpoints of the other direction, by which `Device::pair_among` pairs (D115).
-Each `Device` keeps them, so a device that the app opened from an earlier read
-pairs by the same entity.
+may get a new id each time its app runs, so its key is its name. Two of one name
+are told apart by a place, which each keeps from one read of the list to the
+next, as a Linux port does (D118), so one keeps its id when the other leaves. A
+device's shown name is CoreMIDI's display name for the endpoint. The list also
+reads the entity of each device's endpoint, as the entity's unique id, the
+endpoint's index among the entity's endpoints of its direction and the entity's
+count of endpoints of the other direction, by which `Device::pair_among` pairs
+(D115). Each `Device` keeps them, so a device that the app opened from an
+earlier read pairs by the same entity.
+
+CoreMIDI gives a MIDI 2.0 device an endpoint for the whole device, and one more
+for each of its groups, for apps that speak MIDI 1.0 alone. What the device
+plays comes from both, so an app that opens every input would play each note
+twice. So the list leaves out an endpoint with one active group while it shows
+another of the same device that can send messages without a group, which only
+the one for the whole device can. That one stays, though it has one active group
+too if the device has one. macOS 14, the oldest that Hapto runs on, has both
+properties.
 
 CoreMIDI's list is read by index, and an endpoint that an app disposes of
 during a read moves every later endpoint down a place, so a read can miss one.
@@ -7037,10 +7133,22 @@ is left out. An open device's endpoint counts as left by the same rule.
 The watch is the client's notification block. It marks the list for the next
 tick at each notification that an object was added, removed or changed, that
 the setup changed, or that a driver had an I/O error, as WinMM's notice and the
-sequencer's announcements do. At a tick, an open device's endpoint is looked up
-in the list again only if CoreMIDI has sent a change notification since the last
-lookup, and the device closes at that tick if the endpoint has left the list. An
-output also counts as left once a send finds its destination gone.
+sequencer's announcements do. The notifications may never come, because another
+library in the app may have made the process's first client on a thread that
+runs no run loop, and none come once CoreMIDI's server has ended. So the list is
+also read every two seconds, as where a system has no notices. At a tick, an
+open device's endpoint is looked up in the list again only if CoreMIDI has sent
+a change notification or the list was read since the last lookup, and the
+device closes at that tick if the endpoint has left the list. An output also
+counts as left once a send finds its destination, its port or the app's client
+gone.
+
+A driver can hang or end CoreMIDI's server. So the app waits three seconds at
+most for its client, once, and reads no device until it has one, since no device
+opens without it. Five seconds after a refusal it asks again, without waiting. A
+client that CoreMIDI no longer knows, as after the server restarted, is replaced
+at the next open, and the devices, whose old refs went with it, open again as
+devices that left and came back.
 
 An input's port receives the source's own MIDI version, which the endpoint's
 protocol property gives, so CoreMIDI translates nothing. A MIDI 1.0 source's
@@ -7053,12 +7161,16 @@ of packets on a high-priority thread of its own. The block takes a lock that a
 close also takes, so CoreMIDI's thread can wait briefly for a close, and then
 pushes the packets into the input's ring. Each packet keeps the time that
 CoreMIDI stamped it with, converted from the system's host time to the crate's
-clock, rather than the time the block ran. A list that CoreMIDI hands a block
-may hold a packet longer than the 64 words its type declares, so the backend
-reads each packet by its own word count. A close disposes of the port and takes
-the ring back from the block, so a call that comes after it finds nothing to
-push to. A SysEx under way is left with no end, because the close's mark in the
-ring breaks it in the reader, as on Windows and Linux.
+clock, rather than the time the block ran. An app that sends ahead of time
+stamps its packets with the time that they are to play at, which is kept up to a
+second ahead. What comes after such a packet on its input waits for it. A list
+that CoreMIDI hands a block may hold a packet longer than the 64 words its type
+declares, so the backend reads each packet by its own word count. A close
+disposes of the port and takes the ring back from the block, so a call that
+comes after it finds nothing to push to. A SysEx under way is left with no end,
+because the close's mark in the ring breaks it in the reader, as on Windows and
+Linux. The block is never freed, because nothing says whether CoreMIDI frees its
+copy in the dispose while a call of it still runs.
 
 An output's thread waits on a dispatch semaphore until the next event in its
 ring is due or the audio thread signals it. The audio thread signals it without
@@ -7070,14 +7182,16 @@ SysEx's group, and keeps what the device holds down. The thread hands CoreMIDI
 each message at once, in an event list of its own, and each SysEx in lists of
 its own. A list holds at most 64 KiB, the most that CoreMIDI takes, so a longer
 SysEx goes out across lists, and a SysEx's packets hold no other message, as
-CoreMIDI asks. Every message goes on group 1, as it would if sent as bytes to a
-MIDI 1.0 device, and CoreMIDI upgrades the lists by its own rules for a MIDI 2.0
-device. Unlike the ALSA backend's output, it paces nothing, and whether a slow
-device keeps up is unchecked, as an Open below says. A close stops the thread,
-which first ends the notes and pedals that the output left on, and nothing else,
-because CoreMIDI shares a device among apps, as the sequencer does on Linux. The
-close then disposes of the port. `MIDIFlushOutput` is never called, because on
-the Mac mini it sent the destination a System Reset.
+CoreMIDI asks. To a MIDI 1.0 device every message goes on group 1, as it would
+if sent as bytes. To the endpoint for a whole MIDI 2.0 device each goes on its
+own group, because the list shows no other way to the device's groups, and
+CoreMIDI upgrades the lists by its own rules. Unlike the ALSA backend's output,
+it paces nothing, and whether a slow device keeps up is unchecked, as an Open
+below says. A close stops the thread, which first ends the notes and pedals that
+the output left on, and nothing else, because CoreMIDI shares a device among
+apps, as the sequencer does on Linux. The close then disposes of the port.
+`MIDIFlushOutput` is never called, because on the Mac mini it sent the
+destination a System Reset.
 
 The backend's tests make virtual endpoints through the app's own client, which
 stand in for devices. These are MIDI 1.0 and MIDI 2.0 sources and MIDI 1.0
@@ -7108,7 +7222,10 @@ macOS has no backend under Miri.
 The app's own UMP endpoint (D158) is a `MIDIUMPMutableEndpoint` on macOS 15
 and later, made on the main thread alone, as Apple asks. The list leaves out
 its source and destination, and an output on it sends MIDI 2.0 alone, each
-message on its group and stamped with the host's time.
+message on its group and stamped with the host's time. When the endpoint drops,
+its outputs end their notes before its source goes, because nothing can be sent
+on it afterwards, and a DAW would hold the notes. The drop waits for them for
+200 ms at most, and they take well under one.
 
 Open: MIDI 2.0 out, as on Linux. A MIDI 2.0 device takes the writer's MIDI 1.0,
 which CoreMIDI upgrades by its own rules.
@@ -7128,11 +7245,6 @@ had made, both when the two ran over SSH and when they ran as launch agents, but
 a process's own sources were listed straight away. It is unchecked whether this
 also holds in a desktop session, where it would hide every other app's virtual
 ports from the app.
-
-Open: if other code in the app, such as a plugin's code in the dev host, makes a
-CoreMIDI client before Hapto does, CoreMIDI delivers the notifications on that
-code's thread, so the list follows changes only if that thread runs its run
-loop.
 
 Open: whether a slow device drops part of a long SysEx that is sent to it at
 once. No device here could check it.
@@ -7167,6 +7279,11 @@ To confirm, the choices made beyond the owners' for the list's reads:
   endpoint whose name can't be read with an empty name, the name read first.
   The alternative was leaving out an endpoint whose name can't be read, which
   drops a live endpoint whose app removed its name
+
+To confirm, the times chosen for a server that hangs or ends: three seconds for
+the app's client, five seconds before it asks again after a refusal, and half a
+second between the lookups of the app's own endpoint. The second that a stamp
+may lie ahead of now is chosen too.
 
 **Alternatives.**
 
@@ -7251,18 +7368,21 @@ runs in the multithreaded apartment, which then stays for the process, so no
 COM reference outlives it. It starts the service when the
 service isn't running.
 
-The first list waits for the thread to start the service and for both
-watchers to find what is there, so a list through the backend holds the
-devices from the start, as a list through WinMM does. On the test guest that
-took about a third of a second, and about a second when the service had to
-start, against 12 ms and 0.67 s for a list through WinMM. The API's own
-`FindAll` took as long. The wait lasts three seconds at most. If the service
-fails in that time, or hasn't listed its devices by then, `with_api` returns
-an `ApiError` and `Devices::new` reads through WinMM. Later lists don't wait.
-Nothing joins the thread, so neither a list that drops nor the app's exit
-waits for it, and a panic on the thread is kept as the service's state. Once
-the thread has found that a watcher has stopped, `with_api` returns an
-`ApiError`, so a later list can read through WinMM.
+The first list waits for the thread to start the service and for both watchers
+to find what is there, so a list through the backend holds the devices from the
+start, as a list through WinMM does. On the test guest that took about a third
+of a second, and about a second when the service had to start, against 12 ms
+and 0.67 s for a list through WinMM. The API's own `FindAll` took as long. The
+wait lasts three seconds at most. The thread looks for the service up to five
+times over a second, because one look can fail while the service runs. If the
+service fails in that time, or hasn't listed its devices by then, `with_api`
+returns an `ApiError` and `Devices::new` reads through WinMM. Later lists don't
+wait, whether the service listed its devices or the wait ran out, because a
+service that hangs would otherwise hold the main thread at each of them.
+Nothing joins the thread, so neither a list that drops nor the app's exit waits
+for it, and a panic on the thread is kept as the service's state. Once the
+thread has found that a watcher has stopped, `with_api` returns an `ApiError`,
+so a later list can read through WinMM.
 
 The watchers keep what a list reads. The API calls their handlers on
 thread-pool threads of the app's own process. Each one
@@ -7323,7 +7443,9 @@ session.
 An endpoint has one connection while any of its inputs or outputs is open,
 which they share. The connection opens with the first of them, on the thread
 that opens it, and closes with the last, so no backend thread holds it,
-because the API's objects can be used from any thread. A connection is kept
+because the API's objects can be used from any thread. The backend's lock is
+free while a connection closes, because the service takes a second or more to
+close one whose queue is full. A connection is kept
 by its endpoint's arrival, which is new each time the endpoint comes. So an
 endpoint that went and came back opens on a new connection, even while an
 output that was open on the old one hasn't closed yet. The first input is on
@@ -7352,18 +7474,40 @@ Unless the PC sets `UseMMCSS` in Windows MIDI Services' registry key, which is
 off by default, Microsoft's thread that receives a connection's messages sets
 the whole app's priority class to realtime, or to high without an
 administrator's rights, and never puts it back. WinMM on a PC with the service
-runs the same code, so an app gets it from either API, as the test guest
-showed. Hapto leaves it as it is.
+runs the same code, so an app gets it from either API. A busy window would then
+keep every other program off its core, so Hapto puts the class back once the
+device is open. That takes nothing from the MIDI: Microsoft's thread and an
+output's set a priority of their own, which is as high in the normal class as
+in the high one.
 
 Each output has a thread of its own, as a WinMM output has, which sends each
 event through D115's feed when it is due, with the connection's
 `SendMultipleMessagesWordArray`, for the service to send at once. Each
-message goes in a send of its own. A SysEx goes whole, in as few sends as the
-connection's limit on the words of one send allows, and each send holds whole
-packets. The first send that fails drops the rest, and so does a close, which
-the thread sees between two sends. In Microsoft's code, a send that finds the
-service's queue full waits up to a second for room. One that still finds it
-full is made once more, as a WinMM send is to a device that says it is busy.
+message goes in a send of its own. A SysEx goes in sends of whole packets, of
+at most 170 words each, which a synth on a DIN cable takes in a sixth of a
+second. The first send that fails drops the rest, and so does a close, which
+the thread sees between two sends.
+
+The connection asks the API to return from a send once the service has read the
+message, which takes about 21 µs on the output's own thread. Without that,
+messages wait in the service's queue, and the service drops the ones that still
+wait when the connection closes, the note-offs of the close among them. So what
+a slow device hasn't taken yet waits in the output's own room, and a SysEx dump
+has to fit there. In Microsoft's code, a send that finds the queue full waits
+up to a second for room, and for its receipt until the service has read nothing
+for one second, or four in newer versions. A send that gets neither counts as
+refused. Such a message can still reach the device, so the output holds the
+notes and pedals that it starts, and ends them later.
+
+Sends on one connection take turns, in the order that they came, the replies on
+the app's own endpoint too. Microsoft's code can miss the receipt of one of two
+sends that run at once, and the ports of an interface share a connection. That
+port then stood still for up to four seconds. A turn costs a port 0.1 to 0.2 ms
+at a chord of four notes on two ports at once, and about 1 ms on six, and more
+for each further note. A connection for each port would cost less, but the
+service closes one connection at a time, so a port would again wait a second for
+another device that closes slowly.
+
 What an output sends follows what its endpoint takes:
 
 - A MIDI 1.0 cable gets D114's downgrade, as a WinMM port does, on the
@@ -7440,9 +7584,18 @@ app's SysEx on the same group, and no device here has measured what a long
 SysEx does to a slow MIDI 1.0 cable through the service. So how an output
 sends a long SysEx is undecided.
 
-Open: an open or a close holds the backend's lock while it calls into the
-service, so a service that stalls stalls the thread that opens or closes a
-device, and every other open and close through the backend.
+Open: an open holds the backend's lock while it calls into the service, so a
+service that stalls stalls every other open and close through the backend. An
+open and a close of an input call into the service on the main thread, with no
+limit on the wait.
+
+Open: the service keeps about 7,900 short messages for an app that stands
+still, as in a debugger. It then drops the newest and tells neither side, so a
+note whose note-off is among them sounds on until its input closes.
+
+Open: when Windows' device enumeration fails while the app runs, a list that is
+already there never changes again. Only a later `Devices::new` reads through
+WinMM.
 
 **Alternatives.** The alternatives were:
 
@@ -11758,23 +11911,36 @@ was, so the example gain has no new code.
   declares MIDI-CI, no block on group 1 for a plugin that replies to
   MIDI-CI, and `with_endpoint` for a plugin that takes and sends no MIDI.
 - **The product instance id.** The app makes it from the plugin's id, each
-  character other than an ASCII letter, a digit, `-` and `_` made a `-`, cut to
-  30 characters, or `hapto` for an id with no character left. A second copy
-  of the app that runs at once takes `-2`, a third `-3`, and so on to `-9`.
+  character other than an ASCII letter, a digit and `-` made a `-`, or `hapto`
+  for an id with no character left. One longer than 30 characters is cut and
+  ends in a hash of the plugin's id, so two plugins of one maker whose ids begin
+  alike don't share one. The app's first copy adds `_1`, a second that runs at
+  once `_2`, and so on to `_9`. When a device goes, the service removes every
+  device whose id begins with that device's id. So no copy's id begins
+  another's, and no id that the app makes holds a second `_`, so none begins
+  another app's.
   Windows MIDI Services keeps the first 32 characters of an id, in lower
   case, in the virtual device's ids, takes no other character, and refuses a
-  second device whose id it keeps the same as one's. After such a refusal
-  every virtual device that the process makes fails, as the test guest
-  showed, so the device layer checks the id as the service keeps it against
-  the service's list and the app's own endpoints first, and returns `Taken`.
-  Microsoft's fix, which refuses the second device alone, reaches Windows 11
-  25H2 and later through Windows Update in the first quarter of 2027. The
-  check stays, because a computer without the update still fails.
-  The cut to 30 leaves each copy's id to `-9` its own there. On macOS an id
+  second device whose id it keeps the same as one's. Until Windows has
+  Microsoft's fix, the service ends at such a request, and every app loses its
+  MIDI devices. So the device layer first asks Windows whether it has a device
+  with the id as the service keeps it, and returns `Taken` if so. The service's
+  list isn't enough, because a device comes into it later than it is made and
+  leaves it before the service lets the id go. A named mutex gives one app of
+  the user's session at a time the turn to ask and to make the device, so two
+  copies that start together can't both find an id free. An app that was
+  waiting as another ended in its turn waits 100 ms more, because the service
+  may still be making that app's device. Microsoft's fix, which refuses the
+  second device alone, reaches Windows 11 25H2 and later through Windows Update
+  in the first quarter of 2027. The check stays, because a computer without the
+  update still fails.
+  The cut to 30 leaves each copy's id to `_9` its own there. On macOS an id
   that another app's endpoint has is `Taken` too. An id that the author gives
-  holds for every copy, so a second copy offers no endpoint.
+  holds for every copy, so a second copy offers no endpoint, and the author
+  chooses one that no other product's id begins with.
 - **The app's other copies.** The app leaves the endpoints of its other
-  copies, whose ids are its own with `-2` to `-9`, out of what it follows, so
+  copies, whose ids differ from its own in the number alone, out of what it
+  follows, so
   two copies never read each other's MIDI. `endpoint_devices` finds them: on
   Windows by the id that the service puts in a device's own id, for Windows
   MIDI Services' devices and WinMM's ports alike, and on macOS by the tag on
@@ -11786,14 +11952,16 @@ was, so the example gain has no new code.
   whether the app's devices are read through Windows MIDI Services or WinMM.
   The service makes a device side, which only the app opens, a client side,
   which other apps list and open, and MIDI 1.0 ports for the client side,
-  which apps on WinMM open. The backend finds the client side through the
-  device's association id, and tells a gone endpoint's client side from
+  which apps on WinMM open. The backend finds the client side by the product
+  instance id in its id, and tells a gone endpoint's client side from
   another app's later one with the same id by the arrival in the list that it
-  first saw. The device lasts while the app's connection to its device side
-  is open. Its input and output share that connection, which closes once the
-  endpoint and every input and output on it have gone. A device whose device
-  side never opened keeps its id in the service while the process lives, so
-  the id stays `Taken` for the next try. Microsoft's API replies for the
+  first saw. `VirtualEndpoint::new` returns once the list holds the client
+  side, or refuses the endpoint after two seconds without it, because no other
+  app could open it. The device lasts while the app's connection to its
+  device side is open. Its input and output share that connection, which
+  closes once the endpoint and every input and output on it have gone. A
+  device whose device side never opened keeps its id in the service until the
+  service restarts, so the id stays `Taken`. Microsoft's API replies for the
   device, from the configuration that made it, which declares the count of
   blocks, to an Endpoint Discovery and to a Function Block Discovery for a
   block that the device has, and keeps both from the connection. Every other
@@ -11883,8 +12051,10 @@ was, so the example gain has no new code.
   started. A refusal is tried three times in a row at most, so a refusal
   that lasts never freezes the window again and again, and then a line says
   that the app tries no more. On the test guest the service refused the
-  first try after a restart and took the next. On macOS the app never makes
-  its endpoint again, because CoreMIDI never removes it while the app runs.
+  first try after a restart and took the next. On macOS the endpoint goes when
+  CoreMIDI's server ends, and the app makes it again in the same way. It
+  counts as gone once CoreMIDI has listed its source and no longer does,
+  which the app looks up twice a second at most.
 - **The dev host.** It offers no endpoint, and a line on the terminal says so,
   because it sends none of the plugin's MIDI-CI to the devices yet (D148).
 - **Lines.** A line says that the app offers the endpoint, with its name and
@@ -11892,7 +12062,7 @@ was, so the example gain has no new code.
   again, one that it tries no more, and one for the manufacturer ID `0x7D`.
 
 Built so far: the endpoint on Windows MIDI Services, which the test guest runs
-through `scripts/run-midi-services-tests.sh`, 31 tests in all, a MIDI-CI
+through `scripts/run-midi-services-tests.sh`, 35 tests in all, a MIDI-CI
 Discovery and a Profile Inquiry through it to a plugin's responder among
 them, and on CoreMIDI, whose test binary runs its tests on the main thread
 without libtest's harness. All of them pass on a Mac with macOS 26.3, one
@@ -11935,10 +12105,9 @@ Discovery still declare the right direction to an app that asks over UMP.
 
 Open: on macOS 15, CoreMIDI's manager keeps a dropped endpoint in its list
 until the app quits, which removes its client's objects, though no source or
-destination is left for another app to open. This matters only within one
-process, because on macOS the app never makes its endpoint again, since
-`is_gone` is always false there, and each copy of the app is a process of
-its own. A test that waits in vain for a dropped endpoint to go says what
+destination is left for another app to open. So an id counts as taken only by an
+endpoint whose source CoreMIDI still lists, and the app can make its endpoint
+again. A test that waits in vain for a dropped endpoint to go says what
 turning it off and disposing its source and destination returned, whether
 they are still CoreMIDI's objects and listed, and whether the manager still
 lists it.
@@ -11992,8 +12161,8 @@ To confirm, the choices made in the implementation beyond the owners':
 - the author's mistakes panicking as the app starts. The alternative was a
   line and no endpoint, which the style guide keeps for failures that
   depend on data
-- the product instance id from the plugin's id, cut to 30 characters, or
-  `hapto`, with `-2` to `-9` for later copies. The alternatives were a new
+- the product instance id from the plugin's id, 30 characters at most, or
+  `hapto`, with `_1` to `_9` for the copies. The alternatives were a new
   random id for each run, which a DAW can't recognise again, the process's
   id, an id kept in the app's data folder, and a cut to 32 on Windows alone,
   where copies' ids collide

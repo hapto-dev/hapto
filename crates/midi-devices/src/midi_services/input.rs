@@ -5,14 +5,13 @@ use super::connections;
 use super::detect::detect;
 use super::endpoints::Place;
 use crate::error::OpenError;
-use crate::id::{Device, DeviceId};
+use crate::id::{Device, Direction};
 use crate::ring::Producer;
 
 /// An input, which reads into its ring while open, and closes when it
 /// drops.
 #[derive(Debug)]
 pub(crate) struct Input {
-    device: DeviceId,
     /// Where the device was in the service when it opened.
     place: Place,
     /// The input's number on its endpoint's connection.
@@ -31,11 +30,7 @@ impl Input {
             return Err((OpenError::Gone, Some(producer)));
         };
         let reading = connections::attach(detected, &place, producer)?;
-        Ok(Input {
-            device: device.id().clone(),
-            place,
-            reading,
-        })
+        Ok(Input { place, reading })
     }
 
     /// Returns whether the device left while open. It has if the list no
@@ -43,7 +38,7 @@ impl Input {
     /// connection that it was open on, or if the app's own endpoint that it
     /// reads has gone.
     pub(crate) fn has_left(&self) -> bool {
-        !super::holds(&self.device, &self.place)
+        !super::holds(Direction::Input, &self.place)
     }
 
     /// Closes the device and returns its ring's producer.

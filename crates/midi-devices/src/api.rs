@@ -24,6 +24,12 @@ use std::fmt;
 #[non_exhaustive]
 pub enum MidiApi {
     /// WinMM, the MIDI 1.0 API that every Windows has.
+    ///
+    /// A process that has used it can hang for good when it exits just as a
+    /// device leaves, because the driver's cleanup then waits for a thread that
+    /// the exit has ended. An app avoids that when it saves and closes
+    /// everything, and then ends itself with Windows' `TerminateProcess`, as
+    /// `hapto-standalone`'s `App` does.
     Winmm,
     /// Windows MIDI Services, which carries MIDI 2.0, on Windows 11 25H2 and
     /// later.
@@ -73,8 +79,9 @@ pub enum ApiError {
     /// Windows MIDI Services is set to its Legacy mode, which turns the
     /// service off.
     LegacyMode,
-    /// The Windows MIDI service is missing, turned off or didn't start, or
-    /// the backend can't follow its devices.
+    /// The system's MIDI service is missing or turned off, it didn't start,
+    /// didn't answer or refused the app, or the backend can't follow its
+    /// devices.
     ServiceOff,
     /// The Windows MIDI service hadn't listed its devices after three
     /// seconds. A later list can still read through it once it has.
@@ -96,7 +103,8 @@ impl fmt::Display for ApiError {
             }
             ApiError::LegacyMode => "Windows MIDI Services is set to its Legacy mode",
             ApiError::ServiceOff => {
-                "the Windows MIDI service is missing, turned off or didn't start"
+                "the system's MIDI service is missing or turned off, or it didn't start, \
+                 didn't answer or refused the app"
             }
             ApiError::TimedOut => {
                 "the Windows MIDI service hadn't listed its devices after three seconds"

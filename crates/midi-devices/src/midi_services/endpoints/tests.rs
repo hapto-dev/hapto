@@ -107,6 +107,30 @@ fn a_midi_2_endpoint_is_one_device_in_each_direction_that_it_carries() {
 }
 
 #[test]
+fn a_place_holds_until_its_device_goes_or_its_endpoint_comes_anew() {
+    let mut found = Found::new();
+    let four = |cables| endpoint("four", "Four Port", Kind::Midi1(cables));
+    let (a, b) = (cable("A", 0, Flow::In), cable("B", 1, Flow::Both));
+    found.endpoints.add(four(vec![a, b]));
+    let at = |group| Place {
+        endpoint: "four".to_owned(),
+        route: Route::Cable(group),
+        arrival: 0,
+    };
+    assert!(found.holds(Direction::Input, &at(0)));
+    assert!(!found.holds(Direction::Output, &at(0)), "A only sends");
+    assert!(found.holds(Direction::Output, &at(1)));
+    found.endpoints.update(four(vec![cable("A", 0, Flow::In)]));
+    assert!(!found.holds(Direction::Output, &at(1)), "B went");
+    let mut anew = four(vec![cable("A", 0, Flow::In)]);
+    anew.arrival = 1;
+    found.endpoints.remove("four");
+    assert!(!found.holds(Direction::Input, &at(0)), "the endpoint went");
+    found.endpoints.add(anew);
+    assert!(!found.holds(Direction::Input, &at(0)), "and came back");
+}
+
+#[test]
 fn blocks_that_flow_both_ways_together_carry_both_and_no_blocks_carry_both() {
     assert_eq!(Flow::of([Flow::In, Flow::In]), Flow::In);
     assert_eq!(Flow::of([Flow::In, Flow::Out]), Flow::Both);

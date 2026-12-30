@@ -124,6 +124,24 @@ impl Routes {
         slots(bits)
     }
 
+    /// Stores the routes as [`store`](Self::store) does, before outputs close,
+    /// and returns each output that the plugin's own MIDI went to and that
+    /// `own` leaves out. That output closes even if it opens again for the
+    /// replies, so until then the replies don't go to its slot either. Thread:
+    /// main.
+    pub(crate) fn store_for_close(
+        &self,
+        own: Vec<OutputSlot>,
+        pairs: &[Pair<'_>],
+    ) -> Vec<OutputSlot> {
+        let left: Vec<OutputSlot> = self.own().filter(|slot| !own.contains(slot)).collect();
+        let closes = |paired| matches!(paired, Paired::Open(slot, _) if left.contains(&slot));
+        let mut pairs = pairs.to_vec();
+        pairs.retain(|&(.., paired)| !closes(paired));
+        self.store(own, &pairs);
+        left
+    }
+
     /// Returns the outputs that the plugin's own MIDI goes to.
     fn own(&self) -> impl Iterator<Item = OutputSlot> {
         slots(self.own.load(Ordering::Relaxed))

@@ -56,7 +56,7 @@ pub(crate) use output::Output;
 
 use crate::ApiError;
 use crate::endpoint::own_key;
-use crate::id::{Device, DeviceId};
+use crate::id::{Device, DeviceId, Direction};
 use crate::marks::Mark;
 use endpoints::Place;
 
@@ -74,10 +74,10 @@ fn place(id: &DeviceId) -> Option<Place> {
     own::place(id).or_else(|| watch::place(id))
 }
 
-/// Returns whether the device `id` is still at `place`, as the list or the
-/// app's own endpoint that holds it says.
-fn holds(id: &DeviceId, place: &Place) -> bool {
-    own::holds(place).unwrap_or_else(|| watch::holds(id, place))
+/// Returns whether the device in `direction` is still at `place`, as the list
+/// or the app's own endpoint that holds it says.
+fn holds(direction: Direction, place: &Place) -> bool {
+    own::holds(place).unwrap_or_else(|| watch::holds(direction, place))
 }
 
 /// Starts the backend thread the first time, and waits up to [`LISTING`] for

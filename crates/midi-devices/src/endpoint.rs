@@ -343,8 +343,8 @@ pub enum BlockDirection {
 pub enum EndpointError {
     /// The crate makes no endpoint on this system, such as Linux.
     NotOnThisSystem,
-    /// Windows MIDI Services can't be used, for this reason, and only it
-    /// makes an endpoint on Windows.
+    /// The system's MIDI service can't be used, for this reason. On Windows
+    /// only Windows MIDI Services makes an endpoint.
     Api(ApiError),
     /// CoreMIDI makes an app's own endpoint on macOS 15 and later.
     OldMacOs,
@@ -422,15 +422,13 @@ impl Error for EndpointError {}
 /// what came in on the input go back out on the output. The endpoint replies
 /// to UMP Stream messages itself, and none of them reaches an input.
 ///
-/// The endpoint goes when this drops, when the app ends, and on Windows when
-/// the MIDI service restarts. On Windows the service keeps it until the
-/// input and output open on it have closed too, which they do at their next
-/// tick after the drop. [`is_gone`](Self::is_gone) says when the service
-/// removed it, and then a new one can be made in its place. On macOS
-/// 15, CoreMIDI's list of UMP endpoints may keep a dropped endpoint until the
-/// app quits, with no source or destination left for another app to open,
-/// which matters only within one process, because on macOS the app never
-/// makes its endpoint again and each copy of the app is a process of its own.
+/// The endpoint goes when this drops, when the app ends, and when the system's
+/// MIDI service restarts. On Windows the service keeps it until the input and
+/// output open on it have closed too, which they do at their next tick after
+/// the drop. [`is_gone`](Self::is_gone) says when the system removed it, and
+/// then a new one can be made in its place. On macOS 15, CoreMIDI's list of
+/// UMP endpoints may keep a dropped endpoint until the app quits, with no
+/// source or destination left for another app to open.
 ///
 /// Thread: main. It stays on the thread that made it.
 ///
@@ -527,7 +525,7 @@ impl VirtualEndpoint {
     }
 
     /// Returns whether the system has removed the endpoint, as Windows MIDI
-    /// Services does when it restarts.
+    /// Services and CoreMIDI do when they restart.
     ///
     /// The endpoint's input and output close at their next tick, and a new
     /// endpoint can be made in its place.

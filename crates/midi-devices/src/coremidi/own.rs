@@ -32,7 +32,8 @@
 //! macOS 15 kept the endpoint's source and destination, and its place in the
 //! manager's list, after the endpoint was turned off and released, until
 //! the app quit. So when the endpoint drops, the app also disposes its
-//! source and destination after it turns it off.
+//! source and destination after it turns it off. Before that, each output
+//! on the endpoint ends its notes, which nothing could end afterwards.
 //!
 //! CoreMIDI sometimes refuses to register an endpoint's blocks or to turn it
 //! on with `kMIDINotPermitted`, as on macOS 15 just after another endpoint
@@ -48,12 +49,13 @@
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
@@ -72,12 +74,22 @@ use hapto_ump::Packets;
 
 use super::endpoint::{Endpoint as Source, Protocol};
 use super::events::{self, Outgoing};
+use super::signal::Signal;
 use super::{client, time};
+use crate::api::ApiError;
 use crate::endpoint::stream::{Replies, is_stream};
 use crate::endpoint::{BlockDirection, EndpointError, EndpointInfo, FunctionBlock, own_key};
 use crate::error::OpenError;
-use crate::id::DeviceId;
+use crate::id::{Device, DeviceId, Direction};
 use crate::ring::Producer;
+use crate::worker::Stop;
+
+/// How long an endpoint that drops waits for its outputs to end their notes,
+/// which takes them well under a millisecond.
+const OUTPUTS_WAIT: Duration = Duration::from_millis(200);
+
+/// How long passes before an endpoint's source is looked up again.
+const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 /// Why an endpoint isn't made off the main thread.
 pub(super) const OFF_MAIN_THREAD: &str = "on macOS the endpoint must be made on the main thread, \
@@ -104,9 +116,27 @@ pub(super) struct Shared {
     dropped: AtomicBool,
     /// The input open on the endpoint, which the block reads into.
     reading: Mutex<Option<Producer>>,
+    /// The outputs that opened on the endpoint.
+    outputs: Mutex<Vec<OpenOutput>>,
     replies: Replies,
     /// The list that the replies go out in, allocated once.
     answer: Mutex<Outgoing>,
+}
+
+/// What an endpoint that drops ends one of its outputs with.
+struct OpenOutput {
+    /// Tells the output's thread to end its notes and return.
+    stop: Stop,
+    wake: Arc<Signal>,
+    /// Disconnects as the thread returns.
+    ended: mpsc::Receiver<()>,
+}
+
+impl OpenOutput {
+    /// Returns whether the output's thread still runs.
+    fn is_running(&self) -> bool {
+        self.ended.try_recv() != Err(mpsc::TryRecvError::Disconnected)
+    }
 }
 
 impl std::fmt::Debug for Shared {
@@ -163,15 +193,53 @@ impl Shared {
         // it and keeps no pointer to it. The source may be disposed while
         // this runs, as the endpoint drops, and CoreMIDI looks a ref up and
         // returns an error for one that is gone.
-        let status = unsafe { MIDIReceivedEventList(source, list.as_list()) };
-        if status == 0 {
-            Ok(())
-        } else {
-            Err(OpenError::System(status.cast_unsigned()))
+        client::check(unsafe { MIDIReceivedEventList(source, list.as_list()) })
+    }
+
+    /// Adds an output, whose thread ends its notes and returns once `stop` is
+    /// set and `wake` has woken it, and returns what the thread is to hold
+    /// until then.
+    pub(super) fn add_output(&self, stop: Stop, wake: Arc<Signal>) -> mpsc::Sender<()> {
+        let (running, ended) = mpsc::channel();
+        let mut outputs = lock(&self.outputs);
+        outputs.retain(OpenOutput::is_running);
+        outputs.push(OpenOutput { stop, wake, ended });
+        running
+    }
+
+    /// Has every output end its notes and close, and waits for them at most
+    /// [`OUTPUTS_WAIT`].
+    fn end_outputs(&self) {
+        let outputs = std::mem::take(&mut *lock(&self.outputs));
+        for output in &outputs {
+            output.stop.set();
+            output.wake.set();
+        }
+        let until = Instant::now() + OUTPUTS_WAIT;
+        for output in &outputs {
+            // Nothing is ever sent, so this returns as the thread ends.
+            let _ = output
+                .ended
+                .recv_timeout(until.saturating_duration_since(Instant::now()));
         }
     }
 
-    /// Returns whether the endpoint has been dropped.
+    /// Returns the endpoint's source or destination, as another app's input
+    /// or output.
+    fn side(&self, direction: Direction) -> Source {
+        let side = match direction {
+            Direction::Input => &self.source,
+            Direction::Output => &self.destination,
+        };
+        Source(side.load(Ordering::Acquire))
+    }
+
+    /// Returns whether CoreMIDI lists the endpoint's source.
+    fn is_listed(&self) -> bool {
+        Source::all(Direction::Input).contains(&self.side(Direction::Input))
+    }
+
+    /// Returns whether the endpoint has been dropped, or CoreMIDI removed it.
     pub(super) fn is_dropped(&self) -> bool {
         self.dropped.load(Ordering::Acquire)
     }
@@ -205,6 +273,23 @@ pub(super) fn find(id: &DeviceId) -> Option<Arc<Shared>> {
         .iter()
         .find(|shared| shared.key == key && !shared.is_dropped())
         .cloned()
+}
+
+/// Returns the id of the device that another app opens for `side`, an own
+/// endpoint's source or destination. No device in the app's list has such an
+/// id, so only a test that asked for the device opens it.
+fn others_id(side: Source, direction: Direction) -> DeviceId {
+    DeviceId::new(direction, &format!("own side:{}", side.0), 0)
+}
+
+/// Returns the source or destination that `id`, as [`others_id`] makes one,
+/// names.
+pub(super) fn others_side(direction: Direction, id: &DeviceId) -> Option<Source> {
+    own()
+        .iter()
+        .filter(|shared| !shared.is_dropped())
+        .map(|shared| shared.side(direction))
+        .find(|side| others_id(*side, direction) == *id)
 }
 
 /// Returns whether `endpoint` is the source or destination of one of the
@@ -270,8 +355,10 @@ pub(crate) struct Endpoint {
     shared: Arc<Shared>,
     /// CoreMIDI's endpoint, which `drop` releases inside a pool.
     endpoint: ManuallyDrop<Retained<MIDIUMPMutableEndpoint>>,
-    /// The block that reads what other apps send, which CoreMIDI calls.
-    _receive: RcBlock<dyn Fn(NonNull<MIDIEventList>, *mut c_void)>,
+    /// When the source was last looked up, and whether CoreMIDI has listed it
+    /// yet.
+    looked: Cell<(Instant, bool)>,
+    is_down: Cell<bool>,
 }
 
 impl std::fmt::Debug for Endpoint {
@@ -296,20 +383,21 @@ impl Endpoint {
         }
         // The app's client comes first, as for a list, so CoreMIDI's
         // notifications reach its thread.
-        client::get()
-            .map_err(|why| refused(&format!("made no client for the app: {why}"), None))?;
+        client::get().map_err(|_| EndpointError::Api(ApiError::ServiceOff))?;
         let key = info.product_instance_id.clone();
         // Another app's endpoint with the id is in the manager's list, which
         // a DAW reads and joins endpoints in by their ids.
         // An endpoint of another copy of the app tags its sides at once,
         // where the manager may list it only later.
+        // The manager may keep one that was dropped, whose source is gone.
+        let sources = Source::all(Direction::Input);
         let taken = own()
             .iter()
             .any(|shared| shared.key == key && !shared.is_dropped())
             || Source::is_tagged(&key)
-            || listed_endpoints()
-                .iter()
-                .any(|endpoint| endpoint.product_instance_id == key);
+            || listed_endpoints().iter().any(|endpoint| {
+                endpoint.product_instance_id == key && sources.contains(&Source(endpoint.source))
+            });
         if taken {
             return Err(EndpointError::Taken);
         }
@@ -319,6 +407,7 @@ impl Endpoint {
             destination: AtomicU32::new(0),
             dropped: AtomicBool::new(false),
             reading: Mutex::new(None),
+            outputs: Mutex::default(),
             replies: Replies::new(info),
             answer: Mutex::new(Outgoing::new(Protocol::Midi2)),
         });
@@ -338,7 +427,11 @@ impl Endpoint {
                     events::for_each_packet(list, |stamp, words| receiving.receive(stamp, words));
                 }
             });
-        let endpoint = match autoreleasepool(|_| made(info, &receive, &shared)) {
+        let made = autoreleasepool(|_| made(info, &receive, &shared));
+        // As for an input's block, CoreMIDI doesn't say whether it frees its
+        // copy while a call of it still runs.
+        std::mem::forget(receive);
+        let endpoint = match made {
             Ok(endpoint) => endpoint,
             Err(why) => {
                 shared.dropped.store(true, Ordering::Release);
@@ -346,26 +439,43 @@ impl Endpoint {
                 return Err(why);
             }
         };
+        let is_there = shared.is_listed();
         Ok(Endpoint {
             shared,
             endpoint: ManuallyDrop::new(endpoint),
-            _receive: receive,
+            looked: Cell::new((Instant::now(), is_there)),
+            is_down: Cell::default(),
         })
     }
 
-    /// Returns whether CoreMIDI has removed the endpoint, which it never does
-    /// while the app's client lives.
+    /// Returns whether CoreMIDI has removed the endpoint, as it does when its
+    /// server ends. The source is looked up once each [`LOOK_AGAIN`] at most,
+    /// because the app asks at every tick, and no notification comes from a
+    /// server that has ended.
     pub(crate) fn is_gone(&self) -> bool {
-        false
+        let (looked, was_there) = self.looked.get();
+        if looked.elapsed() >= LOOK_AGAIN {
+            let is_there = self.shared.is_listed();
+            self.looked.set((Instant::now(), was_there || is_there));
+            if was_there && !is_there {
+                self.shared.dropped.store(true, Ordering::Release);
+            }
+        }
+        self.shared.is_dropped()
     }
 
     /// Returns the devices that other apps open for the endpoint, which the
     /// app's own list leaves out.
-    pub(crate) fn others_devices(&self) -> Vec<crate::Device> {
-        super::others_devices(|endpoint| {
-            endpoint.0 == self.shared.source.load(Ordering::Acquire)
-                || endpoint.0 == self.shared.destination.load(Ordering::Acquire)
-        })
+    pub(crate) fn others_devices(&self) -> Vec<Device> {
+        [Direction::Input, Direction::Output]
+            .into_iter()
+            .map(|direction| (direction, self.shared.side(direction)))
+            .filter(|(direction, side)| Source::all(*direction).contains(side))
+            .map(|(direction, side)| {
+                let name = side.name().unwrap_or_default();
+                Device::new(others_id(side, direction), name, direction)
+            })
+            .collect()
     }
 
     /// Returns whether the endpoint holds exactly `blocks`, as a
@@ -382,13 +492,15 @@ impl Endpoint {
 }
 
 impl Endpoint {
-    /// Turns the endpoint off, which takes it from CoreMIDI's list of UMP
-    /// endpoints, then disposes its source and destination, once, and
-    /// returns what each step returned.
+    /// Has the endpoint's outputs end their notes, turns the endpoint off,
+    /// which takes it from CoreMIDI's list of UMP endpoints, then disposes
+    /// its source and destination, once, and returns what each step returned.
     fn take_down(&self) -> String {
-        if self.shared.dropped.swap(true, Ordering::AcqRel) {
+        if self.is_down.replace(true) {
             return "the endpoint was taken down before".to_owned();
         }
+        self.shared.end_outputs();
+        self.shared.dropped.store(true, Ordering::Release);
         autoreleasepool(|_| {
             let off = match set_enabled(&self.endpoint, false) {
                 Ok(()) => "turning it off returned no error".to_owned(),

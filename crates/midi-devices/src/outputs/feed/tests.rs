@@ -3,26 +3,39 @@
 //! endpoint gets MIDI 2.0 alone, with MIDI 1.0 upgraded and no utility or UMP
 //! Stream message.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hapto_ump::{SysEx7, SysExForm};
 
 use super::*;
+use crate::id::Direction;
 use crate::ring::{Producer, ring};
 
 const START: Instant = Instant::from_nanos(1_000_000_000);
+
+/// Returns the id of a device that no other test has, because what a device
+/// still holds is kept by its id for the whole process.
+fn any_device() -> DeviceId {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let place = NEXT.fetch_add(1, Ordering::Relaxed);
+    DeviceId::new(Direction::Output, "test", place)
+}
 
 /// A device that takes every message, and records each as its bytes.
 #[derive(Default)]
 struct Device {
     sent: Vec<Vec<u8>>,
-    /// Whether it refuses every message other than a SysEx.
-    refuses: bool,
+    /// How many more messages other than a SysEx it refuses.
+    refuses: usize,
+    /// Whether it was unplugged.
+    left: bool,
 }
 
 impl ByteSink for Device {
     fn short(&mut self, bytes: &[u8]) -> bool {
-        if self.refuses {
+        if self.refuses > 0 {
+            self.refuses -= 1;
             return false;
         }
         self.sent.push(bytes.to_vec());
@@ -32,6 +45,10 @@ impl ByteSink for Device {
     fn sysex(&mut self, bytes: &mut Vec<u8>) -> bool {
         self.sent.push(bytes.clone());
         true
+    }
+
+    fn has_left(&self) -> bool {
+        self.left
     }
 }
 
@@ -52,6 +69,10 @@ impl Sink for Packets {
     fn sysex(&mut self, group: u8, bytes: &mut Vec<u8>) -> bool {
         self.sysex.push((group, bytes.clone()));
         true
+    }
+
+    fn has_left(&self) -> bool {
+        false
     }
 }
 
@@ -86,7 +107,7 @@ fn rig(room: usize) -> (Producer, Consumer, Feed, Device) {
     (
         producer,
         consumer,
-        Feed::new(Takes::Midi1),
+        Feed::new(any_device(), Takes::Midi1),
         Device::default(),
     )
 }
@@ -160,13 +181,148 @@ fn a_note_off_that_the_device_refused_is_sent_again_at_the_close() {
     let (mut producer, mut ring, mut feed, mut device) = rig(8);
     producer.push(START, note_on(60));
     run(&mut feed, &mut ring, START, &mut device);
-    device.refuses = true;
+    device.refuses = usize::MAX;
     producer.push(START, note_off(60));
     run(&mut feed, &mut ring, START, &mut device);
     assert_eq!(ring.dropped(), 1, "the refusal is counted");
-    device.refuses = false;
+    device.refuses = 0;
     feed.close(&ring, &mut device);
     assert_eq!(device.sent, [vec![0x90, 60, 0x7F], vec![0x80, 60, 64]]);
+}
+
+#[test]
+fn a_note_off_or_a_lifted_pedal_that_the_device_refused_goes_out_once_it_takes_one() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    for words in [note_on(60), note_on(64), damper(u32::MAX)] {
+        producer.push(START, words);
+    }
+    run(&mut feed, &mut ring, START, &mut device);
+    device.sent.clear();
+    device.refuses = usize::MAX;
+    producer.push(START, note_off(60));
+    producer.push(START, damper(0));
+    // The thread looks again soon, though no event waits.
+    let next = run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(next, Next::After(AGAIN));
+    device.refuses = 0;
+    producer.push(START, note_on(60));
+    let next = run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(next, Next::Signal, "nothing is left to send");
+    assert_eq!(
+        device.sent,
+        [
+            vec![0x80, 60, 64],
+            vec![0xB0, 64, 0],
+            // The key that is struck again, after its last note ended.
+            vec![0x90, 60, 0x7F],
+        ],
+        "and 64 plays on"
+    );
+}
+
+#[test]
+fn a_refused_note_off_that_goes_out_again_leaves_the_pedal_down() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    producer.push(START, note_on(60));
+    producer.push(START, damper(u32::MAX));
+    run(&mut feed, &mut ring, START, &mut device);
+    device.sent.clear();
+    device.refuses = 1;
+    producer.push(START, note_off(60));
+    run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(device.sent, [vec![0x80, 60, 64]]);
+}
+
+#[test]
+fn a_loss_while_the_device_is_busy_ends_its_notes_once_it_takes_one() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(2);
+    producer.push(START, note_on(60));
+    producer.push(START, note_on(64));
+    run(&mut feed, &mut ring, START, &mut device);
+    device.sent.clear();
+    for _ in 0..3 {
+        producer.push(START, note_on(67));
+    }
+    // The first note-off, then the two events that the ring had room for.
+    device.refuses = 3;
+    run(&mut feed, &mut ring, START, &mut device);
+    run(&mut feed, &mut ring, START, &mut device);
+    let ended: Vec<u8> = device.sent.iter().map(|sent| sent[1]).collect();
+    assert_eq!(ended, [60, 64, 67], "and the key that it may still get");
+}
+
+#[test]
+fn a_refused_note_or_pedal_that_the_device_may_still_get_ends_at_the_close() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    device.refuses = 2;
+    producer.push(START, note_on(60));
+    producer.push(START, damper(u32::MAX));
+    run(&mut feed, &mut ring, START, &mut device);
+    assert_eq!(device.sent, [[0; 0]; 0], "it plays on for the player");
+    feed.close(&ring, &mut device);
+    assert_eq!(device.sent, [vec![0x80, 60, 64], vec![0xB0, 64, 0]]);
+}
+
+#[test]
+fn a_step_that_sent_something_has_the_thread_look_again_before_it_waits() {
+    // A send may wait for the device, and take the signal of an event or a
+    // stop that came meanwhile.
+    let (mut producer, mut ring, mut feed, mut device) = rig(1);
+    producer.push(START, note_on(60));
+    producer.push(START, note_on(62));
+    assert_eq!(feed.step(&mut ring, START, &mut device), Next::Now);
+    device.refuses = 1;
+    let after_a_loss = feed.step(&mut ring, START, &mut device);
+    assert_eq!(after_a_loss, Next::Now, "the loss of key 62");
+    let after_the_note_off = feed.step(&mut ring, START, &mut device);
+    assert_eq!(device.sent, [vec![0x90, 60, 127], vec![0x80, 60, 0x40]]);
+    assert_eq!(after_the_note_off, Next::Now);
+    assert_eq!(feed.step(&mut ring, START, &mut device), Next::Signal);
+}
+
+#[test]
+fn a_close_tries_a_busy_device_again_and_one_that_left_no_more() {
+    for (refuses, left, ended) in [(5, false, 2), (usize::MAX, true, 0)] {
+        let (mut producer, mut ring, mut feed, mut device) = rig(8);
+        producer.push(START, note_on(60));
+        producer.push(START, note_on(64));
+        run(&mut feed, &mut ring, START, &mut device);
+        device.sent.clear();
+        (device.refuses, device.left) = (refuses, left);
+        let start = std::time::Instant::now();
+        feed.close(&ring, &mut device);
+        assert_eq!(device.sent.len(), ended);
+        assert_eq!(ring.dropped(), 2 - ended as u64, "what stays on counts");
+        if left {
+            assert!(start.elapsed() < CLOSE_TRIES / 2, "without a wait");
+        }
+    }
+}
+
+#[test]
+fn what_a_device_still_held_ends_as_an_output_opens_on_it_again() {
+    let (mut producer, mut ring, mut feed, mut device) = rig(8);
+    producer.push(START, note_on(60));
+    producer.push(START, damper(u32::MAX));
+    run(&mut feed, &mut ring, START, &mut device);
+    // An interface that is unplugged, and later back. Its synth plays on. The
+    // system still answers that each message was sent.
+    device.left = true;
+    feed.close(&ring, &mut device);
+    let mut back = Device::default();
+    let mut open = |id: DeviceId| {
+        run(
+            &mut Feed::new(id, Takes::Midi1),
+            &mut ring,
+            START,
+            &mut back,
+        );
+        std::mem::take(&mut back.sent)
+    };
+    assert_eq!(open(any_device()), [[0; 0]; 0], "another device");
+    let endings = [vec![0x80, 60, 64], vec![0xB0, 64, 0]];
+    assert_eq!(open(feed.device.clone()), endings);
+    assert_eq!(open(feed.device.clone()), [[0; 0]; 0], "they ended once");
 }
 
 #[test]
@@ -255,7 +411,7 @@ fn a_byte_device_counts_every_groups_notes_on_one_set_of_channels() {
 #[test]
 fn a_midi_2_device_gets_each_packet_as_it_came_and_its_notes_end_on_their_group() {
     let (mut producer, mut ring) = ring(8);
-    let (mut feed, mut device) = (Feed::new(Takes::Midi2), Packets::default());
+    let (mut feed, mut device) = (Feed::new(any_device(), Takes::Midi2), Packets::default());
     producer.push(START, NOTE_ON_GROUP_4);
     // A per-note pitch bend, which MIDI 1.0 has no message for.
     let bend = [0x4360_3C00, 0x8000_0000, 0, 0];
@@ -271,7 +427,10 @@ fn a_midi_2_device_gets_each_packet_as_it_came_and_its_notes_end_on_their_group(
 #[test]
 fn a_midi_1_packet_device_gets_the_downgrade_on_each_messages_group() {
     let (mut producer, mut ring) = ring(8);
-    let (mut feed, mut device) = (Feed::new(Takes::Midi1Packets), Packets::default());
+    let (mut feed, mut device) = (
+        Feed::new(any_device(), Takes::Midi1Packets),
+        Packets::default(),
+    );
     producer.push(START, NOTE_ON_GROUP_4);
     run(&mut feed, &mut ring, START, &mut device);
     feed.close(&ring, &mut device);
@@ -285,7 +444,7 @@ fn a_midi_1_packet_device_gets_the_downgrade_on_each_messages_group() {
 #[test]
 fn a_packet_device_gets_a_sysex_whole_with_its_group() {
     let (mut producer, mut ring) = ring(8);
-    let (mut feed, mut device) = (Feed::new(Takes::Midi2), Packets::default());
+    let (mut feed, mut device) = (Feed::new(any_device(), Takes::Midi2), Packets::default());
     producer.push(
         START,
         SysEx7::new(2, SysExForm::Start, &[1, 2, 3, 4, 5, 6]).words(),
@@ -299,7 +458,7 @@ fn a_packet_device_gets_a_sysex_whole_with_its_group() {
 #[test]
 fn a_feed_set_to_other_midi_sends_the_next_event_and_its_endings_in_it() {
     let (mut producer, mut ring) = ring(8);
-    let (mut feed, mut device) = (Feed::new(Takes::Midi2), Packets::default());
+    let (mut feed, mut device) = (Feed::new(any_device(), Takes::Midi2), Packets::default());
     producer.push(START, NOTE_ON_GROUP_4);
     run(&mut feed, &mut ring, START, &mut device);
     feed.set_takes(Takes::Midi1Packets);
@@ -321,7 +480,10 @@ fn a_feed_set_to_other_midi_sends_the_next_event_and_its_endings_in_it() {
 #[test]
 fn the_apps_own_endpoint_gets_midi_1_upgraded_and_no_utility_or_stream_message() {
     let (mut producer, mut ring) = ring(8);
-    let (mut feed, mut device) = (Feed::new(Takes::Midi2Only), Packets::default());
+    let (mut feed, mut device) = (
+        Feed::new(any_device(), Takes::Midi2Only),
+        Packets::default(),
+    );
     // A MIDI 1.0 note-on at velocity 100, a JR Timestamp and an Endpoint
     // Info Notification, as a plugin may send them.
     producer.push(START, [0x2090_3C64, 0, 0, 0]);

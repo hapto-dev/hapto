@@ -7,12 +7,14 @@
 //! plays and takes, they check that each packet names the slot of its
 //! input, and that a send to one slot reaches that port alone.
 
+use std::time::Duration;
+
 use hapto_testkit::sync::wait_until;
 use hapto_ump::Event;
 
-use super::seq::{Caps, Client, Incoming, Parser, Streams, Version};
+use super::seq::{ANNOUNCE, Caps, Client, Incoming, Parser, Streams, Version};
 use crate::backend_tests::{joined, listed, packets, read_slots_until, read_until, sysex};
-use crate::{Devices, Direction, Instant, inputs, outputs};
+use crate::{Device, Devices, Direction, Instant, inputs, outputs};
 
 /// A test's own device, a client with one port that any app may subscribe
 /// to, which leaves when it drops.
@@ -236,6 +238,54 @@ fn a_midi_2_devices_packets_reach_the_block_unchanged_on_their_groups() {
 }
 
 #[test]
+fn a_midi_2_device_is_heard_from_the_port_of_each_group() {
+    // Its client has a port for the whole endpoint, which is the one listed,
+    // and one for each group, which what comes on the group comes from.
+    let endpoint = Caps::READ | Caps::SUBS_READ | Caps::UMP_ENDPOINT;
+    let Some(keys) = Fake::open("MIDI 2.0", endpoint, Version::UmpMidi2) else {
+        eprintln!("skipped: this alsa-lib or kernel has no UMP");
+        return;
+    };
+    let mut keys = keys;
+    let group = keys
+        .client
+        .port("Group 1", Caps::READ | Caps::SUBS_READ)
+        .expect("a port of the test's own");
+    let (mut inputs, mut reader) = inputs(1024);
+    let name = super::seq::client_name().to_string_lossy();
+    inputs
+        .open(&listed(&name, Direction::Input))
+        .expect("the test's keys open");
+    let note = [0x4090_3C00, 0xC800_0000, 0, 0];
+    keys.client
+        .send_packet(group, note)
+        .expect("the sequencer takes it");
+    let read = read_until(&mut reader, |read| !read.is_empty());
+    assert_eq!(read[0].words, note);
+}
+
+#[test]
+fn a_midi_1_note_on_at_velocity_0_from_a_midi_2_app_ends_the_note() {
+    let Some(mut keys) = Fake::midi2_keys("velocity 0 keys") else {
+        eprintln!("skipped: this alsa-lib or kernel has no UMP");
+        return;
+    };
+    let (mut inputs, mut reader) = inputs(1024);
+    inputs
+        .open(&listed("velocity 0 keys", Direction::Input))
+        .expect("the test's keys open");
+    // MIDI 1.0 in UMP: key 60 on, then on again at velocity 0.
+    for note in [0x2090_3C64, 0x2090_3C00] {
+        keys.client
+            .send_packet(keys.port, [note, 0, 0, 0])
+            .expect("the sequencer takes it");
+    }
+    let read = read_until(&mut reader, |read| read.len() >= 2);
+    let statuses: Vec<u32> = read.iter().map(|event| event.words[0] >> 16).collect();
+    assert_eq!(statuses, [0x4090, 0x4080], "a note-on, then a note-off");
+}
+
+#[test]
 fn a_device_that_leaves_is_closed_at_the_tick() {
     let keys = Fake::keys("leaving keys");
     let device = listed("leaving keys", Direction::Input);
@@ -249,6 +299,111 @@ fn a_device_that_leaves_is_closed_at_the_tick() {
     });
     assert_eq!(left, std::slice::from_ref(&device));
     assert!(!inputs.is_open(device.id()));
+}
+
+#[test]
+fn a_key_that_is_down_as_its_keyboard_leaves_ends_without_a_tick() {
+    let mut keys = Fake::keys("unplugged keys");
+    let device = listed("unplugged keys", Direction::Input);
+    let (mut inputs, mut reader) = inputs(64);
+    inputs.open(&device).expect("the test's keys open");
+    keys.play(&[0x90, 0x3C, 100]);
+    read_until(&mut reader, |read| !read.is_empty());
+    drop(keys);
+    let read = read_until(&mut reader, |read| !read.is_empty());
+    assert_eq!(read[0].words[0], 0x4080_3C00, "the note-off");
+    assert_eq!(
+        reader.dropped(),
+        0,
+        "the keyboard sent nothing that was lost"
+    );
+}
+
+#[test]
+fn a_key_whose_end_was_lost_ends_with_the_loss() {
+    let mut keys = Fake::keys("overrun keys");
+    let device = listed("overrun keys", Direction::Input);
+    let (mut inputs, mut reader) = inputs(64);
+    inputs.open(&device).expect("the test's keys open");
+    keys.play(&[0x90, 0x3C, 100]);
+    read_until(&mut reader, |read| !read.is_empty());
+    // One event that is longer than the input's room, so the kernel drops
+    // it and all that waits by the thread's next read, the note-off too.
+    assert!(keys.client.send_sysex(keys.port, &sysex(60_000)).is_err());
+    keys.play(&[0x80, 0x3C, 64]);
+    let read = read_until(&mut reader, |read| !read.is_empty());
+    assert_eq!(read[0].words[0], 0x4080_3C00, "the note-off");
+    assert_eq!(reader.dropped(), 1);
+}
+
+#[test]
+fn a_device_that_came_back_behind_an_overrun_counts_as_left() {
+    let mut keys = Fake::keys("replugged keys");
+    let device = keys
+        .client
+        .ports()
+        .into_iter()
+        .find(|entry| entry.name == "replugged keys")
+        .expect("the test's keys")
+        .address;
+
+    let input = Client::open(Streams::Input, Version::Legacy).expect("a client");
+    let own = input.port("in", Caps::WRITE | Caps::NO_EXPORT);
+    let own = own.expect("a port of the test's own");
+    let mut input = input.for_device(own, device);
+    input.connect_from(own, ANNOUNCE).expect("the news");
+    input.connect_from(own, device).expect("the keys");
+    let mut parser = Parser::new().expect("a parser");
+    let mut read = || {
+        let (mut overran, mut left) = (false, false);
+        input.read(&mut parser, |incoming| match incoming {
+            Incoming::Overrun => overran = true,
+            Incoming::Announced(change) => left |= change.ends(device),
+            _ => {}
+        });
+        (overran, left)
+    };
+    // One event that is longer than the input's room.
+    let mut overrun = || keys.client.send_sysex(keys.port, &[1; 60_000]).is_err();
+    assert!(overrun());
+    assert_eq!(read(), (true, false), "the keys are still connected");
+    assert!(overrun());
+    keys.client.delete_port(keys.port).expect("the keys leave");
+    let back = keys
+        .client
+        .port("replugged keys", Caps::READ | Caps::SUBS_READ)
+        .expect("a port of the test's own");
+    assert_eq!(back, keys.port, "it comes back at the same address");
+    assert_eq!(read(), (true, true));
+}
+
+#[test]
+fn a_port_keeps_its_id_when_another_with_its_names_leaves() {
+    // As two copies of one synth, or two keyboards of one serial number.
+    let first = Fake::keys("twin keys");
+    let mut second = Fake::keys("twin keys");
+    let mut devices = Devices::new();
+    let twins = |devices: &Devices| -> Vec<Device> {
+        let twins = devices
+            .inputs()
+            .filter(|device| device.name() == "twin keys");
+        twins.cloned().collect()
+    };
+    let before = twins(&devices);
+    assert_eq!(before.len(), 2);
+    let (mut inputs, mut reader) = inputs(64);
+    inputs.open(&before[1]).expect("the second keys open");
+    drop(first);
+    devices.rescan();
+    assert_eq!(twins(&devices), before[1..], "the second stays");
+    second.play(&[0x90, 0x3C, 100]);
+    read_until(&mut reader, |read| !read.is_empty());
+    // The next one takes the place that is free.
+    let _third = Fake::keys("twin keys");
+    devices.rescan();
+    let mut after = twins(&devices);
+    after.sort_by(|a, b| a.id().cmp(b.id()));
+    assert_eq!(after, before);
 }
 
 #[test]
@@ -282,6 +437,129 @@ fn an_output_sends_a_long_sysex_whole_and_its_close_ends_the_note_it_left_on() {
     assert!(outputs.close(device.id()));
     assert_eq!(synth.heard(|heard| heard.len() >= 3), [0x80, 0x3C, 0x40]);
     assert_eq!(synth.taken(), Vec::<u8>::new());
+}
+
+#[test]
+fn a_burst_of_note_offs_reaches_a_synth_whose_room_is_the_kernels_own() {
+    // Three times the 200 events that the kernel holds for an app that asks
+    // for no more, past which it drops all that the app hasn't read.
+    let mut synth = Fake::synth("burst synth");
+    let device = listed("burst synth", Direction::Output);
+    let (mut outputs, mut writer) = outputs(1024);
+    outputs.open(&device).expect("the test's synth opens");
+    let note_offs: Vec<Event> = (0..600)
+        .map(|at| Event::new(0, [0x2080_0040 | (at % 128) << 8, 0, 0, 0]))
+        .collect();
+    writer.write(Instant::now(), 48_000.0, &note_offs);
+    let heard = synth.heard(|heard| heard.len() >= 600 * 3);
+    let keys: Vec<u8> = heard.chunks(3).map(|message| message[1]).collect();
+    assert!(keys.iter().copied().eq((0..600).map(|at| (at % 128) as u8)));
+}
+
+#[test]
+fn an_app_that_reads_ten_times_a_second_gets_every_message() {
+    // Between two reads, each of these is more than the 200 events that the
+    // kernel holds for the app.
+    let mut synth = Fake::synth("slow synth");
+    let device = listed("slow synth", Direction::Output);
+    let (mut outputs, mut writer) = outputs(4096);
+    outputs.open(&device).expect("the test's synth opens");
+    let notes: Vec<Event> = (0..300)
+        .map(|at| Event::new(0, [0x2090_0040 | (at % 128) << 8, 0, 0, 0]))
+        .collect();
+    let long = packets(0, &sysex(12_000));
+    let short: Vec<Event> = (0..150).flat_map(|_| packets(0, &sysex(8))).collect();
+    for (events, bytes) in [(notes, 900), (long, 12_002), (short, 150 * 10)] {
+        writer.write(Instant::now(), 48_000.0, &events);
+        let mut heard = 0;
+        let started = Instant::now();
+        while heard < bytes && Instant::now().since(started) < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(100));
+            heard += synth.taken().len();
+        }
+        assert_eq!(heard, bytes);
+    }
+}
+
+#[test]
+fn a_dense_stream_reaches_an_app_on_time() {
+    // A second of 3,000 messages a second, three times what a cable carries,
+    // as ten fingers of MPE send.
+    let mut synth = Fake::synth("dense synth");
+    let device = listed("dense synth", Direction::Output);
+    let (mut outputs, mut writer) = outputs(4096);
+    outputs.open(&device).expect("the test's synth opens");
+    let bends: Vec<Event> = (0..3000)
+        .map(|at| Event::new(at * 16, [0x20E0_0040, 0, 0, 0]))
+        .collect();
+    let start = Instant::now();
+    writer.write(start, 48_000.0, &bends);
+    synth.heard(|heard| heard.len() >= 3000 * 3);
+    let took = Instant::now().since(start);
+    assert!(took < std::time::Duration::from_millis(1500), "{took:?}");
+}
+
+#[test]
+fn a_patch_of_4_000_bytes_reaches_an_app_as_one_event() {
+    // A synth that takes each event for a whole SysEx needs it in one.
+    let mut synth = Fake::synth("patched synth");
+    let device = listed("patched synth", Direction::Output);
+    let (mut outputs, mut writer) = outputs(1024);
+    outputs.open(&device).expect("the test's synth opens");
+    let patch = sysex(3998);
+    writer.write(Instant::now(), 48_000.0, &packets(0, &patch));
+    let mut events: Vec<Vec<u8>> = Vec::new();
+    wait_until("the patch's end", || {
+        synth.client.read(&mut synth.parser, |incoming| {
+            if let Incoming::Bytes(bytes) = incoming {
+                events.push(bytes.to_vec());
+            }
+        });
+        events.iter().flatten().count() >= patch.len()
+    });
+    assert_eq!(events, [patch]);
+}
+
+#[test]
+fn outputs_that_all_hang_close_in_the_time_of_one() {
+    // Three programs that have hung and read nothing.
+    let hung = [0, 1, 2].map(|at| Fake::synth(&format!("hung synth {at}")));
+    let (mut outputs, mut writer) = outputs(1024);
+    for at in 0..hung.len() {
+        let device = listed(&format!("hung synth {at}"), Direction::Output);
+        outputs.open(&device).expect("the test's synth opens");
+    }
+    // More than each has room for, so its close waits a second for some.
+    let notes = [Event::new(0, [0x2090_3C64, 0, 0, 0]); 250];
+    writer.write(Instant::now(), 48_000.0, &notes);
+    std::thread::sleep(Duration::from_millis(200));
+    let start = std::time::Instant::now();
+    drop(outputs);
+    let took = start.elapsed();
+    assert!(took >= Duration::from_millis(900), "none hung: {took:?}");
+    assert!(
+        took < Duration::from_millis(1900),
+        "one after another: {took:?}"
+    );
+}
+
+#[test]
+fn a_device_that_leaves_as_it_opens_does_not_open() {
+    let keys = Fake::keys("restarting keys");
+    let device = listed("restarting keys", Direction::Input);
+    let synth = Fake::synth("restarting synth");
+    let taker = listed("restarting synth", Direction::Output);
+    let look = |device: &Device| super::find(device.direction(), device.id());
+    let (keys_port, synth_port) = (look(&device), look(&taker));
+    let (keys_port, synth_port) = (keys_port.expect("listed"), synth_port.expect("listed"));
+    // Both quit after the look. The kernel gives a new client the lowest
+    // free number, so the app's own often gets the number that it looks for,
+    // and an input may subscribe to itself.
+    drop((keys, synth));
+    let opened = super::input::open_client(&keys_port, &device);
+    assert!(opened.is_err());
+    let opened = super::output::Line::open(&synth_port, &taker);
+    assert!(opened.is_err());
 }
 
 #[test]
@@ -320,6 +598,26 @@ fn a_usb_card_is_keyed_by_its_serial_only_where_it_has_one() {
         Some("usb:258f:0b01:109330573537:1.0")
     );
     let _ = std::fs::remove_dir_all(&usb);
+}
+
+#[test]
+fn a_key_holds_no_number_that_another_start_changes() {
+    let names = "port:FLUID Synth (125):Synth input port (125:0)";
+    assert_eq!(
+        super::without_process(names, 125),
+        "port:FLUID Synth (pid):Synth input port (pid:0)"
+    );
+    assert_eq!(
+        super::without_process(names, 12),
+        names,
+        "a part of a number"
+    );
+    let path = |bus: &str| format!("/sys/devices/pci0/0000:00:14.0/usb{bus}/{bus}-1/{bus}-1.4:1.0");
+    let [first, second] = ["1", "3"].map(|bus| super::without_bus(path(bus).as_ref()));
+    assert_eq!(first, second, "another bus number");
+    assert_eq!(first, "/sys/devices/pci0/0000:00:14.0/usb/1/1.4:1.0");
+    let pci = "/sys/devices/pci0/0000:00:1b.0";
+    assert_eq!(super::without_bus(pci.as_ref()), pci);
 }
 
 #[test]
@@ -372,4 +670,39 @@ fn a_send_to_one_slot_reaches_that_port_alone() {
     writer.write(Instant::now(), 48_000.0, &[note(0x3E)]);
     assert_eq!(first.heard(|heard| heard.len() >= 3), [0x90, 0x3E, 0x64]);
     assert_eq!(second.heard(|heard| heard.len() >= 3), [0x90, 0x3E, 0x64]);
+}
+
+#[test]
+fn a_program_that_puts_its_process_in_its_names_keeps_its_id() {
+    let process = std::process::id();
+    // This test's thread opens the client, as a synth's MIDI thread does.
+    let name = format!("Synth input port ({process}:0)");
+    let _synth = Fake::synth(&name);
+    let device = listed(&name, Direction::Output);
+    let id = device.id().as_str();
+    assert!(id.contains("(pid:0)"), "{id}");
+    assert!(!id.contains(&process.to_string()), "{id}");
+}
+
+#[test]
+fn a_synth_keeps_its_id_once_the_thread_that_opened_it_has_ended() {
+    let name = format!("Worker synth ({}:0)", std::process::id());
+    let (hand, handed) = std::sync::mpsc::channel();
+    let (end, ends) = std::sync::mpsc::channel::<()>();
+    let of = name.clone();
+    let worker = std::thread::spawn(move || {
+        // SAFETY: the call has no conditions.
+        let number = unsafe { libc::gettid() };
+        hand.send((Fake::synth(&of), number)).expect("the test");
+        let _ = ends.recv();
+    });
+    let (_synth, number) = handed.recv().expect("the synth");
+    let id = listed(&name, Direction::Output).id().clone();
+    assert!(id.as_str().contains("(pid:0)"), "{id}");
+    drop(end);
+    worker.join().expect("the thread ends");
+    wait_until("the thread's number to go", || {
+        !std::path::Path::new(&format!("/proc/{number}/status")).exists()
+    });
+    assert_eq!(*listed(&name, Direction::Output).id(), id);
 }

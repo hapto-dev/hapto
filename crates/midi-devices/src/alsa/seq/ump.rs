@@ -12,6 +12,7 @@ use alsa_sys as sys;
 
 // The UMP calls' types, as seq.h declares them.
 type SetMidiVersion = unsafe extern "C" fn(*mut sys::snd_seq_t, c_int) -> c_int;
+type SetConversion = unsafe extern "C" fn(*mut sys::snd_seq_t, c_int) -> c_int;
 type InfoMidiVersion = unsafe extern "C" fn(*const sys::snd_seq_client_info_t) -> c_int;
 type EventInput =
     unsafe extern "C" fn(*mut sys::snd_seq_t, *mut *mut sys::snd_seq_ump_event_t) -> c_int;
@@ -23,6 +24,9 @@ type EventOutput =
 #[derive(Debug)]
 pub(super) struct Ump {
     pub(super) set_midi_version: SetMidiVersion,
+    /// Sets whether the kernel converts packets of the other protocol to the
+    /// client's.
+    pub(super) set_conversion: SetConversion,
     pub(super) info_midi_version: InfoMidiVersion,
     pub(super) event_input: EventInput,
     /// Only a test's MIDI 2.0 device sends UMP.
@@ -40,6 +44,9 @@ pub(super) fn ump() -> Option<&'static Ump> {
             Some(Ump {
                 set_midi_version: std::mem::transmute::<*mut c_void, SetMidiVersion>(symbol(
                     c"snd_seq_set_client_midi_version",
+                )?),
+                set_conversion: std::mem::transmute::<*mut c_void, SetConversion>(symbol(
+                    c"snd_seq_set_client_ump_conversion",
                 )?),
                 info_midi_version: std::mem::transmute::<*mut c_void, InfoMidiVersion>(symbol(
                     c"snd_seq_client_info_get_midi_version",

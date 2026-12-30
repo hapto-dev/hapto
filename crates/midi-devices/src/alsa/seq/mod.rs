@@ -81,7 +81,7 @@ impl Caps {
     pub(super) const SUBS_WRITE: Caps = Caps(1 << 6);
     pub(super) const NO_EXPORT: Caps = Caps(1 << 7);
     const INACTIVE: Caps = Caps(1 << 8);
-    const UMP_ENDPOINT: Caps = Caps(1 << 9);
+    pub(super) const UMP_ENDPOINT: Caps = Caps(1 << 9);
 
     /// Returns whether another app may subscribe to the port in
     /// `direction`, reading from an input or writing to an output.
@@ -183,9 +183,32 @@ fn c_string(text: &str) -> CString {
 }
 
 /// Returns the name of the app's clients, which is the app's name.
-fn client_name() -> &'static CStr {
+pub(super) fn client_name() -> &'static CStr {
     static NAME: OnceLock<CString> = OnceLock::new();
     NAME.get_or_init(|| c_string(crate::app_name::app_name()))
+}
+
+/// The kernel's `struct snd_seq_client_pool`, which holds a client's rooms in
+/// events.
+#[repr(C)]
+#[derive(Default)]
+struct ClientPool {
+    client: c_int,
+    output_pool: c_int,
+    input_pool: c_int,
+    output_room: c_int,
+    output_free: c_int,
+    input_free: c_int,
+    reserved: [[u8; 32]; 2],
+}
+
+/// The room for what an app hasn't read yet, in events.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct AppRoom {
+    /// How many the kernel holds at most.
+    pub(super) events: usize,
+    /// How many more it has room for now.
+    pub(super) free: usize,
 }
 
 /// A sequencer client of the app's own, which closes when it drops.
@@ -195,9 +218,9 @@ pub(super) struct Client {
     /// The UMP calls for a client that speaks UMP, or `None` for a MIDI 1.0
     /// one.
     ump: Option<&'static Ump>,
-    /// The device that the client is for, if any, as set by
-    /// [`for_device`](Self::for_device).
-    device: Option<Address>,
+    /// The device that the client is for, if any, with the client's own port
+    /// for it, as set by [`for_device`](Self::for_device).
+    device: Option<(u8, Address)>,
 }
 
 // SAFETY: alsa-lib's handle may move between threads, and one thread at a
@@ -206,7 +229,8 @@ unsafe impl Send for Client {}
 
 impl Client {
     /// Opens a non-blocking client named after the app, for `streams`, at
-    /// MIDI `version`.
+    /// MIDI `version`. A client at a UMP version reads each packet as it was
+    /// sent, at either protocol.
     ///
     /// A UMP version returns [`OpenError::NoBackend`] if this alsa-lib has
     /// no UMP calls.
@@ -236,6 +260,10 @@ impl Client {
             // SAFETY: the open handle, and alsa-lib's own function, found by
             // its name.
             check(unsafe { (ump.set_midi_version)(client.handle, version.raw()) })?;
+            // The kernel's own upgrade leaves a note-on at velocity 0 a
+            // note-on, which in MIDI 2.0 starts a note.
+            // SAFETY: as above.
+            check(unsafe { (ump.set_conversion)(client.handle, 0) })?;
             client.ump = Some(ump);
         }
         Ok(client)
@@ -260,15 +288,16 @@ impl Client {
         self
     }
 
-    /// Makes the client read only what the device at `device` sends and what
-    /// the System client announces, ignoring what another app sends straight
-    /// to its port.
+    /// Makes the client, whose own `port` serves `device`, read only what the
+    /// device sends and what the System client announces, ignoring what
+    /// another app sends straight to its port.
     ///
     /// After an overrun, which may have dropped the announcement that the
-    /// device left, the client checks that the port is still there, and reads
-    /// that it left if not.
-    pub(super) fn for_device(mut self, device: Address) -> Client {
-        self.device = Some(device);
+    /// device left, the client checks that the two are still connected, and
+    /// reads that the device left if not. A device that left and came back
+    /// may have the same address, but no connection.
+    pub(super) fn for_device(mut self, port: u8, device: Address) -> Client {
+        self.device = Some((port, device));
         self
     }
 
@@ -286,6 +315,16 @@ impl Client {
             )
         })?;
         u8::try_from(port).map_err(|_| OpenError::NoRoom)
+    }
+
+    /// Deletes the client's `port`, which ends its subscriptions.
+    ///
+    /// A test uses it to unplug a device whose address stays free.
+    #[cfg(test)]
+    pub(super) fn delete_port(&self, port: u8) -> Result<(), OpenError> {
+        // SAFETY: the open handle, and the call only deletes a port of its
+        // own.
+        check(unsafe { sys::snd_seq_delete_simple_port(self.handle, c_int::from(port)) }).map(drop)
     }
 
     /// Subscribes the client's `port` to what `from` sends.
@@ -314,6 +353,71 @@ impl Client {
             )
         })
         .map(drop)
+    }
+
+    /// Ends `to`'s subscription to what the client's `port` sends, and waits
+    /// up to ten seconds until a card has taken what it was sent.
+    ///
+    /// The client's close would wait as long, and until it ends, the kernel
+    /// opens and closes no other client on the computer.
+    pub(super) fn disconnect(&self, port: u8, to: Address) {
+        // SAFETY: the open handle, and the call only ends a subscription.
+        unsafe {
+            sys::snd_seq_disconnect_to(
+                self.handle,
+                c_int::from(port),
+                c_int::from(to.client),
+                c_int::from(to.port),
+            )
+        };
+    }
+
+    /// Returns whether the client's `port` is subscribed to `device`, or
+    /// `device` to it.
+    fn is_connected(&self, port: u8, device: Address) -> bool {
+        // SAFETY: the open handle.
+        let client = unsafe { sys::snd_seq_client_id(self.handle) };
+        let mut subscription = ptr::null_mut();
+        // SAFETY: the call writes the pointer.
+        let made = unsafe { sys::snd_seq_port_subscribe_malloc(&raw mut subscription) };
+        // Without memory for the query, the two count as connected.
+        let (Ok(client), true) = (u8::try_from(client), made >= 0) else {
+            return true;
+        };
+        let (own, device) = (Address { client, port }.into(), device.into());
+        let is_connected = [(own, device), (device, own)].iter().any(|(from, to)| {
+            // SAFETY: the open handle, the allocated subscription, and two
+            // addresses that live through the calls.
+            unsafe {
+                sys::snd_seq_port_subscribe_set_sender(subscription, from);
+                sys::snd_seq_port_subscribe_set_dest(subscription, to);
+                sys::snd_seq_get_port_subscription(self.handle, subscription) >= 0
+            }
+        });
+        // SAFETY: the subscription made, freed once.
+        unsafe { sys::snd_seq_port_subscribe_free(subscription) };
+        is_connected
+    }
+
+    /// Returns the room of the app whose client is `client`, or `None` for a
+    /// client of the kernel's, such as a card's.
+    pub(super) fn room_at(&self, client: u8) -> Option<AppRoom> {
+        // `SNDRV_SEQ_IOCTL_GET_CLIENT_POOL`. alsa-lib's own call for it asks
+        // for the caller's client alone.
+        const GET_CLIENT_POOL: libc::Ioctl = libc::_IOWR::<ClientPool>(b'S' as u32, 0x4B);
+        let mut pool = ClientPool {
+            client: client.into(),
+            ..ClientPool::default()
+        };
+        let fd = self.poll_fds().first()?.fd;
+        // SAFETY: the sequencer's open descriptor, and the struct that this
+        // request reads and fills.
+        let answer = unsafe { libc::ioctl(fd, GET_CLIENT_POOL, &raw mut pool) };
+        let events = usize::try_from(pool.input_pool).ok()?;
+        (answer >= 0 && events > 0).then(|| AppRoom {
+            events,
+            free: usize::try_from(pool.input_free).unwrap_or(0),
+        })
     }
 
     /// Returns the descriptors that a poll waits on for an event to come in.

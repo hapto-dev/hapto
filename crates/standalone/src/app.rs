@@ -7,9 +7,10 @@ mod tests;
 
 use std::error::Error as _;
 use std::io::Read;
-use std::process::ExitCode;
 #[cfg(hapto_keyboard)]
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
@@ -25,6 +26,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
+use crate::SUCCESS;
 use crate::block::{Plan, Player};
 use crate::device::{self, Answer, AudioSystem, LOOK, Look, Output, Playing, answer, say_once};
 use crate::endpoint::Endpoint;
@@ -45,8 +47,9 @@ pub(crate) const BLOCK: usize = 1024;
 /// timer ticks it.
 pub(crate) const TICK: Duration = Duration::from_millis(16);
 
-/// How often a dev session keeps the saved block when it changed, so a run
-/// that ends without closing its window loses at most this much.
+/// How often the app keeps the saved block when it changed, so a run that ends
+/// without closing its window, as at a shutdown of the computer, loses at most
+/// this much. A state that takes long to save is kept less often.
 pub(crate) const KEEP: Duration = Duration::from_secs(1);
 
 /// The window's size for a plugin with no editor.
@@ -65,7 +68,8 @@ pub(crate) type KeyboardLink = std::convert::Infallible;
 /// What wakes the event loop from another thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Wake {
-    /// `cargo hapto dev` closed the app's stdin: save and quit.
+    /// `cargo hapto dev` closed the app's stdin, or a signal asked the app to
+    /// end: save and quit.
     Quit,
     /// A tick is due. The loop's own deadline is not served while the system
     /// runs a loop of its own, a held title bar's or an open window menu's,
@@ -97,7 +101,7 @@ pub(crate) struct MidiSetup {
 ///
 /// Returns an error if there is no audio device or window, the computer
 /// can't reach MIDI devices through the API, or an activation is refused.
-pub(crate) fn run<P: Plugin>(options: &Options, midi: MidiSetup) -> Result<ExitCode> {
+pub(crate) fn run<P: Plugin>(options: &Options, midi: MidiSetup) -> Result<u8> {
     #[cfg(target_os = "linux")]
     check_xkbcommon_x11()?;
     let event_loop = EventLoop::<Wake>::with_user_event()
@@ -153,7 +157,6 @@ pub(crate) fn run<P: Plugin>(options: &Options, midi: MidiSetup) -> Result<ExitC
         editor: None,
         window: None,
         failed: None,
-        dev: options.dev.is_some(),
         signal: options.signal,
         failing: None,
         shows: TitleShows {
@@ -164,6 +167,7 @@ pub(crate) fn run<P: Plugin>(options: &Options, midi: MidiSetup) -> Result<ExitC
         next_tick: Instant::now(),
         next_look: Instant::now() + LOOK,
         next_keep: Instant::now() + KEEP,
+        not_kept: None,
         session,
         plugin,
     };
@@ -172,7 +176,7 @@ pub(crate) fn run<P: Plugin>(options: &Options, midi: MidiSetup) -> Result<ExitC
         .context("the window's event loop")?;
     match app.failed {
         Some(reason) => Err(reason),
-        None => Ok(ExitCode::SUCCESS),
+        None => Ok(SUCCESS),
     }
 }
 
@@ -409,16 +413,65 @@ pub(crate) fn quit_when_stdin_closes(proxy: EventLoopProxy<Wake>) {
 }
 
 /// Wakes the event loop every [`TICK`] from a thread of its own, until the
-/// loop is gone.
+/// loop is gone. On Linux and macOS it wakes the loop to quit once a signal
+/// has asked the app to end.
 pub(crate) fn tick_from_a_thread(proxy: EventLoopProxy<Wake>) {
+    #[cfg(unix)]
+    quit_at_signals();
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(TICK);
-            if proxy.send_event(Wake::Tick).is_err() {
+            #[cfg(unix)]
+            let wake = if SIGNALLED.load(Ordering::Relaxed) {
+                Wake::Quit
+            } else {
+                Wake::Tick
+            };
+            #[cfg(not(unix))]
+            let wake = Wake::Tick;
+            if proxy.send_event(wake).is_err() {
                 break;
             }
         }
     });
+}
+
+/// Whether a signal has asked the app to end.
+#[cfg(unix)]
+static SIGNALLED: AtomicBool = AtomicBool::new(false);
+
+/// Has the app quit at Ctrl+C, when its terminal closes and at SIGTERM as it
+/// does when its window closes. A signal's own action would end it with notes
+/// still on at a synth and its last changes unsaved.
+///
+/// A second Ctrl+C or SIGTERM ends the app at once, in case it hangs. A second
+/// SIGHUP doesn't, because a terminal that closes gives two: a shell passes its
+/// own on to the app, and the system sends another as the shell ends. A signal
+/// that the app was started to ignore, as under `nohup`, stays ignored.
+#[cfg(unix)]
+#[allow(
+    unsafe_code,
+    reason = "a system boundary: each block says why it holds"
+)]
+fn quit_at_signals() {
+    extern "C" fn quit(signal: libc::c_int) {
+        SIGNALLED.store(true, Ordering::Relaxed);
+        if signal != libc::SIGHUP {
+            // SAFETY: a handler may call `signal`, by POSIX's list of what is
+            // safe in one.
+            unsafe { libc::signal(signal, libc::SIG_DFL) };
+        }
+    }
+    let handler = quit as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for signal in [libc::SIGINT, libc::SIGHUP, libc::SIGTERM] {
+        // SAFETY: the handler takes the signal's number, as `signal` asks,
+        // and only stores into an atomic and calls `signal`.
+        let before = unsafe { libc::signal(signal, handler) };
+        if before == libc::SIG_IGN {
+            // SAFETY: no handler is given.
+            unsafe { libc::signal(signal, libc::SIG_IGN) };
+        }
+    }
 }
 
 /// The app's state while its window is open. The fields drop in the order a
@@ -441,7 +494,6 @@ struct App<P: Plugin> {
     window: Option<Window>,
     /// Why the app could not go on, once its loop ends.
     failed: Option<anyhow::Error>,
-    dev: bool,
     /// What plays into the plugin's inputs, kept for the next device.
     signal: Signal,
     /// Why the default output last did not open, said once until the audio
@@ -451,6 +503,8 @@ struct App<P: Plugin> {
     next_tick: Instant,
     next_look: Instant,
     next_keep: Instant,
+    /// Why the block last couldn't be kept, said once until it is.
+    not_kept: Option<String>,
     session: Session,
     plugin: Standalone<P>,
 }
@@ -530,8 +584,12 @@ impl<P: Plugin> App<P> {
     }
 
     fn keep(&mut self) {
-        if let Err(error) = self.session.keep(self.plugin.save()) {
-            eprintln!("the saved block: {error:#}");
+        let Err(error) = self.session.keep(self.plugin.save()) else {
+            self.not_kept = None;
+            return;
+        };
+        if let Some(reason) = say_once(&mut self.not_kept, format!("{error:#}")) {
+            eprintln!("the saved block: {reason}");
         }
     }
 
@@ -666,9 +724,11 @@ impl<P: Plugin> App<P> {
             // From the look's end, as `LOOK` says.
             self.next_look = Instant::now() + LOOK;
         }
-        if self.dev && now >= self.next_keep {
+        if now >= self.next_keep {
+            let start = Instant::now();
             self.keep();
-            self.next_keep = now + KEEP;
+            // The saves of a large state take a tenth of the time at most.
+            self.next_keep = Instant::now() + KEEP.max(9 * start.elapsed());
         }
     }
 

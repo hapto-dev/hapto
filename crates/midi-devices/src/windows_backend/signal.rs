@@ -1,5 +1,6 @@
-//! The event and timer that an output's thread waits on, and the priority
-//! that it runs at, which both of Windows' backends share.
+//! The event and timer that an output's thread waits on, the priority that it
+//! runs at, and the app's own priority class, which both of Windows' backends
+//! share.
 //!
 //! The audio thread sets the event when a block hands the output MIDI, and
 //! the thread's timer fires when the next packet is due. So the thread
@@ -16,8 +17,9 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Threading::{
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, GetCurrentThread,
-    INFINITE, SetEvent, SetThreadPriority, SetWaitableTimer, THREAD_PRIORITY_TIME_CRITICAL,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, GetCurrentProcess,
+    GetCurrentThread, GetPriorityClass, INFINITE, PROCESS_CREATION_FLAGS, SetEvent,
+    SetPriorityClass, SetThreadPriority, SetWaitableTimer, THREAD_PRIORITY_TIME_CRITICAL,
     TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::core::PCWSTR;
@@ -152,6 +154,27 @@ pub(crate) fn raise_priority() {
     // SAFETY: the calling thread's pseudo handle, which needs no closing,
     // and a priority that the call defines.
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
+}
+
+/// Runs `open`, which opens a device, and puts the app back in the priority
+/// class that it had.
+///
+/// Microsoft's code raises the whole app's class as it opens a device to read
+/// from, and leaves it there, so a busy window would keep every other program
+/// off its core. The threads that carry the notes, that code's and an output's,
+/// set a priority of their own and stay ahead of ordinary threads in any class.
+///
+/// Thread: main, which opens one device at a time. Of two opens at once, one
+/// could take the raised class for the app's own.
+pub(crate) fn in_its_priority_class<T>(open: impl FnOnce() -> T) -> T {
+    // SAFETY: the calling process's pseudo handle, which needs no closing.
+    let app = unsafe { GetCurrentProcess() };
+    // SAFETY: the same handle.
+    let class = unsafe { GetPriorityClass(app) };
+    let opened = open();
+    // SAFETY: the same handle, and the class that Windows gave.
+    let _ = unsafe { SetPriorityClass(app, PROCESS_CREATION_FLAGS(class)) };
+    opened
 }
 
 #[cfg(test)]

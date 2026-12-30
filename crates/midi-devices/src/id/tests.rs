@@ -340,3 +340,17 @@ fn devices_that_share_a_key_are_told_apart_by_their_place() {
     );
     assert_eq!(out[0].0.id().as_str(), "out:Synth#0");
 }
+
+#[test]
+fn a_port_keeps_its_place_when_another_with_its_key_leaves() {
+    let mut places = Places::new();
+    let mut read = |ports: &[(&str, u32)]| -> Vec<usize> {
+        places.keep(|key, address| ports.contains(&(key, *address)));
+        let place = |&(key, address): &(&str, u32)| places.place(key, address);
+        ports.iter().map(place).collect()
+    };
+    assert_eq!(read(&[("Keys", 1), ("Pads", 2), ("Keys", 3)]), [0, 0, 1]);
+    assert_eq!(read(&[("Pads", 2), ("Keys", 3)]), [0, 1]);
+    // The next one takes the place that is free.
+    assert_eq!(read(&[("Keys", 4), ("Keys", 3)]), [0, 1]);
+}

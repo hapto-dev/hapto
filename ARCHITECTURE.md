@@ -545,11 +545,12 @@ with `cargo doc -p hapto-host --features vst3,cabi,test-host
 - `unsafe` is denied workspace-wide. Only `host`'s `vst3`, `cabi`, `au` and
   `standalone` modules and the `boundary`, `engine` and `faults` modules they
   share allow it, and `midi-devices`' system backends (`winmm`, `midi_services`,
-  `windows_backend`'s `signal`, `alsa`, `coremidi`), with a `// SAFETY:`
-  comment on every hand-written block. `params` allows it on the one function
-  that copies a live value into a new allocation (`live/heap.rs`), because the
+  `windows_backend`'s `signal`, `alsa`, `coremidi`), with a `// SAFETY:` comment
+  on every hand-written block. `params` allows it on the one function that
+  copies a live value into a new allocation (`live/heap.rs`), because the
   standard library has no safe call for that ([where a live value is
-  kept][heap]).
+  kept][heap]). `standalone` allows it for its call into PipeWire and its
+  signals' handler, and `webview` to read a macOS view.
 - A panic never unwinds into a host. An exporter catches it at the entry point,
   counts it as a fault, and a processor that panicked plays silence until the
   next activation. The first fault of each kind in an instance is reported as a
