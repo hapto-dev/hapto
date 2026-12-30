@@ -25,7 +25,6 @@ use objc2_core_audio_types::kAudio_ParamError;
 use super::buses::{Format, Source, default_width};
 use super::host::{Host, Unit, parameter_changed};
 use super::listeners::Listeners;
-use super::main_thread;
 use super::midi_out::Callbacks;
 use super::properties::Property;
 use super::render::{Buffers, Notify};
@@ -35,6 +34,7 @@ use crate::boundary::queue::Queue;
 use crate::boundary::{AudioSlot, guard};
 use crate::engine::timer::Source as TimerSource;
 use crate::engine::{Engine, Release};
+use crate::main_thread;
 use crate::{MAX_FRAMES, Plugin};
 
 /// The status of a call that went well.
@@ -321,7 +321,7 @@ impl<P: Plugin> Instance<P> {
     /// Runs the body of a selector that needs the instance's main thread, as
     /// [`call`](Self::call) does. Called on another thread when that main
     /// thread is the process's, the body runs there and this thread waits
-    /// (`main_thread.rs`). A body that the main thread doesn't start in time
+    /// (`../main_thread.rs`). A body that the main thread doesn't start in time
     /// never runs, and the call is refused with
     /// `kAudioUnitErr_CannotDoInCurrentContext`.
     pub(super) fn call_main(

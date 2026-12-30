@@ -152,6 +152,9 @@ mod info;
 pub mod ipc;
 mod key_set;
 mod mailbox;
+#[cfg(hapto_main_thread)]
+#[allow(unsafe_code, reason = "a host boundary: every block says why it holds")]
+mod main_thread;
 mod menu;
 mod midi_sender;
 mod parts;

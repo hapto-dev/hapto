@@ -327,6 +327,12 @@ impl<T> MainThread<T> {
         matches!(self.binding, Binding::Bound(owner) if owner == current().id())
     }
 
+    /// Whether the state is bound to another thread than the calling one.
+    #[cfg(all(feature = "cabi", target_os = "macos"))]
+    pub(crate) fn is_elsewhere(&self) -> bool {
+        matches!(self.binding, Binding::Bound(owner) if owner != current().id())
+    }
+
     /// The state, when it is bound to the calling thread; `None` for state
     /// made unbound, on any thread. The call binds nothing and lends
     /// nothing.

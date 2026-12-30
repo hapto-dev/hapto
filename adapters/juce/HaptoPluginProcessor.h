@@ -15,7 +15,9 @@
 //     host creates the plugin on. Where that is not the message thread,
 //     every tick is refused and reported as a fault.
 //  2. prepareToPlay activates it for the host's rate, block size and main
-//     bus layout, and reports the latency the activation set.
+//     bus layout, and reports the latency the activation set. An Audio Units
+//     host may call it off the message thread, so there the adapter sets
+//     HAPTO_HOST_WAITS_FOR_MAIN for a plugin that cannot move.
 //  3. processBlock hands each block over in place. The host's automation
 //     reaches the plugin before it, through Parameter::setValue, which JUCE's
 //     wrappers call on the audio thread; Hapto flushes denormals itself.
@@ -65,7 +67,7 @@ public:
     PluginProcessor();
     ~PluginProcessor() override;
 
-    // Message thread.
+    // Message thread, and as Audio Units any thread but audio.
     void prepareToPlay (double sampleRate, int maximumExpectedSamplesPerBlock) override;
     void releaseResources() override;
     // Any thread: the next block resets first.

@@ -3,6 +3,8 @@
 
 use hapto_params::{HostEvent, ParamId, ParamSet};
 
+#[cfg(target_os = "macos")]
+use super::abi::HOST_WAITS_FOR_MAIN;
 use super::abi::{
     HOST_NO_MIDI_REPORT, HaptoHost, HaptoProcess, RESTART_LATENCY, RESTART_STATE, RESTART_VALUES,
     STATUS_CONTINUE, STATUS_CONTINUE_IF_NOT_QUIET, STATUS_SLEEP, STATUS_TAIL,
@@ -40,6 +42,14 @@ impl HostLink for Callbacks {
     /// The caller turns them off with `HAPTO_HOST_NO_MIDI_REPORT`.
     fn reports_midi(&self) -> bool {
         self.0.flags & HOST_NO_MIDI_REPORT == 0
+    }
+
+    /// The caller asks for it with `HAPTO_HOST_WAITS_FOR_MAIN`. Only the
+    /// process's main thread runs a body that another thread hands it, so an
+    /// instance that any other thread creates refuses the call instead.
+    #[cfg(target_os = "macos")]
+    fn waits_for_main(&self) -> bool {
+        self.0.flags & HOST_WAITS_FOR_MAIN != 0 && crate::main_thread::is_current()
     }
 
     fn tell(&self, _set: &ParamSet, event: HostEvent) {

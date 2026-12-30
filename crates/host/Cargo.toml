@@ -189,5 +189,12 @@ name = "au_view"
 harness = false
 required-features = ["au", "test-host"]
 
+# The C interface's calls that wait for the process's main thread, which
+# therefore runs the tests.
+[[test]]
+name = "cabi_main_thread"
+harness = false
+required-features = ["cabi", "test-host"]
+
 [lints]
 workspace = true

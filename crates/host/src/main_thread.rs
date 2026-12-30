@@ -1,5 +1,5 @@
-//! A selector's body run on the process's main thread for a host that calls
-//! it on another thread.
+//! The body of a host's call run on the process's main thread, when the host
+//! makes the call on another thread.
 //!
 //! macOS's out-of-process hosting opens a component on the hosting process's
 //! main thread, and then calls `Initialize` and `Uninitialize` from threads
@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// How long a call waits for the main thread to start its body.
-const PATIENCE: Duration = Duration::from_secs(2);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(2);
 
 unsafe extern "C" {
     /// The main dispatch queue, which `dispatch_get_main_queue()` returns.
@@ -53,10 +53,17 @@ impl<F, R> Handoff<F, R> {
     }
 }
 
+/// Returns whether the calling thread is the process's main thread.
+#[cfg(feature = "cabi")]
+pub(crate) fn is_current() -> bool {
+    // SAFETY: it takes nothing and only reads which thread calls it.
+    unsafe { libc::pthread_main_np() != 0 }
+}
+
 /// Runs `body` on the process's main thread, from another thread, and
 /// returns its result. Returns `None` if the main thread didn't start it
 /// within [`PATIENCE`], when it never runs, or if it panicked.
-pub(super) fn run<F: FnOnce() -> R, R>(body: F) -> Option<R> {
+pub(crate) fn run<F: FnOnce() -> R, R>(body: F) -> Option<R> {
     let handoff = Arc::new(Handoff {
         state: Mutex::new(State::Queued(body)),
         changed: Condvar::new(),

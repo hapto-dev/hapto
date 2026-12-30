@@ -26,7 +26,7 @@
 //!   initializes a VST3 instance does. The engine refuses a main-thread call
 //!   on another thread, but when that thread is the process's main thread,
 //!   `Initialize` and `Uninitialize` from another thread run there, as
-//!   macOS's out-of-process hosting needs (`main_thread.rs`).
+//!   macOS's out-of-process hosting needs (`../main_thread.rs`).
 //! - One timer for each instance calls [`Plugin::idle`] about 60 times a
 //!   second on that thread's run loop, as the VST3 exporter's does on macOS.
 //! - A plugin's editor is offered as a Cocoa view, whose classes are made at
@@ -44,7 +44,6 @@ mod data;
 mod host;
 mod instance;
 mod listeners;
-mod main_thread;
 mod midi;
 mod midi_out;
 mod params;

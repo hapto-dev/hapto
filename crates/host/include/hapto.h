@@ -54,7 +54,7 @@ extern "C" {
 // The interface's version: the adapter refuses a plugin built against
 // another. The header and the plugin are built from one commit, so it
 // moves only when the interface does.
-#define HAPTO_ABI_VERSION 5u
+#define HAPTO_ABI_VERSION 6u
 
 // A `HaptoProcess` flag for a caller that takes only MIDI 1.0 out, as
 // JUCE's `MidiBuffer` does.
@@ -110,6 +110,23 @@ extern "C" {
 // play into a track. Its other replies, such as its profiles', don't
 // change.
 #define HAPTO_HOST_NO_MIDI_REPORT 1u
+
+// A `HaptoHost` flag for a caller whose host may have it call
+// `activate` and `deactivate` on another thread than the one that
+// called `create`, as macOS does when it hosts an Audio Unit in a
+// process of its own.
+//
+// A plugin that cannot move between threads then runs the call on the
+// process's main thread, if that thread called `create`, while the
+// calling thread waits. The main thread has two seconds to start the
+// call. After that the call is refused, because the main thread may be
+// waiting for the calling thread. A plugin that can move takes the
+// call where it arrives, as without the flag.
+//
+// A caller that may make these calls on a render thread, as JUCE's AAX
+// wrapper does, leaves it clear, because that thread must not wait. The
+// flag changes nothing outside macOS.
+#define HAPTO_HOST_WAITS_FOR_MAIN 2u
 
 // A parameter whose value is a number in a range, continuous or
 // stepped; a stepped range stays continuous to the host.
@@ -403,7 +420,8 @@ typedef struct HaptoHost {
 //
 // - A plugin that cannot move between threads (one that is not
 //   `Send`) keeps the thread that calls `create` as its main thread,
-//   for good. Such a plugin refuses those calls from any other thread.
+//   for good. Such a plugin refuses those calls from any other thread,
+//   but `HAPTO_HOST_WAITS_FOR_MAIN` has two of them wait for it instead.
 // - A plugin that can move has no main thread. Each such call, `idle`
 //   and `destroy` included, takes the plugin on loan for its length,
 //   from any thread, for the instance's whole life. One that arrives

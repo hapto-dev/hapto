@@ -1752,6 +1752,14 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- A plugin that isn't `Send`, such as one with an undo history, plays in Logic
+  Pro through the JUCE adapter. macOS runs such an Audio Unit in a process of
+  its own and prepares it off the main thread, where the plugin refused to
+  activate, so it played silence. The C interface has a new `HaptoHost` flag,
+  `HAPTO_HOST_WAITS_FOR_MAIN`, which has `activate` and `deactivate` run on the
+  process's main thread while the calling thread waits. The adapter sets it for
+  Audio Units. `HAPTO_ABI_VERSION` is 6. Hapto's own Audio Units exporter
+  already runs these calls there.
 - On Linux, a page keeps a width or a height of less than 200 pixels. GTK made
   the shorter side 200 pixels a few milliseconds after the page opened or
   changed its size, though not every time. That could happen to a small editor

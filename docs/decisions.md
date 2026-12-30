@@ -2112,6 +2112,20 @@ for it, and a tick that meets an activation skips.
 that creates it, and a main-thread call from elsewhere is refused and counted;
 JUCE's VST3 wrapper creates the plugin on the thread the host creates it on.
 
+**Waiting for the main thread.** A caller that sets `HAPTO_HOST_WAITS_FOR_MAIN`
+has `activate` and `deactivate` wait instead. macOS's out-of-process hosting of
+Audio Units creates the plugin on the main thread of the process that hosts it,
+and makes these two calls on a thread of its own. So on macOS, for a plugin that
+is not `Send` and that the process's main thread created, the call hands its
+body to that thread and waits, as the native exporter's `Initialize` does
+(D122). A body that the main thread hasn't started within two seconds never
+runs, and the call is refused and counted. Only the plugin's own call runs on
+the main thread, and no callback of the host's, because the calling thread may
+hold a lock that the callback needs. A plugin that is `Send` never waits for the
+main thread, since it takes the call where it arrives. It is a flag because
+JUCE's AAX wrapper makes the call on the render thread, which must not wait.
+`HAPTO_ABI_VERSION` moved to 6 with it.
+
 **Teardown.** A `destroy` takes the plugin without waiting. A `destroy` that
 cannot is counted as a fault and leaks the instance. Such a `destroy` comes on
 another thread for a plugin that is not `Send`, or while another thread's call
@@ -2305,13 +2319,19 @@ a bypass starts it asks the plugin's reset, which the first block after the
 bypass runs, because the plugin's `process` does not run while bypassed and so
 misses the note-offs the host sends meanwhile.
 
-Open: a host may call `prepareToPlay` on a thread of its own, as an Audio Units
-host does. A plugin that is not `Send` refuses to activate there, and any plugin
-refuses while a long tick holds it. The processor that runs then plays on, at
-its old sample rate if that changed, and a plugin that has none stays silent
-until the host prepares it on the message thread. Activating it at the next tick
-instead takes a processor that may be the right one away in the middle of a
-render.
+A host may call `prepareToPlay` on a thread of its own. An Audio Units host does
+when macOS hosts the plugin in a process of its own, as Logic Pro 12.2 has it
+do. So as Audio Units the adapter sets `HAPTO_HOST_WAITS_FOR_MAIN`, and a plugin
+that is not `Send` activates on the main thread while the call waits (D62).
+Without the flag it would refuse the call and play silence. `auval -oop` can't
+show that, because it passes a plugin that plays silence.
+
+Open: through JUCE's other wrappers, a plugin that is not `Send` still refuses
+to activate off its main thread, and any plugin refuses while a long tick holds
+it. The processor that runs then plays on, at its old sample rate if that
+changed, and a plugin that has none stays silent until the host prepares it on
+the message thread. Activating it at the next tick instead takes a processor
+that may be the right one away in the middle of a render.
 
 JUCE hands the host's 0..1 values over as `float`, so a host write reaches Hapto
 rounded to `f32` where Hapto's own exporters pass the host's `double`, and its
