@@ -377,16 +377,23 @@ impl GridProxy {
         matches!(self.controller, SUSTAIN | SOSTENUTO | SOFT | 120..=127)
     }
 
-    /// Returns what its controller is to a parameter number's data entry, as
-    /// [`Role`] says.
-    fn role(self) -> Role {
-        match self.controller {
+    /// Returns the rank of its point at `value`, which has `place` points of
+    /// its queue before it at its frame, the null number's aside, as [`Rank`]
+    /// says.
+    fn rank(self, value: f64, place: u32) -> Rank {
+        use controller::number::RESET_ALL_CONTROLLERS;
+        let role = match self.controller {
+            RESET_ALL_CONTROLLERS => return Rank::Reset,
+            // Either byte tells the null number, because no number that the
+            // MIDI Association has assigned has a 127.
+            100..=RPN_MSB if steps(value, 127) == 127 => return Rank::Null,
             NRPN_LSB..=RPN_MSB => Role::Address,
             // The high bytes of MIDI 1.0's 14-bit controllers, data entry's
             // (6) among them.
             0..=31 => Role::HighByte,
             _ => Role::Rest,
-        }
+        };
+        Rank::Queued { place, role }
     }
 }
 
@@ -526,9 +533,10 @@ impl std::fmt::Debug for Notes {
 
 /// Pushes each proxy's points as its controller, a packet per point at its
 /// offset, from at most `most` queues, ranked by its place in its queue at its
-/// frame and its controller's [`GridProxy::role`], as [`Rank`] says. A grid
-/// proxy's controller is MIDI 1.0, and a pool proxy's is the MIDI 2.0
-/// assignable controller that `pool` binds it to.
+/// frame and its controller, as [`Rank`] says. A null number that another point
+/// of its queue follows is left out. A grid proxy's controller is MIDI 1.0, and
+/// a pool proxy's is the MIDI 2.0 assignable controller that `pool` binds it
+/// to.
 ///
 /// Every read, even a failed one, uses up a packet of the block's room less
 /// `keep` packets left for the event list, so a host whose reads fail is
@@ -578,7 +586,12 @@ pub(super) unsafe fn read_controllers(
         let mut place = None;
         for point in 0..earlier {
             // SAFETY: as above.
-            unsafe { push_point(queue, point, proxy, &mut place, pool, midi) };
+            let read = unsafe { read_point(queue, point, proxy, &mut place, pool) };
+            // A null number goes after every other point at its frame, so here
+            // it would close the number that its queue's next point selects.
+            if let Some((event, rank)) = read.filter(|&(_, rank)| rank != Rank::Null) {
+                midi.push_ranked(event, rank);
+            }
         }
         if let Some(left) = reads.checked_sub(1) {
             reads = left;
@@ -587,7 +600,10 @@ pub(super) unsafe fn read_controllers(
             continue;
         }
         // SAFETY: as above.
-        unsafe { push_point(queue, last, proxy, &mut place, pool, midi) };
+        let read = unsafe { read_point(queue, last, proxy, &mut place, pool) };
+        if let Some((event, rank)) = read {
+            midi.push_ranked(event, rank);
+        }
     }
 }
 
@@ -614,57 +630,57 @@ unsafe fn queue_at<'a>(
     (points > 0).then_some((queue, proxy, points))
 }
 
-/// Pushes `queue`'s `point` as `proxy`'s controller, ranked by its place
-/// among the points before it at its frame, which `place` tracks as the
-/// frame of the last point pushed and its place there. A point the host
-/// cannot give is passed over, and so is one for a pool proxy that `pool`
-/// freed after the host sent it.
+/// Returns `queue`'s `point` as `proxy`'s controller, ranked by its place among
+/// the points before it at its frame, the null number's aside. `place` tracks
+/// that as the frame of the last such point and its place there. Returns
+/// `None` for a point that the host cannot give, and for one of a pool proxy
+/// that `pool` freed after the host sent it.
 ///
 /// # Safety
 ///
 /// `queue` is alive until this call returns.
-unsafe fn push_point(
+unsafe fn read_point(
     queue: ComRef<'_, IParamValueQueue>,
     point: int32,
     proxy: Proxy,
     place: &mut Option<(u32, u32)>,
     pool: &Pool,
-    midi: &mut MidiIn<'_>,
-) {
+) -> Option<(hapto_ump::Event, Rank)> {
     let (mut offset, mut value) = (0, 0.0);
     // SAFETY: the caller's contract, and `offset` and `value` have room for
     // one point.
     if unsafe { queue.getPoint(point, &mut offset, &mut value) } != kResultOk {
-        return;
+        return None;
     }
     let frame = u32::try_from(offset).unwrap_or(0);
     let at = match *place {
         Some((last, at)) if last == frame => at.saturating_add(1),
         _ => 0,
     };
-    *place = Some((frame, at));
-    let (event, role) = match proxy {
+    let (event, rank) = match proxy {
         Proxy::Grid(grid) => {
             let voice = Midi1Voice {
                 group: grid.group,
                 channel: grid.channel,
                 message: grid.message(value),
             };
-            (voice.event(frame), grid.role())
+            (voice.event(frame), grid.rank(value, at))
         }
         Proxy::Pool(slot) => {
-            let Some(controller) = pool.controller(slot) else {
-                return;
-            };
+            let controller = pool.controller(slot)?;
             let voice = ChannelVoice {
                 group: controller.group,
                 channel: controller.channel,
                 message: controller.message(bits(value)),
             };
-            (voice.event(frame), Role::Rest)
+            let role = Role::Rest;
+            (voice.event(frame), Rank::Queued { place: at, role })
         }
     };
-    midi.push_ranked(event, Rank::Queued { place: at, role });
+    if rank != Rank::Null {
+        *place = Some((frame, at));
+    }
+    Some((event, rank))
 }
 
 /// Rounds `value`, clamped to 0 to 1, to the nearest of `most` steps.

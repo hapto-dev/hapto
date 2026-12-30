@@ -447,6 +447,129 @@ fn a_bend_range_set_and_then_closed_with_the_null_number_at_one_frame_arrives() 
     assert_eq!(ranges(&host), [(3, 12.0)]);
 }
 
+/// Plays each controller's `values`, in a queue of its own, all at the block's
+/// first frame, and returns what the plugin gets, without its channel.
+fn set_at_once(host: &mut TestHost<Listener>, controllers: &[(i16, &[u8])]) -> Vec<String> {
+    let queues: Vec<(u32, Vec<(i32, f64)>)> = controllers
+        .iter()
+        .map(|&(controller, values)| {
+            let proxy = host.midi_mapping(0, controller).expect("mapped");
+            let points = values.iter().map(|&value| (0, f64::from(value) / 127.0));
+            (proxy, points.collect())
+        })
+        .collect();
+    let queues: Vec<(u32, &[(i32, f64)])> = queues
+        .iter()
+        .map(|(proxy, points)| (*proxy, points.as_slice()))
+        .collect();
+    play(host, &[], &queues);
+    heard(host)
+        .into_iter()
+        .map(|(_, message)| message.split(',').next().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[test]
+fn two_parameters_set_and_closed_with_the_null_number_at_one_frame_arrive() {
+    // As a MIDI file's first tick holds them: a bend range of 12 semitones and
+    // a coarse tuning of an octave up, each closed with the null number.
+    let setup: [(i16, &[u8]); 4] = [
+        (101, &[0, 127, 0, 127]),
+        (100, &[0, 127, 2, 127]),
+        (6, &[12, 76]),
+        (38, &[0, 0]),
+    ];
+    assert_eq!(
+        set_at_once(&mut running(), &setup),
+        [
+            "pitch bend range 12.00 semitones",
+            "registered controller 0:2 0.594"
+        ]
+    );
+}
+
+#[test]
+fn an_assignable_parameter_closed_with_the_null_number_at_one_frame_arrives() {
+    let knob: [(i16, &[u8]); 5] = [
+        (99, &[1]),
+        (98, &[8]),
+        (6, &[100]),
+        (101, &[127]),
+        (100, &[127]),
+    ];
+    assert_eq!(
+        set_at_once(&mut running(), &knob),
+        ["assignable controller 1:8 0.781"]
+    );
+}
+
+#[test]
+fn a_value_that_comes_with_the_null_number_a_block_after_its_address_arrives() {
+    let mut host = running();
+    assert!(set_at_once(&mut host, &[(101, &[0]), (100, &[0])]).is_empty());
+    let rest: [(i16, &[u8]); 3] = [(101, &[127]), (100, &[127]), (6, &[12])];
+    assert_eq!(
+        set_at_once(&mut host, &rest),
+        ["pitch bend range 12.00 semitones"]
+    );
+    // The null number closed the bend range after it.
+    assert_eq!(
+        set_at_once(&mut host, &[(6, &[13])]),
+        ["controller 6 (Data Entry) 0.102"]
+    );
+}
+
+#[test]
+fn a_null_number_before_an_address_at_one_frame_leaves_the_parameter_selected() {
+    let mut host = running();
+    let first: [(i16, &[u8]); 3] = [(101, &[127, 0]), (100, &[127, 0]), (6, &[12])];
+    assert_eq!(
+        set_at_once(&mut host, &first),
+        ["pitch bend range 12.00 semitones"]
+    );
+    // The next value comes without the address.
+    assert_eq!(
+        set_at_once(&mut host, &[(6, &[13])]),
+        ["pitch bend range 13.00 semitones"]
+    );
+}
+
+#[test]
+fn the_null_number_comes_after_every_data_entry_at_its_frame() {
+    // The host lists the data entry's queues last, its low byte's first.
+    let knob: [(i16, &[u8]); 6] = [
+        (99, &[1]),
+        (98, &[8]),
+        (101, &[127]),
+        (100, &[127]),
+        (38, &[0, 64]),
+        (6, &[100, 101]),
+    ];
+    assert_eq!(
+        set_at_once(&mut running(), &knob),
+        [
+            "assignable controller 1:8 0.781",
+            "assignable controller 1:8 0.793"
+        ]
+    );
+}
+
+#[test]
+fn a_reset_comes_before_what_is_set_at_its_frame() {
+    // Two tracks that each reset their channel and then set it up.
+    let setup: [(i16, &[u8]); 4] = [(1, &[100]), (11, &[40]), (64, &[127]), (121, &[0, 0])];
+    assert_eq!(
+        set_at_once(&mut running(), &setup),
+        [
+            "controller 121 (Reset All Controllers) 0.000",
+            "controller 121 (Reset All Controllers) 0.000",
+            "controller 1 (Modulation Wheel) 0.786",
+            "controller 11 (Expression) 0.312",
+            "controller 64 (Sustain Pedal) 1.000",
+        ]
+    );
+}
+
 #[test]
 fn a_controller_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_queues_order() {
     let mut host = running();
@@ -550,6 +673,16 @@ fn a_note_ends_before_another_channel_s_controller_in_the_block_that_it_starts_i
     let order = beside_controllers(&mut running(), &[on, off]);
     assert_eq!(order[0], (0, "C4 on".to_owned()));
     assert_eq!(order[1..], at_4(["C4 off", "pedal", "bend"]));
+}
+
+#[test]
+fn a_note_that_ends_at_a_reset_s_frame_ends_before_the_pedal_there() {
+    let mut host = running();
+    play(&mut host, &[note_on(0, 60, 1.0, 0.0, 1)], &[]);
+    let proxy = |controller| host.midi_mapping(0, controller).expect("mapped");
+    let queues: [(u32, &[(i32, f64)]); 2] = [(proxy(121), &[(4, 0.0)]), (proxy(64), &[(4, 1.0)])];
+    play(&mut host, &[note_off(4, 60, 1)], &queues);
+    assert_eq!(in_order(&host)[0], (4, "C4 off".to_owned()));
 }
 
 #[test]

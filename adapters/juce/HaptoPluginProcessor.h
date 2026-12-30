@@ -22,7 +22,7 @@
 //     reaches the plugin before it, through Parameter::setValue, which JUCE's
 //     wrappers call on the audio thread; Hapto flushes denormals itself.
 //     Through JUCE's VST3 wrapper, the host's controllers at one frame are put
-//     in the order Hapto's own VST3 exporter gives VST3's queues. A host's
+//     in one order, whatever order the host's queues came in. A host's
 //     bypass of a plugin that declares no bypass parameter reaches
 //     processBlockBypassed, which delays the input by the reported latency,
 //     so the host's compensation still lines it up, and asks the plugin's
@@ -126,9 +126,10 @@ private:
     // SysEx once its last packet comes.
     void addMessage (juce::MidiBuffer& midi, const HaptoPacket& packet);
     void addSysEx (juce::MidiBuffer& midi, const HaptoPacket& packet);
-    // Audio thread: puts the first `count` packets in, which came through
-    // JUCE's VST3 wrapper, in the order the Rust exporter gives VST3's
-    // controllers at one frame.
+    // Audio thread: orders the first `count` packets in, which came through
+    // JUCE's VST3 wrapper, so that the controllers at one frame come before its
+    // other messages and in an order that keeps a parameter number's parts
+    // together.
     void rankControllers (std::uint32_t count) noexcept;
     // Whether `buffer` holds one of the rooms for MIDI out, by its storage.
     bool isOutRoom (const juce::MidiBuffer& buffer) const noexcept;
