@@ -1503,31 +1503,40 @@ fn a_block_with_what_the_plugin_sent_does_not_allocate() {
         group: Group::FIRST,
         data: &[1],
     };
-    let midi_in = [HaptoPacket {
-        frame: 0,
-        words: [0x4090_4500, 0xFFFF_0000, 0, 0],
-    }];
+    let packet = |words| HaptoPacket { frame: 0, words };
+    let note = [packet([0x4090_4500, 0xFFFF_0000, 0, 0])];
     let mut out = vec![HaptoPacket::NONE; 2_048];
     let (mut left, mut right) = (vec![0.25f32; 600], vec![-0.25f32; 600]);
-    // How many notes are sent before a SysEx, up to more than find room, the
-    // block's frames, and how many packets it plays with the host's note.
-    for (notes, frames, packets) in [(1, 256, 3), (0, 256, 2), (3_000, 600, 2_048), (2, 1, 4)] {
-        for _ in 0..notes {
-            sender.send(NoteOn::new(Key::C4, 1.0));
-        }
-        sender.send(sysex);
-        let sent = assert_no_allocations("a block with what the plugin sent", || {
+    // Plays a block, and returns how many packets the plugin read.
+    let mut play = |midi_in: &[HaptoPacket], frames: usize| {
+        assert_no_allocations("a block with what the plugin sent", || {
             let midi = MidiBlock {
-                midi_in: &midi_in,
+                midi_in,
                 midi_out: &mut out,
                 midi_1_out: false,
                 midi_in_dropped: 0,
             };
             let block = &mut [&mut left[..frames], &mut right[..frames]];
             host.process_with_midi(block, frames, midi).1
-        });
-        assert_eq!(sent, packets, "{notes} notes sent");
+        })
+    };
+    // How many notes are sent before a SysEx, up to more than find room, the
+    // block's frames, and how many packets it plays with the host's note. The
+    // 256 places kept for what ends a sound take no note.
+    for (notes, frames, packets) in [(1, 256, 3), (0, 256, 2), (3_000, 600, 1_793), (2, 1, 4)] {
+        for _ in 0..notes {
+            sender.send(NoteOn::new(Key::C4, 1.0));
+        }
+        sender.send(sysex);
+        assert_eq!(play(&note, frames), packets, "{notes} notes sent");
     }
+    // The host's pedal releases leave room for one of two notes, and the next
+    // block takes the other.
+    let releases = vec![packet([0x40B0_4000, 0, 0, 0]); 2_047];
+    for _ in 0..2 {
+        sender.send(NoteOn::new(Key::C4, 1.0));
+    }
+    assert_eq!([play(&releases, 256), play(&note, 256)], [2_048, 2]);
     assert_eq!(host.faults(), 0);
 }
 

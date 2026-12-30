@@ -10,6 +10,7 @@ use super::{Probe, Shell};
 use crate::layout::Stereo;
 #[cfg(any(feature = "cabi", feature = "standalone"))]
 use crate::layout::Width;
+use crate::midi_sender::ROOM;
 use crate::{
     Block, Driver, Message, MidiSender, Parts, Plugin, PluginInfo, ProcessSetup, Processor, Status,
 };
@@ -115,6 +116,7 @@ through_every_shell!(
     an_activation_drops_what_was_sent_before_it_ends,
     a_block_after_half_a_second_without_one_drops_the_note_ons_that_wait,
     a_reset_leaves_what_was_sent_before_it,
+    a_note_off_waits_behind_a_fader_s_moves_that_filled_their_room,
     a_driver_takes_no_sent_midi_from_a_plugin_that_a_host_runs,
 );
 
@@ -209,6 +211,21 @@ fn a_reset_leaves_what_was_sent_before_it<S: Shell>() {
     host.ask_reset();
     host.play(0.0);
     assert_eq!(read(), [Read::On(0, PAGE_KEY)]);
+}
+
+fn a_note_off_waits_behind_a_fader_s_moves_that_filled_their_room<S: Shell>() {
+    let mut host = S::create();
+    assert_eq!(host.activate(), Ok(()));
+    host.start();
+    press();
+    host.play(0.0);
+    assert_eq!(read(), [Read::On(0, PAGE_KEY)]);
+    for _ in 0..ROOM {
+        send(controller::VOLUME.message(Group::FIRST, Channel::FIRST, 0.5));
+    }
+    release();
+    host.play(0.0);
+    assert_eq!(read().last(), Some(&Read::Off(0, PAGE_KEY)));
 }
 
 fn a_driver_takes_no_sent_midi_from_a_plugin_that_a_host_runs<S: Shell>() {
@@ -334,4 +351,33 @@ fn what_a_plugin_sends_lands_ahead_of_the_app_s_midi_and_goes_out_with_it() {
     assert_eq!(read(), [Read::On(0, PAGE_KEY), Read::On(0, HOST_KEY)]);
     let heads: Vec<u32> = out.iter().map(|event| event.words[0]).collect();
     assert_eq!(heads, [0x4090_4500, 0x4090_3C00]);
+}
+
+#[cfg(feature = "standalone")]
+#[test]
+fn what_finds_no_room_beside_the_host_s_midi_plays_in_the_next_block() {
+    use crate::Event;
+    use crate::engine::EVENTS;
+    use crate::standalone::{Standalone, StandaloneBlock};
+
+    let app = Standalone::<Keys>::new();
+    let mut audio = app.audio();
+    assert_eq!(app.activate(48_000.0, 64, Width::STEREO), Ok(()));
+    let mut play = |midi: &[Event]| {
+        let (mut left, mut right) = ([0.0; 8], [0.0; 8]);
+        let outputs = &mut [&mut left[..], &mut right[..]];
+        let block = StandaloneBlock::new(&[], outputs).with_midi(8, midi);
+        assert_eq!(audio.process(block, |_| {}), Some(Status::Continue));
+        read()
+    };
+    press();
+    assert_eq!(play(&[]), [Read::On(0, PAGE_KEY)]);
+
+    release();
+    // Each lets go of the sustain pedal, so they may fill the whole block.
+    let full = vec![Event::new(0, [0x40B0_4000, 0, 0, 0]); EVENTS];
+    let host_s = play(&full);
+    assert!(host_s.iter().all(|read| *read == Read::Control(0, 64)));
+    assert_eq!(host_s.len(), EVENTS, "all of the host's");
+    assert_eq!(play(&[]), [Read::Off(0, PAGE_KEY)]);
 }

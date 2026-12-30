@@ -24,6 +24,7 @@ use hapto_params::audio_thread;
 use hapto_ump::{ChannelMessage, Origin};
 
 use crate::boundary::queue::{Queue, Timed};
+use crate::engine::{ENDING_SHARE, ends_a_sound};
 use crate::{Event, MAX_EVENTS};
 
 /// How many packets wait at most, which is as many as a block takes. A loom
@@ -37,8 +38,8 @@ pub(crate) const ROOM: usize = if cfg!(loom) {
     MAX_EVENTS
 };
 
-/// How many ticks the host may run no block for before the next block drops
-/// the note-ons that wait, which is half a second.
+/// How many ticks may pass since a block last took all that waited before the
+/// next one drops the note-ons that wait, which is half a second.
 const LATE_TICKS: u32 = 30;
 
 /// Sends MIDI to the plugin's own processor, as a keyboard on the plugin's
@@ -64,16 +65,19 @@ const LATE_TICKS: u32 = 30;
 ///   [`Plugin::new`](crate::Plugin::new) and
 ///   [`Plugin::activate`](crate::Plugin::activate) too. So a plugin gives its
 ///   new processor its program directly, and doesn't send it.
-/// - **Late notes.** A note-on is dropped if the host has run no block for half
-///   a second, so the keys clicked meanwhile don't all sound when its blocks
-///   return. Any other message waits.
+/// - **Late notes.** A note-on is dropped once no block has taken all that
+///   waited for half a second, as when the host runs none, so the keys clicked
+///   meanwhile don't all sound when its blocks return. Any other message waits.
 /// - **Short notes.** A key pressed and let go between two blocks starts and
 ///   ends at frame 0, so an instrument with a short release may not sound it.
-/// - **Room.** [`MAX_EVENTS`] packets wait at most, and one block takes that
-///   many of the sent and the host's MIDI together. A message past either is
-///   dropped, a note-off too, and [`Midi::dropped`](crate::Midi::dropped)
-///   counts it. A SysEx waits whole, but a block that the host's MIDI has
-///   nearly filled may take only part of it.
+/// - **Room.** [`MAX_EVENTS`] packets wait at most, and the last eighth of that
+///   room is for what ends a sound: a note-off, a pedal's release or a channel
+///   mode message. A message that finds no room is dropped, and
+///   [`Midi::dropped`](crate::Midi::dropped) counts it.
+/// - **A full block.** One block takes [`MAX_EVENTS`] packets of the sent and
+///   the host's MIDI together, and what is sent past that waits for the next
+///   block. So a block that the host's MIDI has nearly filled may take only
+///   part of a SysEx, and the host's MIDI on its group then cuts it short.
 /// - **Groups.** A message on a group past the plugin's
 ///   [`midi_groups`](crate::PluginInfo::midi_groups) is dropped and counted
 ///   too, as a host's is. Sending one is a mistake, so a debug build panics.
@@ -195,8 +199,9 @@ pub(crate) struct MidiInbox {
     /// What waits. The first message makes it, so a plugin that sends none
     /// takes no memory for it.
     queue: OnceLock<Queue<ROOM>>,
-    /// How many times the engine has ticked since the last block, which time
-    /// the block, because the audio thread must not read a clock.
+    /// How many times the engine has ticked since a block last took all that
+    /// waited, which time the block, because the audio thread must not read a
+    /// clock.
     ticks: AtomicU32,
     /// The messages that were lost, until a block counts them.
     lost: AtomicU32,
@@ -237,13 +242,21 @@ impl MidiInbox {
         self.ticks.store(0, Ordering::Relaxed);
     }
 
-    /// Adds `message`, or returns `false` if there is no room for it.
+    /// Adds `message`, or returns `false` if there is no room for it. As in a
+    /// block, the last part of the room is kept for what ends a sound.
     fn push(&self, message: Message<'_>) -> bool {
-        let packets: Vec<Timed> = packets_of([(0, message)])
+        let events = packets_of([(0, message)]);
+        let kept = if events.iter().any(ends_a_sound) {
+            0
+        } else {
+            ROOM / ENDING_SHARE
+        };
+        let packets: Vec<Timed> = events
             .into_iter()
             .map(|Event { offset, words, .. }| Timed { offset, words })
             .collect();
-        self.queue.get_or_init(Queue::new).push_whole(&packets)
+        let queue = self.queue.get_or_init(Queue::new);
+        queue.push_whole_leaving(&packets, kept)
     }
 
     /// Counts `message` as lost, for the next block to report.
@@ -266,29 +279,42 @@ impl MidiInbox {
         self.take_lost();
     }
 
-    /// Takes what waits for a block, in the order it was sent, and returns how
-    /// much was lost. `each` gets each packet, at frame 0.
+    /// Takes what waits for a block, in the order it was sent, up to the
+    /// block's `room` for packets, and returns how much was lost. `each` gets
+    /// each packet, at frame 0, and the rest waits for the next block.
     ///
-    /// A note-on is dropped if no block has run for half a second.
+    /// A note-on is dropped if no block has taken all that waited for half a
+    /// second.
     ///
     /// Thread: audio. The caller holds the processor, so that one thread at a
     /// time empties the inbox. A test with no host calls it on its own thread.
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub(crate) fn take(&self, mut each: impl FnMut(Event)) -> Lost {
-        // A block that finds nothing to take starts the time again too.
-        let late = self.ticks.swap(0, Ordering::Relaxed) > LATE_TICKS;
-        let Some(queue) = self.queue.get() else {
-            return self.take_lost();
-        };
-        queue.drain(|Timed { offset, words }| {
-            let event = Event {
-                origin: Origin::Plugin,
-                ..Event::new(offset, words)
-            };
-            if !late || !is_note_on(&event) {
-                each(event);
-            }
-        });
+    pub(crate) fn take(&self, room: usize, mut each: impl FnMut(Event)) -> Lost {
+        let late = self.ticks.load(Ordering::Relaxed) > LATE_TICKS;
+        // `None` once a packet has found no room.
+        let mut left = Some(room);
+        if let Some(queue) = self.queue.get() {
+            queue.drain_while(
+                |_| {
+                    left = left.and_then(|left| left.checked_sub(1));
+                    left.is_some()
+                },
+                |Timed { offset, words }| {
+                    let event = Event {
+                        origin: Origin::Plugin,
+                        ..Event::new(offset, words)
+                    };
+                    if !late || !is_note_on(&event) {
+                        each(event);
+                    }
+                },
+            );
+        }
+        // What found no room is as late for the next block. A block that finds
+        // nothing to take starts the time again too.
+        if left.is_some() {
+            self.ticks.store(0, Ordering::Relaxed);
+        }
         self.take_lost()
     }
 
@@ -317,10 +343,14 @@ impl fmt::Debug for MidiInbox {
 
 #[cfg(all(test, not(loom)))]
 mod tests {
-    use hapto_midi::{Decoder, Group, Key, NoteOn};
+    use hapto_midi::controller::VOLUME;
+    use hapto_midi::{Channel, Decoder, Group, Key, NoteOff, NoteOn};
     use hapto_testkit::contract::expect_contract_panic;
 
     use super::*;
+
+    /// How many packets that end no sound wait at most.
+    const OPEN: usize = ROOM - ROOM / ENDING_SHARE;
 
     /// A SysEx of 20 bytes, which takes four packets.
     const SYSEX: Message<'static> = Message::SysEx {
@@ -338,14 +368,14 @@ mod tests {
     /// Takes what waits in `inbox`, and the counts of what was lost.
     fn taken(inbox: &MidiInbox) -> (Vec<Event>, Lost) {
         let mut events = Vec::new();
-        let lost = inbox.take(|event| events.push(event));
+        let lost = inbox.take(usize::MAX, |event| events.push(event));
         (events, lost)
     }
 
     #[test]
     fn a_message_that_finds_no_room_is_lost_whole_and_counted_once() {
         let (inbox, sender) = inbox();
-        for _ in 0..ROOM - 3 {
+        for _ in 0..OPEN - 3 {
             sender.send(NoteOn::new(Key::C4, 1.0));
         }
         sender.send(SYSEX);
@@ -356,13 +386,65 @@ mod tests {
         let notes = events
             .iter()
             .filter(|event| event.channel_voice().is_some());
-        assert_eq!((events.len(), notes.count()), (ROOM, ROOM));
+        assert_eq!((events.len(), notes.count()), (OPEN, OPEN));
         let expected = Lost {
             messages: 2,
             sysex: 1,
         };
         assert_eq!(lost, expected);
         assert_eq!(taken(&inbox), (Vec::new(), Lost::default()), "taken once");
+    }
+
+    #[test]
+    fn the_last_part_of_the_room_takes_only_what_ends_a_sound() {
+        let (inbox, sender) = inbox();
+        for _ in 0..=OPEN {
+            sender.send(NoteOn::new(Key::C4, 1.0));
+        }
+        for _ in OPEN..=ROOM {
+            sender.send(NoteOff::new(Key::C4, 0.5));
+        }
+        let (events, lost) = taken(&inbox);
+        let ends = events.iter().filter(|event| ends_a_sound(event)).count();
+        assert_eq!((events.len(), ends), (ROOM, ROOM - OPEN));
+        assert_eq!(lost.messages, 2, "a note-on, and a note-off past it all");
+    }
+
+    #[test]
+    fn what_a_block_has_no_room_for_waits_in_order_for_the_next() {
+        let (inbox, sender) = inbox();
+        let play = |keys: std::ops::Range<u8>, room| {
+            for key in keys {
+                sender.send(NoteOn::new(Key::from_wire(key), 1.0));
+            }
+            let mut keys = Vec::new();
+            let lost = inbox.take(room, |event| keys.push((event.words[0] >> 8) as u8));
+            assert_eq!(lost, Lost::default());
+            keys
+        };
+        let blocks = [play(60..64, 2), play(64..65, 0), play(65..66, 9)];
+        assert_eq!(blocks, [vec![60, 61], vec![], vec![62, 63, 64, 65]]);
+    }
+
+    #[test]
+    fn a_note_on_turns_late_behind_full_blocks_and_stays_so_until_all_is_taken() {
+        let (inbox, sender) = inbox();
+        sender.send(VOLUME.message(Group::FIRST, Channel::FIRST, 0.5));
+        sender.send(NoteOn::new(Key::C4, 1.0));
+        sender.send(NoteOff::new(Key::C4, 0.5));
+        for _ in 0..=LATE_TICKS {
+            inbox.take(0, |event| panic!("a full block took {event:?}"));
+            inbox.tick();
+        }
+        let mut first = 0;
+        inbox.take(1, |_| first += 1);
+        assert_eq!(first, 1, "the volume");
+        let heads = |(events, _): (Vec<Event>, Lost)| -> Vec<u32> {
+            events.iter().map(|event| event.words[0]).collect()
+        };
+        assert_eq!(heads(taken(&inbox)), [0x4080_3C00], "the note-off alone");
+        sender.send(NoteOn::new(Key::C4, 1.0));
+        assert_eq!(heads(taken(&inbox)), [0x4090_3C00], "in time again");
     }
 
     #[test]
@@ -376,18 +458,24 @@ mod tests {
     }
 
     #[test]
-    fn a_sysex_waits_whole() {
-        let (inbox, sender) = inbox();
-        sender.send(SYSEX);
-        let mut decoder = Decoder::new();
-        let mut read = 0;
-        for event in taken(&inbox).0 {
-            for message in decoder.decode(&event) {
-                assert_eq!(message, SYSEX);
-                read += 1;
+    fn a_sysex_is_whole_in_one_block_and_over_two() {
+        for room in [ROOM, 2] {
+            let (inbox, sender) = inbox();
+            sender.send(SYSEX);
+            let mut events = Vec::new();
+            inbox.take(room, |event| events.push(event));
+            assert_eq!(events.len(), room.min(4));
+            events.extend(taken(&inbox).0);
+            let mut decoder = Decoder::new();
+            let mut read = 0;
+            for event in &events {
+                for message in decoder.decode(event) {
+                    assert_eq!(message, SYSEX);
+                    read += 1;
+                }
             }
+            assert_eq!(read, 1, "room for {room}");
         }
-        assert_eq!(read, 1);
     }
 
     #[test]

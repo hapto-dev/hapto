@@ -88,6 +88,7 @@ pub(crate) use process::SYSEX_BYTES;
 #[cfg(hapto_native_format)]
 pub(crate) use process::sysex_data;
 use process::{Active, PendingReset, hand_back, install};
+pub(crate) use process::{ENDING_SHARE, ends_a_sound};
 #[cfg(feature = "vst3")]
 pub(crate) use process::{Rank, Role};
 use request::Finish;

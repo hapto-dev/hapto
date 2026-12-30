@@ -1053,7 +1053,7 @@ impl Driver {
              takes what the plugin sends"
         );
         let mut sent = Vec::new();
-        self.midi_inbox.take(|event| sent.push(event));
+        self.midi_inbox.take(usize::MAX, |event| sent.push(event));
         sent
     }
 
