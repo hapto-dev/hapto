@@ -293,10 +293,11 @@ What keeps that true:
 
   `Play` is not a host, in three ways:
 
-  - Packets at one frame reach the plugin in the order they were sent, where
-    the VST3 exporter hands over a frame's controllers before its notes. A
-    note-off and a pedal going down at one frame, or an MPE note's note-off
-    and a bend on its channel, act in another order through VST3, so a test
+  - Packets at one frame reach the plugin in the order they were sent. At a
+    frame with a controller, the VST3 exporter hands over the note-offs of
+    earlier notes first, then the controllers, then the other notes. A pedal
+    that goes down before a note-off at its frame, or a bend before the note-off
+    of an MPE note on its channel, acts in another order through VST3, so a test
     of that order goes through `vst3::TestHost`.
   - A block is never cut into pieces, since `Play` activates the plugin for
     its largest block.

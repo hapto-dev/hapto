@@ -468,6 +468,120 @@ fn a_controller_s_high_byte_comes_before_its_low_byte_at_one_frame_whatever_the_
     assert_eq!(controllers.expect("active"), [(2, 1), (2, 33)]);
 }
 
+/// Plays `events` at frame 4, where the sustain pedal goes down and the pitch
+/// bend moves, and returns the order in which the plugin reads them all.
+fn beside_controllers(
+    host: &mut TestHost<Listener>,
+    events: &[BusEvent<'_>],
+) -> Vec<(usize, String)> {
+    let proxy = |controller| host.midi_mapping(0, controller).expect("mapped");
+    let queues: [(u32, &[(i32, f64)]); 2] = [(proxy(64), &[(4, 1.0)]), (proxy(129), &[(4, 1.0)])];
+    play(host, events, &queues);
+    in_order(host)
+}
+
+/// Returns what each of the last block's messages does, with its frame.
+fn in_order(host: &TestHost<Listener>) -> Vec<(usize, String)> {
+    host.component()
+        .heard(|midi| {
+            midi.iter()
+                .map(|(frame, message)| match message {
+                    Message::NoteOn(on) => (frame, format!("{} on", on.key)),
+                    Message::NoteOff(off) => (frame, format!("{} off", off.key)),
+                    Message::Control { .. } => (frame, "pedal".to_owned()),
+                    Message::Bend { .. } => (frame, "bend".to_owned()),
+                    other => panic!("unexpected: {other}"),
+                })
+                .collect()
+        })
+        .expect("active")
+}
+
+fn at_4<const N: usize>(order: [&str; N]) -> [(usize, String); N] {
+    order.map(|what| (4, what.to_owned()))
+}
+
+#[test]
+fn a_note_that_ends_at_a_controller_s_frame_ends_before_it() {
+    let mut host = running();
+    let chord = [note_on(0, 60, 1.0, 0.0, 1), note_on(0, 64, 1.0, 0.0, 2)];
+    play(&mut host, &chord, &[]);
+    // The chord ends where both keys are struck again, E4 on the next channel,
+    // as MPE does. The pedal and the bend are for the new notes, so neither may
+    // reach the old ones first. The host lists E4's end last.
+    let next_channel = BusEvent::NoteOn {
+        offset: 4,
+        channel: 1,
+        pitch: 64,
+        velocity: 1.0,
+        tuning: 0.0,
+        id: 4,
+    };
+    let events = [
+        note_off(4, 60, 1),
+        note_on(4, 60, 1.0, 0.0, 3),
+        next_channel,
+        note_off(4, 64, 2),
+    ];
+    assert_eq!(
+        beside_controllers(&mut host, &events),
+        at_4(["C4 off", "E4 off", "pedal", "bend", "C4 on", "E4 on"])
+    );
+}
+
+#[test]
+fn a_note_ends_before_another_channel_s_controller_in_the_block_that_it_starts_in() {
+    // MPE's pedal is on the master channel, and its notes are on the others.
+    let on = BusEvent::NoteOn {
+        offset: 0,
+        channel: 1,
+        pitch: 60,
+        velocity: 1.0,
+        tuning: 0.0,
+        id: 1,
+    };
+    let off = BusEvent::NoteOff {
+        offset: 4,
+        channel: 1,
+        pitch: 60,
+        velocity: 0.0,
+        id: 1,
+    };
+    let order = beside_controllers(&mut running(), &[on, off]);
+    assert_eq!(order[0], (0, "C4 on".to_owned()));
+    assert_eq!(order[1..], at_4(["C4 off", "pedal", "bend"]));
+}
+
+#[test]
+fn a_note_that_starts_and_ends_at_a_controller_s_frame_keeps_its_order() {
+    // Its note-off comes under its own id, under none, or under the id of the
+    // key's last note, as Cubase sends one under the pedal.
+    for id in [3, -1, 1] {
+        let mut host = running();
+        let last = [note_on(0, 60, 1.0, 0.0, 1), note_off(2, 60, 1)];
+        play(&mut host, &last, &[]);
+        let events = [note_on(4, 60, 1.0, 0.0, 3), note_off(4, 60, id)];
+        assert_eq!(
+            beside_controllers(&mut host, &events),
+            at_4(["pedal", "bend", "C4 on", "C4 off"]),
+            "with its note-off under {id}"
+        );
+    }
+}
+
+#[test]
+fn notes_with_no_controller_at_their_frame_keep_the_host_s_order() {
+    let mut host = running();
+    play(&mut host, &[note_on(0, 60, 1.0, 0.0, 1)], &[]);
+    // The pedal goes down a frame before the second note takes over.
+    let pedal = host.midi_mapping(0, 64).expect("mapped");
+    let events = [note_on(4, 64, 1.0, 0.0, 2), note_off(4, 60, 1)];
+    play(&mut host, &events, &[(pedal, &[(3, 1.0)])]);
+    let order = in_order(&host);
+    assert_eq!(order[0], (3, "pedal".to_owned()));
+    assert_eq!(order[1..], at_4(["E4 on", "C4 off"]));
+}
+
 #[test]
 fn a_legacy_controller_event_reaches_the_plugin_as_the_midi_1_it_carries() {
     let mut host = running();

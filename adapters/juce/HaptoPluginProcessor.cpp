@@ -478,7 +478,7 @@ bool PluginProcessor::isOutRoom (const juce::MidiBuffer& buffer) const noexcept
 // JUCE's VST3 wrapper reads the host's controllers from VST3's queues, one
 // queue after another, and adds them before the host's events, so at one
 // frame they come in the queues' order, which VST3 leaves to the host. This
-// gives them the order that the Rust exporter gives VST3's queues:
+// puts a frame's messages in this order:
 //
 //  - a queue's first point at a frame goes before any queue's second, so a
 //    parameter number set and then closed with the null number keeps that
