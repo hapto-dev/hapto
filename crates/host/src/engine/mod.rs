@@ -644,10 +644,13 @@ impl<P: Plugin, H> Main<P, H> {
 ///   rename of the user's preset that is current. It tells after the
 ///   plugin's parts and its idle ran, so a host that saves as it is told
 ///   saves the new state. A load is no such change, and drops the ones
-///   before it; neither is a preset that the host chose, through its program
-///   list, Audio Units' present preset or MIDI Program Change, nor a learned
-///   controller's write, which a host is shown, or hears as an edit while
-///   learn's relay is on.
+///   before it, and neither is a preset that the host chose, through its
+///   program list or Audio Units' present preset.
+/// - **What MIDI changed** is a change to save too, and the host hears no edit
+///   of it: a shown value, what a learned controller or a sync wrote to a
+///   parameter made at run time, and a preset that a Program Change loaded. A
+///   tick tells the host as it does for unlisted state, but at most once a
+///   second.
 /// - **Faults** are counted and reported as the [`faults`](crate::faults)
 ///   module says. An instance's are reported in [`idle`](Self::idle) and
 ///   [`release`](Self::release).
@@ -1663,8 +1666,8 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
     /// every value, a latency that moved, the controllers it routes
     /// after the shell brought them in line with learn, articulations that
     /// changed, or what the plugin's profiles bring to the host's interfaces,
-    /// all in one restart, and then of state it does not list that changed
-    /// (the **Unlisted state** rule above).
+    /// all in one restart, and then of state that changed with no edit for it
+    /// to hear (the **Unlisted state** rule above and the one after it).
     fn tell_host(&self, main: &Main<P, H>) {
         if let Ok(mut drain) = main.drain.try_borrow_mut() {
             drain.drain(|event| self.emit(main, event));
@@ -1711,7 +1714,7 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
         // makes inside that call drops it, and a host unlinked there leaves
         // it for the next one.
         if let Some(host) = Self::linked(main)
-            && (self.take_unlisted() || unasked)
+            && (self.take_unlisted(main) || unasked)
         {
             host.state_changed();
         }
@@ -1832,12 +1835,17 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
 
     /// Takes whether state a save writes changed, since the last call, with
     /// no edit told to the host for it: an edit to a parameter made at run
-    /// time, or a change the saved state took.
-    fn take_unlisted(&self) -> bool {
-        // Both taken, whatever the first says.
+    /// time, a change the saved state took, or what MIDI changed, which it
+    /// takes at most once a second.
+    fn take_unlisted(&self, main: &Main<P, H>) -> bool {
+        // All taken, whatever the first says.
         let params = self.set.take_unlisted();
         let saved = self.saved.take_changed();
-        params || saved
+        let midi = main
+            .drain
+            .try_borrow_mut()
+            .is_ok_and(|mut drain| drain.take_midi_change());
+        params || saved || midi
     }
 
     /// Ends the relay's bursts for the host, as nothing will tick the

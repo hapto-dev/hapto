@@ -16,9 +16,9 @@ use hapto_params::{Declarer, Kind, ParamDecl, Params, host_id};
 use hapto_ump::scale::{extend_14_to_32, unit_of_32};
 use hapto_ump::{ChannelMessage, ChannelVoice, Event, Midi1Message, Midi1Voice};
 
-use super::super::TestHost;
 use super::super::component::{Clock, Component};
 use super::super::test_host::Registered;
+use super::super::{HostCall, TestHost};
 use super::{Sender, Table, playing};
 use crate::faults::{thread_faults, written};
 use crate::layout::Stereo;
@@ -258,6 +258,8 @@ fn a_host_that_read_the_list_is_shown_what_it_writes_to_a_tied_parameter() {
     // A host that hasn't read the list can't have sent a controller there,
     // so its write is its own automation.
     assert_eq!(shown_for(&mut host, &[(azimuth, 0.25)]), []);
+    host.tick();
+    assert_eq!(host.calls(), []);
 
     assert!(!host.midi2_registered(INPUT).is_empty());
     assert_eq!(
@@ -269,11 +271,12 @@ fn a_host_that_read_the_list_is_shown_what_it_writes_to_a_tied_parameter() {
     // Once for each value, however often the host sends it.
     assert_eq!(shown_for(&mut host, &[(azimuth, 0.75)]), []);
     assert_eq!(shown_for(&mut host, &[]), []);
-    // Shown in blocks, so the host is never asked to re-read every value.
-    for _ in 0..60 {
+    // Shown in blocks, so the host is never asked to re-read every value, and
+    // hears once that its project changed.
+    for _ in 0..=60 {
         host.tick();
     }
-    assert_eq!(host.calls(), []);
+    assert_eq!(host.calls(), [HostCall::Dirty(true)]);
 }
 
 #[test]

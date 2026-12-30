@@ -144,7 +144,7 @@ comments never cite an id: they state the reason in words, and
 | D105 | [What keeps valid what an editor leaves with the host, when the host unloads the module? (D59, D101)](#d105-the-module-stays-loaded-once-an-editor-has-opened) | Once any editor has opened, the module stays loaded until the process ends: one call at every open, before the editor is told its size or opened, for every editor of every plugin. The plugin's file then stays in use until the host exits. On Linux it stays loaded from the host's first call, because a destructor that Rust's standard library registers on the host's threads would otherwise run after the host unloads it. On macOS no module is unloaded, because each has thread-local variables (D120). | to confirm |
 | D106 | [How does a page show and write plugin state that is not a parameter? (B1, B2, D99)](#d106-page-bound-values) | As a value bound by key (`BoundValues::value`), which a plugin's page binds as the fields of the struct that `Plugin::VALUES` names (`Page::values`, D128): the snapshot carries it, a `value` message brings each change at the tick whatever made it, and a `setValue` is the user's write through `Value::set`, stored when it decodes to the value's type and answered either way. | to confirm |
 | D107 | [How do keys reach the host while a page is in its window? (D104)](#d107-the-keyboard-goes-back-to-the-host) | The page gives the keyboard back whenever nothing in it needs keys: after a click, a drag or a blur, decided in the next task, the WebView transport posts one fixed text below the protocol, and the editor focuses the host's window. A field, a `select` until a pick, editable content and a control marked `data-hapto-keys` keep it. | to confirm |
-| D108 | [Is the host told when state it does not list changed? (D1, D53, D92, D96)](#d108-the-host-is-told-of-state-it-does-not-list) | Yes, once at the tick that follows, after the parts' tick and the plugin's idle: a saved section a participant reported changed, an edit to a parameter made at run time, a learned mapping of one. Never for a load, a learned controller's write or a listed parameter. VST3 calls `IComponentHandler2::setDirty`; the C interface passes `HAPTO_RESTART_STATE`. | to confirm |
+| D108 | [Is the host told when state it does not list changed? (D1, D53, D92, D96)](#d108-the-host-is-told-of-state-it-does-not-list) | Yes, once at the tick that follows, after the parts' tick and the plugin's idle: a saved section a participant reported changed, an edit to a parameter made at run time, a learned mapping of one, or a value that MIDI changed, which it hears of at most once a second. Never for a load, or for an edit that the host hears. VST3 calls `IComponentHandler2::setDirty`; the C interface passes `HAPTO_RESTART_STATE`. | to confirm |
 | D109 | [What builds, bundles, checks and runs a plugin crate outside this repository? (D27)](#d109-the-plugin-authors-command) | `cargo hapto`, a binary that runs Cargo, npm, Node and the plugin's standalone app and links no Hapto crate, so it serves any workspace: it writes a new plugin crate with fresh ids, finds the plugin crate, runs it while its author edits it, has its app write its page's bindings and checks them for CI, builds its page and module, lays out and installs its bundle, validates it, and checks a machine's tools and libraries. It warns when the workspace locks another Hapto version than its own. | to confirm |
 | D110 | [How does a plugin run with no host, while its author works on it and as an app of its own? (D16, D100, D109)](#d110-the-standalone-exporter-and-app) | Through a standalone exporter over the same engine, which the app is the host of, and `hapto-standalone`, an app any plugin crate's binary runs: the editor in a window, a test signal to the audio output, the saved block kept between runs, on Windows, Linux and macOS (D120). | to confirm |
 | D111 | [How does a plugin's author see it through a plugin format while working on it, with no real host? (D109, D110)](#d111-the-dev-host) | The standalone app's dev host: the plugin through Hapto's own VST3 and C interface test hosts, in process, its editor as the exporter's view below a bar that names the format, with a settings window of what the host sees, a tab each. It changes the sample rate, of those the device takes, and the most frames a block holds by reactivating the plugin as a host does, cuts blocks by a plan, and logs what the plugin tells the host. A switch of format starts the app again with the saved block, and a block the plugin refused is kept for the next run. It stands in for no real host. | to confirm |
@@ -2404,8 +2404,8 @@ every automation mode, and Logic Pro 12.2 records none (D167). Whether Pro Tools
 does isn't checked (C4). A value that the host should show and not record goes
 to JUCE's VST3 wrapper from `processBlock`, so that it leaves as an output
 parameter change, to no AAX host, and to the other wrappers at the tick (D167).
-A change to state no parameter holds (D108) reaches JUCE's VST3 wrapper, which
-tells the host; its AU wrapper tells an AU host nothing.
+A change that the host hears no edit of (D108) reaches JUCE's VST3 wrapper,
+which tells the host; its AU wrapper tells an AU host nothing.
 
 The host's state is Hapto's block followed by JUCE's own trailer, so a state
 saved through JUCE does not load into Hapto's native build (H2). A text that
@@ -4455,13 +4455,14 @@ changed? (D1, D53, D92, D96) A host counts its project as changed from the
 edits a plugin tells it, and those name listed parameters. A user who only
 renames a label, learns a controller or moves a parameter made at run time
 has changed what a save writes, and may close the project without being asked
-to save. Not checked against C++.
+to save. So has a player who turns a learned knob, because the host shows a
+value that MIDI moved and records nothing of it (D167). Not checked against C++.
 
 **Rust.** Yes: a tick tells the host that such state changed, once, whatever
 changed and however often since the last tick.
 
-- **What counts** is a change the plugin or its user made to what a save
-  writes, with no edit told for it:
+- **What counts** is a change that the plugin, its user or MIDI made to what a
+  save writes, with no edit told for it:
   - A saved section: a capture a participant asked for with
     `Registration::changed`, or one a tick took for it, that the session kept
     and that differs from the section it replaced. A saved plain value (D92),
@@ -4472,13 +4473,27 @@ changed and however often since the last tick.
     a listed parameter.
   - A learned mapping of a parameter made at run time, which is saved beside
     its value: the mappings a tick captured differ from the ones before.
+  - A value that MIDI changed, of a listed parameter or of one made at run time:
+    a learned controller's write, unless learn's relay tells the host of it as
+    an edit (D144), a tied registered controller's (D150), and the plugin's own
+    `AudioParams::sync`. A factory preset that a Program Change loads is one too
+    (D160).
+- **A song that plays back its own MIDI** changes values as a player does, and
+  the plugin can't tell the two apart. So the song counts as changed once its
+  controllers have moved a value or its Program Change has loaded a preset, also
+  when nobody touched anything. That is the cost of asking a player to save the
+  sound that their controller left.
 - **What does not.** A load: neither the restore, nor the capture after an
   apply, nor the values and mappings a load assigns to parameters made at run
   time. A registration's first capture. A capture that saves what was saved
-  already, or that is refused. A learned controller's write, which a host shows
-  and doesn't record for a listed parameter (D167), or hears as an edit while
-  learn's relay is on (D144). Anything written to a listed parameter, since its
-  edit or its sync (D1) reaches the host already.
+  already, or that is refused. Any other write to a listed parameter, since it
+  is the host's own, or its edit or its sync (D1) reaches the host already.
+- **MIDI's changes are told at most once a second**, those of parameters and a
+  Program Change's preset together. The first is told at the next tick, as any
+  other change is. While MIDI goes on changing them, the host then hears nothing
+  of it for 60 ticks. A controller may move at every tick, and a host may do
+  much at each call: on JUCE's forum on 15 December 2021, a plugin's developer
+  wrote that Reason saves the plugin's whole state and adds an undo step.
 - **A load drops what was not told before it.** It replaces the state, so a
   change that no tick had told yet is not told after it. Otherwise a plugin
   that changes anything as it is made would open every project as changed.
@@ -4510,16 +4525,33 @@ Through the JUCE adapter, JUCE 9's VST3 wrapper passes the change on as
 `setDirty`, then a restart with no flags. Its AU wrapper does nothing with
 it, so an AU host is told nothing through the adapter.
 
-Open: no host has been seen to act on it; the run in Cubase renames the
-gain's label and closes the project. Open: a plugin that writes unlisted
-state as it is made tells a new instance changed once, before the project's
-load in VST3, whose timer ticks from `initialize`; the gain writes nothing
-then. Open: an edit to a parameter made at run time between a load and the
-tick that assigns the load is told, though the load's value replaces it; a
-saved value in that place is not. Open: a participant's apply that writes
-another participant's saved value leaves that value differing from the
-loaded block, and it is told as a change. Open: the JUCE adapter's line is
+Open: no host has been seen to act on it; the run in Cubase renames the gain's
+label and closes the project. Open: a plugin that writes unlisted state as it is
+made tells a new instance changed once, before the project's load in VST3, whose
+timer ticks from `initialize`; the gain writes nothing then. Open: an edit to a
+parameter made at run time between a load and the tick that assigns the load is
+told, though the load's value replaces it, and so is a value that MIDI changes
+as a load runs; a saved value in that place is not. Open: a participant's apply
+that writes another participant's saved value leaves that value differing from
+the loaded block, and it is told as a change. Open: the JUCE adapter's line is
 checked against JUCE's source, not in a host.
+
+Open, on what MIDI changes:
+
+- What a host does with a call each second while a song plays isn't measured in
+  any. Logic hears each one as a change of its present preset.
+- A change within a second of the last call is told at that second's end. By
+  then the host may have saved it, and counts its project as changed once more,
+  or may have closed the project without asking.
+- A target that learn writes on the UI thread, such as a saved value, is told at
+  each tick that captures it.
+- A VST3 host's own automation of a tied parameter is told too, because the host
+  doesn't say whether the controller moved it (D167).
+- A VST3 host that sends a Program Change to the program parameter isn't told,
+  because the plugin can't tell that from the user's choice in the host's list
+  (D160). The hand check in Cubase shows whether it asks to save then.
+- A plugin that lists programs of its own and moves its parameters in
+  `select_program` with `ProgramParams::sync` only has the host read them again.
 
 **Alternatives.** The alternatives were telling the host as each change is
 made, before the tick captures it, where a host that saves at once saves the
@@ -4528,7 +4560,22 @@ no comparison, which told the host one tick after every load that assigns a
 learned mapping to a parameter made at run time, since learn reports that to
 the session although its section does not hold it; and one flag on the
 restart request, which in VST3 is a second call to the host made after a
-call the host may have released the instance in.
+call the host may have released the instance in. MIDI's changes could have
+stayed untold, as they were at first, but a player could then close the project
+and lose the sound that their controller left. They could have been told where
+the host is shown the value, but a parameter made at run time is never shown,
+and REAPER is shown no value at all.
+
+Decided by both owners on 2026-12-29: that a sound changed by MIDI is a change
+to save, for a learned controller and for a Program Change, also when a song
+only plays back its own.
+
+To confirm, each chosen in the implementation:
+
+- a tied registered controller's write and the plugin's own `AudioParams::sync`
+  counted as MIDI's changes, because both follow from MIDI
+- MIDI's changes of parameters and a Program Change's preset told at most once
+  in 60 ticks
 
 [History](decision-history.md#d108-the-host-is-told-of-state-it-does-not-list)
 
@@ -6803,8 +6850,8 @@ adapter's component saved under `jucePluginState`, then `data`. It takes version
 0 and version 1, which an AUv3 writes, and refuses another component's state.
 The component lists the plugin's factory presets, and a host's present preset
 from 0 loads one (D160). The preset that a host sets below 0 is a name that the
-class info keeps. When state that the host doesn't list changes, the
-listeners of the class info and of the present preset are notified, because
+class info keeps. When state changes with no edit for the host to hear (D108),
+the listeners of the class info and of the present preset are notified, because
 Logic listens to the preset alone. While a gesture is open, the notification
 waits until the gesture ends, because Logic records none of a gesture's changes
 when the preset changes inside it, as clap-wrapper found. A host's set of a
@@ -12682,8 +12729,8 @@ block, so a plugin's migration upgrades an old one.
   next tick calls
   `restartComponent(kParamValuesChanged)`, so the host reads the parameters
   and the program again, and after one that the host didn't choose, from the
-  page or the plugin's code, or a save or rename of the current user's
-  preset, `setDirty`, so the host counts its project as changed.
+  page, the plugin's code or MIDI, or a save or rename of the current user's
+  preset, `setDirty`, so the host counts its project as changed (D108).
   `getUnitByBus` returns the root unit for every event input, which Cubase
   needs before it routes Program Change to the program parameter, only for a
   plugin that turned Program Change on and whose factory presets each have
@@ -12710,10 +12757,10 @@ block, so a plugin's migration upgrades an old one.
   current user's preset, the current preset is the present one instead, a
   factory preset by its number and name and one of the user's by its name and
   -1, and the next tick notifies the present preset's listeners. After one
-  that the host didn't choose, the tick also notifies the class info's, so
-  the host counts its project as changed. A component without factory
-  presets has no such property. A host saves and loads `.aupreset` files
-  itself through the class info, which works already.
+  that the host didn't choose, MIDI's among them, the tick also notifies the
+  class info's, so the host counts its project as changed. A component without
+  factory presets has no such property. A host saves and loads `.aupreset`
+  files itself through the class info, which works already.
 - **The C interface and the standalone app.** The C interface gets nothing yet.
   The JUCE adapter could later map `getNumPrograms`, `getProgramName` and
   `setCurrentProgram` onto new calls. The standalone app shows the page, so
@@ -12866,11 +12913,10 @@ To confirm, the choices made beyond the owners':
 - the host told that its project changed (`setDirty` in VST3, the class
   info's listeners in Audio Units) after a preset that the page or the
   plugin's code loaded, and after a save or rename of the current user's
-  preset, but not after one that the host chose through its menu, its present
-  preset or MIDI Program Change. The alternatives were JUCE's
-  `performEdit` of the program parameter, which some hosts record as
-  automation, and telling after MIDI Program Change too, which marks a
-  project changed at every playback of a track that sends it.
+  preset, but not after one that the host chose through its menu or its present
+  preset. The alternative was JUCE's `performEdit` of the program parameter,
+  which some hosts record as automation. That the host is told after MIDI
+  Program Change too was decided by both owners on 2026-12-29 (D108).
 - the program parameter not hidden and not automatable, with id `0x7FFF_FFFF`.
   The alternatives were a hidden one, as DPF's is, and JUCE's id, `'prst'`,
   which a parameter's hash could take.
@@ -13867,7 +13913,8 @@ and Audio Units one value event for each parameter at the tick.
   or a host's program asks the host to re-read every value (D1). Undo tells the
   host of a gesture, and `AudioParams::edit` and learn with `tell_host` on tell
   it of a burst (D144). A parameter made at run time, which no host lists, isn't
-  shown.
+  shown. Each of these writes is also a change to save, of which the host hears
+  apart from the value (D108).
 - **How it travels.** The write puts its parameter in a ring with one place for
   each parameter, once until it's taken, so nothing is dropped and the number of
   waiting values has no other limit. `ParamSet::show_values` takes what waits

@@ -281,7 +281,12 @@ impl<P: Plugin, H: HostLink> Engine<P, H> {
                     .filter(|&index| !current || factory != Some(index));
             }
         });
-        Some(load.is_some_and(|index| self.load_factory(index)))
+        let loaded = load.is_some_and(|index| self.load_factory(index));
+        if loaded {
+            // After the load, which drops the mark.
+            self.set.mark_midi_change();
+        }
+        Some(loaded)
     }
 
     /// Has the program that an offline render's block asked for selected

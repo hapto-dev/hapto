@@ -12,6 +12,9 @@
 /// | [`Replay`](Self::Replay) | UI | as one complete gesture | its own | never | at once |
 /// | [`Mapped`](Self::Mapped) | audio | a value that it changes, to show and not record | never | never | on the next poll with no gesture open |
 ///
+/// The host also counts its project as changed for a value to show and not
+/// record.
+///
 /// Every origin snaps the value to the parameter's range, and none stores a
 /// value that is not finite: [`ParamDecl`](crate::ParamDecl)'s methods say
 /// how each falls back. The writes that wait for a gesture to close may come
@@ -62,7 +65,7 @@ pub enum Origin {
     /// [`sync`](crate::ProgramParams::sync), which opens none, or an
     /// [`AudioParams::edit`](crate::AudioParams::edit) or
     /// [`sync`](crate::AudioParams::sync) from the audio thread, which the
-    /// host hears as a gesture or only shows.
+    /// host hears as a gesture or shows without recording it.
     Program,
     /// Undo or redo re-applying a step.
     Replay,

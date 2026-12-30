@@ -1485,12 +1485,15 @@ fn a_new_handler_ends_the_old_ones_open_brackets() {
 #[test]
 fn values_that_move_while_no_handler_is_linked_are_told_to_the_next_one() {
     // A sync, and a value for the host to show that no block takes for as
-    // long as any handler would wait.
+    // long as any handler would wait. The second one comes from MIDI, so it is
+    // a change to save too.
     let moves: [fn(&mut ProbeState); 2] = [
         |state| state.sync = Some(("mode", 0.0)),
         |state| state.shown = Some(("mode", 0.0)),
     ];
-    for moves in moves {
+    let read = HostCall::Restart(RESTART_VALUES);
+    let told = [vec![read], vec![read, HostCall::Dirty(true)]];
+    for (moves, told) in moves.into_iter().zip(told) {
         let host = TestHost::<Probe>::new();
         let (_, _, controller) = host.interfaces();
         // SAFETY: the component is alive while the host holds its interfaces,
@@ -1512,7 +1515,7 @@ fn values_that_move_while_no_handler_is_linked_are_told_to_the_next_one() {
         assert_eq!(linked, kResultOk);
         host.tick();
         host.tick();
-        assert_eq!(*next.calls.borrow(), [HostCall::Restart(RESTART_VALUES)]);
+        assert_eq!(*next.calls.borrow(), told);
     }
 }
 
@@ -1530,7 +1533,8 @@ fn a_panic_in_the_plugin_s_latency_loses_no_re_read() {
             host.tick();
             heard.extend(host.calls());
         }
-        assert_eq!(heard, [HostCall::Restart(RESTART_VALUES)], "{first}");
+        let told = [HostCall::Dirty(true), HostCall::Restart(RESTART_VALUES)];
+        assert_eq!(heard, told, "{first}");
         host.expect_faults(20);
         probe(|state| state.panic_in_latency = false);
     }

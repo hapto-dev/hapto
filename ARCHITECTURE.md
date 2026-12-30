@@ -474,8 +474,10 @@ Read these in order to change what happens to a block.
    mapping, a parameter made at run time. When the plugin or its user changed
    any of it, the same tick tells the host only that its project changed
    (`Engine::tell_host`, `HostLink::state_changed`), after the parts captured
-   it, so a save made then holds it. A load is never told ([the host is told
-   of state it does not list][unlisted]).
+   it, so a save made then holds it. A value that MIDI changed is told so too,
+   beside being shown, at most once a second (`AudioParams::changed_by_midi`),
+   and so is a factory preset that a Program Change loaded. A load is never told
+   ([the host is told of state it does not list][unlisted]).
 
 `HostLink` (`engine/mod.rs`) is how a shell tells the engine what its host is
 like. `QUEUES` says whether the host sends automation as queues with each

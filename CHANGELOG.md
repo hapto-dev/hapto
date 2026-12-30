@@ -11,6 +11,17 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Changed
 
+- The host counts its project as changed when MIDI changes the sound: a learned
+  controller's write, a tied registered controller's, an `AudioParams::sync`, or
+  a factory preset that MIDI Program Change loads. Before, only a change by the
+  plugin or its user counted, so a player could close the project without being
+  asked to save the sound that their controller had left. A song that only plays
+  back its own learned controllers now counts as changed too. VST3 calls
+  `IComponentHandler2::setDirty`, Audio Units notifies the class info's and the
+  present preset's listeners, and the C interface passes `HAPTO_RESTART_STATE`.
+  While MIDI goes on changing parameters, the host hears it at most once a
+  second. A VST3 host that routes Program Change through the plugin's program
+  list chooses the preset itself, and isn't told.
 - The host shows what MIDI writes to a parameter and records none of it: a
   learned controller's write, a tied registered controller's and an
   `AudioParams::sync`. Before, the host heard nothing of a learned controller,

@@ -2,10 +2,11 @@
 //! unit and a program parameter that the host can't automate, a host's choice
 //! that loads a preset and asks the host to read the values again, a block's
 //! program change that loads nothing, a host's load that restores the program
-//! that it names, a preset that the page loads moving the program and
-//! telling the host its project changed, a host's choice that stays over an
-//! older Program Change, and Program Change routed to the list only for a
-//! plugin that turned it on and whose programs are their places.
+//! that it names, a preset that the page or a Program Change event loads
+//! moving the program and telling the host its project changed, a host's
+//! choice that stays over an older Program Change, and Program Change routed
+//! to the list only for a plugin that turned it on and whose programs are
+//! their places.
 //!
 //! The program shows the factory preset in effect by its name, so a newer
 //! list shows it at its new place. While none is in effect, on a fresh
@@ -456,8 +457,19 @@ fn a_program_whose_preset_does_not_load_is_refused() {
     assert_eq!(host.program(), Some(0));
 }
 
-/// A host built on JUCE sends a Program Change as a legacy controller
-/// event, which the engine loads at the next tick.
+/// Returns a Program Change to the program that is `program` on the wire, as a
+/// host built on JUCE sends it: as a legacy controller event.
+fn program_change(program: i8) -> BusEvent<'static> {
+    BusEvent::Controller {
+        offset: 0,
+        channel: 0,
+        controller: 130,
+        value: program,
+        value2: 0,
+    }
+}
+
+/// The engine loads the preset at the next tick.
 #[test]
 fn a_program_change_event_loads_its_preset_and_moves_the_program() {
     let mut host = TestHost::<Changed>::new();
@@ -466,14 +478,8 @@ fn a_program_change_event_loads_its_preset_and_moves_the_program() {
     host.start().expect("started");
     let (mut left, mut right) = ([0.0_f32; 4], [0.0_f32; 4]);
     let block = &mut [&mut left[..], &mut right[..]];
-    // Program 3, 2 on the wire: Quiet, by its place.
-    let change = BusEvent::Controller {
-        offset: 0,
-        channel: 0,
-        controller: 130,
-        value: 2,
-        value2: 0,
-    };
+    // Quiet, by its place.
+    let change = program_change(2);
     host.process_events(block, 4, &[change], &[])
         .expect("played");
     assert_eq!(gain(&host), 0.0, "not before the tick");
@@ -482,7 +488,30 @@ fn a_program_change_event_loads_its_preset_and_moves_the_program() {
     assert_eq!(host.program(), Some(2));
     let calls = host.calls();
     assert!(calls.contains(&HostCall::Restart(RESTART_VALUES)));
-    assert!(!calls.contains(&HostCall::Dirty(true)), "{calls:?}");
+    assert!(calls.contains(&HostCall::Dirty(true)), "{calls:?}");
+
+    // Another preset loads at once, and is a change to save that the host hears
+    // of a second after the last one.
+    let change = program_change(1);
+    host.process_events(block, 4, &[change], &[])
+        .expect("played");
+    host.tick();
+    assert_eq!(host.program(), Some(1));
+    assert_eq!(host.calls(), [HostCall::Restart(RESTART_VALUES)]);
+    for _ in 2..60 {
+        host.tick();
+    }
+    assert_eq!(host.calls(), []);
+    host.tick();
+    assert_eq!(host.calls(), [HostCall::Dirty(true)]);
+
+    // A DAW sends the track's Program Change again as it starts to play.
+    host.process_events(block, 4, &[change], &[])
+        .expect("played");
+    for _ in 0..60 {
+        host.tick();
+    }
+    assert_eq!(host.calls(), [], "the preset in effect loads nothing");
 }
 
 /// The player may pick a program between a block with a Program Change and
@@ -495,15 +524,8 @@ fn a_program_that_the_host_chooses_after_a_program_change_stays() {
     host.start().expect("started");
     let (mut left, mut right) = ([0.0_f32; 4], [0.0_f32; 4]);
     let block = &mut [&mut left[..], &mut right[..]];
-    let change = BusEvent::Controller {
-        offset: 0,
-        channel: 0,
-        controller: 130,
-        value: 2,
-        value2: 0,
-    };
     for what in ["loads", "is in effect"] {
-        host.process_events(block, 4, &[change], &[])
+        host.process_events(block, 4, &[program_change(2)], &[])
             .expect("played");
         host.select_program(1).expect("taken");
         host.tick();

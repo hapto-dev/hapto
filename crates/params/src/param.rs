@@ -517,14 +517,6 @@ impl ParamRef {
         set.made(&self.0)
     }
 
-    /// Writes a learned controller's 0 to 1, as
-    /// [`AudioParams::learned_write`](crate::AudioParams::learned_write)
-    /// does. Never allocates, locks or frees: audio thread.
-    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn learned_write(&self, normalized: f64) {
-        self.0.learned_write(normalized);
-    }
-
     /// Returns a link that keeps it alive no longer.
     pub fn downgrade(&self) -> WeakParamRef {
         WeakParamRef(Arc::downgrade(&self.0))

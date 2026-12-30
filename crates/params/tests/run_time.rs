@@ -169,7 +169,7 @@ fn an_edit_to_a_parameter_made_at_run_time_leaves_a_mark_and_no_other_write_does
     // A restore and a learned controller's write leave none, and neither
     // does anything written to a listed parameter, which the host hears of.
     set.program().load().restore_run_time(&erased[0], 6.0);
-    erased[0].learned_write(0.0);
+    set.audio().learned_write_made(&erased[0], 0.0);
     assert_eq!(made.gain.get(), -60.0, "both landed");
     assert!(ui.write(&listed.gain, -6.0));
     assert!(set.program().sync(listed.gain.id(), 3.0));

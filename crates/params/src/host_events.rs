@@ -46,6 +46,12 @@ use crate::{HostEvent, ParamId, ParamSet, audio_thread};
 /// every quarter of a second, stays one gesture.
 pub const RELAY_IDLE_TICKS: u32 = 60;
 
+/// How many ticks pass between two times that the host hears that MIDI changed
+/// what a save writes, about a second at Hapto's 60 ticks a second. A
+/// controller may move at every tick, and a host may save the plugin's whole
+/// state or add an undo step each time.
+const MIDI_CHANGE_TICKS: u32 = 60;
+
 /// A gesture the host has been told of is open now.
 const OPEN: u32 = 1;
 /// A gesture opened since the last drain.
@@ -73,6 +79,8 @@ pub(crate) struct HostQueue {
     /// A parameter the set does not list was written as an edit, which no
     /// entry here tells the host.
     unlisted: AtomicBool,
+    /// MIDI changed what a save writes, and no entry here tells the host.
+    midi_change: AtomicBool,
     /// Whether a [`HostEventDrain`] is alive: there is one per set, so a
     /// second take gives `None` until it drops.
     drain_alive: AtomicBool,
@@ -93,6 +101,7 @@ impl HostQueue {
             dirty: AtomicBool::new(false),
             rescan: AtomicBool::new(false),
             unlisted: AtomicBool::new(false),
+            midi_change: AtomicBool::new(false),
             drain_alive: AtomicBool::new(false),
             relayed: (0..len).map(|_| AtomicU64::new(0)).collect(),
             ring: Ring::new(len),
@@ -152,6 +161,16 @@ impl HostQueue {
 
     pub(crate) fn take_unlisted(&self) -> bool {
         self.unlisted.swap(false, Ordering::AcqRel)
+    }
+
+    /// MIDI changed what a save writes, and the host hears no edit of it.
+    /// Called after the store, as [`mark_unlisted`](Self::mark_unlisted) is.
+    pub(crate) fn mark_midi_change(&self) {
+        self.midi_change.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn take_midi_change(&self) -> bool {
+        self.midi_change.swap(false, Ordering::AcqRel)
     }
 
     /// Keeps `changes`, the count that a write of the parameter published,
@@ -298,6 +317,9 @@ pub struct HostEventDrain {
     bursts: Vec<ParamId>,
     /// What each tick counts for the values that the host is shown.
     shown: ShownTicks,
+    /// How many ticks are left before the host may hear again of what MIDI
+    /// changed.
+    midi_change_rest: u32,
 }
 
 impl HostEventDrain {
@@ -323,6 +345,7 @@ impl HostEventDrain {
             relayed: vec![Relayed::default(); set.len()].into_boxed_slice(),
             bursts: Vec::with_capacity(set.len()),
             shown: ShownTicks::default(),
+            midi_change_rest: 0,
         })
     }
 
@@ -356,6 +379,7 @@ impl HostEventDrain {
     /// host should be shown have waited.
     pub fn tick(&mut self, mut emit: impl FnMut(HostEvent)) {
         self.shown.tick(self.set.shown());
+        self.midi_change_rest = self.midi_change_rest.saturating_sub(1);
         let queue = self.set.host();
         let (states, host_open) = (&mut self.relayed, &mut self.host_open);
         self.bursts.retain(|&id| {
@@ -389,6 +413,18 @@ impl HostEventDrain {
     #[doc(hidden)]
     pub fn take_late(&mut self) -> bool {
         self.shown.take_late(&self.set)
+    }
+
+    /// Returns whether the host should hear now that MIDI changed what a save
+    /// writes: at the tick after the change, and at most once in
+    /// [`MIDI_CHANGE_TICKS`] ticks.
+    #[doc(hidden)]
+    pub fn take_midi_change(&mut self) -> bool {
+        let due = self.midi_change_rest == 0 && self.set.host().take_midi_change();
+        if due {
+            self.midi_change_rest = MIDI_CHANGE_TICKS;
+        }
+        due
     }
 
     /// Ends every relayed burst at once, with the host's end for each one

@@ -332,8 +332,8 @@ fn the_factory_presets_outlive_the_instance_that_listed_them() {
 }
 
 /// A Program Change that the host sends loads its preset at the next tick,
-/// which names it present and tells the host, but not that the state
-/// changed, since the host sent it.
+/// which names it present and tells the host that the state changed, because
+/// MIDI changed the sound.
 #[test]
 fn a_program_change_loads_its_preset_and_names_it_present() {
     let unit = TestHost::<Changed>::new();
@@ -348,7 +348,7 @@ fn a_program_change_loads_its_preset_and_names_it_present() {
     let told = unit.told();
     assert!(told.contains(&Told::Property(kAudioUnitProperty_PresentPreset)));
     assert!(
-        !told.contains(&Told::Property(kAudioUnitProperty_ClassInfo)),
+        told.contains(&Told::Property(kAudioUnitProperty_ClassInfo)),
         "{told:?}"
     );
 }

@@ -484,7 +484,8 @@ write](#learned-write), a tied registered controller's, or an
 block's output parameter changes, and an Audio Units host as a value event at
 the tick ([shown.rs](../crates/params/src/shown.rs)). A VST3 host that sends a
 tied controller to its parameter itself, as Cubase does, is shown that value
-too.
+too. Each one is a change to save, so the host also hears that its project
+changed, at most once a second.
 
 ### Slot (MIDI device)
 
@@ -541,9 +542,9 @@ starves another ([watch](#watch)).
 A write that opens no gesture and asks the host to re-read values, for a preset
 recall or a randomise. [`ProgramParams::sync`](../crates/params/src/program.rs)
 runs on any thread but audio. [`AudioParams::sync`](../crates/params/src/set.rs)
-runs on the audio thread, and the host only shows the value that it wrote (a
-[shown value](#shown-value)). The engine writes the parameter of a tied
-registered controller that way.
+runs on the audio thread, and the host shows the value that it wrote and records
+nothing (a [shown value](#shown-value)). The engine writes the parameter of a
+tied registered controller that way.
 
 ### Target
 
