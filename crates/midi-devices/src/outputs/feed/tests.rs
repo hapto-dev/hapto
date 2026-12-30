@@ -3,6 +3,7 @@
 //! endpoint gets MIDI 2.0 alone, with MIDI 1.0 upgraded and no utility or UMP
 //! Stream message.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -282,20 +283,27 @@ fn a_step_that_sent_something_has_the_thread_look_again_before_it_waits() {
 
 #[test]
 fn a_close_tries_a_busy_device_again_and_one_that_left_no_more() {
-    for (refuses, left, ended) in [(5, false, 2), (usize::MAX, true, 0)] {
+    // The device that stays busy gives in at last, so a close that never gives
+    // up fails this test and doesn't hang it.
+    for (refuses, left, ended, waited) in [
+        (5, false, 2, 5 * AGAIN),
+        (1_000, false, 0, CLOSE_TRIES),
+        (usize::MAX, true, 0, Duration::ZERO),
+    ] {
         let (mut producer, mut ring, mut feed, mut device) = rig(8);
         producer.push(START, note_on(60));
         producer.push(START, note_on(64));
         run(&mut feed, &mut ring, START, &mut device);
         device.sent.clear();
         (device.refuses, device.left) = (refuses, left);
-        let start = std::time::Instant::now();
-        feed.close(&ring, &mut device);
+        // A slow machine can take longer over the sleeps than the close goes on
+        // trying, so the time here moves only as the close sleeps.
+        let clock = Cell::new(START);
+        let sleep = |wait| clock.set(clock.get().after(wait));
+        feed.close_by(&ring, &mut device, || clock.get(), sleep);
         assert_eq!(device.sent.len(), ended);
         assert_eq!(ring.dropped(), 2 - ended as u64, "what stays on counts");
-        if left {
-            assert!(start.elapsed() < CLOSE_TRIES / 2, "without a wait");
-        }
+        assert_eq!(clock.get().since(START), waited);
     }
 }
 
