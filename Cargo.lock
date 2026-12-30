@@ -1515,6 +1515,8 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+ "webview2-com",
+ "windows",
  "wry",
  "x11rb",
 ]

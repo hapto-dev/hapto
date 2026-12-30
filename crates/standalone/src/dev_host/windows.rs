@@ -125,17 +125,18 @@ impl DevHost {
         self.settings.as_ref().is_some_and(|s| s.window.id() == id)
     }
 
-    /// Handles an event of the settings window: a close hides it, and a
-    /// resize fills it with its page again.
+    /// Handles an event of the settings window: a close hides it, and a new
+    /// size or scale fills it with its page again.
     pub(super) fn settings_event(&self, event: WindowEvent) {
         let Some(settings) = &self.settings else {
             return;
         };
         match event {
             WindowEvent::CloseRequested => settings.window.set_visible(false),
-            WindowEvent::Resized(size) => {
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 let scale = settings.window.scale_factor();
-                settings.panel.place(logical(size, scale), scale);
+                let size = logical(settings.window.inner_size(), scale);
+                settings.panel.place(size, scale);
             }
             _ => {}
         }

@@ -41,6 +41,7 @@ impl WebEngine for WebView2 {
         .with_visible(false)
         .build_as_child(parent)
         .map_err(|error| format!("the WebView did not start: {error}"))?;
+        set_scale(&webview, scale);
         #[cfg(target_arch = "arm64ec")]
         set_bounds_again(&webview, size, scale);
         // If showing fails, dropping `webview` destroys its window.
@@ -60,6 +61,7 @@ impl WebEngine for WebView2 {
     }
 
     fn place(&self, size: Size, scale: f64) {
+        set_scale(&self.0, scale);
         let _ = self.0.set_bounds(bounds(size, scale));
         #[cfg(target_arch = "arm64ec")]
         set_bounds_again(&self.0, size, scale);
@@ -91,6 +93,32 @@ fn bounds(size: Size, scale: f64) -> Rect {
 fn physical(size: Size, scale: f64) -> PhysicalSize<u32> {
     let pixels = |logical: u32| (f64::from(logical) * scale).round() as u32;
     PhysicalSize::new(pixels(size.width), pixels(size.height))
+}
+
+/// Has WebView2 draw the page at the host's `scale`.
+///
+/// Without this it follows the screen's scale and the text size that the user
+/// set in Windows. A host may give another scale or none, and the page would
+/// then have more or less room than its size.
+#[allow(
+    unsafe_code,
+    reason = "WebView2's interface has only unsafe calls, and wry never sets the scale"
+)]
+fn set_scale(webview: &WebView, scale: f64) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller3;
+    use windows::core::Interface as _;
+    use wry::WebViewExtWindows as _;
+
+    // A runtime too old to have the interface keeps to the screen's scale.
+    let Ok(controller) = webview.controller().cast::<ICoreWebView2Controller3>() else {
+        return;
+    };
+    // SAFETY: the controller is alive, because this holds a reference to it,
+    // and this is the thread that made it, as `WebView` can't leave it.
+    unsafe {
+        let _ = controller.SetShouldDetectMonitorScaleChanges(false);
+        let _ = controller.SetRasterizationScale(scale);
+    }
 }
 
 /// Gives WebView2 the page's size a second time, because on Arm64EC the

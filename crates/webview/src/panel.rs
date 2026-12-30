@@ -60,7 +60,8 @@ impl Panel {
         Ok(Panel { engine, inbox })
     }
 
-    /// Sizes the page to `size` logical pixels at `scale`.
+    /// Sizes the page to `size` logical pixels at `scale`. A new scale needs a
+    /// call too, because the page doesn't follow its screen's by itself.
     pub fn place(&self, size: Size, scale: f64) {
         self.engine.place(size, scale);
     }

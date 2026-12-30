@@ -1531,7 +1531,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   parameter.
 - `hapto-host`: a plugin's editor. `Plugin::editor` hands out an `Editor`,
   `None` by default, which the VST3 exporter opens in the host's window on
-  Windows, Linux and macOS, as a resizable view that follows the screen's scale;
+  Windows, Linux and macOS, as a resizable view that follows the host's scale;
   elsewhere it offers the host no view, and the host shows its own controls. The
   instance's timer ticks an open editor after `Plugin::idle`. An editor that
   fails to open is a fault with its reason, a panic in its `open`, its tick or
@@ -1775,6 +1775,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   process's main thread while the calling thread waits. The adapter sets it for
   Audio Units. `HAPTO_ABI_VERSION` is 6. Hapto's own Audio Units exporter
   already runs these calls there.
+- On Windows, a plugin's page draws at the scale that the host gives. It drew at
+  the screen's scale and at the text size that the user set in Windows. So part
+  of the page was cut off, and its menus opened away from the pointer, in every
+  host when that text size was raised, and on a scaled screen in a host that
+  gives another scale or none. The page no longer follows the text size, and in
+  a host that gives no scale it is now whole on a scaled screen, but small.
 - On Linux, a page keeps a width or a height of less than 200 pixels. GTK made
   the shorter side 200 pixels a few milliseconds after the page opened or
   changed its size, though not every time. That could happen to a small editor

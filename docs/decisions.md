@@ -4054,6 +4054,19 @@ The WebView stays on the page:
   from a DAW's browser. Taking drops also turns off HTML drag and drop inside
   the page, because wry's handler replaces WebView2's.
 
+On Windows the page draws at the host's scale. By itself WebView2 goes by the
+screen's scale and by the text size that the user set in Windows. But a host may
+give a scale of its own, as Ardour gives its interface's, or none, as Carla
+does. The page would then have more or less room than the editor's size, so part
+of it would be cut off, and a menu would open away from the pointer. At the
+host's scale the page has the editor's size in CSS pixels, as on Linux. In
+return, it stays at 100 % where the host gives no scale, whole but small on a
+scaled screen, and it doesn't follow the text size, because an editor has no
+room for larger text. Open: a view could go by its window's own DPI until the
+host gives a scale, as JUCE's plugins do on Windows, and the page would then
+have its proper size in such a host too. By JUCE's commit `cad155bf1c`, Ableton
+Live 11.1 is one while its auto-scaling is off.
+
 The WebView takes no keyboard focus as it opens, so the host keeps it until
 the page is clicked, and the page gives it back whenever nothing in it needs
 keys (D107). It is made hidden and shown once it started: wry leaves
@@ -8477,14 +8490,13 @@ Tauri app pops a native menu up from its page.
   which has no items of its own and is drawn by hand on each system rather
   than through muda. On Windows it is Win32's `TrackPopupMenuEx`, and on macOS
   AppKit's `NSMenu`, over the host's window. `hapto-host` has both, because it
-  holds Hapto's platform code and the webview has no unsafe code. The AppKit
-  menu holds the host's view weakly, because an Audio Units view owns the
-  editor that keeps the menu. Each numbers its items through one `Tags` type,
-  as the VST3 menu does, and the Win32 menu doubles each `&` in a label, so
-  Win32 shows it instead of reading it as a shortcut mark. On Linux the host's
-  process loads no GTK, so the WebView's helper draws a GTK menu, one for each
-  page that each of the page's menus reuses, and the choice crosses its socket
-  with the menu's serial number.
+  holds Hapto's platform code. The AppKit menu holds the host's view weakly,
+  because an Audio Units view owns the editor that keeps the menu. Each numbers
+  its items through one `Tags` type, as the VST3 menu does, and the Win32 menu
+  doubles each `&` in a label, so Win32 shows it instead of reading it as a
+  shortcut mark. On Linux the host's process loads no GTK, so the WebView's
+  helper draws a GTK menu, one for each page that each of the page's menus
+  reuses, and the choice crosses its socket with the menu's serial number.
 - **When it pops up.** The native side keeps the page's requests about menus
   and answers them at the editor's tick, outside the dispatcher's borrow,
   because a menu runs a message loop of its own while it is up. Meanwhile the

@@ -101,8 +101,8 @@ impl Keyboard {
         self.window.id() == id
     }
 
-    /// Handles an event of the window: a close hides it for the session
-    /// and ends its notes, and a resize fills it with its page again.
+    /// Handles an event of the window: a close hides it for the session and
+    /// ends its notes, and a new size or scale fills it with its page again.
     pub(crate) fn event(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
@@ -114,9 +114,10 @@ impl Keyboard {
                     eprintln!("the keyboard: {}: {error}", closed.display());
                 }
             }
-            WindowEvent::Resized(size) => {
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 let scale = self.window.scale_factor();
-                self.panel.place(logical(*size, scale), scale);
+                let size = logical(self.window.inner_size(), scale);
+                self.panel.place(size, scale);
             }
             _ => {}
         }
