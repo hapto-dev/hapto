@@ -1436,6 +1436,7 @@ move its line here; when a decision gains code, add one.
 - test `crates/host/src/vst3/tests/registered.rs`: `a_host_that_read_the_list_is_shown_what_it_writes_to_a_tied_parameter`
 - test `crates/host/src/vst3/tests.rs`: `values_that_move_while_no_handler_is_linked_are_told_to_the_next_one`
 - test `crates/host/src/cabi/tests/shown.rs`: module
+- test `crates/host/src/au/tests/presets.rs`: `a_program_change_loads_its_preset_and_names_it_present`
 - test `crates/host/tests/registered_routing.rs`: `a_tied_controller_moves_its_parameter_in_its_block_and_leaves_the_block`
 - test `crates/host/src/vst3/tests/told.rs`: module
 - test `crates/host/src/cabi/tests/told.rs`: module
