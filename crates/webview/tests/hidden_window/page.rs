@@ -324,11 +324,14 @@ fn label() -> Value<String> {
 
 /// Returns the test `name`, which runs `test`. It opens a real web engine, so
 /// it is ignored in a normal run. A runner thread may run several tests, so
-/// each starts with no report of an earlier page and no probe.
+/// each starts with no report of an earlier page, no probe, and on Windows no
+/// `WM_QUIT` that a failed test left.
 fn page(name: &str, test: fn()) -> Trial {
     Trial::test(name, move || {
         SEEN.with(|seen| seen.borrow_mut().clear());
         LABEL.with(|label| label.borrow_mut().take());
+        #[cfg(windows)]
+        let _ = starting::takes_quit();
         test();
         Ok(())
     })
@@ -350,6 +353,12 @@ pub(crate) fn trials() -> Vec<Trial> {
         page!(a_panel_s_page_reaches_its_tool_and_stays_on_its_page),
         page!(a_page_has_the_size_that_it_was_opened_and_placed_with),
         page!(sixteen_editors_open_in_one_process),
+        #[cfg(windows)]
+        page!(a_page_whose_host_s_window_closes_as_it_starts_fails_to_open),
+        #[cfg(windows)]
+        page!(a_quit_as_a_page_starts_still_reaches_the_host_s_loop),
+        #[cfg(windows)]
+        page!(a_page_opens_in_a_window_of_another_dpi_awareness),
         #[cfg(target_os = "macos")]
         page!(a_page_opens_only_in_a_view_in_a_window),
         #[cfg(target_os = "macos")]
@@ -541,6 +550,181 @@ fn sixteen_editors_open_in_one_process() {
     hold_open(&hosts);
     for view in &views {
         view.close();
+    }
+}
+
+/// A page's start runs the host's message loop on Windows, so a player who
+/// closes the editor at once closes its window inside the open.
+#[cfg(windows)]
+fn a_page_whose_host_s_window_closes_as_it_starts_fails_to_open() {
+    let host = Host::<Probe>::new();
+    let view = view(&host);
+    // On a busy computer a start may be over before the close comes.
+    let closed_in_time = (0..20).find_map(|_| {
+        let window = HiddenWindow::new().expect("a window");
+        let opened = starting::close_meanwhile(&window, || view.open(&window));
+        if opened.is_none() {
+            view.close();
+        }
+        opened
+    });
+    let opened = closed_in_time.expect("one close of twenty comes in time");
+    assert!(opened.is_err(), "the page has no window to be in");
+    expect_faults(&host, 1);
+    let next = HiddenWindow::new().expect("a window");
+    assert_eq!(
+        view.open(&next),
+        Ok(()),
+        "the player opens the editor again"
+    );
+    view.close();
+}
+
+/// A host that quits posts `WM_QUIT`, which its own loop ends at.
+#[cfg(windows)]
+fn a_quit_as_a_page_starts_still_reaches_the_host_s_loop() {
+    let host = Host::<Probe>::new();
+    let view = view(&host);
+    let window = HiddenWindow::new().expect("a window");
+    starting::post_quit();
+    assert!(view.open(&window).is_err(), "the page doesn't start");
+    expect_faults(&host, 1);
+    assert!(starting::takes_quit(), "the host's loop never ends");
+}
+
+/// A host may open its plugins' windows at another DPI awareness than its
+/// thread's, as one that has Windows scale them does.
+#[cfg(windows)]
+fn a_page_opens_in_a_window_of_another_dpi_awareness() {
+    let window = starting::per_monitor_aware(HiddenWindow::new).expect("a window");
+    // A folder of its own, because WebView2 has one awareness for a folder.
+    let folder = std::env::temp_dir().join("hapto-panel-awareness-test");
+    let size = Size {
+        width: 320,
+        height: 240,
+    };
+    let panel = Panel::open(&window, PANEL_PAGE, size, 1.0, &folder).expect("the panel opens");
+    assert_eq!(window.shown_children(), 1);
+    drop(panel);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// What a Windows host does to its windows and its message loop around a
+/// page's start.
+#[cfg(windows)]
+#[allow(unsafe_code, reason = "Win32 has only unsafe calls")]
+mod starting {
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::time::{Duration, Instant};
+
+    use hapto_host::vst3::HiddenWindow;
+    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, EnumThreadWindows, GW_CHILD, GetWindow, GetWindowThreadProcessId,
+        IsWindow, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, PostThreadMessageW,
+        WM_CLOSE, WM_QUIT,
+    };
+    use windows::core::BOOL;
+
+    /// How long a browser may take to start on a busy computer.
+    const PATIENCE: Duration = Duration::from_secs(30);
+
+    /// Runs `open`, and closes `window` once the browser has made the page's
+    /// own. Returns what `open` returned, or `None` if it returned before the
+    /// window closed.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `open` waits for [`PATIENCE`] after the close, and ends that
+    /// wait with a `WM_QUIT`.
+    pub(crate) fn close_meanwhile<T>(window: &HiddenWindow, open: impl FnOnce() -> T) -> Option<T> {
+        let handle = window.window_handle().expect("the window's handle");
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            panic!("the test host's windows on Windows are Win32 windows");
+        };
+        let window = handle.hwnd.get();
+        let (returned, waiting) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let player = scope.spawn(move || {
+                let window = HWND(window as _);
+                let none = (WPARAM(0), LPARAM(0));
+                // SAFETY: the calls take a window's handle and a thread's id,
+                // which the system checks, and a function of this module.
+                unsafe {
+                    let thread = GetWindowThreadProcessId(window, None);
+                    let end = Instant::now() + PATIENCE;
+                    while EnumThreadWindows(thread, Some(has_no_page), LPARAM(0)).as_bool() {
+                        assert!(Instant::now() < end, "the browser made no window");
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    PostMessageW(Some(window), WM_CLOSE, none.0, none.1).expect("posted");
+                    let by_itself =
+                        waiting.recv_timeout(PATIENCE) != Err(RecvTimeoutError::Timeout);
+                    if !by_itself {
+                        PostThreadMessageW(thread, WM_QUIT, none.0, none.1).expect("posted");
+                    }
+                    by_itself
+                }
+            });
+            let opened = open();
+            // The thread may have panicked, which the join reports.
+            let _ = returned.send(());
+            let by_itself = player.join().expect("the player closed the window");
+            assert!(by_itself, "the open waits for a page whose window is gone");
+            // SAFETY: the system checks the handle.
+            let closed = !unsafe { IsWindow(Some(HWND(window as _))) }.as_bool();
+            closed.then_some(opened)
+        })
+    }
+
+    /// Returns whether the top-level window `top` has no page in it. The
+    /// page's window is inside one of WebView2's, and that is inside wry's.
+    unsafe extern "system" fn has_no_page(top: HWND, _: LPARAM) -> BOOL {
+        // SAFETY: the calls only read, and the system checks the handles.
+        let page = unsafe {
+            GetWindow(top, GW_CHILD)
+                .and_then(|wry| GetWindow(wry, GW_CHILD))
+                .and_then(|webview2| GetWindow(webview2, GW_CHILD))
+        };
+        page.is_err().into()
+    }
+
+    /// Posts a `WM_QUIT` to this thread, as a host that quits does.
+    pub(crate) fn post_quit() {
+        // SAFETY: the call takes a number and reaches this thread's own queue.
+        unsafe { PostQuitMessage(0) };
+    }
+
+    /// Dispatches this thread's messages, as a host's loop does, until none is
+    /// left or a `WM_QUIT` comes, and returns whether one came.
+    pub(crate) fn takes_quit() -> bool {
+        let mut message = MSG::default();
+        // SAFETY: the calls write to and read a live message.
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                if message.message == WM_QUIT {
+                    return true;
+                }
+                DispatchMessageW(&message);
+            }
+        }
+        false
+    }
+
+    /// Runs `make` with this thread aware of each monitor's DPI, which the
+    /// windows that it makes then are too. The test's process isn't.
+    pub(crate) fn per_monitor_aware<T>(make: impl FnOnce() -> T) -> T {
+        // SAFETY: the call takes one of the system's own contexts.
+        let before =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let made = make();
+        // SAFETY: the context is the one that this thread had.
+        unsafe { SetThreadDpiAwarenessContext(before) };
+        made
     }
 }
 

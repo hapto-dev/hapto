@@ -1329,11 +1329,11 @@ move its line here; when a decision gains code, add one.
 - `crates/webview/src/wry_page.rs`: module, `builder`, `ORIGIN`, `with_devtools`, `respond`, `answer`, `FAILED`, `NO_CONTEXT_MENU`
 - `crates/webview/src/native.rs`: module, `script`, `Native`, `Native::new`, `Native::deliver`, `Native::end_session`
 - `crates/webview/src/platform.rs`: module, `WebEngine`
-- `crates/webview/src/platform/windows.rs`: `WebView2::open`, `set_scale`
+- `crates/webview/src/platform/windows.rs`: `WebView2::open`, `set_scale`, `StartWindow`, `post_quit_again`
 - `crates/webview/src/platform/macos.rs`: `WkWebView::open`
 - `crates/webview/src/platform/linux.rs`: `WebKitGtk::open`, `WebKitGtk::evaluate`, `WebKitGtk::poll`, `Helper::receive`, `Helper::route`
 - `crates/webview/src/helper.rs`: `Pages::open`, `ToEditor::send`, `Pages::apply`, `OpenPage::evaluate`
-- test `crates/webview/tests/hidden_window/page.rs`: `a_page_has_the_size_that_it_was_opened_and_placed_with`
+- test `crates/webview/tests/hidden_window/page.rs`: `a_page_has_the_size_that_it_was_opened_and_placed_with`, `a_page_whose_host_s_window_closes_as_it_starts_fails_to_open`, `a_quit_as_a_page_starts_still_reaches_the_host_s_loop`, `a_page_opens_in_a_window_of_another_dpi_awareness`
 - test `crates/webview/src/wry_page.rs`: `the_page_built_in_is_the_page_at_the_engine_s_origin`
 - test `crates/webview/src/wry_page.rs`: `a_file_is_served_and_a_panic_while_serving_answers_500`
 - test `crates/webview/src/editor.rs`: `closing_the_editor_ends_the_pages_session`

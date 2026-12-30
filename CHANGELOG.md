@@ -1781,6 +1781,10 @@ Nothing is released yet. Not built: the CLAP exporter.
   host when that text size was raised, and on a scaled screen in a host that
   gives another scale or none. The page no longer follows the text size, and in
   a host that gives no scale it is now whole on a scaled screen, but small.
+- On Windows, a player who closes a plugin's editor while its page starts no
+  longer freezes the host, which could wait for good for a page whose window was
+  gone. A host that quits at that time ends. Before, the page's start took the
+  message that ends the host's loop, and the host ran on without a window.
 - On Linux, a page keeps a width or a height of less than 200 pixels. GTK made
   the shorter side 200 pixels a few milliseconds after the page opened or
   changed its size, though not every time. That could happen to a small editor

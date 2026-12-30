@@ -44,10 +44,14 @@ required-features = ["helper"]
 raw-window-handle.workspace = true
 wry.workspace = true
 
-# WebView2's calls that wry doesn't make.
+# WebView2's calls that wry doesn't make, and Win32's for the window that a
+# WebView starts in.
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com.workspace = true
-windows.workspace = true
+windows = { workspace = true, features = [
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # AppKit, to check that the host's view is in a window.
 [target.'cfg(target_os = "macos")'.dependencies]
