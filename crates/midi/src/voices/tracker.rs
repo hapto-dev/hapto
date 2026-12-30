@@ -248,9 +248,10 @@ impl NoteTracker {
     /// - follows its master's pedals, All Notes Off and All Sound Off
     /// - reads a controller that its own channel hasn't set from its master.
     ///
-    /// Through a host that hands a plugin its controllers and its notes in
-    /// two lists, as VST3 does, a bend at a note-off's own frame arrives
-    /// before the note-off, so the note keeps that bend.
+    /// A VST3 host hands over its controllers and its notes in two lists, and
+    /// a note-off arrives before the controllers at its frame. So a bend, a
+    /// pressure or a timbre there is for the channel's next note, and the
+    /// note that ends keeps the values from before that frame.
     ///
     /// # Examples
     ///

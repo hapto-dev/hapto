@@ -550,20 +550,48 @@ so the exporter rounds it back to those bits and the engine upgrades it as it
 does any MIDI 1.0 (D114): learn then narrows it exactly. Its title starts with
 "MIDI CC ", as JUCE's do. Ardour leaves such a parameter out, where it would
 send back every listed value after a preset, and a proxy keeps none, so the
-preset would set the volume to 0. The proxies and the
-host's notes come in lists of their own, so the engine puts a block's MIDI in
-time order, those at one frame in the order the exporter handed them over: the
-controllers first, as JUCE's wrapper hands them. Each controller comes in a
-queue of its own, which orders its points but not the queues among themselves.
-So at one frame a queue's first point goes before any queue's second, and among
-points of one place a parameter's address, controllers 98 to 101, goes first
-and a 14-bit controller's high byte, controllers 0 to 31 with data entry's 6
-among them, next. A data entry finds its address and a low byte (32 to 63) its
-high byte whatever order the host lists the queues in, and a parameter number
-set and then closed with the null number at one frame keeps that order. Other
-controllers at one frame come in the queues' order. Open: a host that keeps one
-point a frame in each queue, the last, sends the null number alone there, so
-the data entry beside it finds no number, and no order can mend that.
+preset would set the volume to 0.
+
+The proxies and the host's notes come in lists of their own, and VST3 doesn't
+say which of two at one frame came first. So the engine puts a block's MIDI in
+time order, and at one frame the note-offs go first, then the controllers, then
+the rest. JUCE's wrapper hands over the controllers and then every note, so
+there a pedal that goes down for the next note holds the note that ends, and a
+bend for the next note on an MPE channel moves the last one's release. With no
+controller at their frame, the notes keep the host's order. Where there is one,
+the order has its price:
+
+- A pedal that goes down exactly where a note ends doesn't hold it, even if the
+  player pressed it first.
+- An MPE note's own bend, pressure or timbre at its note-off's frame comes too
+  late for it.
+- A note-off that the host lists after another key's note-on goes before it too,
+  so a legato change of key there is a release and an attack.
+- A note-off stays behind a note-on that the host lists before it on its key,
+  because it may end that note. So where the host lists the new note of a
+  repeated key first, the pedal still holds the old one. The id alone doesn't
+  tell the two apart, because Cubase can send a note-off under the id of the
+  key's earlier note.
+
+Open: a voice that damps by `Expression::damper` still rings on where the pedal
+goes down at its note-off's frame, because a pedal lifts a released note's
+damper too.
+
+Audio Units, the app and the C interface hand over one list, and the engine
+keeps its order. Through JUCE's VST3 wrapper the adapter puts every note after
+the controllers at its frame, so there the pedal still holds the note that ends.
+
+Each controller comes in a queue of its own, which orders its points but not the
+queues among themselves. So at one frame a queue's first point goes before any
+queue's second, and among points of one place a parameter's address, controllers
+98 to 101, goes first and a 14-bit controller's high byte, controllers 0 to 31
+with data entry's 6 among them, next. A data entry finds its address and a low
+byte (32 to 63) its high byte whatever order the host lists the queues in, and a
+parameter number set and then closed with the null number at one frame keeps
+that order. Other controllers at one frame come in the queues' order. Open: a
+host that keeps one point a frame in each queue, the last, sends the null number
+alone there, so the data entry beside it finds no number, and no order can mend
+that.
 
 `IMidiMapping2` and the pool are built. `IMidiMapping2` lists the grid as its
 MIDI 1.0 controllers. Its MIDI 2.0 ones are the registered controllers that
@@ -5902,7 +5930,8 @@ tests hold a phrase to the same sound, bit for bit, in every form and at every
 block size, and hold `Play`'s named notes, which it builds by hand, to what the
 VST3 exporter makes of a host's. `Play` is not a host: it keeps the packets at
 one frame in the order they were sent, where the VST3 exporter hands over a
-frame's controllers first, and it never cuts a block into pieces.
+frame's note-offs first and then its controllers (D22), and it never cuts a
+block into pieces.
 
 A test reaches the plugin itself through `Play` too. `with_plugin` runs a
 closure with the plugin on its main thread, and `tick_until` ticks the plugin

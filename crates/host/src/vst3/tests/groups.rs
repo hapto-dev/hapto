@@ -435,6 +435,31 @@ fn a_later_group_s_proxy_is_read_and_written_as_the_first_group_s_is() {
 }
 
 #[test]
+fn a_note_ends_before_a_controller_though_another_group_strikes_its_key_there() {
+    let mut host = playing::<Grouped<Quiet>>();
+    play(&mut host, &[(0, note_on(0, 60, 1.0, 0.0, 1))], &[]);
+    let pedal = host.midi_mapping(0, 64).expect("mapped");
+    let off = BusEvent::NoteOff {
+        offset: 4,
+        channel: 0,
+        pitch: 60,
+        velocity: 0.0,
+        id: 1,
+    };
+    let events = [(1, note_on(4, 60, 1.0, 0.0, 2)), (0, off)];
+    play(&mut host, &events, &[(pedal, &[(4, 1.0)])]);
+    let order: Vec<(u8, &str)> = heard(&host)
+        .iter()
+        .map(|(group, message)| match message {
+            Message::NoteOn(_) => (*group, "on"),
+            Message::NoteOff(_) => (*group, "off"),
+            _ => (*group, "pedal"),
+        })
+        .collect();
+    assert_eq!(order, [(0, "off"), (0, "pedal"), (1, "on")]);
+}
+
+#[test]
 fn each_kind_of_message_on_a_later_bus_reaches_the_plugin_on_its_group() {
     let mut host = playing::<Grouped<Quiet>>();
     let song_select = ControllerNumbers_::kSystemSongSelect as u8;

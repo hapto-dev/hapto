@@ -94,6 +94,22 @@ fn a_pedal_down_as_the_host_stops_is_up_when_it_starts_again() -> Result<(), Ref
     Ok(())
 }
 
+#[test]
+fn a_note_that_ends_as_the_pedal_goes_down_fades() -> Result<(), Refused> {
+    let mut host = started()?;
+    let sustain = host.midi_mapping(0, 64).expect("the sustain pedal's proxy");
+    let down: [(u32, &[(i32, f64)]); 1] = [(sustain, &[(0, 1.0)])];
+    assert!(block(&mut host, &[A4_ON], &[])? > 0.1, "the note sounds");
+    // The pedal goes down for the next chord at the frame where A4 ends.
+    block(&mut host, &[A4_OFF], &down)?;
+    // Its release falls 60 dB in 0.2 s, under 40 blocks.
+    for _ in 0..40 {
+        block(&mut host, &[], &[])?;
+    }
+    assert!(block(&mut host, &[], &[])? < 1e-3, "faded");
+    Ok(())
+}
+
 /// The synth's named phrase, as a VST3 host sends it and as `Play` sends it,
 /// so `Play`'s notes, which it builds by hand, can't drift from the
 /// exporter's: A4 at full velocity, tuned a whole step up at 50 ms, pressed

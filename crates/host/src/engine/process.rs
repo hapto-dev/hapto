@@ -27,7 +27,7 @@ use std::sync::atomic::Ordering;
 
 use hapto_learn::LearnAudio;
 use hapto_midi::controller::number;
-use hapto_midi::{Decoder, MidiList, MidiOut};
+use hapto_midi::{Decoder, Key, MidiList, MidiOut};
 #[cfg(any(feature = "vst3", feature = "cabi"))]
 use hapto_params::ParamId;
 use hapto_params::{AudioParams, audio_thread};
@@ -41,7 +41,7 @@ use crate::boundary::{AudioSlot, Channels, FlushDenormals};
 use crate::faults::Fault;
 use crate::layout::Width;
 use crate::midi_sender::MidiInbox;
-use crate::{Audio, Block, Event, EventList, Plugin, ProcessSetup, Processor, Status};
+use crate::{Audio, Block, Event, EventList, KeySet, Plugin, ProcessSetup, Processor, Status};
 use boxed::build;
 pub(super) use boxed::hand_back;
 
@@ -279,10 +279,11 @@ pub(super) fn out_room(max_out_events: usize, ci: Option<&CiQueues>) -> usize {
 /// The block's MIDI in, which an exporter fills with its host's packets, each
 /// at a frame of the block, in any order.
 ///
-/// The block takes them in time order, and those at one frame in the order
-/// that they came, because VST3 hands each controller over in a queue of its
-/// own and its notes in a list beside them. Once they are in order, MIDI 1.0
-/// is upgraded to MIDI 2.0, so nothing above interprets MIDI 1.0.
+/// The block takes them in time order, and those at one frame by their
+/// [`Rank`] and then in the order that they came, because VST3 hands each
+/// controller over in a queue of its own and its notes in a list beside them.
+/// Once they are in order, MIDI 1.0 is upgraded to MIDI 2.0, so nothing above
+/// interprets MIDI 1.0.
 ///
 /// The last eighth of the block's room is kept for what ends a sound, as
 /// [`ends_a_sound`] says. A packet that does not end one is dropped and
@@ -443,22 +444,29 @@ impl Extend<Event> for MidiIn<'_> {
 /// that it came in.
 ///
 /// A host that hands controllers over in queues, as VST3 does, orders the
-/// points within each queue and none between its queues. So these rules
-/// order the points at one frame:
+/// points within each queue and none between its queues, nor between them and
+/// its notes. So these rules order the packets at one frame:
 ///
+/// - A note-off goes before every queue's points, so a pedal that goes down
+///   there for the next note doesn't hold the note that ends, and a bend
+///   doesn't move it. It stays behind a note-on that the host listed before
+///   it on its key, because it may end that note.
 /// - A queue's first point there goes before any queue's second, so a
 ///   parameter number set and then closed with the null number at one frame
 ///   keeps that order.
 /// - Among points of one place, an address goes before its data entry, and
 ///   a high byte before its low byte, as [`Role`] orders them.
-/// - A packet that no queue holds, such as a note, goes after every queue's
-///   points, as in JUCE's wrapper.
+/// - Any other packet that no queue holds, such as a note-on, goes after
+///   every queue's points, as in JUCE's wrapper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(
     not(any(feature = "standalone", feature = "cabi", feature = "vst3", test)),
     expect(dead_code, reason = "no exporter is built")
 )]
 pub(crate) enum Rank {
+    /// A note-off that goes before the queues' points, as [`Arrivals::take`]
+    /// finds.
+    Ended,
     /// A point of a queue.
     #[cfg_attr(
         all(
@@ -473,7 +481,7 @@ pub(crate) enum Rank {
         /// What its controller is to a data entry.
         role: Role,
     },
-    /// A packet that no queue holds.
+    /// Any other packet that no queue holds.
     Listed,
 }
 
@@ -501,7 +509,7 @@ const ENDING_SHARE: usize = 8;
 
 /// The block's MIDI in as the exporter hands it over.
 ///
-/// Each packet keeps its rank and the order that it came in, so the packets
+/// Each packet has its rank and the order that it came in, so the packets
 /// sort by frame, rank and then that order, and no two are equal. It keeps
 /// its port too, for MIDI-CI's replies.
 ///
@@ -590,6 +598,12 @@ impl Arrivals {
         // without allocating, keeps the order that they came in.
         self.packets
             .sort_unstable_by_key(|&(event, rank, order, _)| (event.offset, rank, order));
+        for frame in self
+            .packets
+            .chunk_by_mut(|(event, ..), (next, ..)| event.offset == next.offset)
+        {
+            end_notes_first(frame);
+        }
     }
 
     /// Returns the packets that the last [`take`](Self::take) kept, in time
@@ -605,6 +619,42 @@ impl Arrivals {
     pub(crate) fn dropped(&self) -> u32 {
         self.dropped.saturating_add(self.sysex)
     }
+}
+
+/// Puts the note-offs of `frame`, one frame's packets in order, before its
+/// queues' points, as [`Rank`] says.
+fn end_notes_first(frame: &mut [(Event, Rank, usize, u8)]) {
+    // Only a frame with both kinds of packet has an order to choose, and its
+    // points come first.
+    if !matches!(
+        frame,
+        [(_, Rank::Queued { .. }, ..), .., (_, Rank::Listed, ..)]
+    ) {
+        return;
+    }
+    // The keys struck so far at the frame, on each channel of each group.
+    let mut struck = [[KeySet::EMPTY; 16]; 16];
+    for (event, rank, ..) in frame.iter_mut() {
+        let Some(voice) = event.channel_voice() else {
+            continue;
+        };
+        let keys = struck
+            .get_mut(usize::from(voice.group))
+            .and_then(|channels| channels.get_mut(usize::from(voice.channel)));
+        let Some(keys) = keys else {
+            continue;
+        };
+        match voice.message {
+            ChannelMessage::NoteOn { note, .. } => {
+                keys.insert(Key::from_wire(note));
+            }
+            ChannelMessage::NoteOff { note, .. } if !keys.contains(Key::from_wire(note)) => {
+                *rank = Rank::Ended;
+            }
+            _ => {}
+        }
+    }
+    frame.sort_unstable_by_key(|&(_, rank, order, _)| (rank, order));
 }
 
 /// Returns whether `event` is on one of the first `groups` groups, or on

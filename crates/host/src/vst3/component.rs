@@ -581,8 +581,7 @@ impl<P: Plugin> Component<P> {
             let events = unsafe { ComRef::from_raw(events) };
             // SAFETY: as above.
             let keep = events.map_or(0, |events| unsafe { midi::event_count(events) });
-            // Controllers go first, so at one frame they precede the notes,
-            // as in JUCE's wrapper, and they leave the notes their room, so
+            // Controllers are read first and leave the notes their room, so
             // dense controllers drop no note-off.
             // SAFETY: as for the automation above.
             if let Some(changes) = unsafe { ComRef::from_raw(changes) } {

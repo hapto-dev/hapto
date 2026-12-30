@@ -1393,7 +1393,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   messages and notes named as VST3 names them, at any block sizes, into a
   `Sound`. `test-host` now turns on `standalone`, which `Play` plays through.
   `Play` keeps the packets at one frame in the order they were sent, where
-  the VST3 exporter hands over a frame's controllers first.
+  the VST3 exporter puts a frame's note-offs before its controllers.
 - `examples/synth`: a polyphonic synth on `Poly`, as a VST3 module and an app
   of its own, whose tests hold a phrase to one sound in every form that
   `Play` sends it and at every block size. It, the MIDI probe and the instrument
@@ -1752,6 +1752,14 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- Through the VST3 exporter, a note that ends exactly where the sustain pedal
+  goes down is released, as at a chord change with the pedal on the beat. The
+  pedal went first, so it held the old chord under the new one. A voice that
+  damps by `Expression::damper` still rings on there, because the pedal lifts
+  its damper again. An MPE note's release also keeps its own pitch when the next
+  note on its channel starts at that frame with another bend. VST3 doesn't say
+  which of the two came first, so a pedal pressed exactly where a note ends no
+  longer holds that note.
 - A plugin that isn't `Send`, such as one with an undo history, plays in Logic
   Pro through the JUCE adapter. macOS runs such an Audio Unit in a process of
   its own and prepares it off the main thread, where the plugin refused to
