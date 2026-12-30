@@ -54,8 +54,8 @@
 //!   storage.
 //! - **Faults.** A WebView that does not start fails `open`, which is a fault
 //!   of the instance with the WebView's reason, and the host and the audio go
-//!   on. On Windows the WebView is made hidden and shown once it started, so a
-//!   failed one shows nothing in the host's window.
+//!   on. On Windows the WebView starts in a window of Hapto's own and moves
+//!   into the host's once it has started, so a failed one leaves nothing there.
 //!   The first time a page answers its `ready` after an open, one line says
 //!   how long it took, where the fault lines go, and one line says when an
 //!   open page is gone, as when its helper process on Linux exits.

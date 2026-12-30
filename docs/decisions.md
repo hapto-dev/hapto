@@ -4067,16 +4067,37 @@ host gives a scale, as JUCE's plugins do on Windows, and the page would then
 have its proper size in such a host too. By JUCE's commit `cad155bf1c`, Ableton
 Live 11.1 is one while its auto-scaling is off.
 
-The WebView takes no keyboard focus as it opens, so the host keeps it until
-the page is clicked, and the page gives it back whenever nothing in it needs
-keys (D107). It is made hidden and shown once it started: wry leaves
-its window in the host's when the WebView fails to start, and hidden, that
-window shows nothing until the host's goes. A release build turns off the
-browser's context menu and its shortcuts, such as a reload; a debug build
-keeps both, and its developer tools.
+On Windows the WebView starts in a window of Hapto's own, which is never shown,
+and moves into the host's once it has started. wry runs the host's message loop
+until then, so a player can close the editor meanwhile. WebView2 reports an
+error only when the window goes before the browser has made the page's own
+window in it. When it goes later, the start never ends, so a host that destroyed
+its window there would wait for good. Hapto's window outlives the start, and
+then the move fails, and the open with it. A WebView that fails to start leaves
+nothing in the host's window either, because wry's window goes with Hapto's.
+Windows refuses to move a window into one of another DPI awareness, so Hapto's
+window has the host's awareness. The calls for that came with Windows 10 version
+1607, and a plugin with a page loads on no older Windows. The window lies where
+the host's does, so the page starts on the screen that it will be on. Open: a
+host's window can take children of another DPI awareness
+(`DPI_HOSTING_BEHAVIOR_MIXED`). The page then has the window's awareness and not
+the thread's, so Windows doesn't scale it for a host that relies on that. No
+such host is known.
+
+A host may also quit during the start. The `WM_QUIT` that ends its message loop
+reaches wry's instead, which gives up the start, so Hapto posts the message
+again. Its exit code becomes 0, because wry doesn't pass it on.
+
+The WebView takes no keyboard focus as it opens, so the host keeps it until the
+page is clicked, and the page gives it back whenever nothing in it needs keys
+(D107). A release build turns off the browser's context menu and its shortcuts,
+such as a reload; a debug build keeps both, and its developer tools.
 
 **Alternatives.** The alternative for the way back was WebView2's own message
-channel, which needs a call `hapto-webview` could make only with `unsafe`.
+channel, which needs a call `hapto-webview` could make only with `unsafe`. For
+the start on Windows, it was to start in the host's window and end wry's wait
+once that window goes. Only a `WM_QUIT` ends that wait, and another editor that
+starts on the same thread, or the host's own loop, could take it.
 
 [History](decision-history.md#d104-the-webviews-messages-and-what-it-takes)
 

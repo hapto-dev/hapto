@@ -1,11 +1,20 @@
 //! WebView2, the web engine on Windows, in the plugin's own process.
 
+use std::num::NonZeroIsize;
 use std::path::PathBuf;
 
 use hapto_host::Size;
-use raw_window_handle::HasWindowHandle;
+use raw_window_handle::{
+    HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
+};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::HiDpi::{GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, GetWindowRect, PostQuitMessage, WINDOW_EX_STYLE, WS_POPUP,
+};
+use windows::core::w;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
-use wry::{Rect, WebContext, WebView};
+use wry::{Rect, WebContext, WebView, WebViewExtWindows as _};
 
 use super::{Load, WebEngine};
 use crate::wry_page;
@@ -22,6 +31,8 @@ impl WebEngine for WebView2 {
         size: Size,
         scale: f64,
     ) -> Result<WebView2, String> {
+        let host = win32_window(parent)?;
+        let start = StartWindow::for_host(host)?;
         let mut context = WebContext::new(Some(load.folder));
         let webview = wry_page::builder(
             &mut context,
@@ -35,19 +46,19 @@ impl WebEngine for WebView2 {
         // to nothing.
         .with_drag_drop_handler(|_| true)
         .with_bounds(bounds(size, scale))
-        // The WebView starts hidden and is shown once it has started, because
-        // wry leaves its window in the host's window when the WebView fails
-        // to start, and a hidden window shows nothing there.
-        .with_visible(false)
-        .build_as_child(parent)
-        .map_err(|error| format!("the WebView did not start: {error}"))?;
+        .build_as_child(&start)
+        .map_err(|error| {
+            post_quit_again(&error);
+            format!("the WebView did not start: {error}")
+        })?;
         set_scale(&webview, scale);
         #[cfg(target_arch = "arm64ec")]
         set_bounds_again(&webview, size, scale);
-        // If showing fails, dropping `webview` destroys its window.
+        // This fails when the host closed its window during the start, and
+        // dropping `webview` then destroys the page's.
         webview
-            .set_visible(true)
-            .map_err(|error| format!("the WebView did not show: {error}"))?;
+            .reparent(host.0 as isize)
+            .map_err(|error| format!("the WebView did not move into the host's window: {error}"))?;
         Ok(WebView2(webview))
     }
 
@@ -80,6 +91,97 @@ impl WebEngine for WebView2 {
     }
 }
 
+/// Returns `parent`'s window.
+///
+/// # Errors
+///
+/// Returns why `parent` isn't a Win32 window.
+fn win32_window(parent: &impl HasWindowHandle) -> Result<HWND, String> {
+    let handle = parent.window_handle().map_err(|error| error.to_string())?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(host) => Ok(HWND(host.hwnd.get() as _)),
+        _ => Err("the host's window isn't a Win32 window".to_owned()),
+    }
+}
+
+/// A window of Hapto's own, never shown, that a WebView starts in.
+///
+/// wry runs the host's message loop until the WebView has started, so the host
+/// may close its own window meanwhile. Once the browser has made the page's
+/// window in that one, the start would then never end, and the host would wait
+/// for good.
+struct StartWindow(HWND);
+
+#[allow(unsafe_code, reason = "Win32 has only unsafe calls")]
+impl StartWindow {
+    /// Makes a window for a WebView that will move into `host`. It lies where
+    /// `host` does, so on the same screen, and has its DPI awareness, because
+    /// Windows refuses a move between windows whose awareness differs.
+    fn for_host(host: HWND) -> Result<StartWindow, String> {
+        let mut place = RECT::default();
+        // SAFETY: the system checks `host`, both awareness contexts come from
+        // the system, `place` is a live rectangle, and the window is of the
+        // system's own class, with no parent, menu or creation data.
+        let window = unsafe {
+            let before = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(host));
+            let window = GetWindowRect(host, &mut place).and_then(|()| {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE::default(),
+                    w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    place.left,
+                    place.top,
+                    1,
+                    1,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            });
+            SetThreadDpiAwarenessContext(before);
+            window
+        };
+        window
+            .map(StartWindow)
+            .map_err(|error| format!("the window that the WebView starts in did not open: {error}"))
+    }
+}
+
+#[allow(
+    unsafe_code,
+    reason = "raw-window-handle can't check that the window lives"
+)]
+impl HasWindowHandle for StartWindow {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let window = NonZeroIsize::new(self.0.0 as isize).ok_or(HandleError::Unavailable)?;
+        let raw = RawWindowHandle::Win32(Win32WindowHandle::new(window));
+        // SAFETY: the window that this made, which it destroys only as it
+        // drops, so not while the handle borrows it.
+        Ok(unsafe { WindowHandle::borrow_raw(raw) })
+    }
+}
+
+#[allow(unsafe_code, reason = "Win32 has only unsafe calls")]
+impl Drop for StartWindow {
+    fn drop(&mut self) {
+        // SAFETY: the window that this made, on the thread that made it.
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
+}
+
+/// Posts `WM_QUIT` again if `error` says that wry's wait for the WebView took
+/// one, because the host's own loop ends at it. wry doesn't pass on its exit
+/// code, so that becomes 0.
+#[allow(unsafe_code, reason = "Win32 has only unsafe calls")]
+fn post_quit_again(error: &wry::Error) {
+    if let wry::Error::WebView2Error(webview2_com::Error::TaskCanceled) = error {
+        // SAFETY: the call takes a number, and reaches this thread's queue.
+        unsafe { PostQuitMessage(0) };
+    }
+}
+
 /// Returns the WebView's bounds, which cover the host's window, in physical
 /// pixels.
 fn bounds(size: Size, scale: f64) -> Rect {
@@ -107,7 +209,6 @@ fn physical(size: Size, scale: f64) -> PhysicalSize<u32> {
 fn set_scale(webview: &WebView, scale: f64) {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller3;
     use windows::core::Interface as _;
-    use wry::WebViewExtWindows as _;
 
     // A runtime too old to have the interface keeps to the screen's scale.
     let Ok(controller) = webview.controller().cast::<ICoreWebView2Controller3>() else {
@@ -139,8 +240,6 @@ fn set_scale(webview: &WebView, scale: f64) {
     reason = "WebView2's interface has only unsafe calls, and wry makes no other"
 )]
 fn set_bounds_again(webview: &WebView, size: Size, scale: f64) {
-    use wry::WebViewExtWindows as _;
-
     let controller = webview.controller();
     let size = physical(size, scale);
     let mut bounds = Default::default();

@@ -299,8 +299,8 @@ enum HandBack {
     Panicked,
 }
 
-/// Gives the keyboard to the host's window, the one the WebView was built
-/// in, unless one of the plugin's commands is running or no WebView is open.
+/// Gives the keyboard to the host's window, the one the WebView is in, unless
+/// one of the plugin's commands is running or no WebView is open.
 /// It catches a panic, for the reason that the module's docs give.
 fn hand_back(native: &Native<ToPage>, target: &RefCell<Weak<Engine>>) -> HandBack {
     let handed = panic::catch_unwind(AssertUnwindSafe(|| {

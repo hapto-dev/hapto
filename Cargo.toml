@@ -178,9 +178,10 @@ assert_no_alloc = { version = "1.1.2", default-features = false, features = ["wa
 # - hapto-standalone's PipeWire client, on the one function that checks
 #   libpipewire's version, and its app, on the one that has it quit at a
 #   signal and the one that ends its process on Windows
-# - hapto-webview's Windows engine, on the functions that make WebView2's
-#   calls, and its macOS engine and its macOS page test, each on the one
-#   function that reads the host's view
+# - hapto-webview's Windows engine, on each function and `impl` that calls
+#   WebView2 or Win32 or makes a window's handle, its Windows page tests, on
+#   their module of Win32 calls, and its macOS engine and its macOS page test,
+#   each on the one function that reads the host's view
 # - hapto-params, on the one function that copies a live value into a new
 #   allocation
 unsafe_code = "deny"
