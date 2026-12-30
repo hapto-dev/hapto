@@ -586,12 +586,38 @@ queues among themselves. So at one frame a queue's first point goes before any
 queue's second, and among points of one place a parameter's address, controllers
 98 to 101, goes first and a 14-bit controller's high byte, controllers 0 to 31
 with data entry's 6 among them, next. A data entry finds its address and a low
-byte (32 to 63) its high byte whatever order the host lists the queues in, and a
-parameter number set and then closed with the null number at one frame keeps
-that order. Other controllers at one frame come in the queues' order. Open: a
-host that keeps one point a frame in each queue, the last, sends the null number
-alone there, so the data entry beside it finds no number, and no order can mend
-that.
+byte (32 to 63) its high byte whatever order the host lists the queues in. Two
+kinds of point go by rules of their own:
+
+- **Reset All Controllers** (121) goes before every other point, so a part that
+  resets its channel and sets it up at one frame keeps its setup.
+- **The null number**, 127 on controllers 100 and 101, goes after every other
+  point, and the places in its queue are counted without it. So each of several
+  registered parameters that are set and closed at one frame gets its own data
+  entry, and so does each of several assignable ones (98 and 99) that the null
+  number closes. Either byte tells it. It is left out when another point of its
+  queue follows in the block, so its number stays open until that point.
+
+Other controllers at one frame come in the queues' order. These rules have a
+price:
+
+- A value that a reset follows at one frame stays. A data entry there whose
+  address came earlier loses its number, and a number that the reset should
+  close stays open.
+- A controller 6 or 38 that follows the null number at one frame sets the number
+  left open before it. Hapto's own downgrade sends one that way (D114).
+- An assignable number whose address follows the null number at one frame is
+  closed there.
+- When a registered and an assignable parameter are set at one frame on one
+  channel, one of them gets both values.
+- When the host cuts a block right after an address, that address can lose its
+  value.
+- A registered number with a 127 in one byte can lose its data entry or send it
+  to another number. The MIDI Association has assigned none.
+
+Open: a host that keeps one point a frame in each queue, the last, sends the
+null number alone there, so the data entry beside it finds no number, or one
+left open before, and no order can mend that.
 
 `IMidiMapping2` and the pool are built. `IMidiMapping2` lists the grid as its
 MIDI 1.0 controllers. Its MIDI 2.0 ones are the registered controllers that
@@ -2203,8 +2229,9 @@ block one of two buffers of its own in turn, and both hold a room after two
 blocks, while its other wrappers keep one. Through JUCE's VST3 wrapper the
 host's controllers come in the order the wrapper read VST3's queues, one queue
 after another, and the C interface keeps the order it is given, so the adapter
-puts a frame's controllers in the order the VST3 exporter gives VST3's queues
-(D22).
+orders a frame's controllers itself: a queue's first point before any queue's
+second, and among points of one place an address, then a high byte, then the
+rest.
 A SysEx out is at most 65,529 bytes, since a `MidiBuffer` walks its messages by
 a 16-bit size that counts its 6-byte header too; a longer one is dropped. What a
 downgrade drops is what MIDI 1.0 has no message for, as the specification's

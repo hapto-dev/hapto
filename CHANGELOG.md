@@ -504,21 +504,21 @@ Nothing is released yet. Not built: the CLAP exporter.
   still arrives, and a pedal's release in the room kept for what ends a sound.
   The VST3 test host gains `process_events`, `BusEvent`, `midi_mapping` and
   `ParamInfo::is_hidden`.
-- **Breaking.** The C interface carries a block's MIDI as Universal MIDI
-  Packets both ways, so `HAPTO_ABI_VERSION` is 3. `HaptoProcess` gains the
-  packets in and the room for packets out, each a `HaptoPacket` of a frame and
-  four words, with `HAPTO_MIDI_OUT_1` for a caller that takes MIDI 1.0 out
-  alone, which then gets MIDI 1.0's packets alone, and `HaptoProcess::NONE`
-  fills what a Rust caller leaves out. `midi_in_dropped` counts what the
-  caller's host lost before the packets, which the plugin hears as lost
-  messages. A message and a 7-bit SysEx go each way whole or not at all: a
-  SysEx gives way to the messages inside it, and one that a message or another
-  SysEx on its group cuts short is not written. The plugin reads the
-  `HaptoProcess` once, as `process` starts, and no MIDI list may share a byte
-  with another, with a channel or with the block. The JUCE adapter passes the
-  host's `MidiBuffer` in and the plugin's MIDI back, in room it makes before
-  the first block, ranks a VST3 host's controllers at one frame as the VST3
-  exporter does, and asks the plugin's reset when a host's bypass starts.
+- **Breaking.** The C interface carries a block's MIDI as Universal MIDI Packets
+  both ways, so `HAPTO_ABI_VERSION` is 3. `HaptoProcess` gains the packets in
+  and the room for packets out, each a `HaptoPacket` of a frame and four words,
+  with `HAPTO_MIDI_OUT_1` for a caller that takes MIDI 1.0 out alone, which then
+  gets MIDI 1.0's packets alone, and `HaptoProcess::NONE` fills what a Rust
+  caller leaves out. `midi_in_dropped` counts what the caller's host lost before
+  the packets, which the plugin hears as lost messages. A message and a 7-bit
+  SysEx go each way whole or not at all: a SysEx gives way to the messages
+  inside it, and one that a message or another SysEx on its group cuts short is
+  not written. The plugin reads the `HaptoProcess` once, as `process` starts,
+  and no MIDI list may share a byte with another, with a channel or with the
+  block. The JUCE adapter passes the host's `MidiBuffer` in and the plugin's
+  MIDI back, in room it makes before the first block, ranks a VST3 host's
+  controllers at one frame, and asks the plugin's reset when a host's bypass
+  starts.
 - **Breaking.** A processor reads its block's MIDI decoded: `block.midi` is
   a `Midi`, each `Message` at its frame with the packets it came in, and
   `block.midi_out` a `MidiOut`, which sends messages or packets, in place of
@@ -1752,6 +1752,13 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- Through the VST3 exporter, a part that sets itself up at one moment keeps its
+  setup, as at the start of a MIDI file. Of two registered parameters that were
+  each set and closed there, such as the bend range and the coarse tuning, the
+  second was lost. So was an assignable parameter (NRPN) closed with the null
+  number, and Reset All Controllers wiped what the part set after it. VST3
+  doesn't say which of two controllers at one frame came first, so a value that
+  a reset follows there now stays.
 - Through the VST3 exporter, a note that ends exactly where the sustain pedal
   goes down is released, as at a chord change with the pedal on the beat. The
   pedal went first, so it held the old chord under the new one. A voice that

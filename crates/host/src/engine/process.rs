@@ -451,36 +451,37 @@ impl Extend<Event> for MidiIn<'_> {
 ///   there for the next note doesn't hold the note that ends, and a bend
 ///   doesn't move it. It stays behind a note-on that the host listed before
 ///   it on its key, because it may end that note.
-/// - A queue's first point there goes before any queue's second, so a
-///   parameter number set and then closed with the null number at one frame
-///   keeps that order.
+/// - Reset All Controllers goes before every other point, so what a part sets
+///   after it stays set.
+/// - A queue's first point there goes before any queue's second, so the second
+///   of two parameter numbers finds its own data entry.
 /// - Among points of one place, an address goes before its data entry, and
 ///   a high byte before its low byte, as [`Role`] orders them.
+/// - The null number goes after every other point, so the parameter number that
+///   it closes gets its data entry first.
 /// - Any other packet that no queue holds, such as a note-on, goes after
 ///   every queue's points, as in JUCE's wrapper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(
-    not(any(feature = "standalone", feature = "cabi", feature = "vst3", test)),
-    expect(dead_code, reason = "no exporter is built")
+    not(feature = "vst3"),
+    expect(dead_code, reason = "VST3 alone hands controllers over apart")
 )]
 pub(crate) enum Rank {
     /// A note-off that goes before the queues' points, as [`Arrivals::take`]
     /// finds.
     Ended,
-    /// A point of a queue.
-    #[cfg_attr(
-        all(
-            any(feature = "standalone", feature = "cabi"),
-            not(any(feature = "vst3", test))
-        ),
-        expect(dead_code, reason = "VST3 alone hands controllers over apart")
-    )]
+    /// A point of Reset All Controllers (121).
+    Reset,
+    /// A point of any other queue.
     Queued {
-        /// How many points of its queue come before it at its frame.
+        /// How many points of its queue come before it at its frame, the null
+        /// number's aside.
         place: u32,
         /// What its controller is to a data entry.
         role: Role,
     },
+    /// A byte of the null number, 127 on controller 100 or 101.
+    Null,
     /// Any other packet that no queue holds.
     Listed,
 }
@@ -626,10 +627,7 @@ impl Arrivals {
 fn end_notes_first(frame: &mut [(Event, Rank, usize, u8)]) {
     // Only a frame with both kinds of packet has an order to choose, and its
     // points come first.
-    if !matches!(
-        frame,
-        [(_, Rank::Queued { .. }, ..), .., (_, Rank::Listed, ..)]
-    ) {
+    if !matches!(frame, [(_, first, ..), .., (_, Rank::Listed, ..)] if *first != Rank::Listed) {
         return;
     }
     // The keys struck so far at the frame, on each channel of each group.
