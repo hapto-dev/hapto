@@ -1,10 +1,10 @@
 # Hapto
 
 Declare a plugin parameter once, in Rust, and it is automation-correct,
-undo-clean and persisted. VST3 and Audio Units see it natively, and AUv3, AAX
-and hosting through a generic JUCE adapter driven by a generated C header. MIDI
-learn and a typed React page are built on the same declaration, and both reach
-a plugin in a host ([Status](#status)).
+undo-clean and persisted. VST3 and Audio Units see it natively. AUv3, AAX and
+hosting are experimental: they go through a generic JUCE adapter driven by a
+generated C header. MIDI learn and a typed React page are built on the same
+declaration, and both reach a plugin in a host ([Status](#status)).
 
 ## Purpose
 
@@ -32,7 +32,7 @@ versioning](https://semver.org/): before 1.0, a minor version may break the API.
 
 - **Built:** the core crates, the VST3 exporter (Windows, Windows on Arm, macOS
   and Linux, each with a plugin's editor in the host's window), the Audio Units
-  exporter (AUv2, macOS), the C interface and the generic JUCE adapter, the
+  exporter (AUv2, macOS), the C interface, the experimental JUCE adapter, the
   page's React hooks, protocol and native side, MIDI in and out through every
   exporter and the standalone app's devices, the example gain, EQ, synth and
   scope, the MIDI probe, the standalone app and its dev host on Windows, Linux

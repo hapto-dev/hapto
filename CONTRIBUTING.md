@@ -25,6 +25,31 @@ keeps one commit per change, each building and passing its tests.
   [ROADMAP.md](ROADMAP.md) holds the big picture, and changes in a pull
   request of its own.
 
+## The JUCE adapter
+
+The JUCE adapter (`adapters/juce`) is experimental. It gets no reviews, tests or
+fixes of its own, because the work goes to the native formats, the standalone
+app, the page and the engine. These questions, in this order, decide what
+happens to a fault:
+
+1. **Does it show in native VST3, native Audio Units, the app or the page?** Fix
+   it there or in the engine. A native plugin in a host that is built on JUCE
+   belongs here, because the adapter has no part in it.
+2. **Is it in the C interface (`crates/host/src/cabi`, `hapto.h`), and would a C
+   or C++ program other than the adapter meet it?** Fix it, and prove it with a
+   test of the C interface that doesn't use JUCE.
+3. **Does it exist only because of the adapter or JUCE's plugin wrapper?** Don't
+   fix it and don't test it. Open an issue that names the file and what happens.
+
+Two rules follow for a change to the C interface:
+
+- Add nothing that only the adapter would call.
+- Change the adapter only as far as it needs to compile, and say in the pull
+  request that it wasn't tested in a host.
+
+The adapter's workflow (`juce-adapter.yml`) stays, and is started by hand for
+the commit that a release is cut from.
+
 ## The merge
 
 Fetch first. If `main` moved, rebase onto it; never merge `main` into the
