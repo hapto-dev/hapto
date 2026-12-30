@@ -1195,9 +1195,9 @@ move its line here; when a decision gains code, add one.
 - `crates/params/src/clock.rs`: `RestoreWriter::stored_count`
 - `crates/params/src/declare.rs`: `HeldValues`, `RunTime`, `RunTime::store`, `Declarer::run_time`, `Declarer::run_time_one`, `Declarer::extend`
 - `crates/params/src/events.rs`: `RunTimeRecord`
-- `crates/params/src/param.rs`: `ParamRef`, `WeakParamRef`, `ParamRef::made_by`, `ParamRef::learned_write`, `AnyParam::erased`, `Writable`, `Named`, `Naming`
+- `crates/params/src/param.rs`: `ParamRef`, `WeakParamRef`, `ParamRef::made_by`, `AnyParam::erased`, `Writable`, `Named`, `Naming`
 - `crates/params/src/program.rs`: `Load::restore_run_time`
-- `crates/params/src/set.rs`: `INSTANCES`, `next_instance`, `ParamSet::instance`, `ParamSet::made`
+- `crates/params/src/set.rs`: `INSTANCES`, `next_instance`, `ParamSet::instance`, `ParamSet::made`, `AudioParams::learned_write_made`
 - `crates/params/src/set/param_cell.rs`: `LISTED`, `ParamCell::run_time`, `ParamCell::hold`, `ParamCell::let_go`, `ParamCell::held`, `ParamCell::is_run_time`, `ParamCell::learned_write`, `ParamCell::id`
 - `crates/params/src/ui.rs`: module, `Which`, `GestureState`, `UiState::find`, `UiState::close`, `UiParams::begin`, `UiParams::is_open`, `UiParams::shown`, `UiParams::would_change`, `UiParams::replay_run_time`, `GestureRecords::next_run_time`, `Gesture::id`, `Edit::write`
 - `crates/params/src/value.rs`: `Value`
@@ -1417,6 +1417,7 @@ move its line here; when a decision gains code, add one.
 [Record section](decisions.md#d108-the-host-is-told-of-state-it-does-not-list)
 
 - `crates/host/src/engine/mod.rs`: `Engine`, `HostLink::state_changed`, `Engine::tell_host`, `Engine::take_unlisted`, `Engine::linked`
+- `crates/host/src/engine/presets.rs`: `Programs`, `Engine::choose_factory`, `Engine::select_requested`, `Engine::take_preset_named`
 - `crates/host/src/vst3/component.rs`: `state_changed`
 - `crates/host/src/cabi/instance.rs`: `state_changed`
 - `crates/host/src/cabi/abi.rs`: `RESTART_STATE`, `ABI_VERSION`
@@ -1426,10 +1427,16 @@ move its line here; when a decision gains code, add one.
 - `crates/host/src/parts/run_time.rs`: `Ticked::assign_held`
 - `crates/session/src/session.rs`: `Session::take_changed`, `same`
 - `crates/session/src/ui.rs`: `UiState::capture`
-- `crates/params/src/host_events.rs`: `HostQueue::mark_unlisted`
-- `crates/params/src/set.rs`: `ParamSet::take_unlisted`
+- `crates/params/src/host_events.rs`: `MIDI_CHANGE_TICKS`, `HostQueue::mark_unlisted`, `HostQueue::mark_midi_change`, `HostEventDrain::tick`, `HostEventDrain::take_midi_change`
+- `crates/params/src/set.rs`: `ParamSet::take_unlisted`, `ParamSet::mark_midi_change`, `ParamSet::forget_untold`, `AudioParams::changed_by_midi`
 - `crates/params/src/ui.rs`: `UiState::write`
 - test `crates/host/src/engine/tests/told.rs`: module
+- test `crates/host/src/engine/tests/shown.rs`: `reaper_is_shown_nothing_and_every_other_host_is`
+- test `crates/host/src/vst3/tests/presets.rs`: `a_program_change_event_loads_its_preset_and_moves_the_program`
+- test `crates/host/src/vst3/tests/registered.rs`: `a_host_that_read_the_list_is_shown_what_it_writes_to_a_tied_parameter`
+- test `crates/host/src/vst3/tests.rs`: `values_that_move_while_no_handler_is_linked_are_told_to_the_next_one`
+- test `crates/host/src/cabi/tests/shown.rs`: module
+- test `crates/host/tests/registered_routing.rs`: `a_tied_controller_moves_its_parameter_in_its_block_and_leaves_the_block`
 - test `crates/host/src/vst3/tests/told.rs`: module
 - test `crates/host/src/cabi/tests/told.rs`: module
 - test `crates/host/src/state/run_time/tests.rs`: `a_captured_mapping_that_differs_is_a_change_unless_a_load_holds_or_left_it`

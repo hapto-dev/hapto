@@ -2,7 +2,8 @@
 //! follow from MIDI that the host records itself: a learned controller's while
 //! learn's relay is off, and the processor's own syncs. The host is asked to
 //! re-read every value only when no block takes them, and a value that a host
-//! writes back late never steps the parameter back.
+//! writes back late never steps the parameter back. The host counts its
+//! project as changed, REAPER too, which is shown none of them.
 
 use hapto_params::RELAY_IDLE_TICKS;
 
@@ -324,6 +325,8 @@ mod vst3 {
             };
             assert_eq!(block(&mut host, &[]), values, "{name:?}");
             assert_eq!(gain(), 2.5, "{name:?}");
+            host.tick();
+            assert_eq!(host.heard().state, 1, "{name:?} saves the change");
             // REAPER was shown nothing, so its write of the same value is the
             // user's.
             controller(64);

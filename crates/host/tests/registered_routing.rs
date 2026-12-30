@@ -6,7 +6,8 @@
 //! - The message leaves the block, so the processor reads it only through the
 //!   parameter. Any other registered controller reaches the processor.
 //! - The host is shown the new value at the next tick and hears of no gesture
-//!   and no re-read, so it records no automation.
+//!   and no re-read, so it records no automation. It hears that its project
+//!   changed, at most once a second.
 //! - A stepped parameter takes an equal share of the 32 bits for each step,
 //!   as MIDI 2.0's bit scaling has it, and an on/off parameter its two halves.
 //! - A controller that the Piano Profile claims moves its parameter only on
@@ -20,7 +21,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use hapto_host::cabi::{HaptoPacket, HostCall, MidiBlock, TestHost};
+use hapto_host::cabi::{HaptoPacket, HostCall, MidiBlock, RESTART_STATE, TestHost};
 use hapto_host::ci::{Identity, Offer, ProfileId};
 use hapto_host::layout::Width;
 use hapto_host::midi::{Channel, Group, Message};
@@ -279,9 +280,16 @@ fn a_tied_controller_moves_its_parameter_in_its_block_and_leaves_the_block() {
     assert!((read - 0.75).abs() < 1e-6, "read in the block: {read}");
     assert!((host.get(azimuth) - 0.75).abs() < 1e-6);
     assert_eq!(reached, [(0, 2)], "only the untied controller");
-    // The host is shown the value at the tick, and hears of nothing else.
+    // The host is shown the value at the tick, and hears that its project
+    // changed.
     host.idle();
-    assert_eq!(host.calls(), [HostCall::Show(azimuth, host.get(azimuth))]);
+    assert_eq!(
+        host.calls(),
+        [
+            HostCall::Show(azimuth, host.get(azimuth)),
+            HostCall::Restart(RESTART_STATE)
+        ]
+    );
     assert_eq!(host.faults(), 0);
 }
 
@@ -372,6 +380,8 @@ fn a_claimed_controller_moves_its_parameter_only_where_the_profile_is_on() {
 fn a_sweep_shows_the_host_one_value_a_tick_and_nothing_at_rest() {
     let host = running();
     let azimuth = index(&host, "azimuth");
+    // The host hears that its project changed, and not again for 60 ticks.
+    play(&host, &[registered(0, 0x3D, 0, 0)]);
     host.idle();
     let _ = host.calls();
     // Two blocks a tick.

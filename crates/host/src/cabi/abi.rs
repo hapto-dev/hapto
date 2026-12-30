@@ -325,9 +325,10 @@ c_consts! {
     /// The latency changed; read it again with `latency`.
     pub const RESTART_LATENCY = 2 => "HAPTO_RESTART_LATENCY";
     /// State that `save` writes changed and no edit was told for it: a
-    /// value that is no parameter, or a parameter the plugin does not list.
-    /// Count the project as changed. `save` already writes the new state.
-    /// It always comes alone, in a call of its own.
+    /// value that is no parameter, a parameter the plugin does not list, or
+    /// one that MIDI changed. Count the project as changed. `save` already
+    /// writes the new state. It always comes alone, in a call of its own. MIDI
+    /// that keeps moving parameters brings it at most about once a second.
     pub const RESTART_STATE = 4 => "HAPTO_RESTART_STATE";
     /// Keep processing, whatever the input.
     pub const STATUS_CONTINUE = 0 => "HAPTO_STATUS_CONTINUE";

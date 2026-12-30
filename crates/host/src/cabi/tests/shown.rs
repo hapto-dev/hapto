@@ -1,7 +1,8 @@
 //! The values that the host should show and not record, through each way that
 //! the C interface has for them: the callback inside `idle`, the list of a
 //! block, and for a caller that takes neither, a request to re-read every
-//! value. And the check of a value that the host sends back.
+//! value. Each way, the host also hears that its project changed, at most once
+//! a second. And the check of a value that the host sends back.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -10,8 +11,8 @@ use std::rc::Rc;
 use hapto_params::{AudioParams, ParamId};
 
 use super::super::{
-    HaptoHost, HaptoInstance, HaptoPlugin, HaptoProcess, HaptoShown, HostCall, RESTART_VALUES,
-    TestHost, plugin,
+    HaptoHost, HaptoInstance, HaptoPlugin, HaptoProcess, HaptoShown, HostCall, RESTART_STATE,
+    RESTART_VALUES, TestHost, plugin,
 };
 use super::{BYPASS, GAIN, MODE, Probe, Table};
 use crate::layout::{AnyLayout, Width};
@@ -22,7 +23,7 @@ thread_local! {
     static SYNCS: RefCell<Vec<(&'static str, f32)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// What a caller hears that is asked to re-read nothing.
+/// What a caller hears that is told nothing.
 const NOTHING: [u32; 0] = [];
 
 /// Syncs what [`SYNCS`] holds from its processor, as a plugin does for a
@@ -163,7 +164,7 @@ fn a_block_s_list_takes_the_values_it_has_room_for_and_the_rest_wait() {
     assert_eq!(host.play(Some(2)), [(GAIN, 1.0), (MODE, 1.0)]);
     assert_eq!(host.play(Some(2)), [(BYPASS, 1.0)]);
     assert_eq!(host.play(Some(2)), []);
-    assert_eq!(host.idle(30), NOTHING, "nothing left to re-read");
+    assert_eq!(host.idle(30), [RESTART_STATE], "nothing left to re-read");
 }
 
 #[test]
@@ -172,15 +173,17 @@ fn a_caller_that_takes_no_values_is_asked_to_re_read_them() {
     host.idle(1);
     SYNCS.set(vec![("gain", 12.0)]);
     host.play(None);
-    assert_eq!(host.idle(29), NOTHING);
+    assert_eq!(host.idle(29), [RESTART_STATE]);
     assert_eq!(host.idle(1), [RESTART_VALUES]);
     assert_eq!(host.idle(30), NOTHING);
     // A list with no room takes nothing either.
     SYNCS.set(vec![("gain", 6.0)]);
+    let mut heard = Vec::new();
     for _ in 0..29 {
         assert_eq!(host.play(Some(0)), []);
-        assert_eq!(host.idle(1), NOTHING);
+        heard.extend(host.idle(1));
     }
+    assert_eq!(heard, [RESTART_STATE]);
     host.play(Some(0));
     assert_eq!(host.idle(1), [RESTART_VALUES]);
 }
@@ -202,7 +205,8 @@ fn a_write_of_a_value_that_the_host_was_shown_is_an_echo_once() {
     };
     assert!(!echo(GAIN, 0.5));
     SYNCS.set(vec![("gain", 12.0)]);
-    assert_eq!(play(), [HostCall::Show(GAIN, 0.75)]);
+    let changed = HostCall::Restart(RESTART_STATE);
+    assert_eq!(play(), [HostCall::Show(GAIN, 0.75), changed]);
     SYNCS.set(vec![("gain", 24.0)]);
     assert_eq!(play(), [HostCall::Show(GAIN, 1.0)]);
     assert!(!echo(MODE, 0.75), "another parameter's");

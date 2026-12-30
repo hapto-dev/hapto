@@ -1,12 +1,13 @@
-//! What every shell tells its host of state the host does not list: once,
-//! at the tick after the plugin or its user changed it, and never for a
-//! load, a learned controller's write or a listed parameter.
+//! What every shell tells its host of a change to save that the host hears no
+//! edit of: once, at the tick after the plugin, its user or MIDI made it, and
+//! never for a load. While MIDI goes on changing values, it's told once a
+//! second.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use hapto_learn::{Config, Control, LearnAudio, Mapping, Source};
-use hapto_params::{Float, FloatDecl, Value};
+use hapto_params::{AudioParams, Float, FloatDecl, Value};
 use hapto_session::{ApplyError, Participant, Registration, Section};
 use hapto_ump::EventList;
 use hapto_undo::{Bound, History};
@@ -14,6 +15,9 @@ use serde_json::Value as Json;
 
 use super::{Adder, Gain, Heard, Probe, Shell};
 use crate::{Driver, Parts, Plugin, PluginInfo, ProcessSetup};
+
+/// How many ticks pass before the host hears again that MIDI changed a value.
+const SECOND: u8 = 60;
 
 /// Told once of unlisted state, and of nothing else.
 const ONCE: Heard = Heard { state: 1, other: 0 };
@@ -148,7 +152,9 @@ through_every_shell!(
     Unlisted:
     a_saved_value_that_changed_is_told_once_at_the_tick_that_captures_it,
     an_edit_to_a_parameter_made_at_run_time_is_told_and_one_to_a_listed_parameter_is_not,
-    a_learned_mapping_is_told_and_what_its_controller_writes_is_not,
+    a_learned_mapping_is_told_once,
+    what_midi_changes_is_told_at_the_next_tick,
+    a_controller_that_keeps_moving_is_told_once_a_second,
     changes_to_the_session_and_to_learned_mappings_in_one_tick_are_told_once,
     a_participant_of_the_plugin_s_own_is_told_at_the_tick_that_captures_it,
     a_load_is_never_told_and_drops_what_was_not_told_before_it,
@@ -308,7 +314,7 @@ fn an_edit_to_a_parameter_made_at_run_time_is_told_and_one_to_a_listed_parameter
     host.expect_faults(0);
 }
 
-fn a_learned_mapping_is_told_and_what_its_controller_writes_is_not<S: Shell>() {
+fn a_learned_mapping_is_told_once<S: Shell>() {
     let mut host = settled::<S>();
 
     // A listed parameter's mapping is in learn's section of the session.
@@ -330,15 +336,6 @@ fn a_learned_mapping_is_told_and_what_its_controller_writes_is_not<S: Shell>() {
     host.tick();
     assert_eq!(host.heard(), NOTHING, "told once");
 
-    // Both controllers move: the values land, and the host hears of no change
-    // to save. It's only shown the listed parameter's value.
-    controller(11, 127);
-    controller(7, 127);
-    assert_eq!(kit(|kit| (kit.gain.get(), kit.drive.get())), (10.0, 1.0));
-    host.tick();
-    host.tick();
-    assert_eq!(host.heard().state, 0);
-
     // A mapping removed is a change too.
     kit(|kit| {
         let parts = kit.parts.borrow();
@@ -346,6 +343,71 @@ fn a_learned_mapping_is_told_and_what_its_controller_writes_is_not<S: Shell>() {
     });
     host.tick();
     assert_eq!(host.heard(), ONCE);
+    host.expect_faults(0);
+}
+
+/// Maps controller 11 to the listed parameter and controller 7 to the one made
+/// at run time, and ticks until the host has heard of both mappings.
+fn map_both<S: Shell>(host: &mut S) {
+    kit(|kit| {
+        let parts = kit.parts.borrow();
+        let mut learn = parts.learn();
+        learn.map(&kit.gain, cc(11)).expect("mapped");
+        learn.map(&kit.drive, cc(7)).expect("mapped");
+    });
+    host.tick();
+    assert_eq!(host.heard(), ONCE);
+}
+
+/// Writes `value` to a parameter as the processor's own sync, as for a message
+/// that changes a setting.
+fn sync(param: fn(&Kit) -> &Float, value: f32) {
+    kit(|kit| {
+        let audio: AudioParams = kit.parts.borrow().set().audio();
+        audio.sync(param(kit), value);
+    });
+}
+
+fn what_midi_changes_is_told_at_the_next_tick<S: Shell>() {
+    let mut host = settled::<S>();
+    map_both(&mut host);
+    // The host is shown the listed parameter's value, and hears nothing of the
+    // other one's.
+    let writes: [(&str, fn()); 4] = [
+        ("learn writes the gain", || controller(11, 127)),
+        ("learn writes the drive", || controller(7, 127)),
+        ("a sync of the gain", || sync(|kit| &kit.gain, 3.0)),
+        ("a sync of the drive", || sync(|kit| &kit.drive, 0.5)),
+    ];
+    for (what, write) in writes {
+        write();
+        host.tick();
+        assert_eq!(host.heard().state, 1, "{what}");
+        // The same value again changes nothing.
+        write();
+        for _ in 0..SECOND {
+            host.tick();
+        }
+        assert_eq!(host.heard().state, 0, "{what} again");
+    }
+    host.expect_faults(0);
+}
+
+fn a_controller_that_keeps_moving_is_told_once_a_second<S: Shell>() {
+    let mut host = settled::<S>();
+    map_both(&mut host);
+    let mut told = Vec::new();
+    for tick in 0..=3 * SECOND {
+        if tick <= SECOND + 1 {
+            controller(11, 1 + tick);
+        }
+        host.tick();
+        if host.heard().state > 0 {
+            told.push(tick);
+        }
+    }
+    // The last move came just after a call, and is told with the next one.
+    assert_eq!(told, [0, SECOND, 2 * SECOND]);
     host.expect_faults(0);
 }
 
@@ -405,6 +467,8 @@ fn a_load_is_never_told_and_drops_what_was_not_told_before_it<S: Shell>() {
 
     // It loads again over changes of every kind that no tick has told, the
     // second parameter let go among them, as a tree the load replaces is.
+    controller(11, 127);
+    controller(7, 127);
     kit(|kit| {
         kit.label.set(String::from("Bass"));
         kit.parts.borrow_mut().sync();

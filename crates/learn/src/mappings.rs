@@ -211,8 +211,8 @@ pub struct Config {
     /// plugin's edits would compete with theirs. Leave it off when the
     /// controller's MIDI is recorded too, because on playback the recorded
     /// MIDI and the automation lane would both drive the parameter. While it's
-    /// off, the host shows the value and doesn't record it.
-    /// [`Learn::set_tell_host`] changes it later.
+    /// off, the host shows the value, doesn't record it, and counts its
+    /// project as changed. [`Learn::set_tell_host`] changes it later.
     ///
     /// While it's on, each burst of a controller's movement reaches the host
     /// as one gesture: a begin, the newest value at each main-thread tick,
@@ -223,7 +223,8 @@ pub struct Config {
     /// hears only a change of the value, snapped to the parameter's steps,
     /// and undo records none of it. A parameter made at run time, which no
     /// host lists, and a target that learn writes on the UI thread are never
-    /// told.
+    /// told as an edit. Of the parameter, the host hears only that its project
+    /// changed.
     ///
     /// # Examples
     ///

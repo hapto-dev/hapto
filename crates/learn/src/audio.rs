@@ -154,7 +154,7 @@ impl LearnAudio {
                     Route::Param(target) => self.params.learned_write(*target, value),
                     Route::Told(target) => self.params.learned_edit(*target, value),
                     Route::Staged(staging) => staging.stage(value),
-                    Route::RunTime(param) => param.learned_write(value),
+                    Route::RunTime(param) => self.params.learned_write_made(param, value),
                 });
             }
             let teaching = self.exclusive || offers.teach_a_remap();

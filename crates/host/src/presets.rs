@@ -272,6 +272,8 @@ impl Presets {
     /// changed in it stays when a DAW sends the track's Program Change again.
     /// The preset loads at the plugin's next tick, within about 16 ms, so a
     /// note that comes with the Program Change may still play the one before.
+    /// The host then counts its project as changed, unless it chose the preset
+    /// itself through its program list.
     /// Without it, Program Change reaches only the processor, unless the
     /// plugin lists programs of its own. It needs MIDI input
     /// ([`PluginInfo::midi_input`](crate::PluginInfo::midi_input)). A VST3

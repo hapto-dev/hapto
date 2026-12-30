@@ -735,10 +735,10 @@ impl SavedState {
             return Err(LoadError::TooLarge);
         }
         let load = self.set.program().load();
-        // An edit to a parameter made at run time before this load is
-        // replaced by it, so it is not left to tell the host of. The session
-        // and the entries held below drop theirs as they store.
-        let _ = self.set.take_unlisted();
+        // This load replaces what an edit to a parameter made at run time or
+        // MIDI changed, so the host isn't told of that. The session and the
+        // entries held below drop theirs as they store.
+        self.set.forget_untold();
         for (id, value) in self.set.ids().zip(declared) {
             let decl = self.set.decl(id);
             // A number outside f32's range becomes infinite here, and the

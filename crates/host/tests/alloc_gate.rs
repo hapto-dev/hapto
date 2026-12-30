@@ -1207,8 +1207,11 @@ fn a_learned_value_shown_with_each_block_and_written_back_does_not_allocate() {
     play(&mut host, 0.5);
     assert_eq!(host.output_changes().len(), 1);
     let mut late = host.normalized(gain);
+    // The first tick told the host that its project changed. At the 60th tick
+    // after it the host hears it again, and the test host allocates as it
+    // keeps the call.
     assert_no_allocations("learned values shown with each block", || {
-        for step in 1..64_u8 {
+        for step in 1..60_u8 {
             play(&mut host, f64::from(step) / 64.0);
             let shown = host.normalized(gain);
             host.set_normalized(gain, late).expect("written back");

@@ -34,8 +34,8 @@ use crate::program::ProgramParams;
 use crate::shown::Shown;
 use crate::ui::UiParams;
 use crate::{
-    Kind, Origin, ParamDecl, ParamId, RangeError, Reading, RestoreClock, Writable, audio_thread,
-    host_id,
+    Kind, Origin, ParamDecl, ParamId, ParamRef, RangeError, Reading, RestoreClock, Writable,
+    audio_thread, host_id,
 };
 
 /// The longest key, in bytes: AAX truncates longer ones, which would merge
@@ -761,16 +761,38 @@ impl ParamSet {
     /// Returns whether an edit has written a parameter this instance made at
     /// run time since the last call, clearing the mark: a user's gesture,
     /// the plugin's own [`Edit`](crate::Edit) or an undo replay, each of
-    /// which would have told the host of a listed parameter. A restore and a
-    /// learned controller's write leave no mark.
+    /// which would have told the host of a listed parameter. A restore leaves
+    /// no mark, and neither does a value that MIDI changed, which
+    /// [`HostEventDrain::take_midi_change`] returns.
     ///
     /// Plumbing for an exporter, which tells the host that state it does not
-    /// list changed, and for the saved state, whose load drops the mark.
+    /// list changed.
     ///
     /// Thread: any.
     #[doc(hidden)]
     pub fn take_unlisted(&self) -> bool {
         self.host.take_unlisted()
+    }
+
+    /// Marks that MIDI changed what a save writes, for a preset that a Program
+    /// Change loaded. The host then hears of it as of a value that MIDI
+    /// changed.
+    ///
+    /// Thread: any.
+    #[doc(hidden)]
+    pub fn mark_midi_change(&self) {
+        self.host.mark_midi_change();
+    }
+
+    /// Forgets the changes that the host hasn't been told of with no edit to
+    /// hear: an edit to a parameter made at run time, and what MIDI changed. A
+    /// load of the state replaces them.
+    ///
+    /// Thread: any.
+    #[doc(hidden)]
+    pub fn forget_untold(&self) {
+        self.host.take_unlisted();
+        self.host.take_midi_change();
     }
 
     /// Returns the handle the audio thread holds, which can make only
@@ -915,10 +937,10 @@ impl ParamSet {
 /// Its writes are constant-time, and none blocks or allocates. The host hears
 /// the processor's own [`edit`](Self::edit) at the next tick, and can record
 /// it. It shows a [`sync`](Self::sync) and a
-/// [`learned_write`](Self::learned_write), and records neither. It never hears
-/// [`host_write`](Self::host_write), which carries its own automation. Drop
-/// this off the audio thread, because if it holds the set's last reference,
-/// dropping it frees the set.
+/// [`learned_write`](Self::learned_write) and records neither, but counts its
+/// project as changed. It never hears [`host_write`](Self::host_write), which
+/// carries its own automation. Drop this off the audio thread, because if it
+/// holds the set's last reference, dropping it frees the set.
 ///
 /// # Examples
 ///
@@ -1009,8 +1031,8 @@ impl AudioParams {
 
     /// Writes a host's value as [`host_write`](Self::host_write) does, for a
     /// parameter that the host may move by a MIDI controller which it maps to
-    /// the parameter itself. If that changes the value, the host shows it as
-    /// it shows a [`sync`](Self::sync), and records nothing.
+    /// the parameter itself. A change of the value reaches the host as a
+    /// [`sync`](Self::sync) does.
     #[doc(hidden)]
     #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn mapped_write(&self, id: ParamId, normalized: f64) {
@@ -1019,14 +1041,14 @@ impl AudioParams {
         let before = cell.value();
         cell.store_then_publish(value, Origin::Mapped, || {});
         if value.to_bits() != before.to_bits() {
-            self.set.shown.wait(cell, id);
+            self.changed_by_midi(cell, Some(id));
         }
     }
 
     /// Writes a learned controller's value, as its 0..1 after the mapping's
     /// curve, storing what [`ParamDecl::learned_value`] makes of it: NaN
-    /// writes nothing. If that changes the value, the host shows it as it
-    /// shows a [`sync`](Self::sync), and records nothing.
+    /// writes nothing. A change of the value reaches the host as a
+    /// [`sync`](Self::sync) does.
     ///
     /// # Examples
     ///
@@ -1049,7 +1071,18 @@ impl AudioParams {
     pub fn learned_write(&self, id: ParamId, normalized: f64) {
         let cell = self.set.cell(id);
         if cell.learned_write(normalized) {
-            self.set.shown.wait(cell, id);
+            self.changed_by_midi(cell, Some(id));
+        }
+    }
+
+    /// Writes a learned controller's value as
+    /// [`learned_write`](Self::learned_write) does, to a parameter made at run
+    /// time, which the host doesn't list and so isn't shown.
+    #[doc(hidden)]
+    #[cfg_attr(hapto_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn learned_write_made(&self, param: &ParamRef, normalized: f64) {
+        if param.0.learned_write(normalized) {
+            self.changed_by_midi(&param.0, None);
         }
     }
 
@@ -1151,6 +1184,11 @@ impl AudioParams {
     /// [`edit`](Self::edit). A relayed value of the parameter that waits for
     /// the tick then goes untold, because the store no longer holds it.
     ///
+    /// A save writes the new value, so the host also counts its project as
+    /// changed. It hears so at the main thread's next tick, and at most about
+    /// once a second while such changes go on. Of a parameter made at run
+    /// time, which it doesn't list, it hears only that.
+    ///
     /// The host is told of this parameter alone, so a sync suits a value that
     /// moves in every block too. A VST3 host is told in the block's output
     /// parameter changes, and an Audio Units host at the main thread's next
@@ -1222,10 +1260,20 @@ impl AudioParams {
         });
         match (listed, own) {
             (Some(id), Own::Edit) => host.relay(id, changes),
-            (Some(id), Own::Sync) => self.set.shown.wait(cell, id),
-            (None, _) => {}
+            (None, Own::Edit) => {}
+            (_, Own::Sync) => self.changed_by_midi(cell, listed),
         }
         true
+    }
+
+    /// Tells the host of a value that MIDI changed, which the caller has
+    /// stored: the host shows it, if it lists the parameter, and counts its
+    /// project as changed.
+    fn changed_by_midi(&self, cell: &ParamCell, listed: Option<ParamId>) {
+        if let Some(id) = listed {
+            self.set.shown.wait(cell, id);
+        }
+        self.set.host().mark_midi_change();
     }
 }
 
@@ -1234,7 +1282,7 @@ impl AudioParams {
 enum Own {
     /// The relay tells the host, as a gesture.
     Edit,
-    /// The host shows it and records nothing.
+    /// The host shows it, records nothing and counts its project as changed.
     Sync,
 }
 

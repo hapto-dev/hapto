@@ -623,7 +623,7 @@ impl Parts {
     /// one is, read with `get` from any thread, so the audio thread reads a
     /// write in its next block, and taken by undo and learn as a listed one
     /// is. The host is told no gesture and no value of it, only that the
-    /// project changed when one is edited.
+    /// project changed when one is edited or MIDI moves it.
     ///
     /// Each is saved under its path, `scope/key` (`group/17/volume`), its
     /// value read at the save, and its learned mapping beside it. A scope is
