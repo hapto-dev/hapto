@@ -275,6 +275,30 @@ fn loom_packets_pushed_whole_come_out_of_one_drain_side_by_side() {
     });
 }
 
+/// The MIDI queue with room for three packets, one of which waits. Two threads
+/// each push a packet that must leave a slot free. Whatever the interleaving,
+/// one of the two finds room and the other none, and the slot that they leave
+/// takes a push that may have it.
+#[test]
+fn loom_pushes_that_leave_a_slot_free_never_take_it_between_them() {
+    loom::model(|| {
+        let queue = Arc::new(Queue::<3>::new());
+        queue.push(tagged(3, 1));
+        let other = {
+            let queue = Arc::clone(&queue);
+            loom::thread::spawn(move || queue.push_whole_leaving(&[tagged(2, 1)], 1))
+        };
+        let pushed = queue.push_whole_leaving(&[tagged(1, 1)], 1);
+        let other_pushed = other.join().expect("the other producer's thread");
+        assert_ne!(pushed, other_pushed, "one of the two");
+        assert!(queue.push_whole(&[tagged(3, 2)]), "the slot left free");
+
+        let mut tags = Vec::new();
+        queue.drain(|packet| tags.push(packet.offset));
+        assert_eq!(tags, [31, if pushed { 11 } else { 21 }, 32]);
+    });
+}
+
 /// The MIDI queue with room for two packets, full. One thread pushes two
 /// packets whole while the audio thread drains the queue, and it is drained
 /// again once both are done. Whatever the interleaving, the two that waited

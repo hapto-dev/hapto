@@ -504,9 +504,10 @@ pub(crate) enum Role {
     Rest,
 }
 
-/// How much of a block's room is kept for what ends a sound, as a share of
-/// it: an eighth, as [`MidiIn`] says.
-const ENDING_SHARE: usize = 8;
+/// How much of the room is kept for what ends a sound, as a share of it: an
+/// eighth, in a block as [`MidiIn`] says, and where the plugin's own MIDI waits
+/// for one.
+pub(crate) const ENDING_SHARE: usize = 8;
 
 /// The block's MIDI in as the exporter hands it over.
 ///
@@ -695,7 +696,7 @@ fn whole_within(out: &[Event], replies: usize, own_room: usize) -> usize {
 /// - a channel mode message (controllers 120 to 127), such as All Notes Off
 ///
 /// A MIDI 2.0 note-on at velocity 0 starts a note, as MIDI 2.0 reads it.
-fn ends_a_sound(event: &Event) -> bool {
+pub(crate) fn ends_a_sound(event: &Event) -> bool {
     if let Some(voice) = event.midi1_voice() {
         return match voice.message {
             Midi1Message::NoteOff { .. } | Midi1Message::NoteOn { velocity: 0, .. } => true,
@@ -794,10 +795,12 @@ fn keep<R>(audio: &mut Active<R>, midi: impl FnOnce(&mut MidiIn<'_>)) {
 
 /// Adds what the plugin sent to its own processor to the block's `events`, at
 /// frame 0 and ahead of the host's MIDI, and returns how many SysEx were lost
-/// on the way.
+/// on the way. What the host's MIDI leaves no room for waits for the next
+/// block.
 fn add_sent(inbox: &MidiInbox, events: &mut EventList) -> u32 {
     let host_events = events.as_slice().len();
-    let lost = inbox.take(|event| events.push(event));
+    let room = events.capacity().saturating_sub(host_events);
+    let lost = inbox.take(room, |event| events.push(event));
     events.add_dropped(lost.messages);
     // The host's events were pushed first, so this moves them after the sent
     // ones.
@@ -1402,7 +1405,7 @@ mod loom_models {
             };
             let take = |inbox: &MidiInbox| {
                 let mut taken = 0;
-                inbox.take(|_| taken += 1);
+                inbox.take(usize::MAX, |_| taken += 1);
                 taken
             };
             send_two();

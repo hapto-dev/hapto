@@ -3,14 +3,14 @@ use std::sync::Arc;
 
 use hapto_learn::{Config, Control, Learn, Learned, Mapping, Source, Takes};
 use hapto_midi::controller::{MOD_WHEEL, VOLUME};
-use hapto_midi::{Channel, Group, Key, Message, NoteOn};
+use hapto_midi::{Channel, Dropped, Group, Key, Message, NoteOn};
 use hapto_params::{Kind, ParamDecl, ParamId, ParamSet};
 use hapto_ump::{
     Attribute, ChannelMessage, ChannelVoice, EventList, Midi1Message, Midi1Voice, Origin, Upgrade,
 };
 
 use super::super::tied::Tied;
-use super::{Active, Rank, Role, ends_a_sound, fill, keep, pieces, whole_within};
+use super::{Active, ENDING_SHARE, Rank, Role, ends_a_sound, fill, keep, pieces, whole_within};
 use crate::layout::{AnyLayout, Width};
 use crate::midi_sender::{MidiInbox, MidiSender, ROOM};
 use crate::{Block, Event, Processor, Status};
@@ -403,7 +403,8 @@ fn learn_reads_nothing_that_the_plugin_sends() {
 fn sent_messages_that_find_no_room_are_in_the_block_s_drops() {
     let mut audio = audio();
     let (inbox, sender) = inbox();
-    // The inbox has room for all but two, and the block for six packets.
+    // The inbox keeps its last part for what ends a sound, and the block has
+    // room for six packets.
     for _ in 0..ROOM + 2 {
         sender.send(NoteOn::new(Key::C4, 1.0));
     }
@@ -417,9 +418,16 @@ fn sent_messages_that_find_no_room_are_in_the_block_s_drops() {
     let midi = audio.midi.midi();
     let dropped = midi.dropped();
     assert_eq!(midi.packets().len(), 6, "five sent, and the host's own");
-    let sent = ROOM as u64 + 2;
-    assert_eq!(dropped.messages + 5, sent, "all but the five");
+    let lost = ROOM / ENDING_SHARE + 2;
+    assert_eq!(dropped.messages, lost as u64, "not what still waits");
     assert_eq!(dropped.sysex, 1);
+
+    audio.events.clear();
+    // SAFETY: as above.
+    unsafe { untied(&mut audio, &inbox, 16, &[], &[]) };
+    let midi = audio.midi.midi();
+    assert_eq!(midi.packets().len(), 6, "six that waited");
+    assert_eq!(midi.dropped(), Dropped::default(), "each loss counted once");
 }
 
 /// A MIDI 1.0 control change at `offset`, as a host sends it.

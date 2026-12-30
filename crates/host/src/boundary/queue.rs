@@ -112,7 +112,14 @@ impl<const ROOM: usize> Queue<ROOM> {
     /// adds none and returns `false` if the queue has no room for them all.
     /// Any thread.
     pub(crate) fn push_whole(&self, packets: &[Timed]) -> bool {
-        let Some(first) = self.claim(packets.len()) else {
+        self.push_whole_leaving(packets, 0)
+    }
+
+    /// Adds all of `packets` as [`push_whole`](Self::push_whole) does, but adds
+    /// none and returns `false` unless `free` more slots stay free, for the
+    /// pushes that may take them.
+    pub(crate) fn push_whole_leaving(&self, packets: &[Timed], free: usize) -> bool {
+        let Some(first) = self.claim(packets.len(), free) else {
             return false;
         };
         // The first packet is published last. A drain stops at a slot that
@@ -131,16 +138,18 @@ impl<const ROOM: usize> Queue<ROOM> {
     }
 
     /// Claims `count` slots in a row for a producer to fill, and returns the
-    /// first one's position, or `None` if that many aren't free.
-    fn claim(&self, count: usize) -> Option<usize> {
-        if count > ROOM {
+    /// first one's position, or `None` if that many and `free` more aren't
+    /// free.
+    fn claim(&self, count: usize, free: usize) -> Option<usize> {
+        let needed = count.saturating_add(free);
+        if needed > ROOM {
             return None;
         }
         let mut position = self.tail.load(Ordering::Relaxed);
         loop {
             // The drain frees the slots in order, so when the last of them is
             // free, so are the ones before it.
-            let last = position.wrapping_add(count.saturating_sub(1));
+            let last = position.wrapping_add(needed.saturating_sub(1));
             // How far the slot's sequence number is from its position. Both
             // wrap, so the difference is read as signed.
             let ahead = self
@@ -322,6 +331,25 @@ mod tests {
         assert!(queue.push_whole(&packets[3..4]), "which fills it");
         assert_eq!(taken(&queue), packets[..4]);
         assert_eq!(queue.drain(|_| {}), 0, "only `push` counts");
+    }
+
+    #[test]
+    fn a_push_that_leaves_slots_free_finds_no_room_in_them() {
+        let queue = Queue::<4>::new();
+        let packets: Vec<Timed> = (0..4).map(packet).collect();
+        assert!(!queue.push_whole_leaving(&packets, 1), "never holds five");
+        // The second time round, the slots start at the third.
+        for lap in 0..2 {
+            assert!(queue.push_whole_leaving(&packets[..2], 1), "lap {lap}");
+            assert!(!queue.push_whole_leaving(&packets[2..], 1), "lap {lap}");
+            assert!(queue.push_whole_leaving(&packets[2..3], 1), "lap {lap}");
+            assert!(!queue.push_whole_leaving(&packets[3..], 1), "lap {lap}");
+            assert!(queue.push_whole(&packets[3..]), "lap {lap}: the last slot");
+            assert_eq!(taken(&queue), packets, "lap {lap}");
+            queue.push(packet(8));
+            queue.push(packet(9));
+            queue.clear();
+        }
     }
 
     #[test]

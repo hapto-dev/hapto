@@ -1801,6 +1801,12 @@ Nothing is released yet. Not built: the CLAP exporter.
   alone. Before `initialize`,
   `hapto_host::au::TestHost::midi_protocol` now returns `Midi2` unless the test
   set `Midi1`.
+- A note-off that a plugin sends to its own processor through a `MidiSender`, as
+  a keyboard on its page does, is no longer lost when the host's MIDI fills the
+  block. What finds no room in a block now waits for the next one. The last
+  eighth of the room in which it waits is kept for what ends a sound, so a page
+  whose fader moves while the host runs no block can still end its notes. Every
+  other message has the first 1,792 of the 2,048 places.
 - A MIDI Program Change of the current program no longer loads its factory
   preset again while that preset is in effect. A DAW sends a track's Program
   Change at each start of playback, which undid what the player had changed in

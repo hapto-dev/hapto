@@ -720,7 +720,10 @@ Two tools cover what real threads cannot make happen on demand:
   - the same queue given the packets of one message: they come out of one drain
     side by side, with another producer pushing meanwhile. Into a full queue
     that a drain empties meanwhile, they all go in or none does, and what
-    waited still comes out (`crates/host/src/boundary/loom_models.rs`).
+    waited still comes out (`crates/host/src/boundary/loom_models.rs`);
+  - the same queue given two packets that must each leave a slot free, by two
+    producers at once, with room for one of them. One goes in, and the slot is
+    still free (`crates/host/src/boundary/loom_models.rs`).
 
   Both sides of the ring's models run on threads of their own. A model whose
   own thread read while a spawned one pushed ran in one interleaving only, so

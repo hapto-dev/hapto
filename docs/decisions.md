@@ -9372,18 +9372,27 @@ needs no code for it, in every format.
   sent while the plugin is inactive plays, and nothing sent from `Plugin::new`
   or `Plugin::activate` does. So a plugin gives its new processor its program
   directly.
-- **Late notes.** A note-on is dropped if the host has run no block for half a
-  second, so the keys clicked meanwhile don't all sound when its blocks return.
-  Any other message waits. A host that bypasses an Audio Unit runs none, for
-  example. The engine counts its ticks since the last block, because the audio
-  thread must not read a clock.
+- **Late notes.** A note-on is dropped once no block has taken all that waited
+  for half a second, so the keys clicked while the host runs no block don't all
+  sound when its blocks return. Any other message waits. A host that bypasses an
+  Audio Unit runs none, for example. The engine counts its ticks since the last
+  block that took all, because the audio thread must not read a clock.
 - **The queue.** They wait in the queue that the Audio Units exporter keeps its
   host's MIDI in, whose audio side neither waits, locks nor allocates, and which
   has loom models. It holds 2,048 packets, as many as a block takes, and the
   first message sent makes it, so a plugin that sends none takes no memory for
   it. It adds the packets of one message together, and a drain takes only what
-  was added before it began, so no drain takes part of a message.
-- **No room.** A message that finds no room is dropped, and the next block's
+  was added before it began, so a drain takes part of a message only where the
+  block's room ends.
+- **A full block.** A block takes the host's MIDI first, and what was sent as
+  far as its room goes. The rest waits for the next block, in order, so a key
+  let go on the page beside a full block ends its note one block later. What a
+  late block leaves behind is as late for the next one, so its note-ons are
+  dropped too.
+- **No room.** The last eighth of the queue's room is kept for what ends a
+  sound, by the rule that keeps the last eighth of a block's room (D72). So a
+  fader that moves while the host runs no block can't take the room of a
+  note-off. A message that finds no room is dropped, and the next block's
   `Midi::dropped` counts it, as it counts the MIDI that the host's side lost. So
   a processor that acts on a loss acts on this one too. `send` returns nothing,
   as `MidiOut::send` does.
@@ -9418,11 +9427,17 @@ Open:
   instrument with a short release may not sound it. Spreading such events over
   the block would sound them.
 - A SysEx waits whole, but a block that the host's MIDI has nearly filled may
-  take only part of it. And a message sent on the group of a SysEx that a host
-  spreads over several blocks cuts that SysEx short, as any message between its
-  packets does.
+  take only part of it, and the host's MIDI on its group then cuts it short. And
+  a message sent on the group of a SysEx that a host spreads over several blocks
+  cuts that SysEx short, as any message between its packets does. If a full
+  block takes only part of a sent SysEx, and the host's own SysEx on that group
+  begins in that block and ends in the next, the processor reads the two as one.
+- What finds no room in a full block plays after the host's MIDI of that block,
+  not ahead of it. So a sent note-off that waits also ends a note that the host
+  started there on the same key, channel and group.
 - A note-off is lost when the page has filled the queue while the host runs no
-  block, as a fader that moves for half a minute does. The next block counts it.
+  block, and 256 messages that end a sound have filled its last eighth. The next
+  block counts it.
 - A reset runs before the block's MIDI, so a message sent just before the reset
   plays after it.
 - A sender on another thread may be partway through a push while an activation
@@ -9435,7 +9450,11 @@ To confirm, the choices made beyond the owner's:
 
 - frame 0, ahead of the host's own MIDI
 - what an activation drops
-- note-ons alone dropped after half a second without a block
+- note-ons alone dropped, once no block has taken all that waited for half a
+  second
+- what finds no room in a block waiting for the next one, where a late block's
+  rest stays late
+- the last eighth of the queue's room kept for what ends a sound
 - the names `MidiSender`, `Parts::midi_sender`, `Driver::sent_midi` and
   `Origin::Plugin`
 - a loss counted in `Midi::dropped`, with nothing returned from `send`
@@ -9448,12 +9467,16 @@ To confirm, the choices made beyond the owner's:
 own. The sender could have had a new ring, from a crate such as `rtrb` or like
 the one in `hapto-midi-devices`, but `hapto-host` already had a queue that takes
 packets from any thread. `send` could have returned an error for a full queue,
-but a page has nothing to do with one. The engine could have kept a sent note
-apart from a host's by giving it an id, as VST3 gives a host's note one. But a
-host that doesn't name its notes would still end both, and a plugin's MIDI out
-would send that id to a host that never made it. A message could have been
-dropped for its own age, whatever it was, but a fader or a program change that
-is dropped leaves the page and the processor apart from then on.
+but a page has nothing to do with one. What finds no room beside the host's MIDI
+could have made the block longer, but `ProcessSetup::max_events` tells the
+plugin the most packets that a block carries in. It could have taken room from
+the host's MIDI, but then a note-off of the host's could be lost. The engine
+could have kept a sent note apart from a host's by giving it an id, as VST3
+gives a host's note one. But a host that doesn't name its notes would still end
+both, and a plugin's MIDI out would send that id to a host that never made it. A
+message could have been dropped for its own age, whatever it was, but a fader or
+a program change that is dropped leaves the page and the processor apart from
+then on.
 
 [History](decision-history.md#d136-midi-from-a-plugin-to-its-own-processor)
 
@@ -11018,7 +11041,7 @@ Open:
   sustain pedal reversed on 64 lifts the dampers while it's up.
 - The engine adds the MIDI that the plugin sends to its own processor (D136) to
   the block's list after learn runs. So a copy can take the room that one of
-  those messages needed, and that message is then dropped.
+  those messages needed, and that message then waits for the next block.
 
 To confirm, each chosen by one owner:
 
