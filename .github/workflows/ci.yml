@@ -838,7 +838,7 @@ jobs:
           done
           if [ -n "${{ matrix.folders }}" ]; then
             for name in "Hapto Example EQ" "Hapto MIDI Probe"; do
-              held=$(ls "target/bundle/$name.vst3/Contents" | xargs)
+              held=$(LC_ALL=C ls "target/bundle/$name.vst3/Contents" | xargs)
               echo "$name: $held"
               test "$held" = "${{ matrix.folders }}"
             done
