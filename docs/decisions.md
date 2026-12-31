@@ -12491,6 +12491,14 @@ is unchanged, and it builds everything that ships. The nightly workflow's
   built in 21 seconds instead of 38. The slowest model ran 4 % longer alone
   (264 seconds instead of 254), and the host's nine models 10 % longer
   together (268 seconds instead of 243).
+- **The bound on two loom models.** The models of the host's MIDI queue and of
+  the parameters' relay took nearly all of the `loom` job's time, 4 to 7
+  minutes and 2 to 4. Each now lets loom preempt a thread at most four times
+  in one run, and ends in seconds. Neither checks less. Comparing what every
+  atomic operation read, the queue's model reaches 406 distinct outcomes, where
+  it reached 356, and the relay's reaches the same 132. A higher bound adds
+  none to either. Of the bugs planted in each hand-off, the bounded model
+  catches every one that the unbounded model caught.
 - **Debug info.** No job of `ci.yml` reads more than a file and a line.
   Coverage comes from the compiler's coverage mapping, not from debug info,
   and valgrind's reports in the `linux` job need only line tables. The loom
@@ -12537,6 +12545,8 @@ To confirm, the choices made beyond the owners':
   example
 - the `rust` job's Allocation gates (release) step removed, because Test
   (release) runs the same gates
+- a bound of four preemptions on the two slow loom models, and none on the
+  others
 - a five-minute limit on each step that runs apt-get, in `nightly.yml` too, and
   the benchmarks' install of the iai-callgrind runner in a step of its own, so
   that the limit covers apt-get alone
@@ -12563,9 +12573,8 @@ reusable workflow holds whole jobs, but the `rust` job's release tests are one
 step among others that share its build, so sharing them that way would split
 the job. Copying the setup steps into `nightly.yml` would let them drift from
 `ci.yml`'s. Running the
-tests on optimised code on one system alone, fewer property-test cases, or a
-bound on the loom models would also save time, but each checks less, so the
-owners would choose it.
+tests on optimised code on one system alone or fewer property-test cases would
+also save time, but each checks less, so the owners would choose it.
 
 [History](decision-history.md#d159-cis-test-builds)
 

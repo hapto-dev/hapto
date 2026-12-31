@@ -719,6 +719,12 @@ class RunLoom(unittest.TestCase):
         self.assertEqual(models, {("hapto_params", ("queue",), "loom_a")})
         self.assertEqual(stray, [])
 
+    def test_a_model_that_bounds_its_search_is_found(self):
+        bounded = "fn loom_a() {\n    let mut model = loom::model::Builder::new();\n    model.check(|| {});\n}\n"
+        models, stray = self.tree({"crates/host/src/queue.rs": bounded})
+        self.assertEqual(models, {("hapto_host", ("queue",), "loom_a")})
+        self.assertEqual(stray, [])
+
     def test_a_model_the_lane_does_not_build_is_stray(self):
         for where in (
             "crates/params/tests/queue.rs",

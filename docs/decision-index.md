@@ -2618,7 +2618,10 @@ move its line here; when a decision gains code, add one.
 - `crates/testkit/src/lib.rs`: module
 - `crates/testkit/src/alloc.rs`: `install_alloc_gate`, `allocations_in`, `assert_no_allocations`
 - `scripts/check-example-coverage.py`: `RUNS`
+- `scripts/run-loom.py`: `TIME_LIMIT`
 - test `scripts/test-checks.py`: `test_a_block_that_compiles_counts_and_one_that_does_not_is_refused`
+- test `crates/host/src/boundary/loom_models.rs`: `loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order`
+- test `crates/params/src/host_events.rs`: `loom_a_relay_racing_a_drain_is_heard_with_each_newest_value`
 - test `examples/eq/tests/parity_golden.rs`: `the_examples_ranges_snaps_writes_coefficients_and_audio_match_the_golden_file`
 
 ### D160. Factory presets and the host's program list
