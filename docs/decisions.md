@@ -14208,10 +14208,12 @@ looks in `arm64x-win`, but its check of a bundle's structure accepts
 
 On an x86-64 PC that day, REAPER 7.41 loaded the three example plugins from
 bundles with all three modules, opened their editors and rendered through the
-gain. It took the x86-64 module of each. The plugin scans of Cubase 15.0.30 and
-16.0.10 passed such bundles too, but nobody has put a plugin in a Cubase project
-there. REAPER and both scans also passed the EQ's earlier bundle, with its
-Arm64EC module, so that module doesn't crash every host.
+gain. It took the x86-64 module of each. Cubase 16.0.10 took it too, for the
+three plugins in one project. A note played there through the MIDI probe, the EQ
+and the gain, whose page opened and moved its parameter, and the project came
+back with that value in a new run of Cubase. Cubase 15.0.30 has only scanned
+such bundles. REAPER and the scans of both Cubases also passed the EQ's earlier
+bundle, with its Arm64EC module, so that module doesn't crash every host.
 
 Nobody has run an Arm64EC build without the second setting of the size, so what
 the page would look like then isn't known.
