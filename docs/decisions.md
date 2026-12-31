@@ -14196,6 +14196,10 @@ The tests check there that denormals are flushed and that the audio path
 allocates nothing. The page opened there at the size it was given, as Arm64 in
 debug, and as Arm64EC in debug and in release. `webview2-com-sys` links the
 x86-64 WebView2 loader into an Arm64EC module, and that loader works there.
+On 2026-12-30 Steinberg's validator loaded each half of both plugins' Arm64X
+modules there and passed every test of the plugins. Built as Arm64EC, its loader
+looks in `arm64x-win`, but its check of a bundle's structure accepts
+`arm64ec-win` alone, so it counts one failure, which the full run allows.
 Nobody has run an Arm64EC build without the second setting of the size, so what
 the page would look like then isn't known.
 

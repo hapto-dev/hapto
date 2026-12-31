@@ -867,14 +867,21 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: vst3sdk-build/bin/Release/validator "target/bundle/Hapto MIDI Probe.vst3"
+      # Its loader looks in arm64x-win, but its check of the bundle's structure
+      # accepts arm64ec-win alone, and counts one failure. The step allows that
+      # one, and fails for any other and for a crash, which prints no result.
       - name: The Steinberg validator as Arm64EC
         if: ${{ !cancelled() && matrix.os == 'windows-11-arm' }}
         shell: bash
-        run: vst3sdk-build-arm64ec/bin/Release/validator "target/bundle/Hapto Example EQ.vst3"
-      - name: The Steinberg validator as Arm64EC, the MIDI probe
-        if: ${{ !cancelled() && matrix.os == 'windows-11-arm' }}
-        shell: bash
-        run: vst3sdk-build-arm64ec/bin/Release/validator "target/bundle/Hapto MIDI Probe.vst3"
+        run: |
+          failed=0
+          for name in "Hapto Example EQ" "Hapto MIDI Probe"; do
+            if ! vst3sdk-build-arm64ec/bin/Release/validator "target/bundle/$name.vst3" 2>&1 | tee arm64ec.log; then
+              grep -q "^Invalid bundle structure: Shared library name" arm64ec.log &&
+                grep -q "^Result: [1-9][0-9]* tests passed, 1 tests failed" arm64ec.log || failed=1
+            fi
+          done
+          exit $failed
       # The Steinberg validator built as Arm64 looks in arm64-win alone, but a
       # host that loads every module also loads the Arm64 half of the Arm64X
       # one. So copies of the bundles hold that module in arm64-win.
