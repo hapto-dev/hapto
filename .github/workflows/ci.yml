@@ -721,16 +721,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2025
+          # Visual Studio 2022's linker. On an x64 PC, hosts crash on the
+          # Arm64EC modules that it links, and may survive those of the 2026
+          # one, so this leg can fail for a bundle that holds one.
+          - os: windows-2022
             pluginval_sha256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
             pluginval: ./pluginval
             build: --arch x64,arm64ec,arm64
-            folders: arm64-win arm64ec-win x86_64-win
+            folders: arm64-win arm64x-win x86_64-win
           # pluginval has no Arm build for Windows, so this is the same file.
           - os: windows-11-arm
             pluginval_sha256: c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
             pluginval: ./pluginval
-            folders: arm64-win arm64ec-win
+            folders: arm64-win arm64x-win
           - os: ubuntu-24.04
             pluginval_sha256: c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebde14c2400b55352
             pluginval: ./pluginval
@@ -806,7 +809,7 @@ jobs:
           path: |
             vst3sdk-build/bin/Release
             vst3sdk-build-arm64ec/bin/Release
-          key: vst3-validator-${{ runner.os }}-${{ runner.arch }}-${{ env.VST3_SDK_COMMIT }}
+          key: vst3-validator-${{ matrix.os }}-${{ env.VST3_SDK_COMMIT }}
       # The build type makes the single-configuration builds of Linux and macOS
       # write to bin/Release too, as Windows' does. CMake builds for the
       # runner's processor, and on an Arm PC a second build is Arm64EC.
@@ -826,7 +829,7 @@ jobs:
       # `cargo hapto validate` lays its bundles out in a folder of its own.
       # These are the ones that an author ships. On x86-64 Windows `--arch`
       # names all three processors, and on an Arm PC a plain build makes an
-      # Arm64 and an Arm64EC module and no x86-64 one, so each validator there
+      # Arm64 and an Arm64X module and no x86-64 one, so each validator there
       # loads Arm code. The step fails unless a Windows bundle holds exactly
       # the folders that it should.
       - name: The bundles that ship
@@ -843,6 +846,19 @@ jobs:
               test "$held" = "${{ matrix.folders }}"
             done
           fi
+      - name: An x64 PC refuses the Arm modules
+        if: ${{ !cancelled() && matrix.os == 'windows-2022' }}
+        run: python scripts/check-arm-modules.py "target/bundle/Hapto Example EQ.vst3" "target/bundle/Hapto MIDI Probe.vst3"
+      # pluginval is built with JUCE, so it loads every module in the bundle.
+      # `cargo hapto validate` gives it one that holds the x64 module alone. The
+      # options are that command's.
+      - name: pluginval on the bundles that ship
+        if: ${{ !cancelled() && matrix.os == 'windows-2022' }}
+        shell: bash
+        run: |
+          for name in "Hapto Example EQ" "Hapto MIDI Probe"; do
+            ./pluginval --strictness-level 5 --validate-in-process --skip-gui-tests "target/bundle/$name.vst3"
+          done
       - name: The Steinberg validator
         if: ${{ !cancelled() }}
         shell: bash
@@ -859,6 +875,21 @@ jobs:
         if: ${{ !cancelled() && matrix.os == 'windows-11-arm' }}
         shell: bash
         run: vst3sdk-build-arm64ec/bin/Release/validator "target/bundle/Hapto MIDI Probe.vst3"
+      # The Steinberg validator built as Arm64 looks in arm64-win alone, but a
+      # host that loads every module also loads the Arm64 half of the Arm64X
+      # one. So copies of the bundles hold that module in arm64-win.
+      - name: The Steinberg validator on the Arm64 half of the Arm64X modules
+        if: ${{ !cancelled() && matrix.os == 'windows-11-arm' }}
+        shell: bash
+        run: |
+          mkdir arm64-half
+          for name in "Hapto Example EQ" "Hapto MIDI Probe"; do
+            cp -r "target/bundle/$name.vst3" arm64-half/
+            contents="arm64-half/$name.vst3/Contents"
+            rm -r "$contents/arm64-win"
+            mv "$contents/arm64x-win" "$contents/arm64-win"
+            vst3sdk-build/bin/Release/validator "arm64-half/$name.vst3"
+          done
 
   # Full run only.
   # `cargo hapto init` writes crates with this checkout's crates, and its

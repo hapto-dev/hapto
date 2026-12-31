@@ -324,7 +324,7 @@ fn a_bundle_holds_a_module_for_each_processor_and_none_from_an_earlier_build() {
     let layout = Layout::of(Format::Pe);
     let arm = module.with_file_name("arm.dll");
     std::fs::write(&arm, "arm").expect("written");
-    let both = [(module, Arch::X86_64), (arm, Arch::Arm64Ec)];
+    let both = [(module, Arch::X86_64), (arm, Arch::Arm64X)];
     let folders = |bundle: &Path| {
         let mut held: Vec<(String, String)> = std::fs::read_dir(bundle.join("Contents"))
             .expect("the bundle's contents")
@@ -342,7 +342,7 @@ fn a_bundle_holds_a_module_for_each_processor_and_none_from_an_earlier_build() {
     let laid = site.lay_out(layout, &both, |_| Ok(())).expect("laid out");
     assert_eq!(
         folders(&laid.path),
-        [held("arm64ec-win", "arm"), held("x86_64-win", "new")]
+        [held("arm64x-win", "arm"), held("x86_64-win", "new")]
     );
     // Nor does it hold one from a build that failed.
     let failed = site.lay_out(layout, &both, |_| Err(anyhow!("a later step failed")));

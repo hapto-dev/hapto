@@ -67,7 +67,7 @@ static PE: Layout = Layout {
     folder: |arch| match arch {
         Arch::X86_64 => "x86_64-win",
         Arch::Aarch64 => "arm64-win",
-        Arch::Arm64Ec => "arm64ec-win",
+        Arch::Arm64X => "arm64x-win",
     },
     // A Windows module is the DLL, renamed with the bundle's extension.
     suffix: ".vst3",
@@ -86,8 +86,8 @@ static ELF: Layout = Layout {
     extension: "vst3",
     folder: |arch| match arch {
         Arch::X86_64 => "x86_64-linux",
-        // Arm64EC is Windows' own, and no ELF module reads as it.
-        Arch::Aarch64 | Arch::Arm64Ec => "aarch64-linux",
+        // Arm64X is Windows' own, and no ELF module reads as it.
+        Arch::Aarch64 | Arch::Arm64X => "aarch64-linux",
     },
     // A Linux module keeps the shared library's suffix.
     suffix: ".so",

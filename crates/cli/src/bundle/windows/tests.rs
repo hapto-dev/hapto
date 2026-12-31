@@ -1,12 +1,12 @@
 //! `--arch` picks the processors that a Windows bundle holds modules for.
-//! Without it an Arm PC gets an Arm64 and an Arm64EC module, and `validate`
+//! Without it an Arm PC gets an Arm64 and an Arm64X module, and `validate`
 //! gets the module that pluginval loads there.
 
 use std::path::Path;
 
 use clap::ValueEnum as _;
 
-use super::{Processor, Purpose, chosen, missing_arm_targets};
+use super::{Processor, Purpose, chosen, missing_arm_targets, targets_of};
 
 #[test]
 fn the_named_processors_are_built_once_each_in_their_order() {
@@ -50,6 +50,19 @@ fn each_processor_has_the_name_that_windows_gives_it_and_rust_s_target() {
         assert_eq!(processor.target(), format!("{rust}-pc-windows-msvc"));
     }
     assert_eq!(Processor::value_variants().len(), 3);
+}
+
+#[test]
+fn an_arm64ec_host_s_module_is_built_from_both_arm_targets() {
+    let both = ["aarch64-pc-windows-msvc", "arm64ec-pc-windows-msvc"];
+    assert_eq!(targets_of(&[Processor::Arm64Ec]), both);
+    assert_eq!(targets_of(&Processor::ARM), both, "each target once");
+    let x64 = [Processor::X64, Processor::Arm64];
+    assert_eq!(targets_of(&x64), ["x86_64-pc-windows-msvc", both[0]]);
+    for processor in [Processor::X64, Processor::Arm64Ec, Processor::Arm64] {
+        let target = processor.target();
+        assert!(processor.targets().contains(&target), "{target}");
+    }
 }
 
 #[test]

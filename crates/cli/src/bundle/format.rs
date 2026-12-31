@@ -35,9 +35,10 @@ pub(super) enum Arch {
     X86_64,
     /// 64-bit Arm.
     Aarch64,
-    /// Arm64EC: 64-bit Arm code on Windows that loads in a process with
-    /// x86-64 code in it.
-    Arm64Ec,
+    /// Arm64X: one Windows file with an Arm64 and an Arm64EC half. An Arm PC
+    /// loads the half that fits the process, and an x86-64 PC refuses the
+    /// file.
+    Arm64X,
 }
 
 // The headers' signatures, fields and machine numbers, with the names that
@@ -90,7 +91,7 @@ impl Format {
     ///
     /// Returns an error if `file` does not start with a whole PE, ELF or
     /// Mach-O header, or is a module for a processor other than x86-64 and
-    /// arm64.
+    /// arm64, or an Arm64EC module, which no bundle may hold.
     fn read(file: &[u8]) -> Result<(Format, Arch)> {
         let format =
             Format::of_magic(file).context("the built module is not a PE, ELF or Mach-O file")?;
@@ -105,9 +106,17 @@ impl Format {
                  bundles only x86-64 and arm64 modules"
             )
         })?;
-        let arm64ec = (format, arch) == (Format::Pe, Arch::X86_64)
-            && arm64ec::is_arm64ec(file, signature(file)?)?;
-        Ok((format, if arm64ec { Arch::Arm64Ec } else { arch }))
+        if format != Format::Pe || !arm64ec::holds_arm64ec(file, signature(file)?)? {
+            return Ok((format, arch));
+        }
+        // The header of an Arm64EC module names x86-64, so an x86-64 PC loads
+        // it and runs its Arm code as x86-64 code.
+        ensure!(
+            arch == Arch::Aarch64,
+            "the built module is Arm64EC, which crashes a host on an x64 PC. `cargo hapto build \
+             --arch arm64ec` builds Arm64X in its place, which such a PC refuses to load"
+        );
+        Ok((format, Arch::Arm64X))
     }
 
     /// Returns the format whose magic number `head` starts with.

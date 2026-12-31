@@ -885,9 +885,19 @@ pub(crate) fn module_of(artifacts: &[Artifact], plugin: &Plugin) -> Result<PathB
         plugin.lib,
         std::env::consts::DLL_SUFFIX
     );
+    library_of(artifacts, plugin, "cdylib", &file)
+}
+
+/// Returns the library named `file` that `plugin`'s build wrote for its crate
+/// type `kind`, as its `artifacts` name it.
+///
+/// # Errors
+///
+/// Says the build named none.
+fn library_of(artifacts: &[Artifact], plugin: &Plugin, kind: &str, file: &str) -> Result<PathBuf> {
     artifacts
         .iter()
-        .filter(|a| a.is(&plugin.lib, "cdylib"))
+        .filter(|a| a.is(&plugin.lib, kind))
         .flat_map(|a| &a.files)
         .find(|path| path.file_name().is_some_and(|name| *name == *file))
         .cloned()

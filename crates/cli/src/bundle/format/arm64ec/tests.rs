@@ -1,8 +1,8 @@
-//! An x86-64 PE module reads as Arm64EC when its load configuration points
-//! at hybrid metadata. One that is cut short, or whose load configuration is
-//! in no section, is refused.
+//! A PE module holds Arm64EC code when its load configuration points at
+//! hybrid metadata. One that is cut short, or whose load configuration is in
+//! no section, is refused.
 
-use super::is_arm64ec;
+use super::holds_arm64ec;
 
 /// Where the made-up module's PE signature is.
 pub(in crate::bundle::format) const SIGNATURE: usize = 0x80;
@@ -46,15 +46,17 @@ fn with(at: usize, bytes: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn the_pointer_to_hybrid_metadata_tells_arm64ec_from_x86_64() {
-    let arm64ec = module(0x8664, 0x1_800f_0748);
-    assert!(is_arm64ec(&arm64ec, SIGNATURE).expect("whole"));
-    let x86_64 = module(0x8664, 0);
-    assert!(!is_arm64ec(&x86_64, SIGNATURE).expect("whole"));
+fn a_module_with_a_pointer_to_hybrid_metadata_holds_arm64ec_code() {
+    for (machine, what) in [(0x8664, "x86-64"), (0xaa64, "Arm64")] {
+        let hybrid = module(machine, 0x1_800f_0748);
+        assert!(holds_arm64ec(&hybrid, SIGNATURE).expect(what), "{what}");
+        let plain = module(machine, 0);
+        assert!(!holds_arm64ec(&plain, SIGNATURE).expect(what), "{what}");
+    }
 }
 
 #[test]
-fn a_module_with_no_pointer_to_read_is_x86_64() {
+fn a_module_with_no_pointer_to_read_holds_no_arm64ec_code() {
     let optional = SIGNATURE + 24;
     let directories = with(optional + 108, &10_u32.to_le_bytes());
     let configuration = with(optional + 192, &0_u32.to_le_bytes());
@@ -64,7 +66,7 @@ fn a_module_with_no_pointer_to_read_is_x86_64() {
         (configuration, "no load configuration"),
         (older, "a load configuration that ends before the pointer"),
     ] {
-        assert!(!is_arm64ec(&file, SIGNATURE).expect(what), "{what}");
+        assert!(!holds_arm64ec(&file, SIGNATURE).expect(what), "{what}");
     }
 }
 
@@ -72,10 +74,10 @@ fn a_module_with_no_pointer_to_read_is_x86_64() {
 fn a_module_cut_short_or_with_its_load_configuration_in_no_section_is_an_error() {
     // The first address past the section's end.
     let past = with(SIGNATURE + 24 + 192, &(LOADED + 0x200).to_le_bytes());
-    let refused = is_arm64ec(&past, SIGNATURE).expect_err("past the section");
+    let refused = holds_arm64ec(&past, SIGNATURE).expect_err("past the section");
     assert!(refused.to_string().contains("load configuration"));
     let elsewhere = with(SIGNATURE + 24 + 192, &0x9000_u32.to_le_bytes());
-    let refused = is_arm64ec(&elsewhere, SIGNATURE).expect_err("in no section");
+    let refused = holds_arm64ec(&elsewhere, SIGNATURE).expect_err("in no section");
     assert!(refused.to_string().contains("load configuration"));
     let whole = module(0x8664, 1);
     for (length, what) in [
@@ -84,7 +86,7 @@ fn a_module_cut_short_or_with_its_load_configuration_in_no_section_is_an_error()
         (RAW, "before the section"),
         (RAW + INSIDE as usize + 204, "inside the pointer"),
     ] {
-        let refused = is_arm64ec(&whole[..length], SIGNATURE).expect_err(what);
+        let refused = holds_arm64ec(&whole[..length], SIGNATURE).expect_err(what);
         assert!(refused.to_string().contains("cut short"), "{what}");
     }
 }

@@ -199,7 +199,7 @@ comments never cite an id: they state the reason in words, and
 | D164 | [Where does Hapto keep a live value, so that a large one doesn't overflow the stack? (D139, D140, D163)](#d164-where-a-live-value-is-kept) | On the heap, from the call that takes it. The rule is that Hapto's own code never holds a live value inline in a struct that it moves, and takes or returns it by value only at the calls that a limit bounds. A live value is made, written and read by reference with `from_ref`, `write_with` and `with`, and the calls that take or return one by value don't compile for more than 16 KiB. Guard tests run each path with a large value on a small stack, and CI checks the stack frames of the functions that those tests instantiate. Where a plain value is kept is [a separate decision](#d165-where-a-plain-value-is-kept). | to confirm |
 | D165 | [Where does Hapto keep a plain value, so that a large one doesn't overflow the stack? (D139, D164)](#d165-where-a-plain-value-is-kept) | Inline, and `Value::new` doesn't compile for a value of more than 8 KiB, with a build error that says to keep its longest array in a `Vec`. Undo's commits keep the values that the writes replace, so no write clones the value. serde's `rc` feature is on. | to confirm |
 | D167 | [How does a host show a value that MIDI moved, without recording automation of it? (D1, D28, D65, D144, D150, H4)](#d167-a-value-that-the-host-shows-and-doesnt-record) | A learned controller's write, a tied registered controller's and `AudioParams::sync` have the host show the value: VST3 in the block's output parameter changes, Audio Units as a value event at the tick, and the C interface through `show_value` or a list in the block. Cubase 16 and Logic Pro 12.2 show these and record none, where Cubase records a request to re-read every value. A VST3 host that sends a tied controller to its parameter itself, as Cubase does, is shown the value too. REAPER, which records them, is shown nothing. Once no block has run for half a second, a VST3 host is asked for that re-read instead. A host's write that only repeats a value shown in the last half second is ignored once. | to confirm |
-| D168 | [How does a VST3 plugin reach Windows on Arm? (D61, D109, D120, D162)](#d168-windows-on-arm) | One bundle holds a module for each processor that `cargo hapto build --arch` names, of `x64`, `arm64ec` and `arm64`, each in the folder that a host of its kind looks in. Without the option the module is for the PC that builds it, and on an Arm PC that means Arm64 and Arm64EC. The app stays for the PC's own processor. CI lints for both Arm targets on each pull request, and tests and validates on an Arm PC in the full run. | to confirm |
+| D168 | [How does a VST3 plugin reach Windows on Arm? (D61, D109, D120, D162)](#d168-windows-on-arm) | One bundle holds a module for each processor that `cargo hapto build --arch` names, of `x64`, `arm64ec` and `arm64`, each in the folder that a host of its kind looks in. The module for `arm64ec` is Arm64X, which an x86-64 PC refuses to load. Without the option the module is for the PC that builds it, and on an Arm PC that means Arm64 and Arm64X. The app stays for the PC's own processor. CI lints for both Arm targets on each pull request, and tests and validates on an Arm PC in the full run. | to confirm |
 
 The rest default without asking: host and learn writes become visible to every
 poller even with no editor open (P13); the non-finite table stays per origin
@@ -4752,7 +4752,8 @@ lockfile pins the crates it builds.
   (D168). On an Arm PC it builds the x86-64 module, because pluginval is an
   x86-64 program there (D168). On macOS it also runs `auval` on the Audio Units
   component, in process and out of process (D123). CI's validator lane runs it
-  on Windows, Linux and macOS, so the options are written once, in the command.
+  on Windows, Linux and macOS, and gives pluginval the same options for the
+  bundles that ship on x86-64 Windows (D168).
 - **`check`** checks the page's bindings against the plugin's code and writes
   nothing, for a plugin's CI, and its error names the commands that write them
   again. A crate with no page is refused, since a
@@ -14113,15 +14114,32 @@ these, in this order:
 `arm64`, and lays out one bundle that holds a module for each.
 
 - **No `--arch`.** On an x86-64 PC the module is for the target that Cargo is
-  set to. On an Arm PC the bundle holds an Arm64 and an Arm64EC module, because
+  set to. On an Arm PC the bundle holds an Arm64 and an Arm64X module, because
   a developer there may have a host of either kind. An x86-64 host that Windows
   emulates needs `--arch x64` too. An Arm PC here is one whose Rust builds for
   Arm by default, as rustup sets it up there.
-- **The builds.** Each processor is one `cargo build` with its `--target`, so
-  each has a folder of its own in Cargo's target folder. The command first
-  checks that Rust's standard library is installed for each, and says how to
-  install a missing one before it builds anything. It reads each built module,
-  and fails when one isn't for its processor.
+- **Arm64X for an Arm64EC host.** Hosts built with JUCE load every module in a
+  bundle, whatever its folder. An x86-64 PC refuses an Arm64 module with error
+  193. It loads an Arm64EC one, because that module's header names x86-64, and
+  runs its Arm code as x86-64 code, so the host crashes. An Arm64X module holds
+  an Arm64 and an Arm64EC half, and its header names Arm64, so an x86-64 PC
+  refuses it too. So `--arch arm64ec` makes an Arm64X module, in `arm64x-win`,
+  and the command refuses to bundle an Arm64EC one, which a build without
+  `--arch` makes when Cargo is set to that target.
+- **The Arm64X link.** Rust has no target for Arm64X. The command builds the
+  Arm64 half as a static library, in the same build as the Arm64 module. The
+  Arm64EC build then links that library in, with `/machine:arm64x` and a module
+  definition file that exports the half's VST3 entry points. Cargo doesn't watch
+  the library, so the definition file is named by a hash of it, and a changed
+  half changes the arguments of the link. The link takes its import libraries
+  from the Arm64EC build, so it fails for a plugin whose Arm64 build needs one
+  more.
+- **The builds.** Each processor is one Cargo build with its `--target`, so each
+  has a folder of its own in Cargo's target folder. An Arm64X module takes both
+  Arm builds. The command first checks that Rust's standard library is installed
+  for each target, and says how to install a missing one before it builds
+  anything. It reads each built module, and fails when one isn't for its
+  processor.
 - **The build tools.** Visual Studio's C++ build tools for ARM64/ARM64EC are one
   component, which links both. Without it rustc runs whatever `link.exe` the
   PATH holds, such as Git's, whose error doesn't say what is missing. So a build
@@ -14129,9 +14147,9 @@ these, in this order:
   has a line, `windows-arm`, for the component and the two Rust targets. The
   line is optional on an x86-64 PC, and an error on an Arm one.
 - **Telling the modules apart.** The command reads a module's processor from the
-  file. An Arm64EC module's header names x86-64, so the command also reads the
-  module's load configuration, whose pointer to the metadata of mixed code is
-  null in an x86-64 module.
+  file. An Arm64EC module's header names x86-64 and an Arm64X one's names Arm64,
+  so the command also reads the module's load configuration, whose pointer to
+  the metadata of mixed code is null in an x86-64 and in an Arm64 module.
 - **Denormals.** An Arm64EC build flushes them as an Arm64 one does, through
   the processor's own control register, FPCR. Microsoft's page on the Arm64EC
   ABI advises against reading or writing that register directly, because
@@ -14163,15 +14181,21 @@ example EQ for both targets on each pull request, from Linux. The full run has a
 lane on GitHub's Arm runner, which runs the tests as Arm64 and as Arm64EC and
 opens the page in WebView2, and a leg of the validators there. Steinberg's
 validator, built as each, loads each module of the example EQ and of the MIDI
-probe. On x86-64 Windows the full run builds both plugins for all three
-processors and checks the bundles' folders. The golden-file parity test runs on
-x86-64 alone, because its file was written with that processor's C runtime.
+probe, and the Arm64 half of each Arm64X one. On x86-64 Windows the full run
+builds both plugins for all three processors with Visual Studio 2022's tools and
+checks the bundles' folders. It checks that the PC refuses each Arm module with
+error 193, and runs pluginval, which is built with JUCE, on both bundles. A
+host's run alone would prove less, because Windows can catch the fault of an
+Arm64EC module that Visual Studio 2026's tools linked. The golden-file parity
+test runs on x86-64 alone, because its file was written with that processor's C
+runtime.
 
 On 2026-12-25 the tests and the validators passed on the Arm runner, as Arm64
-and as Arm64EC. The tests check there that denormals are flushed and that the
-audio path allocates nothing. The page opened there at the size it was given, as
-Arm64 in debug, and as Arm64EC in debug and in release. `webview2-com-sys` links
-the x86-64 WebView2 loader into an Arm64EC module, and that loader works there.
+and as Arm64EC, with an Arm64EC module in the bundle and not yet an Arm64X one.
+The tests check there that denormals are flushed and that the audio path
+allocates nothing. The page opened there at the size it was given, as Arm64 in
+debug, and as Arm64EC in debug and in release. `webview2-com-sys` links the
+x86-64 WebView2 loader into an Arm64EC module, and that loader works there.
 Nobody has run an Arm64EC build without the second setting of the size, so what
 the page would look like then isn't known.
 
@@ -14187,7 +14211,10 @@ Decided by both owners on 2026-12-28:
 To confirm, each chosen in the implementation:
 
 - The names `x64`, `arm64ec` and `arm64`, which are Visual Studio's, and not
-  Rust's `x86_64` and `aarch64`.
+  Rust's `x86_64` and `aarch64`. `arm64ec` names the host that the module is
+  for, though the module is Arm64X.
+- The module for an Arm64EC host is Arm64X, and the command refuses to bundle an
+  Arm64EC one.
 - A plain build on an x86-64 PC makes no Arm module, and says nothing about it.
 - A run with `--arch`, and a plain build on an Arm PC, ignore the target that
   Cargo is set to for the module, as a macOS build does.
@@ -14203,10 +14230,10 @@ Open:
   minimum Rust has it. Until then the fault can also affect a plugin's own calls
   to x86-64 code, when one passes a pointer and then a structure of 16 bytes by
   value.
-- Whether each DAW on Arm loads the Arm64EC module when the bundle also holds an
+- Whether each DAW on Arm loads the Arm64X module when the bundle also holds an
   x86-64 one. In early 2025 a developer reported that REAPER took the x86-64
   one.
-- pluginval may be able to check the Arm64EC module on an Arm PC too, because it
+- pluginval may be able to check the Arm64X module on an Arm PC too, because it
   tries every module in a bundle and an x86-64 process can load that one there.
   Nobody has tried it.
 - The app for an Arm PC from an x86-64 one. On an Arm PC the command builds it
@@ -14214,21 +14241,26 @@ Open:
 - The JUCE adapter. On Windows its CMake builds the Rust library for the PC's
   own processor, whatever processor CMake builds the plugin for.
 
-**Alternatives.** Arm64X is one file that holds an Arm64 and an Arm64EC module,
-and Steinberg's documentation recommends it. Rust has no target for it, so the
-command would build both modules as static libraries and link them itself. Two
-folders give a host the same choice, in files that together are somewhat larger.
-Steinberg's own hosting code looks for Arm64X only in a host built as Arm64EC. A
-key in the manifest could list the processors, so that every build of the crate
-makes them all. But a build for three processors takes three times as long, and
-most builds are for the author's own host. The app's key is in the manifest
-because it says what ships (D162), and a release script can name the processors.
-The command could build an Arm module on every PC whose Rust has the target, but
-then what a build makes would depend on which Rust targets are installed. A
-plugin could ship x86-64 alone, which Windows emulates in an Arm64EC host. But
-an Arm64 host wouldn't load it, and emulation costs the audio thread time.
-`validate` could take `--arch` and go on using `target/bundle/`, but an author
-who left the option out would still lose modules.
+**Alternatives.** The bundle first held an Arm64EC module in `arm64ec-win`,
+which crashed JUCE hosts on x86-64 PCs. The guide could have told authors to
+leave that module out, but an Arm64EC host would then emulate the x86-64 one.
+The module could have imported a function that only an Arm PC's `ntdll` has, so
+that an x86-64 PC refuses it, but Microsoft doesn't document that function. The
+Arm64X module could also have gone in `arm64-win`, for one Arm file in place of
+two, but Steinberg's hosting code looks for it in `arm64x-win`, and only in a
+host built as Arm64EC. The linker can record what both Arm builds link
+(`/LINKREPRO`), for a link that the command makes itself, but it also writes the
+environment to the disk, with any secrets in it, and the command would have to
+find the linker. A key in the manifest could list the processors, so that every
+build of the crate makes them all. But a build for three processors takes three
+times as long, and most builds are for the author's own host. The app's key is
+in the manifest because it says what ships (D162), and a release script can name
+the processors. The command could build an Arm module on every PC whose Rust has
+the target, but then what a build makes would depend on which Rust targets are
+installed. A plugin could ship x86-64 alone, which Windows emulates in an
+Arm64EC host. But an Arm64 host wouldn't load it, and emulation costs the audio
+thread time. `validate` could take `--arch` and go on using `target/bundle/`,
+but an author who left the option out would still lose modules.
 
 ## How to read this
 
