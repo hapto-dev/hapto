@@ -1111,16 +1111,19 @@ cargo hapto build -p hapto-example-gain --arch x64,arm64ec,arm64
 `x64` is the module for a PC with an Intel or AMD processor. On an Arm PC, how
 the host is built decides which modules it can load. A host built as Arm64EC
 should load the `arm64ec` module, or the `x64` one when there is none. Windows
-emulates the `x64` module there, which is slower. A host built as Arm64 loads
-the `arm64` module alone. An x64 host runs on an Arm PC under emulation, and
-looks for the `x64` module. The modules go in `x86_64-win`, `arm64x-win` and
+emulates the `x64` module there, which is slower. A host built as Arm64 looks
+for the `arm64` module. An x64 host runs on an Arm PC under emulation, and looks
+for the `x64` module. The modules go in `x86_64-win`, `arm64x-win` and
 `arm64-win`.
 
 The `arm64ec` module is an Arm64X file, which holds the plugin as Arm64EC and as
 Arm64. Some hosts, such as those built with JUCE, load every module in the
 bundle. An x64 PC refuses an Arm64X file, as it refuses an Arm64 one, so such a
 host goes on to the `x64` module. It would load a plain Arm64EC file there and
-crash, so `cargo hapto` bundles none.
+crash, so `cargo hapto` bundles none. The Arm64 part can lack code that nothing
+calls and that only registers itself as the module loads, as the crates `ctor`
+and `inventory` have it do. A host built as Arm64 that loads every module could
+then miss what that code registers.
 
 Without `--arch` the module is for your own PC. On an Arm PC that means an
 `arm64` and an `arm64ec` module, and none for an x64 host, so name all three for

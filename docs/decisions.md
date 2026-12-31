@@ -14133,7 +14133,12 @@ these, in this order:
   the library, so the definition file is named by a hash of it, and a changed
   half changes the arguments of the link. The link takes its import libraries
   from the Arm64EC build, so it fails for a plugin whose Arm64 build needs one
-  more.
+  more. The linker also leaves out the library's objects that nothing refers to.
+  So the Arm64 half can lack a function that only registers itself as the module
+  loads. A debug build of the example EQ lost one that was added to it, and
+  release builds kept it. Hapto has none on Windows. `/WHOLEARCHIVE` would keep
+  every object, but Visual Studio 2022's linker (14.44) then fails with an
+  internal error.
 - **The builds.** Each processor is one Cargo build with its `--target`, so each
   has a folder of its own in Cargo's target folder. An Arm64X module takes both
   Arm builds. The command first checks that Rust's standard library is installed
@@ -14200,6 +14205,14 @@ On 2026-12-30 Steinberg's validator loaded each half of both plugins' Arm64X
 modules there and passed every test of the plugins. Built as Arm64EC, its loader
 looks in `arm64x-win`, but its check of a bundle's structure accepts
 `arm64ec-win` alone, so it counts one failure, which the full run allows.
+
+On an x86-64 PC that day, REAPER 7.41 loaded the three example plugins from
+bundles with all three modules, opened their editors and rendered through the
+gain. It took the x86-64 module of each. The plugin scans of Cubase 15.0.30 and
+16.0.10 passed such bundles too, but nobody has put a plugin in a Cubase project
+there. REAPER and both scans also passed the EQ's earlier bundle, with its
+Arm64EC module, so that module doesn't crash every host.
+
 Nobody has run an Arm64EC build without the second setting of the size, so what
 the page would look like then isn't known.
 
