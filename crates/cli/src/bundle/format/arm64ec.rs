@@ -1,9 +1,11 @@
-//! Whether a PE module is built as Arm64EC, read from its load configuration.
+//! Whether a PE module holds Arm64EC code, read from its load configuration.
 //!
-//! An Arm64EC module holds Arm code that loads in a process with x86-64 code
-//! in it, so its header names x86-64 as the processor. What tells the two
-//! apart is the pointer to the module's hybrid metadata, which says where its
-//! Arm code is, and which is 0 in an x86-64 module.
+//! Arm64EC is Arm code that loads in a process with x86-64 code in it. The
+//! header of an Arm64EC module names x86-64 as the processor, and that of an
+//! Arm64X module, which also holds an Arm64 half, names Arm64. What tells them
+//! from an x86-64 and an Arm64 module is the pointer to the module's hybrid
+//! metadata, which says where its Arm64EC code is, and which is 0 in a module
+//! that has none.
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -12,7 +14,7 @@ use anyhow::{Result, bail};
 
 use super::bytes;
 
-// The offsets and sizes of `winnt.h`'s 64-bit structs that `is_arm64ec`
+// The offsets and sizes of `winnt.h`'s 64-bit structs that `holds_arm64ec`
 // reads. Those of the file header count from the PE signature.
 
 /// The offset of `NumberOfSections` in the file header.
@@ -44,14 +46,14 @@ const POINTER_TO_RAW_DATA: usize = 20;
 /// in `IMAGE_LOAD_CONFIG_DIRECTORY64`, which starts with its own size.
 const CHPE_METADATA_POINTER: usize = 200;
 
-/// Returns whether `file`, a 64-bit PE module for x86-64 whose signature is
-/// at `signature`, is built as Arm64EC.
+/// Returns whether `file`, a 64-bit PE module whose signature is at
+/// `signature`, holds Arm64EC code.
 ///
 /// # Errors
 ///
 /// Returns an error if the module's headers or its load configuration run
 /// past the file's end, or if no section holds the load configuration.
-pub(super) fn is_arm64ec(file: &[u8], signature: usize) -> Result<bool> {
+pub(super) fn holds_arm64ec(file: &[u8], signature: usize) -> Result<bool> {
     let optional = signature.saturating_add(OPTIONAL_HEADER);
     let directories = word(file, optional.saturating_add(NUMBER_OF_RVA_AND_SIZES))?;
     if usize::try_from(directories)? <= IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG {

@@ -2834,9 +2834,10 @@ move its line here; when a decision gains code, add one.
 
 [Record section](decisions.md#d168-windows-on-arm)
 
-- `crates/cli/src/bundle/windows.rs`: module, `Processor`, `Processor::ARM`, `Processor::target`, `Processor::arch`, `Processor::rust_name`, `chosen`, `processors`, `is_arm_pc`, `missing_arm_targets`, `build`
+- `crates/cli/src/bundle/windows.rs`: module, `Processor`, `Processor::ARM`, `Processor::target`, `Processor::targets`, `Processor::arch`, `Processor::rust_name`, `chosen`, `processors`, `targets_of`, `is_arm_pc`, `missing_arm_targets`, `build`, `run`
+- `crates/cli/src/bundle/windows/arm64x.rs`: module, `EXPORTS`, `Arm64X`, `Arm64X::build`, `crate_types`, `write_exports`, `link_args`
 - `crates/cli/src/bundle/targets.rs`: module, `check`, `missing`
-- `crates/cli/src/bundle/format/arm64ec.rs`: module, `CHPE_METADATA_POINTER`, `is_arm64ec`
+- `crates/cli/src/bundle/format/arm64ec.rs`: module, `CHPE_METADATA_POINTER`, `holds_arm64ec`
 - `crates/cli/src/bundle/format.rs`: `Arch`, `Format::read`
 - `crates/cli/src/bundle/layout.rs`: `PE`, `Layout::module_folder`
 - `crates/cli/src/bundle/plan.rs`: `refuse_arch`
@@ -2846,11 +2847,13 @@ move its line here; when a decision gains code, add one.
 - `crates/cli/src/validate.rs`: `run`
 - `crates/host/src/boundary.rs`: `control`
 - `crates/webview/src/platform/windows.rs`: `set_bounds_again`
+- `scripts/check-arm-modules.py`: `load`, `problems`
 - `scripts/check-notices.py`: `WINDOWS`, `WINDOWS_APP`
 - `.github/workflows/ci.yml`: `windows-arm-lint:`, `windows-arm:`, `validators:`
-- test `crates/cli/src/bundle/windows/tests.rs`: `the_named_processors_are_built_once_each_in_their_order`, `a_run_that_names_none_builds_for_both_arm_processors_on_an_arm_pc_alone`, `pluginval_gets_the_x64_module_on_an_arm_pc`, `a_run_that_names_processors_doesn_t_ask_what_this_pc_is`, `each_processor_has_the_name_that_windows_gives_it_and_rust_s_target`, `the_arm_targets_are_missing_until_their_libraries_are_there`
-- test `crates/cli/src/bundle/format/arm64ec/tests.rs`: `the_pointer_to_hybrid_metadata_tells_arm64ec_from_x86_64`, `a_module_with_no_pointer_to_read_is_x86_64`, `a_module_cut_short_or_with_its_load_configuration_in_no_section_is_an_error`
-- test `crates/cli/src/bundle/format/tests.rs`: `each_format_s_machine_number_reads_as_its_processor`
+- test `crates/cli/src/bundle/windows/tests.rs`: `the_named_processors_are_built_once_each_in_their_order`, `a_run_that_names_none_builds_for_both_arm_processors_on_an_arm_pc_alone`, `pluginval_gets_the_x64_module_on_an_arm_pc`, `a_run_that_names_processors_doesn_t_ask_what_this_pc_is`, `each_processor_has_the_name_that_windows_gives_it_and_rust_s_target`, `an_arm64ec_host_s_module_is_built_from_both_arm_targets`, `the_arm_targets_are_missing_until_their_libraries_are_there`
+- test `crates/cli/src/bundle/windows/arm64x/tests.rs`: `the_link_takes_the_arm64_half_and_exports_its_entry_points`, `the_exports_file_has_another_name_when_the_arm64_half_changes`, `the_arm64_build_makes_a_static_library_beside_the_plugin_s_own_crate_types`
+- test `crates/cli/src/bundle/format/arm64ec/tests.rs`: `a_module_with_a_pointer_to_hybrid_metadata_holds_arm64ec_code`, `a_module_with_no_pointer_to_read_holds_no_arm64ec_code`, `a_module_cut_short_or_with_its_load_configuration_in_no_section_is_an_error`
+- test `crates/cli/src/bundle/format/tests.rs`: `each_format_s_machine_number_reads_as_its_processor`, `an_arm64ec_module_is_refused_with_its_cause_and_what_builds_a_safe_one`
 - test `crates/cli/src/bundle/layout/tests.rs`: `the_bundle_holds_the_module_under_its_architecture`
 - test `crates/cli/src/bundle/plan/tests.rs`: `a_processor_is_refused_off_windows_and_for_the_app_alone`
 - test `crates/cli/src/bundle/tests.rs`: `the_processors_are_read_one_by_one_or_as_a_list`, `a_validated_bundle_leaves_the_author_s_alone`, `a_bundle_holds_a_module_for_each_processor_and_none_from_an_earlier_build`

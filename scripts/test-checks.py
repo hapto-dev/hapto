@@ -34,12 +34,35 @@ coverage = load("check-example-coverage")
 loom = load("run-loom")
 miri = load("run-miri")
 shape = load("check-shape-append-only")
+arm = load("check-arm-modules")
 
 RECORD = """\
 | Q99 | something |
 | Q100 | something later |
 ### Q1. A rule
 """
+
+
+class ArmModules(unittest.TestCase):
+    def test_arm_modules_that_an_x64_pc_refuses_pass(self):
+        loads = {"arm64-win": "193", "arm64x-win": "193", "x86_64-win": "0"}
+        self.assertEqual(arm.problems(loads), [])
+
+    def test_an_arm_module_that_loads_or_crashes_or_fails_otherwise_is_found(self):
+        for printed, named in (("0", "loaded"), ("", "crashed"), ("126", "error 126")):
+            found = arm.problems({"arm64ec-win": printed, "x86_64-win": "0"})
+            self.assertEqual(len(found), 1, printed)
+            self.assertIn("arm64ec-win", found[0])
+            self.assertIn(named, found[0])
+
+    def test_an_x64_module_that_does_not_load_is_found(self):
+        found = arm.problems({"arm64-win": "193", "x86_64-win": "193"})
+        self.assertEqual(len(found), 1)
+        self.assertIn("x86_64-win", found[0])
+
+    def test_a_bundle_without_both_kinds_of_module_fails(self):
+        self.assertEqual(arm.problems({"x86_64-win": "0"}), ["no Arm module"])
+        self.assertEqual(arm.problems({"arm64-win": "193"}), ["no module in x86_64-win"])
 
 
 class CommentTags(unittest.TestCase):

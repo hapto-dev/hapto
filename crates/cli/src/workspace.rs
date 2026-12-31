@@ -49,7 +49,7 @@ pub(crate) struct Package {
 pub(crate) struct Target {
     /// Its name, which names the file the build writes.
     pub(crate) name: String,
-    /// Its kinds: `lib`, `cdylib`, `bin`, `test` and so on.
+    /// Its kinds: `bin`, `test` and so on, or a library's crate types.
     pub(crate) kinds: Vec<String>,
     /// The features a build of it needs.
     pub(crate) required_features: Vec<String>,
@@ -78,6 +78,8 @@ pub(crate) struct Plugin {
     pub(crate) version: String,
     /// The `cdylib`'s name, with Cargo's `_` for `-`, as the file it writes.
     pub(crate) lib: String,
+    /// The library's crate types, `cdylib` among them.
+    pub(crate) crate_types: Vec<String>,
     /// The crate's folder.
     pub(crate) dir: PathBuf,
     /// The files and folders that ship with the plugin, each a path from
@@ -136,6 +138,7 @@ impl Plugin {
             id: None,
             version: "0.1.0".to_owned(),
             lib: package.replace('-', "_"),
+            crate_types: vec!["cdylib".to_owned(), "rlib".to_owned()],
             lib_source: dir.join("src").join("lib.rs"),
             dir,
             resources: Vec::new(),
@@ -306,6 +309,7 @@ impl Package {
             id: self.hapto_id.clone(),
             version: self.version.clone(),
             lib: lib.name.replace('-', "_"),
+            crate_types: lib.kinds.clone(),
             dir: self.dir.clone(),
             resources: self.hapto_resources.clone(),
             lib_source: lib

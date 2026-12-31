@@ -73,9 +73,23 @@ impl Artifact {
 /// Returns that the build failed, and how, when it could not start or did
 /// not succeed.
 pub(crate) fn build(command: &mut Command) -> Result<Vec<Artifact>> {
+    build_with(command, &[])
+}
+
+/// Runs `command`, a `cargo rustc`, as [`build`] runs a `cargo build`, with
+/// `rustc_args` for the rustc that compiles the package itself.
+///
+/// # Errors
+///
+/// Returns the failure that [`build`] does.
+pub(crate) fn build_with(command: &mut Command, rustc_args: &[OsString]) -> Result<Vec<Artifact>> {
     println!("running cargo build");
+    command.arg("--message-format=json-render-diagnostics");
+    if !rustc_args.is_empty() {
+        // Cargo passes on everything after this.
+        command.arg("--").args(rustc_args);
+    }
     let mut child = command
-        .arg("--message-format=json-render-diagnostics")
         .stdout(Stdio::piped())
         .spawn()
         .context("cargo build")?;

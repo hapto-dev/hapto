@@ -17,9 +17,11 @@ use crate::bundle::{self, Component, ComponentBundle, Folder, Output, Profile, P
 use crate::tool;
 use crate::workspace::Workspace;
 
-/// The options pluginval runs with, here and in CI, which runs this command:
-/// the highest strictness the example EQ passes today, in pluginval's own
-/// process, without its GUI tests.
+/// The options pluginval runs with, here and in CI: the highest strictness the
+/// example EQ passes today, in pluginval's own process, without its GUI tests.
+///
+/// CI runs this command. For the bundles that hold Arm modules too it runs
+/// pluginval itself, so its workflow names these options again.
 pub(crate) const PLUGINVAL_ARGS: [&str; 4] = [
     "--strictness-level",
     "5",

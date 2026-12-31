@@ -676,7 +676,7 @@ Nothing is released yet. Not built: the CLAP exporter.
   holds modules for Windows on Arm, one for each processor that the option
   names. On an Arm PC a host built as Arm64EC loads the `arm64ec` one, and a
   host built as Arm64 the `arm64` one. Without the option an x64 PC builds the
-  module that it did before, and an Arm PC now builds an Arm64 and an Arm64EC
+  module that it did before, and an Arm PC now builds an Arm64 and an Arm64X
   module, where it built only Arm64. Building for Arm needs two Rust targets and
   Visual Studio's C++ build tools for ARM64/ARM64EC, which `cargo hapto info`
   now checks. An x64 PC can build the Arm modules but can't run them. The option
@@ -1763,6 +1763,13 @@ Nothing is released yet. Not built: the CLAP exporter.
 
 ### Fixed
 
+- A Windows bundle with a module for `arm64ec` no longer crashes a host on an
+  x64 PC. A host built with JUCE loads every module in a bundle, and an x64 PC
+  ran the Arm64EC one as x64 code. `cargo hapto build --arch arm64ec` now makes
+  an Arm64X module, in `arm64x-win`, which such a PC refuses to load. It needs
+  both Rust targets for Windows on Arm. The command also refuses to bundle an
+  Arm64EC module when Cargo is set to build one. Build and install again each
+  bundle that has an `arm64ec-win` folder.
 - Through the VST3 exporter, a part that sets itself up at one moment keeps its
   setup, as at the start of a MIDI file. Of two registered parameters that were
   each set and closed there, such as the bend range and the coarse tuning, the

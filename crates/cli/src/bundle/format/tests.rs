@@ -45,7 +45,7 @@ fn each_format_s_machine_number_reads_as_its_processor() {
     for (head, read) in [
         (pe(0x8664), (Format::Pe, Arch::X86_64)),
         (pe(0xaa64), (Format::Pe, Arch::Aarch64)),
-        (pe_module(0x8664, 1), (Format::Pe, Arch::Arm64Ec)),
+        (pe_module(0xaa64, 1), (Format::Pe, Arch::Arm64X)),
         (elf(62), (Format::Elf, Arch::X86_64)),
         (elf(183), (Format::Elf, Arch::Aarch64)),
         (
@@ -71,6 +71,13 @@ fn a_module_for_another_processor_is_refused_with_its_machine() {
         let refused = refused(&head);
         assert!(refused.contains(named), "{refused}");
     }
+}
+
+#[test]
+fn an_arm64ec_module_is_refused_with_its_cause_and_what_builds_a_safe_one() {
+    let refused = refused(&pe_module(0x8664, 1));
+    assert!(refused.contains("CARGO_BUILD_TARGET"), "{refused}");
+    assert!(refused.contains("--arch x64,arm64ec"), "{refused}");
 }
 
 #[test]
@@ -122,12 +129,17 @@ fn each_system_builds_modules_of_its_own_format() {
 #[test]
 fn a_module_built_here_reads_as_this_system_s() {
     let exe = std::env::current_exe().expect("this test's own executable");
+    let read = Format::read_file(&exe);
     let arch = match std::env::consts::ARCH {
         "x86_64" => Arch::X86_64,
         "aarch64" => Arch::Aarch64,
-        "arm64ec" => Arch::Arm64Ec,
+        "arm64ec" => {
+            let refused = read.expect_err("refused").to_string();
+            assert!(refused.contains("is Arm64EC"), "{refused}");
+            return;
+        }
         other => panic!("this test has no processor for {other}"),
     };
     let system = Format::of_system(std::env::consts::OS);
-    assert_eq!(Format::read_file(&exe).unwrap(), (system, arch));
+    assert_eq!(read.unwrap(), (system, arch));
 }

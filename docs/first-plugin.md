@@ -1111,19 +1111,29 @@ cargo hapto build -p hapto-example-gain --arch x64,arm64ec,arm64
 `x64` is the module for a PC with an Intel or AMD processor. On an Arm PC, how
 the host is built decides which modules it can load. A host built as Arm64EC
 should load the `arm64ec` module, or the `x64` one when there is none. Windows
-emulates the `x64` module there, which is slower. A host built as Arm64 loads
-the `arm64` module alone. An x64 host runs on an Arm PC under emulation, and
-looks for the `x64` module. The modules go in `x86_64-win`, `arm64ec-win` and
+emulates the `x64` module there, which is slower. A host built as Arm64 looks
+for the `arm64` module. An x64 host runs on an Arm PC under emulation, and looks
+for the `x64` module. The modules go in `x86_64-win`, `arm64x-win` and
 `arm64-win`.
+
+The `arm64ec` module is an Arm64X file, which holds the plugin as Arm64EC and as
+Arm64. Some hosts, such as those built with JUCE, load every module in the
+bundle. An x64 PC refuses an Arm64X file, as it refuses an Arm64 one, so such a
+host goes on to the `x64` module. It would load a plain Arm64EC file there and
+crash, so `cargo hapto` bundles none. The Arm64 part can lack code that nothing
+calls and that only registers itself as the module loads, as the crates `ctor`
+and `inventory` have it do. A host built as Arm64 that loads every module could
+then miss what that code registers.
 
 Without `--arch` the module is for your own PC. On an Arm PC that means an
 `arm64` and an `arm64ec` module, and none for an x64 host, so name all three for
 a bundle that you ship. The option doesn't change the app.
 
-The Arm modules need Rust's standard library for each, which `rustup target add
-aarch64-pc-windows-msvc arm64ec-pc-windows-msvc` installs once, and the C++
+The `arm64ec` module needs Rust's standard library for both kinds of Arm code,
+which `rustup target add aarch64-pc-windows-msvc arm64ec-pc-windows-msvc`
+installs once, and the `arm64` one needs the first of the two. Both need the C++
 ARM64/ARM64EC build tools, a component in Visual Studio's installer. `cargo
-hapto info` checks for both. An x64 PC builds the Arm modules but can't run
+hapto info` checks for them all. An x64 PC builds the Arm modules but can't run
 them, so try them on an Arm PC before you ship them. Open: CI runs Hapto's tests
 and Steinberg's validator on an Arm PC, but no DAW has loaded a Hapto plugin on
 one yet.
