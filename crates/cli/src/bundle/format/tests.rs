@@ -74,9 +74,10 @@ fn a_module_for_another_processor_is_refused_with_its_machine() {
 }
 
 #[test]
-fn an_arm64ec_module_is_refused_with_what_builds_one_that_is_safe_to_ship() {
+fn an_arm64ec_module_is_refused_with_its_cause_and_what_builds_a_safe_one() {
     let refused = refused(&pe_module(0x8664, 1));
-    assert!(refused.contains("--arch arm64ec"), "{refused}");
+    assert!(refused.contains("CARGO_BUILD_TARGET"), "{refused}");
+    assert!(refused.contains("--arch x64,arm64ec"), "{refused}");
 }
 
 #[test]

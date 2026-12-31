@@ -113,8 +113,10 @@ impl Format {
         // it and runs its Arm code as x86-64 code.
         ensure!(
             arch == Arch::Aarch64,
-            "the built module is Arm64EC, which crashes a host on an x64 PC. `cargo hapto build \
-             --arch arm64ec` builds Arm64X in its place, which such a PC refuses to load"
+            "the built module is Arm64EC, which crashes a host on an x64 PC. Cargo is set to build \
+             for that target, so take it out of `build.target` or CARGO_BUILD_TARGET. For an \
+             Arm64EC host, `cargo hapto build --arch x64,arm64ec` adds an Arm64X module, which an \
+             x64 PC refuses to load"
         );
         Ok((format, Arch::Arm64X))
     }
