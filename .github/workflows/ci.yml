@@ -856,9 +856,11 @@ jobs:
         if: ${{ !cancelled() && matrix.os == 'windows-2022' }}
         shell: bash
         run: |
+          failed=0
           for name in "Hapto Example EQ" "Hapto MIDI Probe"; do
-            ./pluginval --strictness-level 5 --validate-in-process --skip-gui-tests "target/bundle/$name.vst3"
+            ./pluginval --strictness-level 5 --validate-in-process --skip-gui-tests "target/bundle/$name.vst3" || failed=1
           done
+          exit $failed
       - name: The Steinberg validator
         if: ${{ !cancelled() }}
         shell: bash
@@ -890,13 +892,15 @@ jobs:
         shell: bash
         run: |
           mkdir arm64-half
+          failed=0
           for name in "Hapto Example EQ" "Hapto MIDI Probe"; do
             cp -r "target/bundle/$name.vst3" arm64-half/
             contents="arm64-half/$name.vst3/Contents"
             rm -r "$contents/arm64-win"
             mv "$contents/arm64x-win" "$contents/arm64-win"
-            vst3sdk-build/bin/Release/validator "arm64-half/$name.vst3"
+            vst3sdk-build/bin/Release/validator "arm64-half/$name.vst3" || failed=1
           done
+          exit $failed
 
   # Full run only.
   # `cargo hapto init` writes crates with this checkout's crates, and its
