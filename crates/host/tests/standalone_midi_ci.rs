@@ -11,6 +11,8 @@
 //!   the Discovery that follows an Invalidate MUID for the plugin's MUID,
 //!   whose replies get nothing, and the Discovery that the plugin sends
 //!   once, after its first block that the app marks for MIDI-CI.
+//! - A drum map's changed details, which no initiator asked for, go to each
+//!   initiator's own port.
 //! - The plugin's own MIDI comes after the replies, apart from them.
 //! - A MIDI Message Report, its channel messages included, goes to the port
 //!   that asked for it alone, ahead of the plugin's own MIDI.
@@ -24,6 +26,7 @@
 
 use std::cell::{Cell, RefCell};
 
+use hapto_ci::profiles::drum_map::{self, Details, Features, Sounds};
 use hapto_ci::{
     Address, Body, Categories, Discovery, Identity, Message, Muid, Offer, ProfileChange, ProfileId,
     ReportKinds, report,
@@ -43,6 +46,9 @@ thread_local! {
     /// Set to have a [`Piano`] plugin turn its profile on in its next idle,
     /// on the test's own thread, which ticks the plugin.
     static TURN_ON: Cell<bool> = const { Cell::new(false) };
+    /// Set to have a [`Piano`] plugin offer the drum map on channel 10 too, on,
+    /// with a sound on this note alone.
+    static DRUM: Cell<Option<u8>> = const { Cell::new(None) };
     /// What an [`Echo`] on the test's thread received, in order.
     static SEEN: RefCell<Vec<Seen>> = const { RefCell::new(Vec::new()) };
 }
@@ -117,10 +123,32 @@ impl Plugin for Piano {
 
     fn profiles(&self, offers: &mut Vec<Offer>) {
         offers.push(Offer::channel(PIANO, 0, 0, self.on));
+        if DRUM.get().is_some() {
+            offers.push(Offer::channel(drum_map::ID, 0, 9, true));
+        }
+    }
+
+    fn profile_details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
+        let Some(note) = DRUM.get() else {
+            return false;
+        };
+        if (offer.profile, target) != (drum_map::ID, drum_map::DETAILS) {
+            return false;
+        }
+        reply.extend(drum(note).to_bytes());
+        true
     }
 
     fn set_profile(&mut self, change: &ProfileChange) {
         self.on = change.on;
+    }
+}
+
+/// Returns the details of a drum map with a sound on `note` alone.
+fn drum(note: u8) -> Details {
+    Details {
+        features: Features::NONE,
+        sounds: Sounds::NONE.with(note),
     }
 }
 
@@ -405,6 +433,36 @@ fn a_report_of_the_plugins_own_change_goes_to_every_port() {
         matches!(report.body, Body::ProfileEnabled { profile: PIANO, .. }),
         "{report:?}"
     );
+}
+
+#[test]
+fn a_drum_map_s_changed_details_go_to_each_initiator_s_own_port() {
+    DRUM.set(Some(36));
+    let (app, mut audio) = app();
+    let (first, second) = (muid(0x00A1_B2C3), muid(0x00D4_E5F6));
+    discover(&app, &mut audio, first, Port(3));
+    discover(&app, &mut audio, second, Port(1));
+    DRUM.set(Some(38));
+    app.tick();
+    let sent = play(&mut audio, &[], &[], true);
+    let expected = drum(38).to_bytes();
+    let to: Vec<(Muid, ReplyTo)> = sent
+        .replies
+        .iter()
+        .map(|(to, message)| {
+            assert!(
+                matches!(message.body, Body::DetailsReply { data, .. } if data == expected),
+                "{message:?}"
+            );
+            (message.destination, *to)
+        })
+        .collect();
+    let ports = [
+        (first, ReplyTo::Port(Port(3))),
+        (second, ReplyTo::Port(Port(1))),
+    ];
+    assert_eq!(to, ports);
+    assert_eq!(app.faults(), 0);
 }
 
 #[test]

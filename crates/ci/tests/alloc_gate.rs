@@ -2,9 +2,9 @@
 //! one into a buffer with room for it allocates nothing either. The same holds
 //! for each profile's details replies and Profile Specific Data, for cutting
 //! Property Exchange's data into chunks, for Mcoded7 into and out of buffers
-//! with room, and for a responder's ticks while initiators subscribe to
-//! `ChannelList`, `ProgramList` and the lists of controllers and nothing
-//! changes.
+//! with room, and for a responder's ticks while nothing changes, with
+//! initiators that subscribe to `ChannelList`, `ProgramList` and the lists of
+//! controllers, and with one that gets a drum map's details when they change.
 
 hapto_testkit::install_alloc_gate!();
 
@@ -103,6 +103,41 @@ fn chunks_and_mcoded7_do_not_allocate() {
     });
     assert_eq!(decoded, data);
     assert!(sent > encoded.len());
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn ticks_that_read_a_drum_map_s_details_do_not_allocate_while_nothing_changes() {
+    use common::daw;
+    use common::rig::{Rig, TestDevice, announced};
+    use hapto_ci::Offer;
+
+    let drums = Address::Channel(9);
+    let mut rig = Rig::new(TestDevice {
+        offers: vec![Offer::channel(drum_map::ID, 0, 9, true)],
+        drums: vec![(0, drums, vec![0x01; drum_map::Details::LEN])],
+        ..TestDevice::default()
+    });
+    rig.send(Message::new(
+        0,
+        Address::FunctionBlock,
+        daw(),
+        Muid::BROADCAST,
+        Body::Discovery(announced(4096, 0)),
+    ));
+    rig.tick();
+    rig.device.drums[0].2[1] = 0x02;
+    assert_eq!(rig.tick().len(), 1, "the change goes out");
+    let sent = assert_no_allocations("ticks that read the same details", || {
+        let mut sent = 0;
+        for _ in 0..10 {
+            rig.responder
+                .tick(&rig.device, &mut |_, bytes: &[u8]| sent += bytes.len());
+        }
+        sent
+    });
+    assert_eq!(sent, 0, "nothing changed");
+    assert_eq!(rig.device.detail_reads.get(), 12, "each tick read them");
 }
 
 /// Returns a link whose initiator subscribes to `ChannelList`,

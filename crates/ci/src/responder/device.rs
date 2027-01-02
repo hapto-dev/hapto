@@ -290,6 +290,22 @@ impl Offer {
     pub(super) fn same_place(&self, other: &Offer) -> bool {
         self.profile == other.profile && other.is_at(self.group, self.address)
     }
+
+    /// Returns whether two offers are the same profile at the same place, at
+    /// any level, so that an inquiry about one also names the other.
+    pub(super) fn same_place_at_any_level(&self, other: &Offer) -> bool {
+        self.profile.same_profile(other.profile) && other.is_at(self.group, self.address)
+    }
+
+    /// Returns the group that a message about the offer goes out on, which is
+    /// `block` for a function block's offer.
+    pub(super) fn group_or(&self, block: u8) -> u8 {
+        if self.address == Address::FunctionBlock {
+            block
+        } else {
+            self.group
+        }
+    }
 }
 
 /// A profile that an initiator requests a device to turn on or off, which
@@ -404,6 +420,11 @@ pub trait Device {
     /// each other target that it has, in the format that its profile gives,
     /// which the profile's module in [`profiles`](crate::profiles) writes. The
     /// default returns `false`, so the inquiry gets a NAK.
+    ///
+    /// For an offer of the drum map, the responder also calls it at each tick
+    /// while there is an initiator to send changed details to, as
+    /// [`Responder::tick`](crate::Responder::tick) says. So it should write
+    /// what the device already holds, and allocate nothing of its own.
     fn details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
         let _ = (offer, target, reply);
         false

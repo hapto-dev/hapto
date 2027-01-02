@@ -33,6 +33,11 @@ pub(crate) struct TestDevice {
     pub(crate) exclusive: Vec<(ProfileId, ProfileId)>,
     /// What `details` returns for target 0x40.
     pub(crate) details: Option<Vec<u8>>,
+    /// What `details` returns for target 0x01, by the offer's group and
+    /// address.
+    pub(crate) drums: Vec<(u8, Address, Vec<u8>)>,
+    /// How many times the responder read the details.
+    pub(crate) detail_reads: std::cell::Cell<usize>,
     /// Every change that the responder passed on.
     pub(crate) changes: Vec<ProfileChange>,
     /// Every Profile Specific Data that reached it, with its sender.
@@ -186,14 +191,19 @@ impl Device for TestDevice {
         }
     }
 
-    fn details(&self, _: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
-        match (&self.details, target) {
-            (Some(details), 0x40) => {
-                reply.extend_from_slice(details);
-                true
-            }
-            _ => false,
-        }
+    fn details(&self, offer: &Offer, target: u8, reply: &mut Vec<u8>) -> bool {
+        self.detail_reads.set(self.detail_reads.get() + 1);
+        let details = match target {
+            0x01 => self
+                .drums
+                .iter()
+                .find(|(group, address, _)| (*group, *address) == (offer.group, offer.address))
+                .map(|(.., details)| details),
+            0x40 => self.details.as_ref(),
+            _ => None,
+        };
+        reply.extend(details.into_iter().flatten());
+        details.is_some()
     }
 
     fn profile_data(&mut self, offer: &Offer, data: &[u8], from: Muid, reply: &mut Vec<u8>) {

@@ -10,9 +10,9 @@
 //!   from the new one, which then counts as used, even when the Invalidate
 //!   MUID comes from the broadcast MUID or from the responder's own MUID. It
 //!   ignores the Discovery's echo, a late one from a MUID that it has given
-//!   up included, even after it announced its new MUID many times, and the
-//!   Replies to Discovery that come back. A Discovery like its own from a
-//!   MUID that it never sent one from is a collision.
+//!   up included, even after it announced its new MUID many times, and sends
+//!   nothing for the Replies to Discovery that come back. A Discovery like
+//!   its own from a MUID that it never sent one from is a collision.
 //! - A device that starts announces itself with a Discovery from its MUID on
 //!   its first group, which uses the MUID. Two devices on a port that echoes
 //!   each announce themselves once and reply once to the other, and neither
@@ -748,7 +748,8 @@ fn a_reply_larger_than_the_initiator_takes_becomes_a_nak_at_the_exact_size() {
         (0x28, nak::NAK, PIANO.0)
     );
     // An Invalidate MUID for the initiator forgets how much it takes, and
-    // 512 bytes are assumed of an initiator that sent no Discovery.
+    // 512 bytes are assumed of an initiator that sent neither a Discovery nor
+    // a Reply to Discovery.
     over.send(Message {
         source: piano(),
         ..invalidate(daw())

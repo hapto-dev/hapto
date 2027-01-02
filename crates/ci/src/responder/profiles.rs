@@ -1,10 +1,11 @@
-//! The responder's replies to Profile Configuration, and the reports of what
-//! changed.
+//! The responder's replies to Profile Configuration, the reports of what
+//! changed, and the details that it sends when they change.
 
+use alloc::vec::Vec;
 use core::mem;
 
 use super::{Device, Offer, ProfileChange, Responder};
-use crate::profiles::{CHANNELS, Channels};
+use crate::profiles::{CHANNELS, Channels, drum_map};
 use crate::{Address, Body, Message, Muid, ProfileId, ProfileIds, nak};
 
 /// What a report to every device says about a profile.
@@ -23,6 +24,26 @@ fn turned_off(was: &Offer, now: &Offer) -> Offer {
     Offer {
         channels: if was.on { was.channels } else { now.channels },
         ..*now
+    }
+}
+
+/// The details of an offer as the last tick read them.
+#[derive(Debug)]
+pub(super) struct ReadDetails {
+    offer: Offer,
+    /// `None` when the device had none.
+    data: Option<Vec<u8>>,
+}
+
+/// Returns the details target whose reply `profile` also defines as a
+/// notification, which a device sends without an inquiry when its data
+/// changes. No other published profile defines one, and the common rules
+/// allow none for [`CHANNELS`].
+const fn notification_target(profile: ProfileId) -> Option<u8> {
+    if profile.same_profile(drum_map::ID) {
+        Some(drum_map::DETAILS)
+    } else {
+        None
     }
 }
 
@@ -289,6 +310,109 @@ impl Responder {
         }
     }
 
+    /// Reads the details that a profile also defines as a notification
+    /// ([`notification_target`]) for each such offer, and sends those that
+    /// changed since the last tick to each initiator that supports them.
+    ///
+    /// Details that the device has now and didn't have before count as
+    /// changed, and so do those of an offer that comes, because a program that
+    /// brings the profile back may play another kit. Details that are gone
+    /// send nothing, because no message says so. Without an initiator that
+    /// supports details it reads nothing and keeps nothing. The first tick
+    /// after one comes only keeps what it reads, because nothing changed.
+    pub(super) fn report_details<D: Device + ?Sized>(
+        &mut self,
+        device: &D,
+        out: &mut impl FnMut(u8, &[u8]),
+    ) {
+        if self.peers.with_details().next().is_none() {
+            self.details = None;
+            return;
+        }
+        let first = self.details.is_none();
+        let offers = &self.offers;
+        self.details.get_or_insert_default().retain(|read| {
+            offers
+                .iter()
+                .any(|offer| offer.same_place_at_any_level(&read.offer))
+        });
+        for index in 0..self.offers.len() {
+            let Some(offer) = self.offers.get(index).copied() else {
+                break;
+            };
+            let Some(target) = notification_target(offer.profile) else {
+                continue;
+            };
+            // An inquiry finds the first of two levels at one place, so no
+            // initiator can read the details of the second.
+            let mut earlier = self.offers.iter().take(index);
+            if earlier.any(|earlier| earlier.same_place_at_any_level(&offer)) {
+                continue;
+            }
+            let mut data = mem::take(&mut self.scratch.data);
+            data.clear();
+            let found = device.details(&offer, target, &mut data);
+            let now = found.then_some(data.as_slice());
+            let changed = self.details_changed(&offer, now);
+            if changed
+                && !first
+                && let Some(now) = now
+            {
+                self.notify_details(&offer, target, now, out);
+            }
+            self.scratch.data = data;
+        }
+    }
+
+    /// Keeps `now` as the details of `offer`, and returns whether the last
+    /// tick read others, or didn't read any.
+    fn details_changed(&mut self, offer: &Offer, now: Option<&[u8]>) -> bool {
+        let details = self.details.get_or_insert_default();
+        let read = details
+            .iter_mut()
+            .find(|read| read.offer.same_place_at_any_level(offer));
+        match read {
+            Some(read) if read.data.as_deref() == now => false,
+            Some(read) => {
+                read.data = now.map(<[u8]>::to_vec);
+                true
+            }
+            None => {
+                details.push(ReadDetails {
+                    offer: *offer,
+                    data: now.map(<[u8]>::to_vec),
+                });
+                true
+            }
+        }
+    }
+
+    /// Sends a Reply to Profile Details Inquiry that nobody asked for to each
+    /// initiator that supports it. One that can't be written, or that is
+    /// larger than an initiator takes, is left out, because a NAK would refuse
+    /// an inquiry that the initiator never sent.
+    fn notify_details(
+        &mut self,
+        offer: &Offer,
+        target: u8,
+        data: &[u8],
+        out: &mut impl FnMut(u8, &[u8]),
+    ) {
+        let group = offer.group_or(self.config.first_group);
+        for index in 0.. {
+            let Some(to) = self.peers.with_details().nth(index) else {
+                break;
+            };
+            let body = Body::DetailsReply {
+                profile: offer.profile,
+                target,
+                data,
+            };
+            let details = Message::new(group, offer.address, self.muid, to, body);
+            self.emit_if_it_fits(&details, out);
+        }
+    }
+
     /// Sends a report about `offer` to every device, on `block` for a
     /// function block's offer.
     fn report(
@@ -309,11 +433,7 @@ impl Responder {
             Notice::Added => Body::ProfileAdded { profile },
             Notice::Removed => Body::ProfileRemoved { profile },
         };
-        let group = if offer.address == Address::FunctionBlock {
-            block
-        } else {
-            offer.group
-        };
+        let group = offer.group_or(block);
         let report = Message::new(group, offer.address, self.muid, Muid::BROADCAST, body);
         self.emit(&report, out);
     }
