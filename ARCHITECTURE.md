@@ -4,9 +4,9 @@ Hapto is a Rust framework for audio plugins. A plugin declares each parameter
 once, and gets automation, undo, MIDI learn, saved state and a typed React page
 from that one declaration. Hosts see the plugin through an
 [exporter](docs/glossary.md#exporter). VST3 and Audio Units version 2 (on
-macOS) are native, and AUv3, AAX and hosting go through a generic JUCE adapter
-that a C interface drives. A UI is one React page in a WebView, talking to Rust
-through a transport the page does not choose.
+macOS) are native, and AUv3, AAX and hosting go through an experimental, generic
+JUCE adapter that a C interface drives. A UI is one React page in a WebView,
+talking to Rust through a transport the page does not choose.
 
 Three [tiers](docs/glossary.md#tier), dependencies pointing down only. The core
 is `params`, `undo`, `session`, `learn`, `ump`, `ci`, `midi` and `audio`. The
