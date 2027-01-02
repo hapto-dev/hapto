@@ -5,8 +5,9 @@
 //! - Discover finds the plugin under its identity, lists its profiles and
 //!   reads each one's channels. A second request while one is under way is
 //!   ignored, and a request before Discover gets a note to discover first.
-//! - The tab logs the Discovery that the plugin sends when it starts, once,
-//!   and leaves it alone.
+//! - The tab logs the Discovery that the plugin sends when it starts, and
+//!   sends one Reply to Discovery, which expects no reply. It finds the plugin
+//!   at the next Discover.
 //! - A profile turned on and off, and one that the plugin turns on itself,
 //!   show as the plugin reports them. Turn on asks a multi-channel profile
 //!   for the most channels that its details gave.
@@ -17,9 +18,10 @@
 //! - The conformance suite passes the plugin from its own thread, the
 //!   plugin's Discovery after the suite's Invalidate MUID included, and the
 //!   tab finds the plugin again afterwards under its new MUID. The tab takes
-//!   no request while the suite runs, logs the Discovery that the plugin
-//!   sends after another initiator invalidates its MUID, and reaches the
-//!   plugin under the MUID that it found last.
+//!   no request while the suite runs, but it replies to the plugin's
+//!   Discovery. It also replies to the one that the plugin sends after another
+//!   initiator invalidates its MUID, and reaches the plugin under the MUID
+//!   that it found last.
 //! - An exchange with no block waits for one and notes it, the suite stops,
 //!   and a suite run after a stall reads only its own replies. Both hold for
 //!   a request made long after the blocks stopped.
@@ -234,6 +236,14 @@ impl Plugin for Deaf {
 
 const FRAMES: usize = 64;
 
+/// How the tab logs a Discovery from the plugin.
+const DISCOVERY: &str = "Discovery, at the function block, to every device";
+
+/// How the tab logs its own Reply to Discovery, which announces the tab's
+/// identity.
+const TAB_S_REPLY: &str = "Reply to Discovery: manufacturer 7C 00 00, family 0x00, model 0x00, \
+                           largest SysEx 4096 bytes, at the function block";
+
 /// The dev host's parts that the tab works with: the hosted plugin, its
 /// logged render, the MIDI's log and the tab.
 struct Rig {
@@ -308,6 +318,20 @@ impl Rig {
     /// Returns the texts of the tab's log.
     fn texts(&self) -> Vec<&str> {
         self.ci.log.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    /// Returns the Discoveries that the tab received from the plugin and the
+    /// Replies to Discovery that the tab sent, in the order of its log.
+    fn announcements(&self) -> Vec<&str> {
+        self.ci
+            .log
+            .iter()
+            .filter(|line| {
+                (line.sent == Some(false) && line.text == DISCOVERY)
+                    || (line.sent == Some(true) && line.text == TAB_S_REPLY)
+            })
+            .map(|line| line.text.as_str())
+            .collect()
     }
 }
 
@@ -390,27 +414,26 @@ fn a_second_request_while_one_is_under_way_is_ignored() {
 }
 
 #[test]
-fn the_tab_logs_the_discovery_that_the_plugin_sends_when_it_starts() {
+fn the_tab_replies_to_the_discovery_that_the_plugin_sends_when_it_starts() {
     let mut rig = Rig::new::<Profiled<0>>();
-    for _ in 0..4 {
+    // Enough blocks for the plugin's Discovery and for the exchange that
+    // carries the tab's reply.
+    for _ in 0..16 {
         rig.step();
     }
-    // The tab logs it as a message that it received, and leaves it alone,
-    // so it finds the plugin at the next Discover.
+    assert!(!rig.ci.busy(), "the plugin took the reply");
     let lines: Vec<(Option<bool>, &str)> = rig
         .ci
         .log
         .iter()
         .map(|line| (line.sent, line.text.as_str()))
         .collect();
-    let announced = "Discovery, at the function block, to every device";
-    assert_eq!(lines, [(Some(false), announced)]);
+    // One reply, and no note that nothing came back to it.
+    assert_eq!(lines, [(Some(false), DISCOVERY), (Some(true), TAB_S_REPLY)]);
+    // The tab lists nothing from the plugin's Discovery, so it finds the
+    // plugin at the next Discover.
     assert!(rig.ci.found().is_none());
     assert!(rig.ci.initiator.discovered().is_empty());
-    for _ in 0..4 {
-        rig.step();
-    }
-    assert_eq!(rig.texts(), [announced], "once");
     rig.discovered();
     assert!(rig.ci.found().is_some(), "{:?}", rig.texts());
     assert_eq!(rig.hosted.faults(), 0);
@@ -560,6 +583,14 @@ fn the_suite_passes_the_plugin_and_the_tab_finds_it_again_afterwards() {
         1,
         "the invalidated MUID is forgotten"
     );
+    // The tab replied to the plugin's Discovery at its start and, while the
+    // suite ran, to the one from its new MUID.
+    assert_eq!(
+        rig.announcements(),
+        [DISCOVERY, TAB_S_REPLY, DISCOVERY, TAB_S_REPLY],
+        "{:?}",
+        rig.texts()
+    );
     rig.ci.request(CiRequest::Inquire);
     rig.settle();
     assert_ne!(rig.texts().last(), Some(&"No reply."), "{:?}", rig.texts());
@@ -608,10 +639,15 @@ fn the_tab_reaches_the_plugin_under_the_muid_that_it_found_last() {
     assert!(rig.midi.injection().send(&packets));
     rig.step();
     rig.step();
-    // The plugin announced its new MUID with a Discovery, which the tab
-    // logs and leaves alone.
-    let announced = "Discovery, at the function block, to every device";
-    assert!(rig.texts().contains(&announced), "{:?}", rig.texts());
+    rig.settle();
+    // The plugin announced its new MUID with a Discovery, as it did at its
+    // start, and the tab replied to each and listed nothing from it.
+    assert_eq!(
+        rig.announcements(),
+        [DISCOVERY, TAB_S_REPLY, DISCOVERY, TAB_S_REPLY],
+        "{:?}",
+        rig.texts()
+    );
     assert_eq!(rig.ci.initiator.discovered().len(), 1);
     rig.discovered();
     let after = rig.ci.found().expect("the plugin again").muid;
