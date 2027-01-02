@@ -725,9 +725,15 @@ mod loom_models {
     /// the drain's first part scans every parameter as the relay runs.
     /// Whatever the interleaving, no drain hears a parameter twice, the drains
     /// hear each one's newest value, and the ring is empty after them.
+    ///
+    /// Loom preempts a thread at most four times in one run. With no such
+    /// bound it explores two hundred times as many interleavings, and what the
+    /// threads read in them is the same as with a bound of three or more.
     #[test]
     fn loom_a_relay_racing_a_drain_is_heard_with_each_newest_value() {
-        loom::model(|| {
+        let mut model = loom::model::Builder::new();
+        model.preemption_bound = Some(4);
+        model.check(|| {
             let set = set_of(&["p", "q", "r"]);
             let [p, q, r] = [0, 1, 2].map(ParamId::from_index);
             let mut drain = set.take_host_event_drain().expect("the first drain");

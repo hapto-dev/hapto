@@ -162,7 +162,7 @@ takes a minute or two and one hung for 23 minutes.
 | `core builds alone`: MIDI-CI's messages without an allocator | `hapto-ci` builds without its `alloc` feature, which leaves out the responder, the initiator and the conformance suite, so a device's firmware without an allocator can read and write messages and each profile's details and Profile Specific Data, and cut Property Exchange's data into chunks. |
 | `stack frames` | No function that a guard test of large live values instantiates for its values has a stack frame with room for more copies of a value than it may hold, and no function of Hapto's that holds none of them has a frame larger than 4 KiB, in a debug build for x86_64 Linux (see [section 6](#6-a-live-value-never-goes-through-the-stack)). |
 | `protocol shape history` (pull requests) | `crates/bridge/protocol-shape.txt` only gains lines against the base revision (see [Repository checks](#repository-checks)). |
-| `loom models` | The lock-free hand-offs are correct under every interleaving their atomics allow, and `scripts/run-loom.py` fails unless every model ran (section 3). |
+| `loom models` | The lock-free hand-offs are correct under each interleaving of their atomics that loom explores, and `scripts/run-loom.py` fails unless every model ran (section 3). |
 | `page`: Typecheck, Test | The page compiles against the committed generated types, and its tests pass. |
 | `page`: the gain's page | The example gain's page installs, type-checks against the package and the gain's generated bindings, passes its component tests on the package's fake WebView (`mockWebView`), and builds the page that the gain embeds. No lane compiles the gain with its page embedded. |
 | `page`: the scope's page | The example scope's page installs, type-checks against the package and the scope's generated bindings, passes its tests on the fake WebView, and builds. |
@@ -631,7 +631,7 @@ Two tools cover what real threads cannot make happen on demand:
   code under test, such as between a read and its return. It does so on one
   thread, with no timing.
 - **A model checker.** A lock-free protocol gets a `loom` model that explores
-  every interleaving its atomics allow. `scripts/run-loom.py` finds the models
+  the interleavings its atomics allow. `scripts/run-loom.py` finds the models
   in every Rust file of the repository and counts them, by crate, module and
   name, and fails unless each one ran. A model outside the `src/` of the
   lane's crates (params, learn, host and midi-devices) fails it too, since the
@@ -738,11 +738,22 @@ Two tools cover what real threads cannot make happen on demand:
 
 The `loom models` lane runs `RUSTFLAGS="--cfg loom" cargo test -p hapto-params
 -p hapto-learn -p hapto-host -p hapto-midi-devices --release --locked --lib
-loom_`. Most models end in seconds, but the model of the host's MIDI queue
-(`loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order`)
-took 4 to 8 minutes on the runners in December 2026. A model with more threads
-or operations can explore interleavings for hours, so `scripts/run-loom.py`
-stops a run that takes more than 20 minutes and fails it.
+loom_`. Every model ends in seconds. A model with more threads or operations
+can explore interleavings for hours, so `scripts/run-loom.py` stops a run that
+takes more than 12 minutes and fails it.
+
+A model that takes minutes can set loom's `preemption_bound`, the number of
+times that one run may preempt a thread. Loom's search can miss interleavings
+without a bound too, so before you choose one, compare what the operations read
+with it and without it, and raise it until they read nothing new. Two models
+have a bound of four, and took minutes without one ([what it
+covers](decisions.md#d159-cis-test-builds)):
+
+- the host's MIDI queue
+  (`loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order`)
+- the parameters' relay
+  (`loom_a_relay_racing_a_drain_is_heard_with_each_newest_value`)
+
 The host's models need no feature, since its core builds without one. The cfg
 swaps the modelled atomics for loom's, which work only inside a model, so the
 lane runs the models alone (the `loom_` prefix). `loom` is pulled in only under

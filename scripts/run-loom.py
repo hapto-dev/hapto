@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """Runs the loom models and fails unless every model in the source ran.
 
-A model is a test that calls `loom::model(` in its own body, and its name
-starts with `loom_`, which the run filters on. The run builds the library
-tests of the crates in `LANE`, so a model belongs in `src/` of one of them.
+A model is a test that calls `loom::model(` in its own body, or
+`loom::model::Builder::new(` to bound its search, and its name starts with
+`loom_`, which the run filters on. The run builds the library tests of the
+crates in `LANE`, so a model belongs in `src/` of one of them.
 `cargo test` passes when its filter matches nothing, so a rename that drops
 the prefix, a cfg that hides a model, a feature missing from the command, or
 a model in a `tests/` file, an example or another crate would pass the lane
-while it checked nothing. This finds the models by their call to
-`loom::model(` in every Rust file of the repository, not by their name: it
-fails if one is named without the prefix, if one sits where the run does not
-look, if one is missing from the run, or if the run holds one the source does
-not. A model is identified by its crate, its module path and its name, so two
-models of one name in different crates or modules are two.
+while it checked nothing. This finds the models by those calls in every Rust
+file of the repository, not by their name: it fails if one is named without
+the prefix, if one sits where the run does not look, if one is missing from
+the run, or if the run holds one the source does not. A model is identified by
+its crate, its module path and its name, so two models of one name in
+different crates or modules are two.
 
 Usage: python3 scripts/run-loom.py
 """
@@ -24,7 +25,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CALL = re.compile(r"\bloom::model\s*\(")
+CALL = re.compile(r"\bloom::model(?:::Builder::new)?\s*\(")
 FUNCTION = re.compile(r"\bfn\s+(\w+)\s*[<(]")
 RESULT = re.compile(r"^test (?:(\S+)::)?(loom_\w+) \.\.\. (\w+)")
 RUNNING = re.compile(r"Running unittests .*[\\/]([A-Za-z0-9_]+)-[0-9a-f]+(?:\.exe)?\)")
@@ -39,11 +40,11 @@ COMMAND = [
 ]
 # Directories that hold no source of the repository's own.
 SKIPPED_DIRECTORIES = {"target", "node_modules", ".git"}
-# The longest the run may take, build included, in seconds. The slowest model
-# took 4 to 8 minutes on the runners in December 2026, and the others end in
+# The longest the run may take, build included, in seconds. Every model ends in
 # seconds, so a run past this has a model that explores too many
-# interleavings, and stopping it says so rather than leaving it running.
-TIME_LIMIT = 20 * 60
+# interleavings. It is below the CI job's own limit of 15 minutes, which would
+# end the run without saying so.
+TIME_LIMIT = 12 * 60
 
 
 def crate_name(path: pathlib.Path, root: pathlib.Path = ROOT) -> str:
@@ -78,7 +79,7 @@ def models_in_source(
     root: pathlib.Path = ROOT,
 ) -> tuple[set[tuple[str, tuple[str, ...], str]], list[str]]:
     """The models the run covers, each as (crate, module path of its file,
-    name): the last `fn` before each call to `loom::model(`. Also the calls
+    name): the last `fn` before each call that `CALL` matches. Also the calls
     the run cannot reach, one line each, since a model there never runs."""
     models = set()
     stray = []
@@ -87,11 +88,11 @@ def models_in_source(
         for call in CALL.finditer(text):
             shown = path.relative_to(root).as_posix()
             if not in_lane(path, root):
-                stray.append(f"{shown}: loom::model( where the run does not build: only src/ of {', '.join(LANE)}")
+                stray.append(f"{shown}: a loom model where the run does not build: only src/ of {', '.join(LANE)}")
                 continue
             functions = FUNCTION.findall(text, 0, call.start())
             if not functions:
-                stray.append(f"{shown}: loom::model( outside any function")
+                stray.append(f"{shown}: a loom model outside any function")
                 continue
             models.add((crate_name(path, root), module_path(path, root), functions[-1]))
     return models, stray

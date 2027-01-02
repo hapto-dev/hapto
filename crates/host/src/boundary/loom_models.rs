@@ -159,16 +159,25 @@ fn tagged(producer: u32, index: u32) -> Timed {
 /// only the last access to each atomic, so a drain that ran first would be
 /// hidden by the producer's own load of the slot before its store, and loom
 /// would find no race to try.
+///
+/// Loom preempts a thread at most four times in one run. With no such bound it
+/// explores thirty times as many interleavings, almost all of them repeats, and
+/// still misses some, mostly ones where the other thread's packet goes in
+/// first. Bounds of five to seven reach nothing that four doesn't. With loom's
+/// own `Arc` the bounded search misses those too, and the `Arc` isn't under
+/// test, so the queue is in the standard library's.
 #[test]
 fn loom_the_midi_queue_hands_each_packet_that_fits_over_once_and_in_order() {
-    loom::model(|| {
-        let queue = Arc::new(Queue::<ROOM>::new());
+    let mut model = loom::model::Builder::new();
+    model.preemption_bound = Some(4);
+    model.check(|| {
+        let queue = std::sync::Arc::new(Queue::<ROOM>::new());
         let other = {
-            let queue = Arc::clone(&queue);
+            let queue = std::sync::Arc::clone(&queue);
             loom::thread::spawn(move || queue.push(tagged(2, 1)))
         };
         let render = {
-            let queue = Arc::clone(&queue);
+            let queue = std::sync::Arc::clone(&queue);
             loom::thread::spawn(move || {
                 let mut taken = Vec::new();
                 let dropped = queue.drain(|packet| taken.push(packet));
